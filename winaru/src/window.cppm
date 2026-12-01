@@ -28,7 +28,7 @@ static LRESULT CALLBACK windowProc(HWND hwnd, const UINT message, WPARAM wParam,
         PostQuitMessage(0);
         return 0;
     default:
-        return DefWindowProcW(sHwnd, sMessage, sWParam, sLParam);
+        return DefWindowProcW(hwnd, message, wParam, lParam);
     }
 }
 
