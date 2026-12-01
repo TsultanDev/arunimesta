@@ -5,12 +5,20 @@ import aru;
 #include <cstdlib>
 
 int main() {
-    auto sEntry = renaru::Result::isSuccess(
-        renaru::Entry::init(),
-        [](renaru::Error sError) noexcept -> renaru::Entry {
-            std::println(stderr, "Entry init failed: %u\n", static_cast<unsigned int>(sError));
-            std::exit(1);
-        });
+    auto windowResult = winaru::Window::create("Arunimesta", 800, 600);
+    if (!windowResult)
+    {
+        if (windowResult.error().code == winaru::Error::Code::eSystemInitializeFailed)
+        {
+            std::println("Aru: {}", windowResult.error().message);
+        }
+    }
+    const auto window = std::move(windowResult.value());
+    while (window->isOpen())
+    {
+        window->pollEvents();
+    }
+
 
     return 0;
 }

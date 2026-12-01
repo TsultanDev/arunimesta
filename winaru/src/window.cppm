@@ -2,6 +2,7 @@ module;
 #include <Windows.h>
 #include <cstdint>
 #include <expected>
+#include <memory>
 #include <print>
 #include <string>
 #include <utility>
@@ -33,6 +34,8 @@ static LRESULT CALLBACK windowProc(HWND hwnd, const UINT message, WPARAM wParam,
 }
 
 export namespace winaru {
+    template <typename T>
+    using Handle = std::unique_ptr<T>;
     class Window
     {
         HINSTANCE       _hInstance  = nullptr;
@@ -44,35 +47,12 @@ export namespace winaru {
 
         Window() = default;
 
-        void move(Window& other) noexcept
-        {
-            this->_hInstance = other._hInstance;
-            this->_hwnd = other._hwnd;
-            this->_title = std::move(other._title);
-            this->_width = other._width;
-            this->_height = other._height;
-            this->_open = other._open;
-
-            other._hInstance = nullptr;
-            other._hwnd = nullptr;
-            other._title.clear();
-            other._width = 0;
-            other._height = 0;
-            other._open = false;
-        }
-
     public:
-        using Result = std::expected<Window, Error>;
+        using Result = std::expected<Handle<Window>, Error>;
         Window(const Window&) = delete;
         Window& operator=(const Window&) = delete;
-        Window(Window&& other) noexcept {
-            this->move(other);
-        }
-        Window& operator=(Window&& other) noexcept
-        {
-            this->move(other);
-            return *this;
-        }
+        Window(Window&& other) noexcept = default;
+        Window& operator=(Window&& other) = default;
 
         static Result create(std::string title, std::uint32_t width, std::uint32_t height){
             static_assert(title);
@@ -140,7 +120,7 @@ export namespace winaru {
             window._height = height;
             window._open = true;
 
-            return window;
+            return std::make_unique<Window>(std::move(window));
         }
 
         void pollEvents(){
@@ -157,6 +137,10 @@ export namespace winaru {
                     _open = false;
                 }
             }
+        }
+        [[nodiscard]] bool isOpen() const
+        {
+            return _open;
         }
     };
 }
