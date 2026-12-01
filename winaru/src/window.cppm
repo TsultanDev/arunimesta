@@ -89,7 +89,7 @@ export namespace winaru {
             }
 
             const std::wstring wideName = L"WinaruClass";
-            const std::wstring wideTitle = utf8ToWide(title);
+            const std::wstring wideTitle = utf8ToWide(title.c_str());
 
             WNDCLASS window_class = {};
             window_class.lpfnWndProc = &windowProc;
