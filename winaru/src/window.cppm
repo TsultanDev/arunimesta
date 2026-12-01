@@ -49,6 +49,7 @@ export namespace winaru {
 
     public:
         using Result = std::expected<Handle<Window>, Error>;
+
         Window(const Window&) = delete;
         Window& operator=(const Window&) = delete;
         Window(Window&& other) noexcept = default;

@@ -6,8 +6,7 @@ project(renaru VERSION ${RENARU_VERSION} LANGUAGES C CXX)
 
 set(MODULES
   "src/lib.cppm"
-  "src/entry.cppm"
-  "src/error.cppm"
+        "src/error.cppm"
   "src/result.cppm"
   "src/instance.cppm"
   # "src/surface.cppm"
