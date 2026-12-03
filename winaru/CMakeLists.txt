@@ -1,19 +1,41 @@
-find_package(Vulkan REQUIRED)
+include(FetchContent)
 
-set(WINARU_SDL3_DLL "${CMAKE_CURRENT_SOURCE_DIR}/lib/bin/SDL3.dll")
+set(_winaru_saved_c_standard "${CMAKE_C_STANDARD}")
+set(_winaru_saved_c_standard_required "${CMAKE_C_STANDARD_REQUIRED}")
+set(_winaru_saved_c_extensions "${CMAKE_C_EXTENSIONS}")
 
-add_library(winaru_sdl3 SHARED IMPORTED GLOBAL)
-set_target_properties(winaru_sdl3 PROPERTIES
-  IMPORTED_LOCATION "${WINARU_SDL3_DLL}"
-  IMPORTED_IMPLIB "${WINARU_SDL3_DLL}"
-  INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/lib/include"
-  INTERFACE_SYSTEM_INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/lib/include"
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED OFF)
+set(CMAKE_C_EXTENSIONS ON)
+
+set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+set(SDL_STATIC ON CACHE BOOL "" FORCE)
+set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
+set(SDL_TESTS OFF CACHE BOOL "" FORCE)
+set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(SDL_DISABLE_INSTALL ON CACHE BOOL "" FORCE)
+
+FetchContent_Declare(
+  SDL3
+  URL https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.tar.gz
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 )
+FetchContent_MakeAvailable(SDL3)
+
+set(CMAKE_C_STANDARD "${_winaru_saved_c_standard}")
+set(CMAKE_C_STANDARD_REQUIRED "${_winaru_saved_c_standard_required}")
+set(CMAKE_C_EXTENSIONS "${_winaru_saved_c_extensions}")
 
 set(WINARU_MODULES
-  "src/lib.cppm"
-  "src/error.cppm"
-  "src/window.cppm"
+  "modules/lib.cppm"
+  "modules/error.mxx"
+  "src/window.mxx"
+)
+
+set_source_files_properties(
+  "modules/error.mxx"
+  "src/window.mxx"
+  PROPERTIES LANGUAGE CXX
 )
 
 add_library(winaru STATIC)
@@ -24,15 +46,16 @@ target_compile_features(winaru PUBLIC cxx_std_26)
 target_link_libraries(winaru
   PRIVATE
     arunimesta_compiler_options
-    Vulkan::Headers
-    winaru_sdl3
+    SDL3::SDL3-static
 )
 
 target_sources(winaru
   PRIVATE
-    "src/window.cpp"
+    "src/window.cxx"
   PUBLIC
     FILE_SET CXX_MODULES
-    BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    BASE_DIRS
+      "${CMAKE_CURRENT_SOURCE_DIR}/modules"
+      "${CMAKE_CURRENT_SOURCE_DIR}/src"
     FILES ${WINARU_MODULES}
 )

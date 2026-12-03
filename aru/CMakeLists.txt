@@ -20,10 +20,3 @@ target_sources(aru
     BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/src"
     FILES ${ARU_MODULES}
 )
-
-add_custom_command(TARGET aru POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different
-    $<TARGET_RUNTIME_DLLS:aru>
-    $<TARGET_FILE_DIR:aru>
-  COMMAND_EXPAND_LISTS
-)

@@ -18,7 +18,7 @@ int main() {
 #endif
 
     while (window->isOpen()) {
-        window->pollEvents();
+        window->pollEvent();
     }
 
     return EXIT_SUCCESS;
