@@ -4,22 +4,19 @@ endif()
 
 project(renaru VERSION ${RENARU_VERSION} LANGUAGES C CXX)
 
+set(RENARU_SOURCES
+  "src/instance.cxx"
+)
+
 set(RENARU_MODULES
-  "src/lib.cppm"
-  "src/error.cppm"
-  "src/result.cppm"
-  "src/instance.cppm"
-  # "src/surface.cppm"
-  # "src/adapter.cppm"
-  # "src/device.cppm"
-  # "src/frame.cppm"
-  # "src/queue.cppm"
-  # "src/resource.cppm"
-  # "src/swapchain.cppm"
-  # "src/render_pass.cppm"
-  # "src/framebuffer.cppm"
-  # "src/command_pool.cppm"
-  # "src/command_buffer.cppm"
+  "modules/lib.mxx"
+  "modules/error.mxx"
+  "modules/instance.mxx"
+)
+
+set_source_files_properties(
+  ${RENARU_MODULES}
+  PROPERTIES LANGUAGE CXX
 )
 
 find_package(Vulkan REQUIRED)
@@ -31,6 +28,8 @@ target_compile_features(renaru PUBLIC cxx_std_26)
 
 target_compile_definitions(renaru PUBLIC
   VK_USE_PLATFORM_WIN32_KHR=1
+  VULKAN_HPP_DISPATCH_LOADER_DYNAMIC=1
+  VULKAN_HPP_NO_EXCEPTIONS=1
   ARUNIMESTA_NAME="${CMAKE_PROJECT_NAME}"
   RENARU_NAME="${PROJECT_NAME}"
   ARUNIMESTA_VERSION_MAJOR=${CMAKE_PROJECT_VERSION_MAJOR}
@@ -50,8 +49,10 @@ target_link_libraries(renaru
 )
 
 target_sources(renaru
+  PRIVATE
+    ${RENARU_SOURCES}
   PUBLIC
     FILE_SET CXX_MODULES
-    BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/modules"
     FILES ${RENARU_MODULES}
 )

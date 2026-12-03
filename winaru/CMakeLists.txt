@@ -27,14 +27,13 @@ set(CMAKE_C_STANDARD_REQUIRED "${_winaru_saved_c_standard_required}")
 set(CMAKE_C_EXTENSIONS "${_winaru_saved_c_extensions}")
 
 set(WINARU_MODULES
-  "modules/lib.cppm"
+  "modules/lib.mxx"
   "modules/error.mxx"
-  "src/window.mxx"
+  "modules/window.mxx"
 )
 
 set_source_files_properties(
-  "modules/error.mxx"
-  "src/window.mxx"
+  ${WINARU_MODULES}
   PROPERTIES LANGUAGE CXX
 )
 

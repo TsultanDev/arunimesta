@@ -45,7 +45,7 @@ The Vulkan renderer (`renaru`) provides the presentation foundation. The remaini
 
 ### Module `aru`
 
-- `aru/src/lib.cppm` is the **facade**:
+- `../aru/src/lib.cppm` is the **facade**:
   ```cpp
   export module aru;
   export import winaru;
@@ -111,7 +111,7 @@ The facade keeps the public import surface small: consumers import a single name
   export import :window;
   ```
 - `src/error.cppm` is the partition `winaru:error`. It owns the formattable `Error` enum; `window.cppm` re-exports it.
-- `aru/src/lib.cppm` re-exports `winaru`, so consumers can use it through `import aru;`.
+- `../aru/src/lib.cppm` re-exports `winaru`, so consumers can use it through `import aru;`.
 - The implementation uses the Win32 Unicode APIs: `RegisterClassW`, `CreateWindowExW`, `DefWindowProcW`, `GetMessageW`, and `DispatchMessageW`.
 - The `create()` factories return `std::expected<Window, Error>`. `create(const char*, uint32_t, uint32_t)` treats a narrow title as UTF-8 and converts it with `MultiByteToWideChar(CP_UTF8, ...)`; a `create(const char16_t*, uint32_t, uint32_t)` overload also exists, and `windowTitle()` returns `const std::wstring&`. `Error` is formattable, so `std::println("{}", err)` works.
 - Move-only ownership: `HWND` is a raw handle, so the copy constructor and copy assignment are deleted; the move constructor and move assignment steal the handle and empty the source. `createFromWindow()` creates a genuinely new OS window.

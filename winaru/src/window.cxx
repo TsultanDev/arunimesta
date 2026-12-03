@@ -97,7 +97,8 @@ namespace winaru
         return *this;
     }
 
-    Window::Result Window::create(std::string title, std::uint32_t width, std::uint32_t height)
+    // NOLINTNEXTLINE(readability-convert-member-functions-to-static)
+    Window::Result Window::create(std::string title, const std::uint32_t width, const std::uint32_t height)
     {
         const auto validate = [&]() -> std::expected<void, Error> {
             if (title.empty()) {

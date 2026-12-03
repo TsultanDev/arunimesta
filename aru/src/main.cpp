@@ -2,6 +2,8 @@
 #include <print>
 #include <utility>
 
+#include <vulkan/vulkan_core.h>
+
 import aru;
 
 int main() {
@@ -11,10 +13,35 @@ int main() {
         return EXIT_FAILURE;
     }
 
-    auto window = std::move(windowResult.value());
+    const auto window = std::move(windowResult.value());
 
 #ifndef NDEBUG
     std::println("Aru: Window created ({}x{}): {}", window->width(), window->height(), window->title());
+#endif
+
+    auto instanceResult = renaru::Instance::create(
+        ARUNIMESTA_NAME,
+        VK_MAKE_API_VERSION(
+            0,
+            ARUNIMESTA_VERSION_MAJOR,
+            ARUNIMESTA_VERSION_MINOR,
+            ARUNIMESTA_VERSION_PATCH
+        )
+    );
+    if (!instanceResult) {
+        std::println("Aru: {}", instanceResult.error().message);
+        return EXIT_FAILURE;
+    }
+
+    const auto instance = std::move(instanceResult.value());
+
+#ifndef NDEBUG
+    std::println(
+        "Aru: Vulkan instance created (API {}.{}.{})",
+        VK_API_VERSION_MAJOR(instance->apiVersion()),
+        VK_API_VERSION_MINOR(instance->apiVersion()),
+        VK_API_VERSION_PATCH(instance->apiVersion())
+    );
 #endif
 
     while (window->isOpen()) {

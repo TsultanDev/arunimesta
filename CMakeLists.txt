@@ -32,11 +32,15 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
   # MinGW GCC requires libstdc++exp for C++23/26 <print> (std::print / std::println).
   if(MINGW)
     target_link_libraries(arunimesta_compiler_options INTERFACE stdc++exp)
+    # Work around MinGW GCC 15 C++26 modules emitting non-COMDAT <format> template-local constexpr data in Debug (-O0).
+    target_link_options(arunimesta_compiler_options INTERFACE
+      $<$<CONFIG:Debug>:-Wl,--allow-multiple-definition>
+    )
   endif()
 endif()
 
 add_subdirectory("winaru")
-#add_subdirectory("renaru")
+add_subdirectory("renaru")
 add_subdirectory("aru")
 
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/test/CMakeLists.txt")

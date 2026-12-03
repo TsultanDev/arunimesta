@@ -1,0 +1,44 @@
+module;
+
+#include <cstdint>
+#include <expected>
+#include <memory>
+#include <string_view>
+
+#include <vulkan/vulkan.hpp>
+
+export module renaru:instance;
+export import :error;
+
+export namespace renaru
+{
+    template<typename T>
+    using Handle = std::unique_ptr<T>;
+
+    class Instance
+    {
+        vk::Instance                      _instance   = VK_NULL_HANDLE;
+        vk::detail::DispatchLoaderDynamic _dispatcher = {};
+        std::uint32_t                     _apiVersion = VK_API_VERSION_1_0;
+#ifndef NDEBUG
+        vk::DebugUtilsMessengerEXT        _messenger  = VK_NULL_HANDLE;
+#endif
+
+        Instance();
+
+    public:
+        using Result = std::expected<Handle<Instance>, Error>;
+
+        ~Instance();
+        Instance(const Instance&)            = delete;
+        Instance& operator=(const Instance&) = delete;
+        Instance(Instance&& other) noexcept;
+        Instance& operator=(Instance&& other) noexcept;
+
+        static Result create(std::string_view name, std::uint32_t version);
+
+        [[nodiscard]] vk::Instance                             native()     const noexcept;
+        [[nodiscard]] const vk::detail::DispatchLoaderDynamic& dispatcher() const noexcept;
+        [[nodiscard]] std::uint32_t                            apiVersion() const noexcept;
+    };
+}
