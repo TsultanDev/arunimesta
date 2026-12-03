@@ -10,8 +10,8 @@
       "name": "gcc-base",
       "hidden": true,
       "generator": "Ninja",
-      "binaryDir": "${sourceDir}/out/${presetName}",
-      "installDir": "${sourceDir}/install/${presetName}",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "installDir": "${sourceDir}/build/install/${presetName}",
       "condition": {
         "type": "equals",
         "lhs": "${hostSystemName}",
@@ -26,16 +26,22 @@
         "strategy": "external"
       },
       "cacheVariables": {
-        "CMAKE_CXX_COMPILER": "g++",
         "CMAKE_C_COMPILER": "gcc",
+        "CMAKE_CXX_COMPILER": "g++",
+        "CMAKE_C_STANDARD": "23",
+        "CMAKE_C_STANDARD_REQUIRED": "ON",
+        "CMAKE_CXX_STANDARD": "26",
+        "CMAKE_CXX_STANDARD_REQUIRED": "ON",
+        "CMAKE_CXX_EXTENSIONS": "OFF",
         "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
-        "APP_VERSION": "0.1.0"
+        "ARUNIMESTA_VERSION": "0.1.0",
+        "RENARU_VERSION": "0.1.0"
       }
     },
     {
       "name": "gcc-x64-debug",
       "displayName": "GCC x64 - Debug",
-      "description": "Build Debug using GCC",
+      "description": "Configure Debug build with GCC (C++26) and Ninja",
       "inherits": "gcc-base",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug"
@@ -43,8 +49,8 @@
     },
     {
       "name": "gcc-x64-release",
-      "displayName": "GCCx64 - Release",
-      "description": "Build Release with optimization using GCC",
+      "displayName": "GCC x64 - Release",
+      "description": "Configure Release build with optimizations using GCC (C++26) and Ninja",
       "inherits": "gcc-base",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release"
@@ -54,13 +60,43 @@
   "buildPresets": [
     {
       "name": "build-debug",
-      "displayName": "Build Debug",
+      "displayName": "Build Debug (GCC x64)",
       "configurePreset": "gcc-x64-debug"
     },
     {
       "name": "build-release",
-      "displayName": "Build Release",
+      "displayName": "Build Release (GCC x64)",
       "configurePreset": "gcc-x64-release"
+    }
+  ],
+  "workflowPresets": [
+    {
+      "name": "gcc-x64-debug",
+      "displayName": "GCC x64 Debug Workflow",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "gcc-x64-debug"
+        },
+        {
+          "type": "build",
+          "name": "build-debug"
+        }
+      ]
+    },
+    {
+      "name": "gcc-x64-release",
+      "displayName": "GCC x64 Release Workflow",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "gcc-x64-release"
+        },
+        {
+          "type": "build",
+          "name": "build-release"
+        }
+      ]
     }
   ]
 }

@@ -1,24 +1,25 @@
-#include <print>
-import aru;
-
-#include <cstdio>
 #include <cstdlib>
+#include <print>
+#include <utility>
+
+import aru;
 
 int main() {
     auto windowResult = winaru::Window::create("Arunimesta", 800, 600);
-    if (!windowResult)
-    {
-        if (windowResult.error().code == winaru::Error::Code::eSystemInitializeFailed)
-        {
-            std::println("Aru: {}", windowResult.error().message);
-        }
+    if (!windowResult) {
+        std::println("Aru: {}", windowResult.error().message);
+        return EXIT_FAILURE;
     }
-    const auto window = std::move(windowResult.value());
-    while (window->isOpen())
-    {
+
+    auto window = std::move(windowResult.value());
+
+#ifndef NDEBUG
+    std::println("Aru: Window created ({}x{}): {}", window->width(), window->height(), window->title());
+#endif
+
+    while (window->isOpen()) {
         window->pollEvents();
     }
 
-
-    return 0;
+    return EXIT_SUCCESS;
 }
