@@ -44,6 +44,18 @@ int main() {
     );
 #endif
 
+    auto surfaceResult = instance->createSurface(window);
+    if (!surfaceResult) {
+        std::println("Aru: {}", surfaceResult.error().message);
+        return EXIT_FAILURE;
+    }
+
+    const auto surface = std::move(surfaceResult.value());
+
+#ifndef NDEBUG
+    std::println("Aru: Vulkan surface created");
+#endif
+
     while (window->isOpen()) {
         window->pollEvent();
     }

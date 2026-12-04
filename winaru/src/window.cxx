@@ -11,6 +11,7 @@ module;
 #include <SDL3/SDL_error.h>
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_init.h>
+#include <SDL3/SDL_properties.h>
 #include <SDL3/SDL_video.h>
 
 module winaru;
@@ -202,5 +203,29 @@ namespace winaru
     const std::string& Window::title() const noexcept
     {
         return _title;
+    }
+
+    void* Window::nativeHandle() const noexcept
+    {
+        if (_window == nullptr) {
+            return nullptr;
+        }
+        const SDL_PropertiesID props = SDL_GetWindowProperties(_window);
+        if (props == 0) {
+            return nullptr;
+        }
+        return SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr);
+    }
+
+    void* Window::nativeInstance() const noexcept
+    {
+        if (_window == nullptr) {
+            return nullptr;
+        }
+        const SDL_PropertiesID props = SDL_GetWindowProperties(_window);
+        if (props == 0) {
+            return nullptr;
+        }
+        return SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WIN32_INSTANCE_POINTER, nullptr);
     }
 }

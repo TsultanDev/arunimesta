@@ -131,7 +131,7 @@ namespace renaru
         return *this;
     }
 
-    Instance::Result Instance::create(std::string_view name, std::uint32_t version)
+    Instance::Result<Instance> Instance::create(std::string_view name, std::uint32_t version)
     {
         const auto validate = [&]() -> std::expected<void, Error> {
             if (name.empty()) {

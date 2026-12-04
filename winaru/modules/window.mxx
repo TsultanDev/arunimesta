@@ -38,9 +38,11 @@ export namespace winaru
 
         void pollEvent() noexcept;
 
-        [[nodiscard]] bool               isOpen() const noexcept;
-        [[nodiscard]] std::uint32_t      width()  const noexcept;
-        [[nodiscard]] std::uint32_t      height() const noexcept;
-        [[nodiscard]] const std::string& title()  const noexcept;
+        [[nodiscard]] bool               isOpen()         const noexcept;
+        [[nodiscard]] std::uint32_t      width()          const noexcept;
+        [[nodiscard]] std::uint32_t      height()         const noexcept;
+        [[nodiscard]] const std::string& title()          const noexcept;
+        [[nodiscard]] void*              nativeHandle()   const noexcept;
+        [[nodiscard]] void*              nativeInstance() const noexcept;
     };
 }

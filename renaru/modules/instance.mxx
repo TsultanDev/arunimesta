@@ -9,11 +9,14 @@ module;
 
 export module renaru:instance;
 export import :error;
+import winaru;
 
 export namespace renaru
 {
     template<typename T>
     using Handle = std::unique_ptr<T>;
+
+    class Surface;
 
     class Instance
     {
@@ -26,8 +29,11 @@ export namespace renaru
 
         Instance();
 
+        friend class Surface;
+
     public:
-        using Result = std::expected<Handle<Instance>, Error>;
+        template<typename T>
+        using Result = std::expected<Handle<T>, Error>;
 
         ~Instance();
         Instance(const Instance&)            = delete;
@@ -35,7 +41,8 @@ export namespace renaru
         Instance(Instance&& other) noexcept;
         Instance& operator=(Instance&& other) noexcept;
 
-        static Result create(std::string_view name, std::uint32_t version);
+        static Result<Instance> create(std::string_view name, std::uint32_t version);
+        Result<Surface>         createSurface(const winaru::Handle<winaru::Window>& window);
 
         [[nodiscard]] vk::Instance                             native()     const noexcept;
         [[nodiscard]] const vk::detail::DispatchLoaderDynamic& dispatcher() const noexcept;

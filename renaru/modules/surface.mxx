@@ -1,0 +1,33 @@
+module;
+
+#include <expected>
+#include <memory>
+
+#include <vulkan/vulkan.hpp>
+
+export module renaru:surface;
+import winaru;
+import :instance;
+
+export namespace renaru
+{
+    class Surface
+    {
+        Instance*       _instance = nullptr;
+        winaru::Window* _window   = nullptr;
+        vk::SurfaceKHR  _surface  = VK_NULL_HANDLE;
+
+        Surface(Instance* instance, winaru::Window* window);
+
+        friend class Instance;
+
+    public:
+        ~Surface();
+        Surface(const Surface&)            = delete;
+        Surface& operator=(const Surface&) = delete;
+        Surface(Surface&& other) noexcept;
+        Surface& operator=(Surface&& other) noexcept;
+
+        [[nodiscard]] vk::SurfaceKHR native() const noexcept;
+    };
+}

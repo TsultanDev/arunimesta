@@ -5,13 +5,16 @@ endif()
 project(renaru VERSION ${RENARU_VERSION} LANGUAGES C CXX)
 
 set(RENARU_SOURCES
-  "src/instance.cxx"
+        "src/instance.cxx"
+        "src/surface.cxx"
 )
 
 set(RENARU_MODULES
-  "modules/lib.mxx"
-  "modules/error.mxx"
-  "modules/instance.mxx"
+        "modules/lib.mxx"
+        "modules/error.mxx"
+        "modules/instance.mxx"
+        "modules/surface.mxx"
+
 )
 
 set_source_files_properties(
