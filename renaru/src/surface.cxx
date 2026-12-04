@@ -27,11 +27,7 @@ static void destroySurfaceState(
 
 namespace renaru
 {
-    Surface::Surface(Instance* instance, winaru::Window* window)
-    {
-        _instance = instance;
-        _window   = window;
-    }
+    Surface::Surface() = default;
 
     Surface::~Surface()
     {
@@ -137,8 +133,10 @@ namespace renaru
             });
         }
 
-        auto surface = Surface(this, window.get());
-        surface._surface = vkSurface;
+        auto surface = Surface();
+        surface._instance = this;
+        surface._window   = window.get();
+        surface._surface  = vkSurface;
 
         return std::make_unique<Surface>(std::move(surface));
     }

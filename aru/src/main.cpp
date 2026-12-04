@@ -56,6 +56,26 @@ int main() {
     std::println("Aru: Vulkan surface created");
 #endif
 
+    auto adapterResult = instance->requestAdapter(&surface);
+    if (!adapterResult) {
+        std::println("Aru: {}", adapterResult.error().message);
+        return EXIT_FAILURE;
+    }
+
+    const auto adapter = std::move(adapterResult.value());
+
+#ifndef NDEBUG
+    std::println(
+        "Aru: Vulkan adapter selected: {} (API {}.{}.{}, queue families: {}, surface: {})",
+        adapter->deviceName(),
+        VK_API_VERSION_MAJOR(adapter->deviceVersion()),
+        VK_API_VERSION_MINOR(adapter->deviceVersion()),
+        VK_API_VERSION_PATCH(adapter->deviceVersion()),
+        adapter->queueFamilyProperties().size(),
+        adapter->supportSurface()
+    );
+#endif
+
     while (window->isOpen()) {
         window->pollEvent();
     }

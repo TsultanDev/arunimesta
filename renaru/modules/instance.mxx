@@ -17,6 +17,7 @@ export namespace renaru
     using Handle = std::unique_ptr<T>;
 
     class Surface;
+    class Adapter;
 
     class Instance
     {
@@ -30,19 +31,23 @@ export namespace renaru
         Instance();
 
         friend class Surface;
+        friend class Adapter;
 
     public:
         template<typename T>
         using Result = std::expected<Handle<T>, Error>;
 
         ~Instance();
+
         Instance(const Instance&)            = delete;
         Instance& operator=(const Instance&) = delete;
-        Instance(Instance&& other) noexcept;
-        Instance& operator=(Instance&& other) noexcept;
+
+        Instance(Instance&& other)              noexcept;
+        Instance& operator=(Instance&& other)   noexcept;
 
         static Result<Instance> create(std::string_view name, std::uint32_t version);
         Result<Surface>         createSurface(const winaru::Handle<winaru::Window>& window);
+        Result<Adapter>         requestAdapter(const Handle<Surface>* pSurface = nullptr);
 
         [[nodiscard]] vk::Instance                             native()     const noexcept;
         [[nodiscard]] const vk::detail::DispatchLoaderDynamic& dispatcher() const noexcept;

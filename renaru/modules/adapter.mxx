@@ -1,0 +1,51 @@
+module;
+
+#include <cstdint>
+#include <expected>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include <vulkan/vulkan.hpp>
+
+export module renaru:adapter;
+import :instance;
+import :surface;
+
+export namespace renaru
+{
+    class Adapter
+    {
+        Instance*                               _instance               = nullptr       ;
+        Surface*                                _surface                = nullptr       ;
+        vk::PhysicalDevice                      _physicalDevice         = VK_NULL_HANDLE;
+        std::string                             _deviceName             = {}            ;
+        std::uint32_t                           _deviceVersion          = {}            ;
+        std::vector<vk::QueueFamilyProperties>  _queueFamilyProperties  = {}            ;
+        bool                                     _supportSurface        = false         ;
+
+        Adapter();
+
+        friend class Instance;
+
+    public:
+        template<typename T>
+        using Result = std::expected<Handle<T>, Error>;
+
+        ~Adapter();
+
+        Adapter(const Adapter&)            = delete;
+        Adapter& operator=(const Adapter&) = delete;
+
+        Adapter(Adapter&& other)            noexcept;
+        Adapter& operator=(Adapter&& other) noexcept;
+
+        [[nodiscard]] vk::PhysicalDevice                            native()                const noexcept;
+        [[nodiscard]] const std::string&                            deviceName()            const noexcept;
+        [[nodiscard]] std::uint32_t                                 deviceVersion()         const noexcept;
+        [[nodiscard]] const std::vector<vk::QueueFamilyProperties>& queueFamilyProperties() const noexcept;
+        [[nodiscard]] bool                                          supportSurface()        const noexcept;
+    };
+}
+
+

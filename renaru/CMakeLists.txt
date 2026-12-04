@@ -7,6 +7,7 @@ project(renaru VERSION ${RENARU_VERSION} LANGUAGES C CXX)
 set(RENARU_SOURCES
         "src/instance.cxx"
         "src/surface.cxx"
+        "src/adapter.cxx"
 )
 
 set(RENARU_MODULES
@@ -14,7 +15,7 @@ set(RENARU_MODULES
         "modules/error.mxx"
         "modules/instance.mxx"
         "modules/surface.mxx"
-
+        "modules/adapter.mxx"
 )
 
 set_source_files_properties(

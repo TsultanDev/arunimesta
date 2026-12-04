@@ -17,15 +17,18 @@ export namespace renaru
         winaru::Window* _window   = nullptr;
         vk::SurfaceKHR  _surface  = VK_NULL_HANDLE;
 
-        Surface(Instance* instance, winaru::Window* window);
+        Surface();
 
         friend class Instance;
+        friend class Adapter;
 
     public:
         ~Surface();
+
         Surface(const Surface&)            = delete;
         Surface& operator=(const Surface&) = delete;
-        Surface(Surface&& other) noexcept;
+
+        Surface(Surface&& other)            noexcept;
         Surface& operator=(Surface&& other) noexcept;
 
         [[nodiscard]] vk::SurfaceKHR native() const noexcept;
