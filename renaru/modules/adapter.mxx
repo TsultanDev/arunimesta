@@ -14,6 +14,8 @@ import :surface;
 
 export namespace renaru
 {
+    class Device;
+
     class Adapter
     {
         Instance*                               _instance               = nullptr       ;
@@ -27,6 +29,7 @@ export namespace renaru
         Adapter();
 
         friend class Instance;
+        friend class Device;
 
     public:
         template<typename T>
@@ -39,6 +42,8 @@ export namespace renaru
 
         Adapter(Adapter&& other)            noexcept;
         Adapter& operator=(Adapter&& other) noexcept;
+
+        Result<Device> createDevice();
 
         [[nodiscard]] vk::PhysicalDevice                            native()                const noexcept;
         [[nodiscard]] const std::string&                            deviceName()            const noexcept;

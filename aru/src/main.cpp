@@ -76,6 +76,18 @@ int main() {
     );
 #endif
 
+    auto deviceResult = adapter->createDevice();
+    if (!deviceResult) {
+        std::println("Aru: {}", deviceResult.error().message);
+        return EXIT_FAILURE;
+    }
+
+    const auto device = std::move(deviceResult.value());
+
+#ifndef NDEBUG
+    std::println("Aru: Vulkan device created");
+#endif
+
     while (window->isOpen()) {
         window->pollEvent();
     }

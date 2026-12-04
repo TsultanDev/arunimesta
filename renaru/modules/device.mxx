@@ -1,0 +1,35 @@
+module;
+
+#include <expected>
+#include <memory>
+
+#include <vulkan/vulkan.hpp>
+
+export module renaru:device;
+import :adapter;
+
+export namespace renaru
+{
+    class Device
+    {
+        Adapter*                          _adapter    = nullptr;
+        vk::Device                        _device     = VK_NULL_HANDLE;
+        vk::detail::DispatchLoaderDynamic _dispatcher = {};
+
+        Device();
+
+        friend class Adapter;
+
+    public:
+        ~Device();
+
+        Device(const Device&)            = delete;
+        Device& operator=(const Device&) = delete;
+
+        Device(Device&& other)            noexcept;
+        Device& operator=(Device&& other) noexcept;
+
+        [[nodiscard]] vk::Device                               native()     const noexcept;
+        [[nodiscard]] const vk::detail::DispatchLoaderDynamic& dispatcher() const noexcept;
+    };
+}
