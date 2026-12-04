@@ -88,6 +88,18 @@ int main() {
     std::println("Aru: Vulkan device created");
 #endif
 
+    auto queueResult = device->requestQueue(renaru::QueueType::eSwapchain);
+    if (!queueResult) {
+        std::println("Aru: {}", queueResult.error().message);
+        return EXIT_FAILURE;
+    }
+
+    const auto queue = std::move(queueResult.value());
+
+#ifndef NDEBUG
+    std::println("Aru: Vulkan swapchain queue acquired (family {})", queue->familyIndex());
+#endif
+
     while (window->isOpen()) {
         window->pollEvent();
     }

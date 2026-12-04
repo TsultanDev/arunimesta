@@ -37,19 +37,25 @@ namespace renaru
     Device::~Device()
     {
         destroyDeviceState(_device, _dispatcher);
-        _adapter    = nullptr;
-        _dispatcher = {};
+        _adapter             = nullptr;
+        _dispatcher          = {};
+        _graphicsQueueFamily = VK_QUEUE_FAMILY_IGNORED;
+        _presentQueueFamily  = VK_QUEUE_FAMILY_IGNORED;
     }
 
     Device::Device(Device&& other) noexcept
     {
-        _adapter    = other._adapter;
-        _device     = other._device;
-        _dispatcher = other._dispatcher;
+        _adapter             = other._adapter;
+        _device              = other._device;
+        _dispatcher          = other._dispatcher;
+        _graphicsQueueFamily = other._graphicsQueueFamily;
+        _presentQueueFamily  = other._presentQueueFamily;
 
-        other._adapter    = nullptr;
-        other._device     = VK_NULL_HANDLE;
-        other._dispatcher = {};
+        other._adapter             = nullptr;
+        other._device              = VK_NULL_HANDLE;
+        other._dispatcher          = {};
+        other._graphicsQueueFamily = VK_QUEUE_FAMILY_IGNORED;
+        other._presentQueueFamily  = VK_QUEUE_FAMILY_IGNORED;
     }
 
     Device& Device::operator=(Device&& other) noexcept
@@ -57,13 +63,17 @@ namespace renaru
         if (this != &other) {
             destroyDeviceState(_device, _dispatcher);
 
-            _adapter    = other._adapter;
-            _device     = other._device;
-            _dispatcher = other._dispatcher;
+            _adapter             = other._adapter;
+            _device              = other._device;
+            _dispatcher          = other._dispatcher;
+            _graphicsQueueFamily = other._graphicsQueueFamily;
+            _presentQueueFamily  = other._presentQueueFamily;
 
-            other._adapter    = nullptr;
-            other._device     = VK_NULL_HANDLE;
-            other._dispatcher = {};
+            other._adapter             = nullptr;
+            other._device              = VK_NULL_HANDLE;
+            other._dispatcher          = {};
+            other._graphicsQueueFamily = VK_QUEUE_FAMILY_IGNORED;
+            other._presentQueueFamily  = VK_QUEUE_FAMILY_IGNORED;
         }
         return *this;
     }
@@ -120,7 +130,14 @@ namespace renaru
 
         const auto& instanceDispatcher = _instance->_dispatcher;
 
-        const auto selectQueueFamilyIndices = [&]() -> std::expected<std::vector<std::uint32_t>, Error> {
+        struct SelectedQueueFamilies
+        {
+            std::uint32_t              graphics      = VK_QUEUE_FAMILY_IGNORED;
+            std::uint32_t              present       = VK_QUEUE_FAMILY_IGNORED;
+            std::vector<std::uint32_t> uniqueIndices = {};
+        };
+
+        const auto selectQueueFamilyIndices = [&]() -> std::expected<SelectedQueueFamilies, Error> {
             std::optional<std::uint32_t> graphicsIndex;
             std::optional<std::uint32_t> presentIndex;
 
@@ -148,7 +165,11 @@ namespace renaru
                 }
 
                 if (supportsGraphics && (!_supportSurface || supportsPresent)) {
-                    return std::vector<std::uint32_t>{ index };
+                    return SelectedQueueFamilies{
+                        .graphics      = index,
+                        .present       = _supportSurface ? index : VK_QUEUE_FAMILY_IGNORED,
+                        .uniqueIndices = { index },
+                    };
                 }
 
                 if (supportsGraphics && !graphicsIndex.has_value()) {
@@ -174,11 +195,24 @@ namespace renaru
                     });
                 }
                 if (*graphicsIndex != *presentIndex) {
-                    return std::vector<std::uint32_t>{ *graphicsIndex, *presentIndex };
+                    return SelectedQueueFamilies{
+                        .graphics      = *graphicsIndex,
+                        .present       = *presentIndex,
+                        .uniqueIndices = { *graphicsIndex, *presentIndex },
+                    };
                 }
+                return SelectedQueueFamilies{
+                    .graphics      = *graphicsIndex,
+                    .present       = *presentIndex,
+                    .uniqueIndices = { *graphicsIndex },
+                };
             }
 
-            return std::vector<std::uint32_t>{ *graphicsIndex };
+            return SelectedQueueFamilies{
+                .graphics      = *graphicsIndex,
+                .present       = VK_QUEUE_FAMILY_IGNORED,
+                .uniqueIndices = { *graphicsIndex },
+            };
         };
 
         auto queueFamiliesResult = selectQueueFamilyIndices();
@@ -188,8 +222,8 @@ namespace renaru
 
         const float queuePriority = 1.0f;
         std::vector<vk::DeviceQueueCreateInfo> queueCreateInfos;
-        queueCreateInfos.reserve(queueFamiliesResult->size());
-        for (const std::uint32_t familyIndex : *queueFamiliesResult) {
+        queueCreateInfos.reserve(queueFamiliesResult->uniqueIndices.size());
+        for (const std::uint32_t familyIndex : queueFamiliesResult->uniqueIndices) {
             queueCreateInfos.push_back(vk::DeviceQueueCreateInfo(
                 {},
                 familyIndex,
@@ -288,9 +322,11 @@ namespace renaru
 #endif
 
         auto device = Device();
-        device._adapter    = this;
-        device._device     = vkDevice;
-        device._dispatcher = deviceDispatcher;
+        device._adapter             = this;
+        device._device              = vkDevice;
+        device._dispatcher          = deviceDispatcher;
+        device._graphicsQueueFamily = queueFamiliesResult->graphics;
+        device._presentQueueFamily  = queueFamiliesResult->present;
 
         return std::make_unique<Device>(std::move(device));
     }

@@ -1,5 +1,6 @@
 module;
 
+#include <cstdint>
 #include <expected>
 #include <memory>
 
@@ -10,17 +11,31 @@ import :adapter;
 
 export namespace renaru
 {
+    enum class QueueType : std::uint32_t
+    {
+        eNone      = 0x00000000,
+        eSwapchain = 0x00000001,
+    };
+
+    class Queue;
+
     class Device
     {
-        Adapter*                          _adapter    = nullptr;
-        vk::Device                        _device     = VK_NULL_HANDLE;
-        vk::detail::DispatchLoaderDynamic _dispatcher = {};
+        Adapter*                          _adapter             = nullptr;
+        vk::Device                        _device              = VK_NULL_HANDLE;
+        vk::detail::DispatchLoaderDynamic _dispatcher          = {};
+        std::uint32_t                     _graphicsQueueFamily = VK_QUEUE_FAMILY_IGNORED;
+        std::uint32_t                     _presentQueueFamily  = VK_QUEUE_FAMILY_IGNORED;
 
         Device();
 
         friend class Adapter;
+        friend class Queue;
 
     public:
+        template<typename T>
+        using Result = std::expected<Handle<T>, Error>;
+
         ~Device();
 
         Device(const Device&)            = delete;
@@ -28,6 +43,8 @@ export namespace renaru
 
         Device(Device&& other)            noexcept;
         Device& operator=(Device&& other) noexcept;
+
+        Result<Queue> requestQueue(QueueType type);
 
         [[nodiscard]] vk::Device                               native()     const noexcept;
         [[nodiscard]] const vk::detail::DispatchLoaderDynamic& dispatcher() const noexcept;

@@ -1,0 +1,38 @@
+module;
+
+#include <cstdint>
+#include <expected>
+#include <memory>
+
+#include <vulkan/vulkan.hpp>
+
+export module renaru:queue;
+import :device;
+
+export namespace renaru
+{
+    class Queue
+    {
+        Device*       _device      = nullptr;
+        vk::Queue     _queue       = VK_NULL_HANDLE;
+        QueueType     _type        = QueueType::eNone;
+        std::uint32_t _familyIndex = VK_QUEUE_FAMILY_IGNORED;
+
+        Queue();
+
+        friend class Device;
+
+    public:
+        ~Queue();
+
+        Queue(const Queue&)            = delete;
+        Queue& operator=(const Queue&) = delete;
+
+        Queue(Queue&& other)            noexcept;
+        Queue& operator=(Queue&& other) noexcept;
+
+        [[nodiscard]] vk::Queue     native()      const noexcept;
+        [[nodiscard]] QueueType     type()        const noexcept;
+        [[nodiscard]] std::uint32_t familyIndex() const noexcept;
+    };
+}

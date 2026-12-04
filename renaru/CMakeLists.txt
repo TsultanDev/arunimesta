@@ -9,6 +9,7 @@ set(RENARU_SOURCES
         "src/surface.cxx"
         "src/adapter.cxx"
         "src/device.cxx"
+        "src/queue.cxx"
 )
 
 set(RENARU_MODULES
@@ -18,6 +19,7 @@ set(RENARU_MODULES
         "modules/surface.mxx"
         "modules/adapter.mxx"
         "modules/device.mxx"
+        "modules/queue.mxx"
 )
 
 set_source_files_properties(
