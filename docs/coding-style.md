@@ -7,7 +7,6 @@ This document summarizes the conventions used (and targeted) by the Arunimesta c
 | Element | Convention | Example |
 | :--- | :--- | :--- |
 | Public class / struct | `PascalCase` | `Application`, `Window`, `Instance` |
-| Internal implementation struct | `PascalCase` + `_T` | `Application_T` |
 | Function / method | `camelCase` | `init`, `printInfo`, `create`, `createFromWindow` |
 | Variable / parameter / member | `camelCase`; in `renaru`, prefix `s...` | `app`, `name`, `version`; `sName`, `sInstance` |
 | Enum type | `PascalCase` | `Flags`, `ApplicationError` |
