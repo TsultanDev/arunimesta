@@ -12,7 +12,7 @@
 
 </div>
 
-**Arunimesta** is a 3D game engine built from scratch with **C++23** and **C23*. The project emphasizes a modular architecture, explicit error handling, and RAII-based resource management.
+**Arunimesta** is a 3D game engine built from scratch with **C++23** and **C23**. The project emphasizes a modular architecture, explicit error handling, and RAII-based resource management.
 
 
 
