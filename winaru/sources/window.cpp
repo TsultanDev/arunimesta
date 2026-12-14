@@ -4,6 +4,7 @@ module;
 #include <string>
 #include <string_view>
 #include <utility>
+#include <cassert>
 
 module winaru;
 import :window;
@@ -13,38 +14,23 @@ namespace winaru {
 	Window::Window(SDL_Window* window, std::string_view title, uint32_t width, uint32_t height) 
 		: window_(window), title_(title), width_(width), height_(height), isOpen_(true) 
 	{
-		#ifndef NDEBUG
+#ifndef NDEBUG
 		std::println(stdout, "Window created: {} ({}x{})", title_, width_, height_);
-		#endif
+#endif
 	}
 	Window::~Window() noexcept {
 		if (window_) {
 			SDL_DestroyWindow(window_);
-			#ifndef NDEBUG
+#ifndef NDEBUG
 			std::println(stdout, "Window destroyed: {} ({}x{})", title_, width_, height_);
-			#endif
+#endif
 		}
 	}
 	Window::Window(Window&& other) noexcept
 		: window_(other.window_), title_(std::move(other.title_)), width_(other.width_), height_(other.height_), isOpen_(other.isOpen_) {
 		other.window_ = nullptr;
 		other.isOpen_ = false;
-		#ifndef NDEBUG
-		std::println(stdout, "Window moved: {} ({}x{})", title_, width_, height_);
-		#endif
 	}
-	bool Window::isOpen() const noexcept {
-		return isOpen_;
-	}
-	void Window::pollEvents(){
-		SDL_Event event;
-		while (SDL_PollEvent(&event)) {
-			if (event.type == SDL_EVENT_QUIT) {
-				isOpen_ = false;
-			}
-		}
-	}
-
 	Window& Window::operator=(Window&& other) noexcept {
 		if (this != &other) {
 			if (window_) {
@@ -57,13 +43,25 @@ namespace winaru {
 			isOpen_ = other.isOpen_;
 			other.window_ = nullptr;
 			other.isOpen_ = false;
-			#ifndef NDEBUG
-			std::println(stdout, "Window assigned: {} ({}x{})", title_, width_, height_);
-			#endif
 		}
 		return *this;
 	}
-	ResultValue createWindow(std::string_view title, uint32_t width, uint32_t height) {
+	bool Window::isOpen() const noexcept {
+		return isOpen_;
+	}
+	void Window::pollEvents(){
+		SDL_Event event;
+		while (SDL_PollEvent(&event)) {
+			if (event.type == SDL_EVENT_QUIT) {
+				isOpen_ = false;
+			}
+		}
+	}
+	ResultWindow createWindow(std::string_view title, uint32_t width, uint32_t height) {
+		assert(title.empty() == false && "Window title cannot be empty");
+		assert(width != 0 && "Window width cannot be zero");
+		assert(height != 0 && "Window height cannot be zero");
+
 		if (!SDL_Init(SDL_INIT_VIDEO)) {
 			return std::unexpected{ Error{ Error::Code::WindowSystemInitializationFailed } };
 		}

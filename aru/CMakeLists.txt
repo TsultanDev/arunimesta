@@ -13,6 +13,7 @@ target_link_libraries(aru
   PRIVATE
     arunimesta_compiler_options
     winaru
+    renaru
 )
 
 target_sources(aru

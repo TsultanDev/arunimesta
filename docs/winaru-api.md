@@ -1,6 +1,6 @@
 # winaru API Reference
 
-`winaru` is the project's SDL3-backed window module. Its public API is exported by the `winaru` module facade (`winaru/modules/lib.cppm`) and currently consists of `Error`, `Window`, the `ResultValue` alias, and `createWindow`.
+`winaru` is the project's SDL3-backed window module. Its public API is exported by the `winaru` module facade (`winaru/modules/lib.cppm`) and currently consists of `Error`, `Window`, the `ResultWindow` alias, and `createWindow`.
 
 ## `winaru::Error`
 
@@ -69,14 +69,14 @@ Returns the current open state. The state becomes false when `pollEvents` receiv
 
 Drains pending SDL events. When it sees `SDL_EVENT_QUIT`, it marks this window closed. Call regularly from the application's event loop. Other event types are currently ignored.
 
-## `winaru::ResultValue`
+## `winaru::ResultWindow`
 
 Alias for `std::expected<Window, Error>`. A successful result contains a `Window`; a failed result contains an `Error`.
 
 ## `winaru::createWindow`
 
 ```cpp
-ResultValue createWindow(std::string_view title, uint32_t width, uint32_t height);
+ResultWindow createWindow(std::string_view title, uint32_t width, uint32_t height);
 ```
 
 Initializes SDL's video subsystem and creates a window with the requested title and dimensions. On success, returns an owning `Window`. On failure, returns `WindowSystemInitializationFailed` or `WindowCreationFailed` as appropriate. If SDL window creation fails after successful initialization, the implementation calls `SDL_Quit` before returning the error. Successful window destruction currently destroys the window handle but does not deinitialize SDL.

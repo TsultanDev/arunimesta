@@ -10,7 +10,7 @@ namespace winaru {
 			None								= 0x00000000,
 			WindowSystemInitializationFailed	= 0x00000001,
 			WindowCreationFailed				= 0x00000002,
-			Unknown								= 0x80000000,
+			Unknown								= 0xFFFFFFFF,
 		};
 
 		Code code {};

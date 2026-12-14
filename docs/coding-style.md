@@ -17,7 +17,7 @@ Use the conventions already established in the file or subsystem you are changin
 
 ## Ownership and errors
 
-- Give SDL resources one clear owner and release them through RAII, typically in the owning object's destructor.
+- Give SDL and Vulkan resources one clear owner and release them through RAII, typically in the owning object's destructor. Destroy dependent Vulkan objects (such as a debug messenger) before their parent instance.
 - Make owning resource wrappers non-copyable when copying would duplicate ownership; provide move operations when ownership transfer is needed.
 - Use `std::expected` and `std::unexpected` for recoverable operation failures at APIs that already follow that pattern. Keep error codes explicit and handle failures at call sites.
 

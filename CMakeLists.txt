@@ -43,4 +43,5 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
 endif()
 
 add_subdirectory("winaru")
+add_subdirectory("renaru")   
 add_subdirectory("aru")

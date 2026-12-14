@@ -12,7 +12,7 @@
 
 </div>
 
-**Arunimesta** is an experimental, Windows-focused C++23 project. The current prototype uses C++ modules and SDL3 to create a window and process its event loop; rendering and other engine systems are still under development.
+**Arunimesta** is an experimental, Windows-focused C++23 project. Its current prototype uses C++ modules and SDL3 for window creation and event handling, with an early Vulkan instance bootstrap in `renaru`. Rendering and other engine systems are still under development.
 
 ## Build
 
@@ -21,6 +21,7 @@ CMake 3.28+, a supported C++23 toolchain, vcpkg, and `VCPKG_ROOT` are required. 
 ## Documentation
 
 - [Architecture](docs/architecture.md)
+- [renaru API reference](docs/renaru-api.md)
 - [winaru API reference](docs/winaru-api.md)
 - [Coding style](docs/coding-style.md)
 - [Building](docs/building.md)

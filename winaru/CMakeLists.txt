@@ -6,7 +6,7 @@ set(WINARU_MODULES
 SET(WINARU_SOURCES
    "sources/window.cpp"
 )
-find_package(SDL3 CONFIG REQUIRED)
+find_package(SDL3 REQUIRED)
 
 add_library(winaru ${WINARU_SOURCES})
 

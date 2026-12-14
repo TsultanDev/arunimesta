@@ -8,7 +8,7 @@
 - vcpkg, with `VCPKG_ROOT` set to the vcpkg checkout path.
 - Ninja for the Clang-cl and GCC presets. The MSVC preset uses the Visual Studio 2026 generator.
 
-The vcpkg manifest (`vcpkg.json`) installs SDL3. Preset configuration uses the vcpkg toolchain file at `%VCPKG_ROOT%/scripts/buildsystems/vcpkg.cmake`.
+The vcpkg manifest (`vcpkg.json`) installs SDL3 and Vulkan-Headers. Preset configuration uses the vcpkg toolchain file at `%VCPKG_ROOT%/scripts/buildsystems/vcpkg.cmake`. `renaru` loads the Vulkan runtime dynamically, so a Vulkan-capable runtime/driver is needed to run the application; headers are supplied by vcpkg.
 
 ## Configure and build
 
