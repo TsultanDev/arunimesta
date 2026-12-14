@@ -1,0 +1,35 @@
+module;
+#include <SDL3/SDL.h>
+#include <string_view>
+#include <cstdint>
+#include <expected>
+#include <string>
+export module winaru:window;
+import :error;
+
+namespace winaru {
+	export class Window {
+		SDL_Window* window_	{};
+		std::string title_	{};
+		uint32_t	width_	{};
+		uint32_t	height_	{};
+		bool		isOpen_	{};
+
+	public:
+		Window(SDL_Window* window, std::string_view title, uint32_t width, uint32_t height);
+		~Window() noexcept;
+
+		Window(const Window&) = delete;
+		Window& operator=(const Window&) = delete;
+
+		Window(Window&& other) noexcept;
+		Window& operator=(Window&& other) noexcept;
+
+		bool isOpen() const noexcept;
+		void pollEvents();
+
+	};
+	
+	using ResultValue = std::expected<Window, Error>;
+	export ResultValue createWindow(std::string_view title, uint32_t width, uint32_t height);
+}
