@@ -21,6 +21,7 @@ CMake 3.28+, a supported C++23 toolchain, vcpkg, and `VCPKG_ROOT` are required. 
 ## Documentation
 
 - [Architecture](docs/architecture.md)
+- [winaru API reference](docs/winaru-api.md)
 - [Coding style](docs/coding-style.md)
 - [Building](docs/building.md)
 
