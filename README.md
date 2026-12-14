@@ -12,7 +12,15 @@
 
 </div>
 
-**Arunimesta** is a 3D game engine built from scratch with **C++23** and **C23**. The project emphasizes a modular architecture, explicit error handling, and RAII-based resource management.
+**Arunimesta** is an experimental, Windows-focused C++23 project. The current prototype uses C++ modules and SDL3 to create a window and process its event loop; rendering and other engine systems are still under development.
 
+## Build
 
+CMake 3.28+, a supported C++23 toolchain, vcpkg, and `VCPKG_ROOT` are required. See the [build guide](docs/building.md) for prerequisites and MSVC, Clang-cl, and GCC presets.
+
+## Documentation
+
+- [Architecture](docs/architecture.md)
+- [Coding style](docs/coding-style.md)
+- [Building](docs/building.md)
 
