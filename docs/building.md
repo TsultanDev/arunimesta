@@ -1,141 +1,52 @@
-# Build Guide
+# Building
 
-This document explains how to build Arunimesta from source, both with presets and manually.
+## Requirements
 
-## Prerequisites
+- Windows x64 (the checked-in configure presets are Windows-only).
+- CMake 3.28 or newer, with support for C++ module file sets.
+- A C++23-capable compiler and its Windows SDK/toolchain.
+- vcpkg, with `VCPKG_ROOT` set to the vcpkg checkout path.
+- Ninja for the Clang-cl and GCC presets. The MSVC preset uses the Visual Studio 2026 generator.
 
-| Requirement | Version / Notes |
-| :--- | :--- |
-| Clang | Must support C++23 modules; `clang++` available in `PATH` |
-| CMake | ≥ 3.28 (required for `FILE_SET ... TYPE CXX_MODULES`) |
-| Ninja | The generator used by the presets |
-| OS | Windows x64 — the available presets are only active on Windows |
+The vcpkg manifest (`vcpkg.json`) installs SDL3 and Vulkan-Headers. Preset configuration uses the vcpkg toolchain file at `%VCPKG_ROOT%/scripts/buildsystems/vcpkg.cmake`. `renaru` loads the Vulkan runtime dynamically, so a Vulkan-capable runtime/driver is needed to run the application; headers are supplied by vcpkg.
 
-You can check the installed tools:
+## Configure and build
 
-```bash
-clang++ --version
-cmake --version
-ninja --version
+Run commands from the repository root. Choose the configure and build preset for the same compiler and configuration:
+
+| Toolchain | Debug configure | Debug build | Release configure | Release build |
+| --- | --- | --- | --- | --- |
+| MSVC | `msvc-x64-debug` | `msvc-build-debug` | `msvc-x64-release` | `msvc-build-release` |
+| Clang-cl | `clang-x64-debug` | `clang-build-debug` | `clang-x64-release` | `clang-build-release` |
+| GCC | `gcc-x64-debug` | `build-debug` | `gcc-x64-release` | `build-release` |
+
+Example, MSVC Debug:
+
+```powershell
+cmake --preset msvc-x64-debug
+cmake --build --preset msvc-build-debug
 ```
 
-> The Vulkan SDK is required by `renaru` for the Vulkan C headers. `vulkan-1.dll` is loaded at runtime through `renaru::Entry`, so `vulkan-1.lib` is not linked.
+For another combination, substitute the matching names in the table. The GCC Debug example is:
 
-## Available Presets
-
-| Configure Preset | Build Preset | Build Type | Output Directory |
-| :--- | :--- | :--- | :--- |
-| `clang-x64-debug` | `build-debug` | Debug | `build/clang-x64-debug` |
-| `clang-x64-release` | `build-release` | Release | `build/clang-x64-release` |
-
-The presets use:
-
-- The **Ninja** generator
-- The **clang++** compiler
-- `CMAKE_EXPORT_COMPILE_COMMANDS=ON` (for clangd)
-- The `hostSystemName == Windows` condition
-
-## Building with Presets
-
-### Debug
-
-```bash
-cmake --preset clang-x64-debug
+```powershell
+cmake --preset gcc-x64-debug
 cmake --build --preset build-debug
 ```
 
-### Release
-
-```bash
-cmake --preset clang-x64-release
-cmake --build --preset build-release
-```
-
-## Running
-
-Debug executable:
-
-```bash
-./build/clang-x64-debug/aru/aru.exe
-```
-
-Release executable:
-
-```bash
-./build/clang-x64-release/aru/aru.exe
-```
-
-## Manual Build
-
-If the presets do not fit your environment:
-
-```bash
-cmake -S . -B build/manual -G Ninja \
-  -DCMAKE_CXX_COMPILER=clang++ \
-  -DCMAKE_BUILD_TYPE=Debug
-
-cmake --build build/manual
-```
-
-The result is located at `build/manual/aru/aru.exe`.
-
-## Clean Rebuild
-
-If you encounter strange errors caused by the cache or old modules:
-
-```bash
-rm -rf build/clang-x64-debug      # Bash / Git Bash
-```
+The `CMakePresets.json` file also defines configure-build workflow presets. For example, run both steps with:
 
 ```powershell
-Remove-Item -Recurse -Force build\clang-x64-debug   # PowerShell
+cmake --workflow --preset msvc-x64-debug
 ```
 
-Then configure and build again.
+Change the workflow name to `msvc-x64-release`, `clang-x64-debug`, `clang-x64-release`, `gcc-x64-debug`, or `gcc-x64-release` as needed.
 
-## clangd Integration
-
-- `CMakePresets.json` exports `compile_commands.json`.
-- `.clangd` points clangd to `build/clang-x64-debug`.
-- Therefore, configure the Debug preset first so that the IDE/clangd recognizes the modules and includes.
-
-## C++ Standard Library
-
-There is no separate standard-library module or target. Engine code uses the C++ standard library directly: `std::expected<T, E>` with `std::unexpected(...)` for fallible operations, `std::optional<T>`, `std::string` / `std::u8string` / `std::u16string` / `std::u32string` / `std::wstring`, `std::string_view`, `std::vector<T>`, `std::array<T, N>`, and `std::println` / `std::eprintln`. The `aru` facade re-exports only `winaru` and `renaru`.
-
-## Module `winaru` (active)
-
-`winaru` contains the Win32 windowing module `winaru`. It is registered in the root `CMakeLists.txt` and re-exported by the `aru` facade:
-
-```cmake
-# Root CMakeLists.txt
-add_subdirectory("winaru")
-add_subdirectory("renaru")
-add_subdirectory("aru")
-
-# aru/CMakeLists.txt
-target_link_libraries(aru PRIVATE winaru renaru)
-```
-
-The target defines `UNICODE` and `_UNICODE`, and links `user32` and `gdi32`. Windows are created with `Window::create()`; narrow UTF-8 titles are converted to UTF-16 with `MultiByteToWideChar(CP_UTF8, ...)`, a direct `const char16_t*` overload is available, and `windowTitle()` returns `const std::wstring&`. See the [Window API](api/window.md).
+Build trees are created under `build/<configure-preset>/`. The MSVC preset uses multi-configuration Visual Studio; the Ninja presets use the selected `CMAKE_BUILD_TYPE`.
 
 ## Troubleshooting
 
-| Symptom | Likely Cause | Solution |
-| :--- | :--- | :--- |
-| `clang++: command not found` | Clang is not installed / not in `PATH` | Install LLVM and make sure `clang++` can be invoked |
-| `CMake ... does not support CXX_MODULES` | CMake is too old | Use CMake ≥ 3.28 |
-| Preset does not appear / condition error | Presets are only active on Windows | Use Windows, or create your own preset/manual configuration |
-| `ninja: command not found` | Ninja is not installed | Install Ninja or use another generator |
-| Error while compiling `.cppm` | The compiler does not support modules | Use a Clang version that supports C++23 modules |
-| Header changes are not detected | Stale build/module cache | Delete the build directory and configure again |
-| `import aru;` fails | The `.cppm` file is not listed in `FILE_SET CXX_MODULES`, or the target is not linked | Check `target_sources` and `target_link_libraries` |
-| Window title shows garbled or CJK characters | ANSI (`...A`) and Unicode (`...W`) Win32 APIs are mixed | Use the `...W` variants consistently and convert UTF-8 titles to UTF-16 with `MultiByteToWideChar(CP_UTF8, ...)` (or use the `const char16_t*` overload) |
-
-## Notes
-
-- All module files must be listed in `target_sources(... FILE_SET CXX_MODULES ...)` to be compiled.
-- External library includes go in the global module fragment, not after `export module`.
-- Debug builds enable `std::println` logging; Release builds do not.
-- The `winaru` target defines `UNICODE` and `_UNICODE`; keep Win32 code on the Unicode (`...W`) APIs.
-- `winaru` and `renaru` are active targets; new partitions must be added to their `FILE_SET CXX_MODULES` lists.
+- If CMake cannot find SDL3 or vcpkg, check that `VCPKG_ROOT` points to a valid vcpkg checkout and rerun configure.
+- If a preset is unavailable, list the presets recognized by the installed CMake with `cmake --list-presets=all`.
+- If module dependency state appears stale after changing module interfaces, remove only the affected build directory under `build/` and configure again.
+- Compiler modules support varies. Use a compiler version that supports C++23 and named modules with the selected CMake generator.

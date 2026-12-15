@@ -1,22 +1,21 @@
 set(ARU_MODULES
-  "src/lib.cppm"
-  # "src/application.cppm"
+  "modules/lib.cppm"
+)
+SET(ARU_SOURCES
+   "sources/main.cpp"
 )
 
-add_executable(aru "src/main.cpp")
+add_executable(aru ${ARU_SOURCES})
 
-target_compile_features(aru PRIVATE cxx_std_26)
+target_compile_features(aru PRIVATE cxx_std_23)
 
 target_link_libraries(aru
   PRIVATE
     arunimesta_compiler_options
-    arunimesta::winaru
-    arunimesta::renaru
+    winaru
+    renaru
 )
 
 target_sources(aru
-  PRIVATE
-    FILE_SET CXX_MODULES
-    BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/src"
-    FILES ${ARU_MODULES}
+  PRIVATE FILE_SET CXX_MODULES FILES ${ARU_MODULES}
 )
