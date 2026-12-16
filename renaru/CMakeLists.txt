@@ -2,9 +2,12 @@ set(RENARU_MODULES
   "modules/lib.cppm"
   "modules/error.cppm"
   "modules/instance.cppm"
+  "modules/adapter.cppm"
+  "modules/surface.cppm"
 )
-SET(RENARU_SOURCES
+set(RENARU_SOURCES
    "sources/instance.cpp"
+   "source/surface.cpp"
 )
 find_package(VulkanHeaders CONFIG REQUIRED)
 
@@ -14,8 +17,10 @@ target_compile_features(renaru PRIVATE cxx_std_23)
 
 target_link_libraries(renaru
   PRIVATE
-    arunimesta_compiler_options 
+    arunimesta_compiler_options
     Vulkan::Headers
+    winaru
+    SDL3::SDL3
 )
 
 target_sources(renaru

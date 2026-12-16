@@ -7,8 +7,8 @@ module;
 #include <cassert>
 
 module winaru;
-import :window;
-import :error;
+import winaru.Window;
+import winaru.Error;
 
 namespace winaru {
 	Window::Window(SDL_Window* window, std::string_view title, uint32_t width, uint32_t height) 

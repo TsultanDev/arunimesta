@@ -9,8 +9,8 @@ module;
 #include <vector>
 
 module renaru;
-import :instance;
-import :error;
+import renaru.Instance;
+import renaru.Error;
 
 namespace renaru {
 	Instance::Instance(vk::Instance instance, vk::DebugUtilsMessengerEXT debugMessenger, vk::detail::DispatchLoaderDynamic dispatcher)

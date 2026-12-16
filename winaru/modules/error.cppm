@@ -1,10 +1,9 @@
 module;
 #include <cstdint>
 
-export module winaru:error;
+export module winaru.Error;
 
-namespace winaru {
-	
+export namespace winaru {
 	struct Error {
 		enum class Code : uint32_t {
 			None								= 0x00000000,

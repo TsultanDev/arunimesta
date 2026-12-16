@@ -1,15 +1,16 @@
 module;
 #include <cstdint>
 
-export module renaru:error;
+export module renaru.Error;
 
-namespace renaru {
-	export struct Error {
+export namespace renaru {
+	struct Error {
 		enum class Code : uint32_t{
 			None								= 0x00000000,
 			InstanceVersionEnumerationFailed	= 0x00000001,
 			InstanceLoadFeaturesFailed			= 0x00000002,
 			InstanceCreateFailed				= 0x00000003,
+			SurfaceCreateFailed					= 0x00000004,
 			Unknown								= 0xFFFFFFFF,
 		};
 		Code code{};

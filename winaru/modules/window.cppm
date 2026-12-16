@@ -4,11 +4,18 @@ module;
 #include <cstdint>
 #include <expected>
 #include <string>
-export module winaru:window;
-import :error;
+export module winaru.Window;
+import winaru.Error;
 
-namespace winaru {
-	export class Window {
+export namespace renaru {
+	class Instance;
+	class Surface;
+	struct Error;
+	using ResultSurface = std::expected<Surface, Error>;
+};
+
+export namespace winaru {
+	class Window {
 		SDL_Window* window_	{};
 		std::string title_	{};
 		uint32_t	width_	{};
@@ -19,6 +26,7 @@ namespace winaru {
 
 		using ResultWindow = std::expected<Window, Error>;
 		friend ResultWindow createWindow(std::string_view title, uint32_t width, uint32_t height);
+		friend ResultSurface renaru::Instance::createSurface(winaru::Window* pWindow) const;
 
 	public:
 		~Window() noexcept;
@@ -34,6 +42,5 @@ namespace winaru {
 
 	};
 	
-	export using ResultWindow = std::expected<Window, Error>;
-	export ResultWindow createWindow(std::string_view title, uint32_t width, uint32_t height);
+	ResultWindow createWindow(std::string_view title, uint32_t width, uint32_t height);
 }
