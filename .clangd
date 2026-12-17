@@ -1,0 +1,20 @@
+CompileFlags:
+  Add:
+    - -std=c++23
+    - -fmodules
+  Remove:
+    - -W*
+    - -pedantic*
+    - /W*
+    - -fno-modules
+
+Index:
+  Background: Build
+
+Diagnostics:
+  ClangTidy:
+    Add:
+      - modernize*
+      - performance*
+    Remove:
+      - modernize-use-trailing-return-type

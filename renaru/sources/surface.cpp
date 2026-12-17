@@ -1,12 +1,10 @@
 module;
-#include <vulkan/vulkan.hpp>
-#include <expected>
+#include <cstdint>
 #include <print>
+#define VK_IMPLEM
+#include <vulkan/vulkan.hpp>
+module renaru;
 
-module renaru.Surface;
-import renaru.Instance;
-import winaru.Window;
-import renaru.Error;
 
 namespace renaru {
 	Surface::Surface(const Instance& baseInstance, vk::SurfaceKHR surface)
@@ -53,7 +51,7 @@ namespace renaru {
 		if (instance_.createWin32SurfaceKHR(createInfo, nullptr, &surface, .dispatcher_) != vk::Result::eSuccess) {
 			return std::unexpected{ Error{ Error::Code::SurfaceCreateFailed } };
 		}
-		
+
 		return Surface(*this, surface);
 	}
 }

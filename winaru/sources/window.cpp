@@ -1,18 +1,16 @@
 module;
-#include <print>
 #include <SDL3/SDL.h>
-#include <string>
+#include <cstdint>
+#include <print>
 #include <string_view>
-#include <utility>
 #include <cassert>
+#include <expected>
 
 module winaru;
-import winaru.Window;
-import winaru.Error;
 
 namespace winaru {
-	Window::Window(SDL_Window* window, std::string_view title, uint32_t width, uint32_t height) 
-		: window_(window), title_(title), width_(width), height_(height), isOpen_(true) 
+	Window::Window(SDL_Window* window, std::string_view title, uint32_t width, uint32_t height)
+		: window_(window), title_(title), width_(width), height_(height), isOpen_(true)
 	{
 #ifndef NDEBUG
 		std::println(stdout, "Window created: {} ({}x{})", title_, width_, height_);

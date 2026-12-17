@@ -4,14 +4,12 @@ module;
 #include <cstdint>
 #include <expected>
 #include <string>
-export module winaru.Window;
-import winaru.Error;
 
-export namespace renaru {
-	class Instance;
-	class Surface;
-	struct Error;
-	using ResultSurface = std::expected<Surface, Error>;
+export module winaru:window;
+import :error;
+
+namespace renaru{
+    class Instance;
 };
 
 export namespace winaru {
@@ -21,12 +19,12 @@ export namespace winaru {
 		uint32_t	width_	{};
 		uint32_t	height_	{};
 		bool		isOpen_	{};
-	
+
 		Window(SDL_Window* window, std::string_view title, uint32_t width, uint32_t height);
 
 		using ResultWindow = std::expected<Window, Error>;
 		friend ResultWindow createWindow(std::string_view title, uint32_t width, uint32_t height);
-		friend ResultSurface renaru::Instance::createSurface(winaru::Window* pWindow) const;
+		friend class renaru::Instance;
 
 	public:
 		~Window() noexcept;
@@ -41,6 +39,7 @@ export namespace winaru {
 		void pollEvents();
 
 	};
-	
+
+	using ResultWindow = std::expected<Window, Error>;
 	ResultWindow createWindow(std::string_view title, uint32_t width, uint32_t height);
 }

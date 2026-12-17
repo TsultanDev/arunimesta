@@ -2,8 +2,8 @@ module;
 #include <vulkan/vulkan.hpp>
 #include <expected>
 
-export module renaru.Surface;
-import renaru.Instance;
+export module renaru:surface;
+import :instance;
 
 export namespace renaru {
 	class Surface {
@@ -22,6 +22,6 @@ export namespace renaru {
 
 		Surface(Surface&& other)			noexcept;
 		Surface& operator=(Surface&& other) noexcept;
-		
+
 	};
 }

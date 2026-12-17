@@ -1,3 +1,3 @@
 export module winaru;
-export import winaru.Window;
-export import winaru.Error;
+export import :window;
+export import :error;

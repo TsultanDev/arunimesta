@@ -7,8 +7,9 @@ set(RENARU_MODULES
 )
 set(RENARU_SOURCES
    "sources/instance.cpp"
-   "source/surface.cpp"
+   "sources/surface.cpp"
 )
+find_package(SDL3 CONFIG REQUIRED)
 find_package(VulkanHeaders CONFIG REQUIRED)
 
 add_library(renaru ${RENARU_SOURCES})
