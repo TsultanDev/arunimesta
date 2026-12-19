@@ -14,7 +14,7 @@ aru executable
               ├── renaru:instance — Vulkan instance API and Handle<T> alias
               ├── renaru:surface  — Vulkan Win32 surface API
               ├── renaru:error    — Vulkan initialization and surface error codes
-              └── renaru:adapter  — placeholder partition (registered in CMake, not yet re-exported)
+              └── renaru:adapter  — placeholder Adapter class stub (registered in CMake, not yet re-exported)
 ```
 
 - **`aru/`** contains the executable entry point (`aru/sources/main.cpp`) and facade module (`aru/modules/lib.cppm`). `main` creates a window, creates a Vulkan instance, creates a Vulkan surface for that window, and polls window events until `WM_QUIT`.
@@ -38,4 +38,4 @@ The project uses CMake `FILE_SET CXX_MODULES` entries to register module interfa
 
 ## Current scope
 
-The current source tree contains `aru`, `winaru`, and `renaru`. Physical-device selection (`renaru:adapter` is currently an empty stub), logical devices, swapchains, and rendering pipelines are not yet implemented. Update this document as those engine subsystems are introduced.
+The current source tree contains `aru`, `winaru`, and `renaru`. Physical-device selection (`renaru:adapter` currently defines an empty `Adapter` class stub), logical devices, swapchains, and rendering pipelines are not yet implemented. Update this document as those engine subsystems are introduced.

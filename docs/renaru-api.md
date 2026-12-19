@@ -2,7 +2,7 @@
 
 `renaru` is the project's Vulkan bootstrap and surface module. Its facade (`renaru/modules/lib.cppm`) re-exports the `renaru:error`, `renaru:instance`, and `renaru:surface` partitions. The current public API provides error reporting, Vulkan version packing, instance creation, and Win32 surface creation.
 
-A `renaru:adapter` partition exists in `renaru/modules/adapter.cppm` and is registered in `renaru/CMakeLists.txt`, but it is currently empty and not re-exported by the facade.
+A `renaru:adapter` partition exists in `renaru/modules/adapter.cppm` and is registered in `renaru/CMakeLists.txt`; it currently declares an empty `Adapter` class stub and is not yet re-exported by the facade.
 
 ## `renaru::Handle<T>`
 
@@ -44,7 +44,6 @@ These members are private implementation details:
 
 | Member | Type | Purpose |
 | --- | --- | --- |
-| `loader_` | `vk::detail::DynamicLoader` | Vulkan dynamic loader member. |
 | `dispatcher_` | `vk::detail::DispatchLoaderDynamic` | Vulkan-Hpp function dispatcher used for instance-level calls and cleanup. |
 | `instance_` | `vk::Instance` | Owned Vulkan instance. |
 | `debugMessenger_` | `vk::DebugUtilsMessengerEXT` | Owned debug messenger when created in Debug builds. |
@@ -100,7 +99,7 @@ Packs major, minor, and patch components into the Vulkan version integer format 
 std::expected<Handle<Instance>, Error> createInstance(std::string_view name, uint32_t version);
 ```
 
-Loads `vkGetInstanceProcAddr` dynamically, queries the instance version and available extensions/layers, and creates a `vk::Instance` with the supplied application name and version. Available `VK_KHR_win32_surface`, `VK_KHR_surface`, and `VK_EXT_debug_utils` extensions are enabled. In Debug builds (`!NDEBUG`), `VK_LAYER_KHRONOS_validation` is enabled when available and a debug-utils messenger is created.
+Loads `vkGetInstanceProcAddr` via a file-scope `static vk::detail::DynamicLoader`, queries the instance version and available extensions/layers, and creates a `vk::Instance` with the supplied application name and version. Available `VK_KHR_win32_surface`, `VK_KHR_surface`, and `VK_EXT_debug_utils` extensions are enabled. In Debug builds (`!NDEBUG`), `VK_LAYER_KHRONOS_validation` is enabled when available and a debug-utils messenger is created.
 
 Asserts that `name` is non-empty and `version` is non-zero in assertion-enabled builds.
 
