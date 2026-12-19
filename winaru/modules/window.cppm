@@ -20,7 +20,7 @@ export namespace winaru {
 
 		Window(HINSTANCE, HWND, std::string, uint32_t, uint32_t, bool);
 
-		friend ResultWindow createWindow(std::string_view title, uint32_t width, uint32_t height);
+		friend ResultWindow createWindow(std::string_view, uint32_t, uint32_t);
 
 	public:
 		~Window() noexcept;

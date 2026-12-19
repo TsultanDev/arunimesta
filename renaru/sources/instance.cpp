@@ -1,13 +1,17 @@
 module;
-#include <cstdint>
 #include <print>
 #include <string_view>
 #include <cassert>
 #include <expected>
+#include <utility>
+
+#define VULKAN_HPP_NO_EXCEPTIONS
+#include <vulkan/vulkan.hpp>
+
 module renaru;
 
 namespace renaru {
-	Instance::Instance(vk::Instance instance, vk::DebugUtilsMessengerEXT debugMessenger, vk::detail::DispatchLoaderDynamic dispatcher)
+	Instance::Instance(const vk::Instance instance, const vk::DebugUtilsMessengerEXT debugMessenger, const vk::detail::DispatchLoaderDynamic dispatcher)
 		: dispatcher_(dispatcher), instance_(instance), debugMessenger_(debugMessenger)
 	{
 #ifndef NDEBUG
@@ -28,7 +32,10 @@ namespace renaru {
 	Instance::Instance(Instance&& other) noexcept
 		: dispatcher_(std::exchange(other.dispatcher_, {})),
 		  instance_(std::exchange(other.instance_, {})),
-		  debugMessenger_(std::exchange(other.debugMessenger_, {})) {}
+		  debugMessenger_(std::exchange(other.debugMessenger_, {}))
+	{
+
+	}
 	Instance& Instance::operator=(Instance&& other) noexcept {
 		if (this != &other) {
 			if (debugMessenger_) {
@@ -43,41 +50,36 @@ namespace renaru {
 		}
 		return *this;
 	}
-	uint32_t makeVersion(uint32_t major, uint32_t minor, uint32_t patch) {
+	uint32_t makeVersion(const uint32_t major, const uint32_t minor, const uint32_t patch) {
 		return VK_MAKE_VERSION(major, minor, patch);
 	}
-	ResultInstance createInstance(std::string_view name, uint32_t version) {
+	ResultInstance createInstance(const std::string_view name, const uint32_t version) {
 		assert(!name.empty() && "Instance name cannot be empty");
 		assert(version != 0 && "Instance version cannot be zero");
 
 		static vk::detail::DynamicLoader loader{};
-		auto vkGetInstanceProcAddr = loader.getProcAddress<PFN_vkGetInstanceProcAddr>("vkGetInstanceProcAddr");
+		const auto vkGetInstanceProcAddr = loader.getProcAddress<PFN_vkGetInstanceProcAddr>("vkGetInstanceProcAddr");
 		if (!vkGetInstanceProcAddr) {
 			return std::unexpected{ Error{ Error::Code::InstanceLoadFeaturesFailed } };
 		}
 
 		vk::detail::DispatchLoaderDynamic dispatcher{ vkGetInstanceProcAddr };
 
-		uint32_t instanceVersion{};
-		std::vector<vk::ExtensionProperties> extensions;
-		std::vector<vk::LayerProperties> layers;
-		try {
-			instanceVersion = vk::enumerateInstanceVersion(dispatcher);
-			extensions = vk::enumerateInstanceExtensionProperties(nullptr, dispatcher);
-			layers = vk::enumerateInstanceLayerProperties(dispatcher);
-		} catch (const vk::SystemError&) {
-			return std::unexpected{ Error{ Error::Code::InstanceLoadFeaturesFailed } };
-		}
+		const auto instanceVersion = vk::enumerateInstanceVersion(dispatcher);
 
-		if (instanceVersion == 0) {
+		auto extensions = vk::enumerateInstanceExtensionProperties(nullptr, dispatcher);
+		if (extensions.result != vk::Result::eSuccess) {
+			return std::unexpected{ Error{ Error::Code::InstanceVersionEnumerationFailed } };
+		}
+		auto layers = vk::enumerateInstanceLayerProperties(dispatcher);
+		if (layers.result != vk::Result::eSuccess) {
 			return std::unexpected{ Error{ Error::Code::InstanceVersionEnumerationFailed } };
 		}
 
 		auto enableExtensions = std::vector<const char*>{};
-		bool debugUtilsEnabled = false;
 		auto enableLayers = std::vector<const char*>{};
 
-		for (auto extension : extensions) {
+		for (auto extension : extensions.value) {
 			#ifndef NDEBUG
 			std::println(stdout, "Extension: {}", extension.extensionName.data());
 			#endif
@@ -89,10 +91,9 @@ namespace renaru {
 			}
 			if (strcmp(extension.extensionName, VK_EXT_DEBUG_UTILS_EXTENSION_NAME) == 0) {
 				enableExtensions.push_back(extension.extensionName);
-				debugUtilsEnabled = true;
 			}
 		}
-		for (auto layer : layers) {
+		for (auto layer : layers.value) {
 			#ifndef NDEBUG
 			std::println(stdout, "Layer: {}", layer.layerName.data());
 			if (strcmp(layer.layerName, "VK_LAYER_KHRONOS_validation") == 0) {
@@ -105,9 +106,9 @@ namespace renaru {
 		const auto appInfo = vk::ApplicationInfo(
 			applicationName.c_str(),
 			version,
-			"Arunomesta",
+			"Arunimesta",
 			VK_MAKE_VERSION(0, 1, 0),
-			instanceVersion,
+			instanceVersion.value,
 			nullptr
 		);
 
@@ -127,12 +128,12 @@ namespace renaru {
 
 		vk::DebugUtilsMessengerEXT debugMessenger{};
 		#ifndef NDEBUG
-		vk::DebugUtilsMessageSeverityFlagsEXT severity =
+		const vk::DebugUtilsMessageSeverityFlagsEXT severity =
 			vk::DebugUtilsMessageSeverityFlagBitsEXT::eVerbose |
 			vk::DebugUtilsMessageSeverityFlagBitsEXT::eWarning |
 			vk::DebugUtilsMessageSeverityFlagBitsEXT::eError;
 
-		vk::DebugUtilsMessageTypeFlagsEXT type =
+		const vk::DebugUtilsMessageTypeFlagsEXT type =
 			vk::DebugUtilsMessageTypeFlagBitsEXT::eGeneral |
 			vk::DebugUtilsMessageTypeFlagBitsEXT::eValidation |
 			vk::DebugUtilsMessageTypeFlagBitsEXT::ePerformance;
@@ -141,7 +142,7 @@ namespace renaru {
 			{},
 			severity,
 			type,
-			[](VkDebugUtilsMessageSeverityFlagBitsEXT messageSeverity, VkDebugUtilsMessageTypeFlagsEXT messageTypes, const VkDebugUtilsMessengerCallbackDataEXT* pCallbackData, void* pUserData) -> VkBool32 {
+			[](vk::DebugUtilsMessageSeverityFlagBitsEXT messageSeverity, vk::DebugUtilsMessageTypeFlagsEXT messageTypes, const vk::DebugUtilsMessengerCallbackDataEXT* pCallbackData, void* pUserData) -> VkBool32 {
 				std::println(stderr, "Validation layer: {}", pCallbackData->pMessage);
 				return VK_FALSE;
 			},
@@ -149,16 +150,13 @@ namespace renaru {
 			nullptr
 		);
 
-		if (debugUtilsEnabled
-			&& instance.createDebugUtilsMessengerEXT(&debugCreateInfo, nullptr, &debugMessenger, dispatcher) != vk::Result::eSuccess) {
+		if (instance.createDebugUtilsMessengerEXT(&debugCreateInfo, nullptr, &debugMessenger, dispatcher) != vk::Result::eSuccess) {
 			instance.destroy(nullptr, dispatcher);
 			return std::unexpected{ Error{ Error::Code::InstanceCreateFailed } };
 		}
 
 		#endif
 
-		auto rinstance = Instance(instance, debugMessenger, dispatcher);
-
-		return rinstance;
+		return Instance(instance, debugMessenger, dispatcher);
 	}
 }

@@ -13,13 +13,13 @@ export namespace renaru {
 	using ResultSurface = std::expected<Surface, Error>;
 
 	class Instance {
-		vk::detail::DispatchLoaderDynamic	dispatcher_		{};
 		vk::Instance						instance_		{};
 		vk::DebugUtilsMessengerEXT			debugMessenger_	{};
+		vk::detail::DispatchLoaderDynamic	dispatcher_		{};
 
-		Instance(vk::Instance instance, vk::DebugUtilsMessengerEXT debugMessenger, vk::detail::DispatchLoaderDynamic dispatcher);
+		Instance(vk::Instance, vk::DebugUtilsMessengerEXT, vk::detail::DispatchLoaderDynamic);
 		using ResultInstance = std::expected<Instance, Error>;
-		friend ResultInstance createInstance(std::string_view name, uint32_t version);
+		friend ResultInstance createInstance(std::string_view, uint32_t);
 
 	public:
 		~Instance() noexcept;
