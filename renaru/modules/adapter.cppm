@@ -3,5 +3,7 @@ import :instance;
 import :error;
 
 export namespace renaru {
+	class Adapter {
 
+	};
 }
