@@ -21,6 +21,12 @@ target_link_libraries(renaru
     Vulkan::Headers
     winaru
 )
+target_compile_definitions(renaru
+        PUBLIC
+        VULKAN_HPP_NO_EXCEPTIONS
+        VULKAN_HPP_DISPATCH_LOADER_DYNAMIC
+        $<$<PLATFORM_ID:Windows>:VK_USE_PLATFORM_WIN32_KHR>
+)
 
 target_sources(renaru
   PUBLIC FILE_SET CXX_MODULES FILES ${RENARU_MODULES}

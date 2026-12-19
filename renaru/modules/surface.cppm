@@ -17,7 +17,7 @@ export namespace renaru {
 
 		Surface(const Instance&, vk::SurfaceKHR);
 		using ResultSurface = std::expected<Surface, Error>;
-		friend std::expected<Handle<Surface>, Error> Instance::createSurface(const winaru::Window* pWindow) const;
+		friend std::expected<Handle<Surface>, Error> Instance::createSurface(const Handle<winaru::Window>& window) const;
 
 		public:
 		~Surface() noexcept;

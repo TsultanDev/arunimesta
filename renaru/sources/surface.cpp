@@ -1,6 +1,4 @@
 module;
-#define VK_USE_PLATFORM_WIN32_KHR
-#define VULKAN_HPP_NO_EXCEPTIONS
 #include <vulkan/vulkan.hpp>
 #include <expected>
 #include <memory>
@@ -24,11 +22,15 @@ namespace renaru {
 		std::println(stdout, "Vulkan surface destroyed successfully!!");
 #endif
 	}
-	std::expected<Handle<Surface>, Error> Instance::createSurface(const winaru::Window* pWindow) const {
-		auto [hInstance, hwnd] = pWindow->getPointer();
-		vk::Win32SurfaceCreateInfoKHR createInfo{};
-		createInfo.hwnd = static_cast<HWND>(hwnd);
-		createInfo.hinstance = static_cast<HINSTANCE>(hInstance);
+	std::expected<Handle<Surface>, Error> Instance::createSurface(const Handle<winaru::Window>& window) const {
+		auto [hInstance, hwnd] = window->getPointer();
+
+		vk::Win32SurfaceCreateInfoKHR createInfo{
+			{},
+			static_cast<HINSTANCE>(hInstance),
+			static_cast<HWND>(hwnd),
+			nullptr
+		};
 		vk::SurfaceKHR surface{};
 
 		if (instance_.createWin32SurfaceKHR(&createInfo, nullptr, &surface, dispatcher_) != vk::Result::eSuccess) {

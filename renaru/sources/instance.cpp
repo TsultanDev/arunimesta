@@ -1,5 +1,4 @@
 module;
-#define VULKAN_HPP_NO_EXCEPTIONS
 #include <vulkan/vulkan.hpp>
 #include <cstdint>
 #include <expected>
@@ -10,12 +9,13 @@ module;
 
 module renaru;
 
+static vk::detail::DynamicLoader loader{};
+
 namespace renaru {
 	std::expected<Handle<Instance>, Error> createInstance(const std::string_view name, const uint32_t version) {
 		assert(!name.empty() && "Instance name cannot be empty");
 		assert(version != 0 && "Instance version cannot be zero");
 
-		const vk::detail::DynamicLoader loader{};
 		const auto vkGetInstanceProcAddr = loader.getProcAddress<PFN_vkGetInstanceProcAddr>("vkGetInstanceProcAddr");
 		if (!vkGetInstanceProcAddr) {
 			return std::unexpected{ Error{ Error::Code::InstanceLoadFeaturesFailed } };
@@ -41,13 +41,13 @@ namespace renaru {
 			std::println(stdout, "Extension: {}", extension.extensionName.data());
 #endif
 			if (strcmp(extension.extensionName, "VK_KHR_win32_surface") == 0) {
-				enableExtensions.push_back(extension.extensionName);
+				enableExtensions.push_back("VK_KHR_win32_surface");
 			}
 			if (strcmp(extension.extensionName, VK_KHR_SURFACE_EXTENSION_NAME) == 0) {
-				enableExtensions.push_back(extension.extensionName);
+				enableExtensions.push_back(VK_KHR_SURFACE_EXTENSION_NAME);
 			}
 			if (strcmp(extension.extensionName, VK_EXT_DEBUG_UTILS_EXTENSION_NAME) == 0) {
-				enableExtensions.push_back(extension.extensionName);
+				enableExtensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
 			}
 		}
 		for (auto layer : layers.value) {
@@ -117,7 +117,7 @@ namespace renaru {
 
 
 	Instance::Instance(const vk::Instance instance, const vk::DebugUtilsMessengerEXT debugMessenger, const vk::detail::DispatchLoaderDynamic dispatcher)
-		: instance_(instance), debugMessenger_(debugMessenger), dispatcher_(dispatcher)
+		: dispatcher_(dispatcher), instance_(instance), debugMessenger_(debugMessenger)
 	{
 #ifndef NDEBUG
 	std::println(stdout, "Vulkan instance created successfully.");
@@ -131,7 +131,7 @@ namespace renaru {
 			instance_.destroy(nullptr, dispatcher_);
 		}
 #ifndef NDEBUG
-		std::println(stdout, "Vulkan instance created successfully.");
+		std::println(stdout, "Vulkan instance destroyed successfully.");
 #endif
 	}
 	uint32_t makeVersion(const uint32_t major, const uint32_t minor, const uint32_t patch) {

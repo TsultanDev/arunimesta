@@ -17,9 +17,9 @@ export namespace renaru {
 	uint32_t makeVersion(uint32_t major, uint32_t minor, uint32_t patch);
 	std::expected<Handle<class Instance>, Error> createInstance(std::string_view name, uint32_t version);
 	class Instance {
+		vk::detail::DispatchLoaderDynamic	dispatcher_		{};
 		vk::Instance						instance_		{};
 		vk::DebugUtilsMessengerEXT			debugMessenger_	{};
-		vk::detail::DispatchLoaderDynamic	dispatcher_		{};
 
 		Instance(vk::Instance, vk::DebugUtilsMessengerEXT, vk::detail::DispatchLoaderDynamic);
 
@@ -36,6 +36,6 @@ export namespace renaru {
 		Instance(Instance&&)			noexcept = delete;
 		Instance& operator=(Instance&&) noexcept = delete;
 
-		std::expected<Handle<Surface>, Error> createSurface(const winaru::Window* pWindow) const;
+		std::expected<Handle<Surface>, Error> createSurface(const Handle<winaru::Window>& window) const;
 	};
 }

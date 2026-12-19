@@ -11,7 +11,7 @@ int main() {
 		std::println(stderr, "Failed to create window: {}", static_cast<uint32_t>(windowResult.error().code));
 		return EXIT_FAILURE;
 	}
-	auto window = std::move(windowResult.value());
+	const auto window = std::move(windowResult.value());
 
 	auto instanceResult = renaru::createInstance("My Vulkan Instance", renaru::makeVersion(1, 0, 0));
 	if (!instanceResult) {
@@ -20,8 +20,15 @@ int main() {
 	}
 	auto instance = std::move(instanceResult.value());
 
+	auto surfaceResult = instance->createSurface(window);
+	if (!surfaceResult) {
+		std::println(stderr, "Failed to create surface: {}", static_cast<uint32_t>(surfaceResult.error().code));
+	}
+	const auto surface = std::move(surfaceResult.value());
+
 	while (window->isOpen()) {
 		window->pollEvents();
 	}
+	std::println(stdout, "Bye, Arunimesta!");
 	return EXIT_SUCCESS;
 }
