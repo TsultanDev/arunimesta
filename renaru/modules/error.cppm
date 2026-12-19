@@ -12,6 +12,7 @@ export namespace renaru {
 			InstanceCreateFailed				= 0x00000003,
 			SurfaceCreateFailed					= 0x00000004,
 			MemoryAllocationFailed				= 0x00000005,
+			AdapterRequestFailed				= 0x00000006,
 			Unknown								= 0xFFFFFFFF,
 		};
 		Code code{};

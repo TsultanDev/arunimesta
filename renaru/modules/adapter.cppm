@@ -3,6 +3,8 @@ module;
 #include <string>
 #include <string_view>
 #include <cstdint>
+#include <expected>
+#include <memory>
 export module renaru:adapter;
 import :instance;
 import :error;

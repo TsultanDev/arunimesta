@@ -17,7 +17,7 @@ export namespace renaru {
 	struct AdapterRequestProperties {
 		bool					isDiscreteGpu	= false		;
 		bool					isLatestVersion = false		;
-		Handle<winaru::Window>* targetWindow	= nullptr	;
+		const Handle<Surface>*	targetSurface	= nullptr	;
 	};
 
 	uint32_t makeVersion(uint32_t major, uint32_t minor, uint32_t patch);
