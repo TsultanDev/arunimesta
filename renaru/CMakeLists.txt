@@ -8,6 +8,7 @@ set(RENARU_MODULES
 set(RENARU_SOURCES
    "sources/instance.cpp"
    "sources/surface.cpp"
+        sources/adapter.cpp
 )
 find_package(Vulkan REQUIRED)
 

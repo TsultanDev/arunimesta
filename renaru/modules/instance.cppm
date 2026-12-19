@@ -10,9 +10,15 @@ import :error;
 import winaru;
 
 export namespace renaru {
-
 	template <typename T> using Handle = std::unique_ptr<T>;
 	class Surface;
+	class Adapter;
+
+	struct AdapterRequestProperties {
+		bool					isDiscreteGpu	= false		;
+		bool					isLatestVersion = false		;
+		Handle<winaru::Window>* targetWindow	= nullptr	;
+	};
 
 	uint32_t makeVersion(uint32_t major, uint32_t minor, uint32_t patch);
 	std::expected<Handle<class Instance>, Error> createInstance(std::string_view name, uint32_t version);
@@ -26,6 +32,7 @@ export namespace renaru {
 		friend std::expected<Handle<Instance>, Error> createInstance(std::string_view, uint32_t);
 
 		friend Surface;
+		friend Adapter;
 
 	public:
 		~Instance() noexcept;
@@ -36,6 +43,7 @@ export namespace renaru {
 		Instance(Instance&&)			noexcept = delete;
 		Instance& operator=(Instance&&) noexcept = delete;
 
-		std::expected<Handle<Surface>, Error> createSurface(const Handle<winaru::Window>& window) const;
+		[[nodiscard]] std::expected<Handle<Surface>, Error> createSurface(const Handle<winaru::Window>& window) const;
+		[[nodiscard]] std::expected<Handle<Adapter>, Error> requestAdapter(const AdapterRequestProperties&) const;
 	};
 }
