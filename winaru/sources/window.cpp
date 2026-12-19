@@ -1,82 +1,117 @@
 module;
 #include <print>
-#include <SDL3/SDL.h>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <cassert>
+#include <Windows.h>
+#include <utility>
 
 module winaru;
-import winaru.Window;
-import winaru.Error;
+
+static constexpr char WINDOW_CLASS[] = "Arunimesta";
+static LRESULT CALLBACK WndProc(HWND hWnd, const UINT message, const WPARAM wParam, const LPARAM lParam) {
+	switch (message) {
+		case WM_DESTROY:
+			PostQuitMessage(0);
+			break;
+		default:
+			return DefWindowProc(hWnd, message, wParam, lParam);
+	}
+	return DefWindowProc(hWnd, message, wParam, lParam);
+}
 
 namespace winaru {
-	Window::Window(SDL_Window* window, std::string_view title, uint32_t width, uint32_t height) 
-		: window_(window), title_(title), width_(width), height_(height), isOpen_(true) 
+	Window::Window(const HINSTANCE hInstance, const HWND hwnd, const std::string title, const uint32_t width, const uint32_t height, const bool isOpen)
+		: hInstance_(hInstance), hwnd_(hwnd), title_(std::move(title)), width_(width), height_(height), isOpen_(isOpen)
 	{
 #ifndef NDEBUG
 		std::println(stdout, "Window created: {} ({}x{})", title_, width_, height_);
 #endif
 	}
 	Window::~Window() noexcept {
-		if (window_) {
-			SDL_DestroyWindow(window_);
+		DestroyWindow(hwnd_);
 #ifndef NDEBUG
-			std::println(stdout, "Window destroyed: {} ({}x{})", title_, width_, height_);
+		std::println(stdout, "Window destroyed: {} ({}x{})", title_, width_, height_);
 #endif
-		}
 	}
 	Window::Window(Window&& other) noexcept
-		: window_(other.window_), title_(std::move(other.title_)), width_(other.width_), height_(other.height_), isOpen_(other.isOpen_) {
-		other.window_ = nullptr;
+		: hInstance_(other.hInstance_), hwnd_(other.hwnd_), title_(std::move(other.title_)), width_(other.width_), height_(other.height_), isOpen_(other.isOpen_) {
+		other.hInstance_ = nullptr;
+		other.hwnd_ = nullptr;
 		other.isOpen_ = false;
 	}
 	Window& Window::operator=(Window&& other) noexcept {
-		if (this != &other) {
-			if (window_) {
-				SDL_DestroyWindow(window_);
-			}
-			window_ = other.window_;
-			title_ = std::move(other.title_);
-			width_ = other.width_;
-			height_ = other.height_;
-			isOpen_ = other.isOpen_;
-			other.window_ = nullptr;
-			other.isOpen_ = false;
-		}
+		if (this == &other) return *this;
+
+		hInstance_ = std::exchange(other.hInstance_, nullptr);
+		hwnd_ = std::exchange(other.hwnd_, nullptr);
+		title_ = std::move(other.title_);
+		width_ = other.width_;
+		height_ = other.height_;
+		isOpen_ = std::exchange(other.isOpen_, false);
+
 		return *this;
 	}
 	bool Window::isOpen() const noexcept {
 		return isOpen_;
 	}
 	void Window::pollEvents(){
-		SDL_Event event;
-		while (SDL_PollEvent(&event)) {
-			if (event.type == SDL_EVENT_QUIT) {
+		MSG msg{};
+		while (PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE)) {
+			TranslateMessage(&msg);
+			DispatchMessage(&msg);
+			if (msg.message == WM_QUIT) {
 				isOpen_ = false;
 			}
 		}
 	}
-	ResultWindow createWindow(std::string_view title, uint32_t width, uint32_t height) {
+	ResultWindow createWindow(const std::string_view title, const uint32_t width, const uint32_t height) {
 		assert(title.empty() == false && "Window title cannot be empty");
 		assert(width != 0 && "Window width cannot be zero");
 		assert(height != 0 && "Window height cannot be zero");
 
-		if (!SDL_Init(SDL_INIT_VIDEO)) {
-			return std::unexpected{ Error{ Error::Code::WindowSystemInitializationFailed } };
+		const auto hInstance = GetModuleHandle(nullptr);
+		if (hInstance == nullptr) {
+			return std::unexpected( Error{ .code = Error::Code::WindowSystemInitializationFailed});
 		}
 
-		const std::string windowTitle{ title };
-		SDL_Window* window = SDL_CreateWindow(
-			windowTitle.c_str(),
+		WNDCLASSEX window_class{};
+		window_class.cbSize = sizeof(WNDCLASSEX);
+		window_class.style = CS_HREDRAW | CS_VREDRAW;
+		window_class.lpfnWndProc = WndProc;
+		window_class.cbClsExtra = 0;
+		window_class.cbWndExtra = 0;
+		window_class.hInstance = hInstance;
+		window_class.hIcon = LoadIcon(nullptr, IDI_APPLICATION);
+		window_class.hCursor = LoadCursor(nullptr, IDC_ARROW);
+		window_class.hbrBackground = nullptr;
+		window_class.lpszClassName = WINDOW_CLASS;
+		window_class.lpszMenuName = nullptr;
+
+		if (const ATOM atom = RegisterClassEx(&window_class); atom == 0) {
+			return std::unexpected( Error{ .code = Error::Code::WindowSystemInitializationFailed});
+		}
+
+		HWND hwnd = CreateWindowEx(
+			0,
+			WINDOW_CLASS,
+			title.data(),
+			WS_OVERLAPPEDWINDOW,
+			CW_USEDEFAULT,
+			CW_USEDEFAULT,
 			static_cast<int>(width),
 			static_cast<int>(height),
-			0
+			nullptr,
+			nullptr,
+			hInstance,
+			nullptr
 		);
-		if (!window) {
-			SDL_Quit();
-			return std::unexpected{ Error{ Error::Code::WindowCreationFailed } };
+		if (hwnd == nullptr) {
+			return std::unexpected( Error{ .code = Error::Code::WindowCreationFailed});
 		}
-		return Window{ window, title, width, height };
+		ShowWindow(hwnd, SW_SHOW);
+		UpdateWindow(hwnd);
+
+		return Window{ hInstance, hwnd, std::string{title}, width, height, true };
 	}
 }

@@ -4,6 +4,8 @@ module;
 
 export module renaru.Surface;
 import renaru.Instance;
+import renaru.Error;
+import winaru.Window;
 
 export namespace renaru {
 	class Surface {

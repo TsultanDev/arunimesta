@@ -1,32 +1,26 @@
 module;
-#include <SDL3/SDL.h>
 #include <string_view>
 #include <cstdint>
 #include <expected>
 #include <string>
-export module winaru.Window;
-import winaru.Error;
-
-export namespace renaru {
-	class Instance;
-	class Surface;
-	struct Error;
-	using ResultSurface = std::expected<Surface, Error>;
-};
+#include <Windows.h>
+export module winaru:window;
+import :error;
 
 export namespace winaru {
-	class Window {
-		SDL_Window* window_	{};
-		std::string title_	{};
-		uint32_t	width_	{};
-		uint32_t	height_	{};
-		bool		isOpen_	{};
-	
-		Window(SDL_Window* window, std::string_view title, uint32_t width, uint32_t height);
+	using ResultWindow = std::expected<class Window, Error>;
 
-		using ResultWindow = std::expected<Window, Error>;
+	class Window {
+		HINSTANCE	hInstance_	{};
+		HWND		hwnd_		{};
+		std::string title_		{};
+		uint32_t	width_		{};
+		uint32_t	height_		{};
+		bool		isOpen_		{};
+	
+		Window(HINSTANCE, HWND, std::string, uint32_t, uint32_t, bool);
+
 		friend ResultWindow createWindow(std::string_view title, uint32_t width, uint32_t height);
-		friend ResultSurface renaru::Instance::createSurface(winaru::Window* pWindow) const;
 
 	public:
 		~Window() noexcept;
@@ -34,10 +28,10 @@ export namespace winaru {
 		Window(const Window&)				= delete;
 		Window& operator=(const Window&)	= delete;
 
-		Window(Window&& other)				noexcept;
-		Window& operator=(Window&& other)	noexcept;
+		Window(Window&&)				noexcept;
+		Window& operator=(Window&&)		noexcept;
 
-		bool isOpen() const noexcept;
+		[[nodiscard]] bool isOpen() const noexcept;
 		void pollEvents();
 
 	};

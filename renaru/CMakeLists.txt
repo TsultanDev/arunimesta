@@ -7,9 +7,9 @@ set(RENARU_MODULES
 )
 set(RENARU_SOURCES
    "sources/instance.cpp"
-   "source/surface.cpp"
+   "sources/surface.cpp"
 )
-find_package(VulkanHeaders CONFIG REQUIRED)
+find_package(Vulkan REQUIRED)
 
 add_library(renaru ${RENARU_SOURCES})
 
@@ -20,7 +20,6 @@ target_link_libraries(renaru
     arunimesta_compiler_options
     Vulkan::Headers
     winaru
-    SDL3::SDL3
 )
 
 target_sources(renaru
