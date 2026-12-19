@@ -19,7 +19,7 @@ Use the conventions already established in the file or subsystem you are changin
 ## Ownership and errors
 
 - Give Win32 and Vulkan resources one clear owner and release them through RAII in the owning object's destructor. Destroy dependent Vulkan objects (such as surfaces and debug messengers) before their parent instance.
-- Existing owning wrappers (`Window`, `Instance`, `Surface`) delete both copy and move operations and are exposed via `Handle<T>` (`std::unique_ptr<T>`).
+- Existing owning wrappers (`Window`, `Instance`, `Surface`, `Adapter`) delete both copy and move operations and are exposed via `Handle<T>` (`std::unique_ptr<T>`).
 - Use `std::expected` and `std::unexpected` for recoverable operation failures at APIs that already follow that pattern. Keep error codes explicit and handle failures (including early returns) at call sites.
 
 ## CMake

@@ -1,6 +1,6 @@
 # Architecture
 
-Arunimesta is an early Windows-oriented C++23 prototype. The executable creates a native Win32 window, bootstraps a Vulkan instance, creates a Win32 Vulkan surface, and pumps the Win32 message queue until the window closes. Rendering pipelines and broader engine subsystems remain under development.
+Arunimesta is an early Windows-oriented C++23 prototype. The executable creates a native Win32 window, bootstraps a Vulkan instance, creates a Win32 Vulkan surface, selects a compatible physical device (`Adapter`), and pumps the Win32 message queue until the window closes. Rendering pipelines and broader engine subsystems remain under development.
 
 ## Layers
 
@@ -11,24 +11,25 @@ aru executable
         │     ├── winaru:window — Win32 window API and Handle<T> alias
         │     └── winaru:error  — window error codes
         └── re-exports renaru
-              ├── renaru:instance — Vulkan instance API and Handle<T> alias
+              ├── renaru:instance — Vulkan instance API, AdapterRequestProperties, and Handle<T> alias
               ├── renaru:surface  — Vulkan Win32 surface API
-              ├── renaru:error    — Vulkan initialization and surface error codes
-              └── renaru:adapter  — placeholder Adapter class stub (registered in CMake, not yet re-exported)
+              ├── renaru:adapter  — Vulkan physical-device adapter wrapper
+              └── renaru:error    — Vulkan initialization, surface, and adapter error codes
 ```
 
-- **`aru/`** contains the executable entry point (`aru/sources/main.cpp`) and facade module (`aru/modules/lib.cppm`). `main` creates a window, creates a Vulkan instance, creates a Vulkan surface for that window, and polls window events until `WM_QUIT`.
+- **`aru/`** contains the executable entry point (`aru/sources/main.cpp`) and facade module (`aru/modules/lib.cppm`). `main` creates a window, creates a Vulkan instance, creates a Vulkan surface for that window, requests a discrete/latest Vulkan adapter compatible with that surface, and polls window events until `WM_QUIT`.
 - **`winaru/`** wraps native Win32 window creation (`RegisterClassEx` / `CreateWindowEx`) and message polling (`PeekMessage` / `TranslateMessage` / `DispatchMessage`), linking against `user32` and `gdi32`. Its facade re-exports `winaru:window` and `winaru:error`.
-- **`renaru/`** provides Vulkan instance bootstrap and Win32 surface creation using `vulkan.hpp` with exceptions disabled (`VULKAN_HPP_NO_EXCEPTIONS`), dynamic dispatch (`VULKAN_HPP_DISPATCH_LOADER_DYNAMIC`), and Win32 platform support (`VK_USE_PLATFORM_WIN32_KHR`). It links against `Vulkan::Headers` and `winaru`. Its facade re-exports `renaru:error`, `renaru:instance`, and `renaru:surface`.
+- **`renaru/`** provides Vulkan instance bootstrap, Win32 surface creation, and physical-device adapter selection using `vulkan.hpp` with exceptions disabled (`VULKAN_HPP_NO_EXCEPTIONS`), dynamic dispatch (`VULKAN_HPP_DISPATCH_LOADER_DYNAMIC`), and Win32 platform support (`VK_USE_PLATFORM_WIN32_KHR`). It links against `Vulkan::Headers` and `winaru`. Its facade re-exports `renaru:error`, `renaru:instance`, `renaru:surface`, and `renaru:adapter`.
 - **CMake** defines shared compiler options in `arunimesta_compiler_options` and builds the `winaru` and `renaru` libraries linked by the `aru` executable.
 
 ## Ownership, lifetime, and errors
 
-Public resource classes (`winaru::Window`, `renaru::Instance`, `renaru::Surface`) are **non-copyable and non-movable** and are returned wrapped in `Handle<T>` (an alias for `std::unique_ptr<T>`). Ownership is transferred by moving the `Handle<T>` rather than the underlying object.
+Public resource classes (`winaru::Window`, `renaru::Instance`, `renaru::Surface`, `renaru::Adapter`) are **non-copyable and non-movable** and are returned wrapped in `Handle<T>` (an alias for `std::unique_ptr<T>`). Ownership is transferred by moving the `Handle<T>` rather than the underlying object.
 
 - `winaru::createWindow` returns `std::expected<Handle<Window>, Error>`. A `Window` owns its `HWND` and destroys it with `DestroyWindow` in `~Window()`. `Window::pollEvents` drains pending Win32 messages and sets `isOpen_` to `false` on `WM_QUIT`.
 - `renaru::createInstance` returns `std::expected<Handle<Instance>, Error>`. An `Instance` owns the `vk::Instance` and, in Debug builds when available, its `vk::DebugUtilsMessengerEXT`. `~Instance()` destroys the debug messenger before destroying the instance.
 - `Instance::createSurface` returns `std::expected<Handle<Surface>, Error>`. A `Surface` holds a reference to its parent `const Instance&` and owns the `vk::SurfaceKHR`, destroying it in `~Surface()`. The parent `Instance` must therefore outlive any `Surface` created from it (which happens automatically in `main` due to reverse destruction order).
+- `Instance::requestAdapter` returns `std::expected<Handle<Adapter>, Error>`. An `Adapter` holds a reference to its parent `const Instance&` and stores the selected `vk::PhysicalDevice` along with its name, API version, and device type. Because `vk::PhysicalDevice` is owned by the `vk::Instance`, the parent `Instance` must outlive any `Adapter` requested from it.
 
 Keep Win32 and Vulkan handle ownership inside their wrapper classes. Return `std::expected` errors for recoverable setup failures and ensure newly added resources have clear RAII cleanup order.
 
@@ -38,4 +39,4 @@ The project uses CMake `FILE_SET CXX_MODULES` entries to register module interfa
 
 ## Current scope
 
-The current source tree contains `aru`, `winaru`, and `renaru`. Physical-device selection (`renaru:adapter` currently defines an empty `Adapter` class stub), logical devices, swapchains, and rendering pipelines are not yet implemented. Update this document as those engine subsystems are introduced.
+The current source tree contains `aru`, `winaru`, and `renaru` (including instance bootstrap, Win32 surface creation, and physical-device adapter selection). Logical devices, swapchains, and rendering pipelines are not yet implemented. Update this document as those engine subsystems are introduced.
