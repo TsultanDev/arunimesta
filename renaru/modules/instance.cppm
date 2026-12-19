@@ -9,32 +9,40 @@ import :error;
 import winaru;
 
 export namespace renaru {
+	namespace handle {
+		class Surface;
+		class Instance {
+			vk::Instance						instance_		{};
+			vk::DebugUtilsMessengerEXT			debugMessenger_	{};
+			vk::detail::DispatchLoaderDynamic	dispatcher_		{};
+
+			friend std::expected<Instance*, Error> createInstance(std::string_view, uint32_t);
+			friend void destroyInstance(Instance*);
+			friend std::expected<Surface*, Error> instanceCreateSurface(Instance*, winaru::handle::Window*);
+			friend void instanceDestroySurface(Surface*);
+		};
+
+		std::expected<Instance*, Error> createInstance(std::string_view, uint32_t);
+		void destroyInstance(Instance*);
+		std::expected<Surface*, Error> instanceCreateSurface(Instance*, winaru::handle::Window*);
+		void instanceDestroySurface(Surface*);
+	}
+
 	class Surface;
-	using ResultSurface = std::expected<Surface, Error>;
-
-	class Instance {
-		vk::Instance						instance_		{};
-		vk::DebugUtilsMessengerEXT			debugMessenger_	{};
-		vk::detail::DispatchLoaderDynamic	dispatcher_		{};
-
-		Instance(vk::Instance, vk::DebugUtilsMessengerEXT, vk::detail::DispatchLoaderDynamic);
-		using ResultInstance = std::expected<Instance, Error>;
-		friend ResultInstance createInstance(std::string_view, uint32_t);
-
-	public:
-		~Instance() noexcept;
-
-		Instance(const Instance&)				= delete;
-		Instance& operator=(const Instance&)	= delete;
-
-		Instance(Instance&& other)				noexcept;
-		Instance& operator=(Instance&& other)	noexcept;
-
-		ResultSurface createSurface(winaru::Window* pWindow) const;
-
-	};
 
 	uint32_t makeVersion(uint32_t major, uint32_t minor, uint32_t patch);
-	using ResultInstance = std::expected<Instance, Error>;
-	ResultInstance createInstance(std::string_view name, uint32_t version);
+	std::expected<class Instance, Error> createInstance(std::string_view name, uint32_t version);
+	class Instance {
+		handle::Instance* handle_{nullptr};
+
+		Instance(handle::Instance* instance);
+
+		friend std::expected<Instance, Error> createInstance(std::string_view, uint32_t);
+
+	public:
+		void destroy() noexcept;
+
+		std::expected<Surface, Error> createSurface(const winaru::Window* pWindow) const;
+		void destroySurface(Surface& surface) noexcept;
+	};
 }

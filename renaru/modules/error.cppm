@@ -11,6 +11,7 @@ export namespace renaru {
 			InstanceLoadFeaturesFailed			= 0x00000002,
 			InstanceCreateFailed				= 0x00000003,
 			SurfaceCreateFailed					= 0x00000004,
+			MemoryAllocationFailed				= 0x00000005,
 			Unknown								= 0xFFFFFFFF,
 		};
 		Code code{};
