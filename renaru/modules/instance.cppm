@@ -2,6 +2,7 @@ module;
 #include <vulkan/vulkan.hpp>
 #include <cstdint>
 #include <expected>
+#include <memory>
 #include <string_view>
 
 export module renaru:instance;
@@ -9,40 +10,32 @@ import :error;
 import winaru;
 
 export namespace renaru {
-	namespace handle {
-		class Surface;
-		class Instance {
-			vk::Instance						instance_		{};
-			vk::DebugUtilsMessengerEXT			debugMessenger_	{};
-			vk::detail::DispatchLoaderDynamic	dispatcher_		{};
 
-			friend std::expected<Instance*, Error> createInstance(std::string_view, uint32_t);
-			friend void destroyInstance(Instance*);
-			friend std::expected<Surface*, Error> instanceCreateSurface(Instance*, winaru::handle::Window*);
-			friend void instanceDestroySurface(Surface*);
-		};
-
-		std::expected<Instance*, Error> createInstance(std::string_view, uint32_t);
-		void destroyInstance(Instance*);
-		std::expected<Surface*, Error> instanceCreateSurface(Instance*, winaru::handle::Window*);
-		void instanceDestroySurface(Surface*);
-	}
-
+	template <typename T> using Handle = std::unique_ptr<T>;
 	class Surface;
 
 	uint32_t makeVersion(uint32_t major, uint32_t minor, uint32_t patch);
-	std::expected<class Instance, Error> createInstance(std::string_view name, uint32_t version);
+	std::expected<Handle<class Instance>, Error> createInstance(std::string_view name, uint32_t version);
 	class Instance {
-		handle::Instance* handle_{nullptr};
+		vk::Instance						instance_		{};
+		vk::DebugUtilsMessengerEXT			debugMessenger_	{};
+		vk::detail::DispatchLoaderDynamic	dispatcher_		{};
 
-		Instance(handle::Instance* instance);
+		Instance(vk::Instance, vk::DebugUtilsMessengerEXT, vk::detail::DispatchLoaderDynamic);
 
-		friend std::expected<Instance, Error> createInstance(std::string_view, uint32_t);
+		friend std::expected<Handle<Instance>, Error> createInstance(std::string_view, uint32_t);
+
+		friend Surface;
 
 	public:
-		void destroy() noexcept;
+		~Instance() noexcept;
 
-		std::expected<Surface, Error> createSurface(const winaru::Window* pWindow) const;
-		void destroySurface(Surface& surface) noexcept;
+		Instance(const Instance&)				= delete;
+		Instance& operator=(const Instance&)	= delete;
+
+		Instance(Instance&&)			noexcept = delete;
+		Instance& operator=(Instance&&) noexcept = delete;
+
+		std::expected<Handle<Surface>, Error> createSurface(const winaru::Window* pWindow) const;
 	};
 }

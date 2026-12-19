@@ -8,43 +8,22 @@ module;
 export module winaru:window;
 import :error;
 
-namespace renaru {
-	class Instance;
-}
-
 
 export namespace winaru {
-	template <typename T> using Handle = T*;
+	template <typename T> using Handle = std::unique_ptr<T>;
 
-	namespace handle {
-		class Window {
-			HINSTANCE	hInstance_	{};
-			HWND		hwnd_		{};
-			std::string title_		{};
-			uint32_t	width_		{};
-			uint32_t	height_		{};
-			bool		isOpen_		{};
-
-			friend std::expected<Handle<Window>, Error> createWindow(std::string_view title, uint32_t width, uint32_t height);
-			friend void destroyWindow(Handle<Window>) noexcept;
-			friend bool windowIsOpen(Handle<Window>) noexcept;
-			friend void windowPollEvents(Handle<Window>) noexcept;
-		};
-
-		std::expected<Handle<Window>, Error> createWindow(std::string_view title, uint32_t width, uint32_t height);
-		void destroyWindow(Handle<Window>) noexcept;
-		[[nodiscard]] bool windowIsOpen(Handle<Window>) noexcept;
-		void windowPollEvents(Handle<Window>) noexcept;
-	}
-
-	std::expected<class Window, Error> createWindow(std::string_view title, uint32_t width, uint32_t height);
+	std::expected<Handle<class Window>, Error> createWindow(std::string_view title, uint32_t width, uint32_t height);
 	class Window {
-		Handle<handle::Window> handle_ {nullptr};
+		HINSTANCE	hInstance_	{};
+		HWND		hwnd_		{};
+		std::string title_		{};
+		uint32_t	width_		{};
+		uint32_t	height_		{};
+		bool		isOpen_		{};
 
-		Window(Handle<handle::Window> handle);
+		Window(HINSTANCE hInstance, HWND hwnd, std::string_view title, uint32_t width, uint32_t height, bool isOpen);
 
-		friend std::expected<Window, Error> createWindow(std::string_view, uint32_t, uint32_t);
-		friend renaru::Instance;
+		friend std::expected<Handle<Window>, Error> createWindow(std::string_view, uint32_t, uint32_t);
 
 	public:
 		~Window() noexcept;
@@ -52,11 +31,11 @@ export namespace winaru {
 		Window(const Window&)				= delete;
 		Window& operator=(const Window&)	= delete;
 
-		Window(Window&&)			noexcept;
-		Window& operator=(Window&&) noexcept;
+		Window(Window&&)			noexcept = delete;
+		Window& operator=(Window&&) noexcept = delete;
 
 		[[nodiscard]] bool isOpen() const noexcept;
-		void pollEvents() const;
-
+		void pollEvents();
+		[[nodiscard]] std::pair<void*, void*> getPointer() const;
 	};
 }

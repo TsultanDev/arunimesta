@@ -1,6 +1,7 @@
 module;
 #include <vulkan/vulkan.hpp>
 #include <expected>
+#include <memory>
 
 export module renaru:surface;
 import :instance;
@@ -8,11 +9,23 @@ import :error;
 import winaru;
 
 export namespace renaru {
-	class Surface {
-		vk::SurfaceKHR surface_			{};
+	template< typename T> using Handle = std::unique_ptr<T>;
 
-		explicit Surface(vk::SurfaceKHR surface);
+	class Surface {
+		const Instance& baseInstance_			;
+		vk::SurfaceKHR	surface_			{}	;
+
+		Surface(const Instance&, vk::SurfaceKHR);
 		using ResultSurface = std::expected<Surface, Error>;
-		friend ResultSurface Instance::createSurface(const winaru::Window* pWindow) const;
+		friend std::expected<Handle<Surface>, Error> Instance::createSurface(const winaru::Window* pWindow) const;
+
+		public:
+		~Surface() noexcept;
+
+		Surface(const Surface&)				= delete;
+		Surface& operator=(const Surface&)	= delete;
+
+		Surface(Surface&&)				noexcept = delete;
+		Surface& operator=(Surface&&)	noexcept = delete;
 	};
 }
