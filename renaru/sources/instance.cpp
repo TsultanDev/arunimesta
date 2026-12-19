@@ -1,16 +1,10 @@
 module;
-#include <vulkan/vulkan.hpp>
-#include <algorithm>
-#include <cassert>
-#include <cstring>
+#include <cstdint>
 #include <print>
-#include <string>
-#include <utility>
-#include <vector>
-
+#include <string_view>
+#include <cassert>
+#include <expected>
 module renaru;
-import renaru.Instance;
-import renaru.Error;
 
 namespace renaru {
 	Instance::Instance(vk::Instance instance, vk::DebugUtilsMessengerEXT debugMessenger, vk::detail::DispatchLoaderDynamic dispatcher)
@@ -85,7 +79,7 @@ namespace renaru {
 
 		for (auto extension : extensions) {
 			#ifndef NDEBUG
-			std::println(stdout, "Extension: {}", extension.extensionName.data());	
+			std::println(stdout, "Extension: {}", extension.extensionName.data());
 			#endif
 			if (strcmp(extension.extensionName, "VK_KHR_win32_surface") == 0) {
 				enableExtensions.push_back(extension.extensionName);
@@ -133,9 +127,9 @@ namespace renaru {
 
 		vk::DebugUtilsMessengerEXT debugMessenger{};
 		#ifndef NDEBUG
-		vk::DebugUtilsMessageSeverityFlagsEXT severity = 
-			vk::DebugUtilsMessageSeverityFlagBitsEXT::eVerbose | 
-			vk::DebugUtilsMessageSeverityFlagBitsEXT::eWarning | 
+		vk::DebugUtilsMessageSeverityFlagsEXT severity =
+			vk::DebugUtilsMessageSeverityFlagBitsEXT::eVerbose |
+			vk::DebugUtilsMessageSeverityFlagBitsEXT::eWarning |
 			vk::DebugUtilsMessageSeverityFlagBitsEXT::eError;
 
 		vk::DebugUtilsMessageTypeFlagsEXT type =
@@ -144,7 +138,7 @@ namespace renaru {
 			vk::DebugUtilsMessageTypeFlagBitsEXT::ePerformance;
 
 		const auto debugCreateInfo = vk::DebugUtilsMessengerCreateInfoEXT(
-			{}, 
+			{},
 			severity,
 			type,
 			[](VkDebugUtilsMessageSeverityFlagBitsEXT messageSeverity, VkDebugUtilsMessageTypeFlagsEXT messageTypes, const VkDebugUtilsMessengerCallbackDataEXT* pCallbackData, void* pUserData) -> VkBool32 {
@@ -168,4 +162,3 @@ namespace renaru {
 		return rinstance;
 	}
 }
-

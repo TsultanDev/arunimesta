@@ -1,3 +1,3 @@
 export module renaru;
-export import renaru.Error;
-export import renaru.Instance;
+export import :error;
+export import :instance;

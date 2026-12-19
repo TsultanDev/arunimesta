@@ -1,6 +1,6 @@
-export module renaru.Adapter;
-import renaru.Instance;
-import renaru.Error;
+export module renaru:adapter;
+import :instance;
+import :error;
 
 export namespace renaru {
 	class Adapter {

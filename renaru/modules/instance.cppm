@@ -4,8 +4,9 @@ module;
 #include <expected>
 #include <string_view>
 
-export module renaru.Instance;
-import renaru.Error;
+export module renaru:instance;
+import :error;
+import winaru;
 
 export namespace renaru {
 	class Surface;
@@ -34,5 +35,6 @@ export namespace renaru {
 	};
 
 	uint32_t makeVersion(uint32_t major, uint32_t minor, uint32_t patch);
+	using ResultInstance = std::expected<Instance, Error>;
 	ResultInstance createInstance(std::string_view name, uint32_t version);
 }

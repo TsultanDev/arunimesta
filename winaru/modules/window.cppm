@@ -17,7 +17,7 @@ export namespace winaru {
 		uint32_t	width_		{};
 		uint32_t	height_		{};
 		bool		isOpen_		{};
-	
+
 		Window(HINSTANCE, HWND, std::string, uint32_t, uint32_t, bool);
 
 		friend ResultWindow createWindow(std::string_view title, uint32_t width, uint32_t height);

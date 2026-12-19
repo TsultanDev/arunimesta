@@ -1,7 +1,7 @@
 module;
 #include <cstdint>
 
-export module renaru.Error;
+export module renaru:error;
 
 export namespace renaru {
 	struct Error {
