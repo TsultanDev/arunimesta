@@ -1,10 +1,20 @@
 # renaru API Reference
 
-`renaru` is the project's Vulkan instance bootstrap module. Its facade (`renaru/modules/lib.cppm`) re-exports the `renaru:error` and `renaru:instance` partitions. The current public API provides error reporting, Vulkan version packing, and instance creation. It does not yet expose physical-device, surface, or device-management APIs.
+`renaru` is the project's Vulkan bootstrap and surface module. Its facade (`renaru/modules/lib.cppm`) re-exports the `renaru:error`, `renaru:instance`, and `renaru:surface` partitions. The current public API provides error reporting, Vulkan version packing, instance creation, and Win32 surface creation.
+
+A `renaru:adapter` partition exists in `renaru/modules/adapter.cppm` and is registered in `renaru/CMakeLists.txt`, but it is currently empty and not re-exported by the facade.
+
+## `renaru::Handle<T>`
+
+```cpp
+template <typename T> using Handle = std::unique_ptr<T>;
+```
+
+Owning smart-pointer alias used for `Instance` and `Surface` handles.
 
 ## `renaru::Error`
 
-An error value returned by instance setup operations.
+An error value returned by Vulkan setup operations.
 
 ### `Error::Code`
 
@@ -13,10 +23,12 @@ A scoped `uint32_t` enum describing the failure:
 | Value | Numeric value | Meaning |
 | --- | ---: | --- |
 | `None` | `0x00000000` | No error; default value of `Error::code`. |
-| `InstanceVersionEnumerationFailed` | `0x00000001` | Vulkan reported no usable instance version. |
-| `InstanceLoadFeaturesFailed` | `0x00000002` | Vulkan loader, extension, or layer enumeration was unavailable or failed. |
+| `InstanceVersionEnumerationFailed` | `0x00000001` | Instance extension or layer enumeration failed. |
+| `InstanceLoadFeaturesFailed` | `0x00000002` | Loading `vkGetInstanceProcAddr` from the Vulkan loader failed. |
 | `InstanceCreateFailed` | `0x00000003` | Vulkan instance creation or debug-messenger creation failed. |
-| `Unknown` | `0xFFFFFFFF` | Reserved unknown error; not currently returned by the implementation. |
+| `SurfaceCreateFailed` | `0x00000004` | Win32 Vulkan surface creation failed. |
+| `MemoryAllocationFailed` | `0x00000005` | Reserved memory allocation error; not currently returned. |
+| `Unknown` | `0xFFFFFFFF` | Reserved unknown error; not currently returned. |
 
 ### `Error::code`
 
@@ -24,7 +36,7 @@ The `Code` value describing the error. It is value-initialized to `Code::None`.
 
 ## `renaru::Instance`
 
-A move-only owner of a `vk::Instance` and, when created, its debug-utils messenger. The destructor destroys the messenger before destroying the Vulkan instance. Copy construction and copy assignment are disabled.
+A non-copyable, non-movable owner of a `vk::Instance` and, when created in Debug builds, its `vk::DebugUtilsMessengerEXT`. Instances are created via `createInstance` and returned inside `Handle<Instance>`.
 
 ### Data members
 
@@ -32,37 +44,47 @@ These members are private implementation details:
 
 | Member | Type | Purpose |
 | --- | --- | --- |
+| `loader_` | `vk::detail::DynamicLoader` | Vulkan dynamic loader member. |
 | `dispatcher_` | `vk::detail::DispatchLoaderDynamic` | Vulkan-Hpp function dispatcher used for instance-level calls and cleanup. |
 | `instance_` | `vk::Instance` | Owned Vulkan instance. |
-| `debugMessenger_` | `vk::DebugUtilsMessengerEXT` | Owned debug messenger when debug support was enabled and requested by the build. |
-
-### `Instance(vk::Instance, vk::DebugUtilsMessengerEXT, vk::detail::DispatchLoaderDynamic)`
-
-Initializes the owner from Vulkan handles and their dispatcher. The factory uses this constructor after successful creation.
+| `debugMessenger_` | `vk::DebugUtilsMessengerEXT` | Owned debug messenger when created in Debug builds. |
 
 ### `~Instance() noexcept`
 
-Destroys the debug messenger if present, then destroys the Vulkan instance if present.
+Destroys `debugMessenger_` if valid, then destroys `instance_` if valid.
 
-### `Instance(const Instance&) = delete`
+### Copy and move operations
 
-Copy construction is disabled to prevent duplicate ownership of Vulkan handles.
+Copy construction, copy assignment, move construction, and move assignment are all deleted. Transfer ownership by moving the enclosing `Handle<Instance>`.
 
-### `Instance& operator=(const Instance&) = delete`
+### `createSurface`
 
-Copy assignment is disabled for the same ownership reason.
+```cpp
+std::expected<Handle<Surface>, Error> createSurface(const Handle<winaru::Window>& window) const;
+```
 
-### `Instance(Instance&& other) noexcept`
+Queries the native Win32 `(hInstance, hwnd)` pair via `window->getPointer()`, fills a `vk::Win32SurfaceCreateInfoKHR`, and creates a `vk::SurfaceKHR` with `instance_.createWin32SurfaceKHR`. Returns `SurfaceCreateFailed` if creation fails.
 
-Transfers the dispatcher, instance, and debug messenger from `other`. The moved-from object no longer owns those handles.
+## `renaru::Surface`
 
-### `Instance& operator=(Instance&& other) noexcept`
+A non-copyable, non-movable owner of a `vk::SurfaceKHR`. It holds a `const Instance&` reference to its parent instance, which must outlive the `Surface`.
 
-Destroys this object's currently owned messenger and instance, then takes ownership from `other`. Self-assignment has no effect.
+### Data members
 
-## `renaru::ResultInstance`
+These members are private implementation details:
 
-Alias for `std::expected<Instance, Error>`. A successful result contains the owning instance; a failed result contains an `Error`.
+| Member | Type | Purpose |
+| --- | --- | --- |
+| `baseInstance_` | `const Instance&` | Parent instance used to destroy the surface. |
+| `surface_` | `vk::SurfaceKHR` | Owned Vulkan surface handle. |
+
+### `~Surface() noexcept`
+
+Destroys `surface_` via `baseInstance_.instance_.destroySurfaceKHR` if valid.
+
+### Copy and move operations
+
+Copy construction, copy assignment, move construction, and move assignment are all deleted. Transfer ownership by moving the enclosing `Handle<Surface>`.
 
 ## `renaru::makeVersion`
 
@@ -70,35 +92,42 @@ Alias for `std::expected<Instance, Error>`. A successful result contains the own
 uint32_t makeVersion(uint32_t major, uint32_t minor, uint32_t patch);
 ```
 
-Packs major, minor, and patch components into the Vulkan version integer format using `VK_MAKE_VERSION`. The `version` argument to `createInstance` is the application version supplied to Vulkan's `VkApplicationInfo`; it is not the requested Vulkan API version. For example:
-
-```cpp
-auto applicationVersion = renaru::makeVersion(0, 1, 0);
-```
+Packs major, minor, and patch components into the Vulkan version integer format using `VK_MAKE_VERSION`.
 
 ## `renaru::createInstance`
 
 ```cpp
-ResultInstance createInstance(std::string_view name, uint32_t version);
+std::expected<Handle<Instance>, Error> createInstance(std::string_view name, uint32_t version);
 ```
 
-Loads Vulkan dynamically, queries the loader version and available instance extensions/layers, and attempts to create a Vulkan instance using the supplied application name and version. Available Win32-surface, surface, and debug-utils extensions are enabled. In Debug builds, the implementation also attempts to enable the Khronos validation layer when it is available and creates a debug messenger when debug-utils is available.
+Loads `vkGetInstanceProcAddr` dynamically, queries the instance version and available extensions/layers, and creates a `vk::Instance` with the supplied application name and version. Available `VK_KHR_win32_surface`, `VK_KHR_surface`, and `VK_EXT_debug_utils` extensions are enabled. In Debug builds (`!NDEBUG`), `VK_LAYER_KHRONOS_validation` is enabled when available and a debug-utils messenger is created.
 
-Returns `InstanceVersionEnumerationFailed` if the enumerated version is zero; `InstanceLoadFeaturesFailed` if the loader entry point or feature enumeration fails; or `InstanceCreateFailed` if instance or debug-messenger creation fails. The current implementation also asserts that `name` is non-empty and `version` is non-zero in assertion-enabled builds.
+Asserts that `name` is non-empty and `version` is non-zero in assertion-enabled builds.
 
 Example:
 
 ```cpp
-import renaru;
+import aru;
 
-const auto applicationVersion = renaru::makeVersion(0, 1, 0);
-auto result = renaru::createInstance("My Application", applicationVersion);
-if (!result) {
-	// Handle result.error().code.
+auto windowResult = winaru::createWindow("My Window", 800, 600);
+if (!windowResult) {
 	return 1;
 }
+const auto window = std::move(windowResult.value());
+
+auto instanceResult = renaru::createInstance("My Vulkan Instance", renaru::makeVersion(1, 0, 0));
+if (!instanceResult) {
+	return 1;
+}
+auto instance = std::move(instanceResult.value());
+
+auto surfaceResult = instance->createSurface(window);
+if (!surfaceResult) {
+	return 1;
+}
+const auto surface = std::move(surfaceResult.value());
 ```
 
 ## API scope
 
-This reference follows the declarations in `renaru/modules/` and implementation in `renaru/sources/instance.cpp`. Update it whenever the public interface or behavior changes.
+This reference follows the declarations in `renaru/modules/` and implementations in `renaru/sources/instance.cpp` and `renaru/sources/surface.cpp`. Update it whenever the public interface or behavior changes.
