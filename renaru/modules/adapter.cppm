@@ -13,6 +13,8 @@ import winaru;
 export namespace renaru {
 	template <typename T> using Handle = std::unique_ptr<T>;
 
+	class Device;
+
 	class Adapter {
 		const Instance&			baseInstance_			;
 		vk::PhysicalDevice		physicalDevice_		{}	;
@@ -32,6 +34,8 @@ export namespace renaru {
 
 		Adapter(Adapter&&)				noexcept = delete;
 		Adapter& operator=(Adapter&&)	noexcept = delete;
+
+		std::expected<Handle<Device>, Error> createDevice(std::string_view) const;
 
 	};
 }
