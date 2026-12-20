@@ -13,6 +13,7 @@ export namespace renaru {
 	template <typename T> using Handle = std::unique_ptr<T>;
 	class Surface;
 	class Adapter;
+	class Device;
 
 	struct AdapterRequestProperties {
 		bool					isDiscreteGpu	= false		;
@@ -33,6 +34,7 @@ export namespace renaru {
 
 		friend Surface;
 		friend Adapter;
+		friend Device;
 
 	public:
 		~Instance() noexcept;

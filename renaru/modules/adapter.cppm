@@ -16,14 +16,22 @@ export namespace renaru {
 	class Device;
 
 	class Adapter {
-		const Instance&			baseInstance_			;
-		vk::PhysicalDevice		physicalDevice_		{}	;
-		const std::string		deviceName_			{}	;
-		uint32_t				deviceApiVersion_	{} 	;
-		vk::PhysicalDeviceType	deviceType_			{} 	;
+		const Instance&								baseInstance_			;
+		vk::PhysicalDevice							physicalDevice_		{}	;
+		const std::string							deviceName_			{}	;
+		uint32_t									deviceApiVersion_	{}	;
+		vk::PhysicalDeviceType						deviceType_			{}	;
+		std::vector<struct AdapterQueueProperties>	queueProperties_	{}	;
+		struct AdapterQueueProperties {
+			uint32_t		queueFamilyIndex{}	;
+			vk::QueueFlags	queueFlags		{}	;
+			bool			supported		{}	;
+			uint32_t		queueCount		{}	;
+		};
 
 		Adapter(const Instance& baseInstance, vk::PhysicalDevice physicalDevice, std::string_view, uint32_t, vk::PhysicalDeviceType);
 		friend std::expected<Handle<Adapter>, Error> Instance::requestAdapter(const AdapterRequestProperties&) const;
+		friend Device;
 
 		public:
 
