@@ -1,6 +1,8 @@
 # renaru API Reference
 
-`renaru` is the project's Vulkan bootstrap, surface, and adapter module. Its facade (`renaru/modules/lib.cppm`) re-exports the `renaru:error`, `renaru:instance`, `renaru:surface`, and `renaru:adapter` partitions. The current public API provides error reporting, Vulkan version packing, instance creation, Win32 surface creation, and physical-device adapter selection.
+`renaru` is the project's Vulkan bootstrap, surface, and adapter module. Its facade (`renaru/modules/lib.cppm`) re-exports the `renaru:error`, `renaru:instance`, `renaru:surface`, and `renaru:adapter` partitions. The current public API provides error reporting, Vulkan version packing, instance creation, Win32 surface creation, and priority-based physical-device adapter selection.
+
+An early `renaru:device` partition (`renaru/modules/device.cppm` and `renaru/sources/device.cpp`) is present in the tree for logical device creation, but is currently commented out in `renaru/CMakeLists.txt` and `renaru/modules/lib.cppm`.
 
 ## `renaru::Handle<T>`
 
@@ -8,7 +10,7 @@
 template <typename T> using Handle = std::unique_ptr<T>;
 ```
 
-Owning smart-pointer alias used for `Instance`, `Surface`, and `Adapter` handles.
+Owning smart-pointer alias used for `Instance`, `Surface`, `Adapter`, and `Device` handles.
 
 ## `renaru::Error`
 
@@ -26,32 +28,37 @@ A scoped `uint32_t` enum describing the failure:
 | `InstanceCreateFailed` | `0x00000003` | Vulkan instance creation or debug-messenger creation failed. |
 | `SurfaceCreateFailed` | `0x00000004` | Win32 Vulkan surface creation failed. |
 | `MemoryAllocationFailed` | `0x00000005` | Reserved memory allocation error; not currently returned. |
-| `AdapterRequestFailed` | `0x00000006` | Physical-device enumeration failed, returned no devices, or no device matched the requested properties. |
+| `AdapterRequestFailed` | `0x00000006` | Physical-device enumeration failed, returned no devices, an invalid surface was provided, or no device supported the requested surface. |
+| `DeviceCreateFailed` | `0x00000007` | Logical device creation failed (used by `renaru:device`). |
 | `Unknown` | `0xFFFFFFFF` | Reserved unknown error; not currently returned. |
 
 ### `Error::code`
 
 The `Code` value describing the error. It is value-initialized to `Code::None`.
 
-## `renaru::AdapterRequestProperties`
+## `renaru::AdapterType` and `renaru::AdapterPriority`
 
-Filter and selection options passed to `Instance::requestAdapter`:
+Used to build a FIFO priority queue for `Instance::requestAdapter`:
 
 ```cpp
-struct AdapterRequestProperties {
-	bool					isDiscreteGpu	= false;
-	bool					isLatestVersion	= false;
-	const Handle<Surface>*	targetSurface	= nullptr;
+enum class AdapterType : uint32_t {
+	Discrete	= 0x10000000,
+	Integrated	= 0x10000001,
+	CPU			= 0x10000002,
+	Virtual		= 0x10000003,
 };
+
+using AdapterPriority = std::variant<const Handle<Surface>*, AdapterType>;
 ```
 
-| Field | Type | Default | Purpose |
-| --- | --- | --- | --- |
-| `isDiscreteGpu` | `bool` | `false` | When `true`, only considers devices with `vk::PhysicalDeviceType::eDiscreteGpu`. |
-| `isLatestVersion` | `bool` | `false` | When `true`, selects the matching device with the highest `apiVersion`; otherwise picks the first matching device. |
-| `targetSurface` | `const Handle<Surface>*` | `nullptr` | Optional non-owning pointer to a surface handle. When non-null (and pointing to a non-null handle), only considers devices with at least one queue family supporting presentation to that surface. |
+| `AdapterType` value | Numeric value | Vulkan equivalent |
+| --- | ---: | --- |
+| `Discrete` | `0x10000000` | `vk::PhysicalDeviceType::eDiscreteGpu` |
+| `Integrated` | `0x10000001` | `vk::PhysicalDeviceType::eIntegratedGpu` |
+| `CPU` | `0x10000002` | `vk::PhysicalDeviceType::eCpu` |
+| `Virtual` | `0x10000003` | `vk::PhysicalDeviceType::eVirtualGpu` |
 
-`targetSurface` is stored as a non-owning pointer rather than `Handle<Surface>` by value both because `Surface` is only forward-declared inside `renaru:instance` and so requesting an adapter does not take ownership of the caller's surface.
+Surface entries are passed as `const Handle<Surface>*` (a non-owning pointer) so requesting an adapter does not take ownership of the caller's `Surface`.
 
 ## `renaru::Instance`
 
@@ -86,12 +93,17 @@ Queries the native Win32 `(hInstance, hwnd)` pair via `window->getPointer()`, fi
 ### `requestAdapter`
 
 ```cpp
-[[nodiscard]] std::expected<Handle<Adapter>, Error> requestAdapter(const AdapterRequestProperties& props) const;
+[[nodiscard]] std::expected<Handle<Adapter>, Error> requestAdapter(std::queue<AdapterPriority> priorities) const;
 ```
 
-Enumerates available physical devices via `instance_.enumeratePhysicalDevices(dispatcher_)`, filters candidates according to `props` (`isDiscreteGpu` and optional `targetSurface` presentation support via `getSurfaceSupportKHR`), and selects either the first matching device or the one with the highest `apiVersion` when `props.isLatestVersion` is `true`.
+Enumerates available physical devices via `instance_.enumeratePhysicalDevices(dispatcher_)` and narrows the candidate list using `priorities` in FIFO order:
 
-Returns `AdapterRequestFailed` if enumeration fails, no physical devices are available, or no device satisfies the requested properties.
+- If `priorities` is empty, logs a warning to `stderr` and returns `devices.front()` with its queue families populated (`surfaceSupport_ = false`).
+- For a `const Handle<Surface>*` priority: validates the surface pointer/handle, records it as `targetSurface`, and filters candidates to devices with at least one queue family supporting presentation (`getSurfaceSupportKHR`). Returns `AdapterRequestFailed` if the surface is invalid or no candidate supports it.
+- For an `AdapterType` priority: when more than one candidate remains, narrows candidates to those matching the corresponding `vk::PhysicalDeviceType` if at least one matches (otherwise keeps the current candidates for fallback or later priorities).
+- After processing all priorities, selects `devices.front()` (either the single narrowed device or the first remaining candidate if priorities could not narrow to one) and populates `Adapter::queueFamilies_` (including `surfaceSupport_` against `targetSurface` when provided).
+
+Returns `AdapterRequestFailed` if physical-device enumeration fails, no devices are present, an invalid surface is provided, or no device supports a requested surface.
 
 ## `renaru::Surface`
 
@@ -116,7 +128,7 @@ Copy construction, copy assignment, move construction, and move assignment are a
 
 ## `renaru::Adapter`
 
-A non-copyable, non-movable wrapper around a selected `vk::PhysicalDevice` and its cached properties. It holds a `const Instance&` reference to its parent instance, which must outlive the `Adapter`. Instances are created via `Instance::requestAdapter` and returned inside `Handle<Adapter>`.
+A non-copyable, non-movable wrapper around a selected `vk::PhysicalDevice`, its cached metadata, and its enumerated queue families. It holds a `const Instance&` reference to its parent instance, which must outlive the `Adapter`. Instances are created via `Instance::requestAdapter` and returned inside `Handle<Adapter>`.
 
 ### Data members
 
@@ -127,8 +139,8 @@ These members are private implementation details:
 | `baseInstance_` | `const Instance&` | Parent instance that owns the physical device handle. |
 | `physicalDevice_` | `vk::PhysicalDevice` | Selected Vulkan physical device handle. |
 | `deviceName_` | `const std::string` | Cached physical device name. |
-| `deviceApiVersion_` | `uint32_t` | Cached Vulkan API version supported by the device. |
 | `deviceType_` | `vk::PhysicalDeviceType` | Cached physical device type (e.g. discrete, integrated). |
+| `queueFamilies_` | `std::vector<QueueFamily>` | Enumerated queue families for the selected physical device. Each `QueueFamily` stores `flags_` (`vk::QueueFlags`), `surfaceSupport_` (`bool`), and `adapterQueues_` (`std::vector<AdapterQueue>` sized to `queueCount`, each tracking `alreadyRequested_`). |
 
 ### `~Adapter() noexcept`
 
@@ -137,6 +149,14 @@ Logs adapter teardown (including `deviceName_`) in Debug builds (`!NDEBUG`). Bec
 ### Copy and move operations
 
 Copy construction, copy assignment, move construction, and move assignment are all deleted. Transfer ownership by moving the enclosing `Handle<Adapter>`.
+
+### `createDevice` *(work in progress)*
+
+```cpp
+std::expected<Handle<Device>, Error> createDevice(std::string_view label) const;
+```
+
+Declared on `Adapter` and implemented in `renaru/sources/device.cpp`, which is currently commented out in `renaru/CMakeLists.txt` and `renaru/modules/lib.cppm`.
 
 ## `renaru::makeVersion`
 
@@ -160,6 +180,7 @@ Example:
 
 ```cpp
 import aru;
+#include <queue>
 
 auto windowResult = winaru::createWindow("My Window", 800, 600);
 if (!windowResult) {
@@ -179,12 +200,10 @@ if (!surfaceResult) {
 }
 const auto surface = std::move(surfaceResult.value());
 
-auto adapterRequirements = renaru::AdapterRequestProperties{
-	.isDiscreteGpu = true,
-	.isLatestVersion = true,
-	.targetSurface = &surface
-};
-auto adapterResult = instance->requestAdapter(adapterRequirements);
+std::queue<renaru::AdapterPriority> adapterPriorities{};
+adapterPriorities.emplace(&surface);
+adapterPriorities.emplace(renaru::AdapterType::Discrete);
+auto adapterResult = instance->requestAdapter(std::move(adapterPriorities));
 if (!adapterResult) {
 	return 1;
 }
@@ -193,4 +212,4 @@ auto adapter = std::move(adapterResult.value());
 
 ## API scope
 
-This reference follows the declarations in `renaru/modules/` and implementations in `renaru/sources/instance.cpp`, `renaru/sources/surface.cpp`, and `renaru/sources/adapter.cpp`. Update it whenever the public interface or behavior changes.
+This reference follows the declarations in `renaru/modules/` and implementations in `renaru/sources/instance.cpp`, `renaru/sources/surface.cpp`, and `renaru/sources/adapter.cpp` (plus the work-in-progress `renaru/sources/device.cpp`). Update it whenever the public interface or behavior changes.
