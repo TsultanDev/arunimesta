@@ -16,21 +16,22 @@ export namespace renaru {
 	class Device;
 
 	class Adapter {
-		const Instance&								baseInstance_			;
-		vk::PhysicalDevice							physicalDevice_		{}	;
-		const std::string							deviceName_			{}	;
-		uint32_t									deviceApiVersion_	{}	;
-		vk::PhysicalDeviceType						deviceType_			{}	;
-		std::vector<struct AdapterQueueProperties>	queueProperties_	{}	;
-		struct AdapterQueueProperties {
-			uint32_t		queueFamilyIndex{}	;
-			vk::QueueFlags	queueFlags		{}	;
-			bool			supported		{}	;
-			uint32_t		queueCount		{}	;
+		const Instance&								baseInstance_				;
+		vk::PhysicalDevice							physicalDevice_			{}	;
+		const std::string							deviceName_				{}	;
+		vk::PhysicalDeviceType						deviceType_				{}	;
+		std::vector<struct AdapterQueueFamily>		adapterQueueFamilies_	{}  ;
+		struct AdapterQueueFamily {
+			vk::QueueFlags						flags_			{};
+			bool								surfaceSupport_	{};
+			std::vector<struct AdapterQueue>	adapterQueues_	{};
+			struct AdapterQueue {
+				bool alreadyRequested_{false};
+			};
 		};
 
-		Adapter(const Instance& baseInstance, vk::PhysicalDevice physicalDevice, std::string_view, uint32_t, vk::PhysicalDeviceType);
-		friend std::expected<Handle<Adapter>, Error> Instance::requestAdapter(const AdapterRequestProperties&) const;
+		Adapter(const Instance& baseInstance, vk::PhysicalDevice physicalDevice, std::string_view, vk::PhysicalDeviceType);
+		friend std::expected<Handle<Adapter>, Error> Instance::requestAdapter(const std::queue<std::variant<std::optional<Handle<Surface>&>, AdapterType>>&) const;
 		friend Device;
 
 		public:

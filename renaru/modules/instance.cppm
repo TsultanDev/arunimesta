@@ -3,7 +3,9 @@ module;
 #include <cstdint>
 #include <expected>
 #include <memory>
+#include <queue>
 #include <string_view>
+#include <variant>
 
 export module renaru:instance;
 import :error;
@@ -15,10 +17,11 @@ export namespace renaru {
 	class Adapter;
 	class Device;
 
-	struct AdapterRequestProperties {
-		bool					isDiscreteGpu	= false		;
-		bool					isLatestVersion = false		;
-		const Handle<Surface>*	targetSurface	= nullptr	;
+	enum class AdapterType : uint32_t {
+		Discrete	= 0x10000000,
+		Integrated	= 0x10000001,
+		CPU			= 0x10000002,
+		Virtual		= 0x10000003,
 	};
 
 	uint32_t makeVersion(uint32_t major, uint32_t minor, uint32_t patch);
@@ -46,6 +49,6 @@ export namespace renaru {
 		Instance& operator=(Instance&&) noexcept = delete;
 
 		[[nodiscard]] std::expected<Handle<Surface>, Error> createSurface(const Handle<winaru::Window>& window) const;
-		[[nodiscard]] std::expected<Handle<Adapter>, Error> requestAdapter(const AdapterRequestProperties&) const;
+		[[nodiscard]] std::expected<Handle<Adapter>, Error> requestAdapter(const std::queue<std::variant<std::optional<Handle<Surface>&>, AdapterType>>&) const;
 	};
 }
