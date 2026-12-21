@@ -24,6 +24,8 @@ export namespace renaru {
 		Virtual		= 0x10000003,
 	};
 
+	using AdapterPriority = std::variant<const Handle<Surface>*, AdapterType>;
+
 	uint32_t makeVersion(uint32_t major, uint32_t minor, uint32_t patch);
 	std::expected<Handle<class Instance>, Error> createInstance(std::string_view name, uint32_t version);
 	class Instance {
@@ -49,6 +51,6 @@ export namespace renaru {
 		Instance& operator=(Instance&&) noexcept = delete;
 
 		[[nodiscard]] std::expected<Handle<Surface>, Error> createSurface(const Handle<winaru::Window>& window) const;
-		[[nodiscard]] std::expected<Handle<Adapter>, Error> requestAdapter(std::queue<std::variant<std::optional<Handle<Surface>&>, AdapterType>>) const;
+		[[nodiscard]] std::expected<Handle<Adapter>, Error> requestAdapter(std::queue<AdapterPriority>) const;
 	};
 }

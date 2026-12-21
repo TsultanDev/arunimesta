@@ -4,7 +4,12 @@ module;
 #include <expected>
 #include <memory>
 #include <print>
+#include <queue>
+#include <string>
+#include <string_view>
+#include <utility>
 #include <variant>
+#include <vector>
 
 module renaru;
 
@@ -13,122 +18,178 @@ namespace {
 	struct overloaded : Ts... {
 		using Ts::operator()...;
 	};
+
+	constexpr vk::PhysicalDeviceType toVkDeviceType(const renaru::AdapterType type) noexcept {
+		switch (type) {
+		case renaru::AdapterType::Discrete:
+			return vk::PhysicalDeviceType::eDiscreteGpu;
+		case renaru::AdapterType::Integrated:
+			return vk::PhysicalDeviceType::eIntegratedGpu;
+		case renaru::AdapterType::CPU:
+			return vk::PhysicalDeviceType::eCpu;
+		case renaru::AdapterType::Virtual:
+			return vk::PhysicalDeviceType::eVirtualGpu;
+		}
+		return vk::PhysicalDeviceType::eOther;
+	}
 }
 
 namespace renaru {
-	Adapter::Adapter(const Instance& baseInstance, const vk::PhysicalDevice physicalDevice, const std::string_view name, const vk::PhysicalDeviceType type)
-		: baseInstance_(baseInstance), physicalDevice_(physicalDevice), deviceName_(std::string{name}), deviceType_(type)
+	Adapter::Adapter(
+		const Instance& baseInstance,
+		const vk::PhysicalDevice physicalDevice,
+		const std::string_view name,
+		const vk::PhysicalDeviceType type,
+		std::vector<QueueFamily> queueFamilies
+	)
+		: baseInstance_(baseInstance)
+		, physicalDevice_(physicalDevice)
+		, deviceName_(std::string{name})
+		, deviceType_(type)
+		, queueFamilies_(std::move(queueFamilies))
 	{
 #ifndef NDEBUG
-		std::println(stdout, "Vulkan adapter requested!!. name: {}, version: {}.{}.{} .", deviceName_, VK_VERSION_MAJOR(deviceApiVersion_), VK_VERSION_MINOR(deviceApiVersion_), VK_VERSION_PATCH(deviceApiVersion_));
+		std::println(
+			stdout,
+			"Vulkan adapter requested!!. name: {}, type: {}, queue families: {}.",
+			deviceName_,
+			vk::to_string(deviceType_),
+			queueFamilies_.size()
+		);
 #endif
 	}
+
 	Adapter::~Adapter() noexcept {
 #ifndef NDEBUG
 		std::println(stdout, "Vulkan adapter clear!!. name: {}.", deviceName_);
 #endif
 	}
-	std::expected<Handle<Adapter>, Error> Instance::requestAdapter(std::queue<std::variant<std::optional<Handle<Surface>&>, AdapterType>> priorities) const {
+
+	std::expected<Handle<Adapter>, Error> Instance::requestAdapter(std::queue<AdapterPriority> priorities) const {
 		auto [deviceResult, devices] = instance_.enumeratePhysicalDevices(dispatcher_);
 		if (deviceResult != vk::Result::eSuccess || devices.empty()) {
 			return std::unexpected{ Error{ .code = Error::Code::AdapterRequestFailed } };
 		}
 
+		auto buildQueueFamilies = [this](const vk::PhysicalDevice device, const vk::SurfaceKHR surface) {
+			const auto queueFamilyProps = device.getQueueFamilyProperties(dispatcher_);
+			std::vector<Adapter::QueueFamily> families{};
+			families.reserve(queueFamilyProps.size());
+
+			for (uint32_t i = 0; i < static_cast<uint32_t>(queueFamilyProps.size()); ++i) {
+				const auto& qfProps = queueFamilyProps[i];
+				bool surfaceSupport = false;
+				if (surface) {
+					vk::Bool32 supported{ vk::False };
+					if (device.getSurfaceSupportKHR(i, surface, &supported, dispatcher_) == vk::Result::eSuccess) {
+						surfaceSupport = (supported == vk::True);
+					}
+				}
+				families.push_back(Adapter::QueueFamily{
+					.flags_ = qfProps.queueFlags,
+					.surfaceSupport_ = surfaceSupport,
+					.adapterQueues_ = std::vector<Adapter::QueueFamily::AdapterQueue>(qfProps.queueCount)
+				});
+			}
+			return families;
+		};
+
 		if (priorities.empty()) {
 			std::println(stderr, "[Warning] : Priorities are empty!!. if you don't need sort GPU, it will return first GPU that got first!!");
-			const auto props = devices.front().getProperties(dispatcher_);
-			return std::unique_ptr<Adapter>(new Adapter{*this, devices.front(), props.deviceName.data(), props.deviceType});
+			const auto selectedDevice = devices.front();
+			const auto props = selectedDevice.getProperties(dispatcher_);
+			return std::unique_ptr<Adapter>(new Adapter{
+				*this,
+				selectedDevice,
+				props.deviceName.data(),
+				props.deviceType,
+				buildQueueFamilies(selectedDevice, vk::SurfaceKHR{})
+			});
 		}
 
-		auto adapter = Adapter(*this, VK_NULL_HANDLE, "", vk::PhysicalDeviceType::eOther, std::vector<Adapter::QueueFamily>{});
+		vk::SurfaceKHR targetSurface{};
 
-		while(priorities.size() > 0	) {
+		while (!priorities.empty()) {
 			auto priority = priorities.front();
 			priorities.pop();
 
-			std::expected<vk::SurfaceKHR, Error> value = std::visit(overloaded {
-				[this, devices](const std::optional<Handle<Surface>&>& surface)->std::expected<vk::SurfaceKHR, Error> {
-					const auto device = devices.front();
-
-					if (!surface.has_value() || !surface.value().get()->surface_) {
+			const auto stepResult = std::visit(overloaded{
+				[this, &devices, &targetSurface](const Handle<Surface>* surface) -> std::expected<void, Error> {
+					if (surface == nullptr || !(*surface) || !(*surface)->surface_) {
 						std::println(stderr, "[Error] : None of the surfaces provided or the surface is invalid!!");
-					}
-					auto props = device.getProperties(dispatcher_);
-#ifndef NDEBUG
-					std::println(stdout, "Adapter name: {}", props.deviceName.data());
-					std::println(stdout, "Adapter type: {}", vk::to_string(props.deviceType));
-#endif
-					const auto queueFamilyProperties = device.getQueueFamilyProperties(dispatcher_);
-					for (auto j = 0; j < queueFamilyProperties.size();) {
-						vk::Bool32 supported{vk::False};
-						if (device.getSurfaceSupportKHR(j, surface.value().get()->surface_, &supported, dispatcher_) != vk::Result::eSuccess) {
-							return std::unexpected{ Error{ .code = Error::Code::AdapterRequestFailed } };
-						}
-						if (!supported) { return std::unexpected{ Error{ .code = Error::Code::AdapterRequestFailed } }; }
-						break;
+						return std::unexpected{ Error{ .code = Error::Code::AdapterRequestFailed } };
 					}
 
-					return surface.value().get()->surface_;
-				},
-				[this, devices](const AdapterType& type) -> std::expected<vk::SurfaceKHR, Error> {
-					const auto device = devices.front();
-					const auto props = device.getProperties(dispatcher_);
-#ifndef NDEBUG
-					std::println(stdout, "Adapter name: {}", props.deviceName.data());
-					std::println(stdout, "Adapter type: {}", vk::to_string(props.deviceType));
-#endif
-					switch (type) {
-					case AdapterType::Discrete:
-						if (props.deviceType == vk::PhysicalDeviceType::eDiscreteGpu) {
-							return ;
+					const vk::SurfaceKHR vkSurface = (*surface)->surface_;
+					targetSurface = vkSurface;
+
+					std::vector<vk::PhysicalDevice> matching{};
+					for (const auto& device : devices) {
+						const auto queueFamilyProps = device.getQueueFamilyProperties(dispatcher_);
+						bool supportsPresent = false;
+						for (uint32_t i = 0; i < static_cast<uint32_t>(queueFamilyProps.size()); ++i) {
+							vk::Bool32 supported{ vk::False };
+							if (device.getSurfaceSupportKHR(i, vkSurface, &supported, dispatcher_) == vk::Result::eSuccess && supported == vk::True) {
+								supportsPresent = true;
+								break;
+							}
 						}
-						break;
-					case AdapterType::Integrated:
-						if (props.deviceType == vk::PhysicalDeviceType::eIntegratedGpu) {
-							return true;
+						if (supportsPresent) {
+							matching.push_back(device);
 						}
-						break;
-					case AdapterType::CPU:
-						if (props.deviceType == vk::PhysicalDeviceType::eCpu) {
-							return true;
-						}
-						break;
-					case AdapterType::Virtual:
-						if (props.deviceType == vk::PhysicalDeviceType::eVirtualGpu) {
-							return true;
-						}
-						break;
 					}
-					return false;
+
+					if (matching.empty()) {
+						return std::unexpected{ Error{ .code = Error::Code::AdapterRequestFailed } };
+					}
+
+					devices = std::move(matching);
+					return {};
 				},
+				[this, &devices](const AdapterType type) -> std::expected<void, Error> {
+					if (devices.size() <= 1) {
+						return {};
+					}
+
+					const auto expectedType = toVkDeviceType(type);
+					std::vector<vk::PhysicalDevice> matching{};
+					for (const auto& device : devices) {
+						const auto props = device.getProperties(dispatcher_);
+#ifndef NDEBUG
+						std::println(stdout, "Adapter name: {}", props.deviceName.data());
+						std::println(stdout, "Adapter type: {}", vk::to_string(props.deviceType));
+#endif
+						if (props.deviceType == expectedType) {
+							matching.push_back(device);
+						}
+					}
+
+					if (!matching.empty()) {
+						devices = std::move(matching);
+					}
+					return {};
+				}
 			}, priority);
-			std::visit([](const auto&) {
 
-			}, value);
-			if (value.has_value()) {
-				return std::unexpected{ Error{ .code = Error::Code::AdapterRequestFailed } };
-			}
-			if (value.value() == true) {
-				break;
-			}
-			devices.erase(devices.begin());
-
-			if (devices.size() == 1) {
-				break;
+			if (!stepResult) {
+				return std::unexpected{ stepResult.error() };
 			}
 		}
 
 		const auto selectedDevice = devices.front();
-		auto props = selectedDevice.getProperties(dispatcher_);
+		const auto props = selectedDevice.getProperties(dispatcher_);
 
 #ifndef NDEBUG
-		std::println(stdout, "Adapter name: {}", props.deviceName.data());
+		std::println(stdout, "Selected adapter name: {}", props.deviceName.data());
+		std::println(stdout, "Selected adapter type: {}", vk::to_string(props.deviceType));
 #endif
-		const auto queueFamilyProperties = selectedDevice.getQueueFamilyProperties(dispatcher_);
-		for (auto j = 0; j < queueFamilyProperties.size(); ++j) {
-			vk::Bool32 supported{vk::False};
-			if (selectedDevice.getSurfaceSupportKHR(j, , dispatcher_) != vk::Result::eSuccess) {}
-		}
 
+		return std::unique_ptr<Adapter>(new Adapter{
+			*this,
+			selectedDevice,
+			props.deviceName.data(),
+			props.deviceType,
+			buildQueueFamilies(selectedDevice, targetSurface)
+		});
 	}
 }

@@ -1,6 +1,7 @@
 #include <cstdlib>
 #include <print>
 #include <expected>
+#include <queue>
 
 import aru;
 
@@ -26,12 +27,10 @@ int main() {
 	}
 	const auto surface = std::move(surfaceResult.value());
 
-	auto adapterRequirements = renaru::AdapterRequestProperties{
-		.isDiscreteGpu = true,
-		.isLatestVersion = true,
-		.targetSurface = &surface
-	};
-	auto adapterResult = instance->requestAdapter(adapterRequirements);
+	std::queue<renaru::AdapterPriority> adapterPriorities{};
+	adapterPriorities.emplace(&surface);
+	adapterPriorities.emplace(renaru::AdapterType::Discrete);
+	auto adapterResult = instance->requestAdapter(std::move(adapterPriorities));
 	if (!adapterResult) {
 		std::println(stderr, "Failed to request adapter: {}", static_cast<uint32_t>(adapterResult.error().code));
 	}

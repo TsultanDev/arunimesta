@@ -2,6 +2,8 @@ module;
 #include <vulkan/vulkan.hpp>
 #include <expected>
 #include <memory>
+#include <queue>
+#include <variant>
 
 export module renaru:surface;
 import :instance;
@@ -18,7 +20,7 @@ export namespace renaru {
 		Surface(const Instance&, vk::SurfaceKHR);
 		using ResultSurface = std::expected<Surface, Error>;
 		friend std::expected<Handle<Surface>, Error> Instance::createSurface(const Handle<winaru::Window>& window) const;
-		friend std::expected<Handle<Adapter>, Error> Instance::requestAdapter(std::queue<std::variant<std::optional<Handle<Surface>&>, AdapterType>>) const;
+		friend std::expected<Handle<Adapter>, Error> Instance::requestAdapter(std::queue<AdapterPriority>) const;
 
 		public:
 		~Surface() noexcept;
