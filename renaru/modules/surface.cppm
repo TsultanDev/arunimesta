@@ -18,7 +18,7 @@ export namespace renaru {
 		Surface(const Instance&, vk::SurfaceKHR);
 		using ResultSurface = std::expected<Surface, Error>;
 		friend std::expected<Handle<Surface>, Error> Instance::createSurface(const Handle<winaru::Window>& window) const;
-		friend std::expected<Handle<Adapter>, Error> Instance::requestAdapter(const std::queue<std::variant<std::optional<Handle<Surface>&>, AdapterType>>&) const;
+		friend std::expected<Handle<Adapter>, Error> Instance::requestAdapter(std::queue<std::variant<std::optional<Handle<Surface>&>, AdapterType>>) const;
 
 		public:
 		~Surface() noexcept;

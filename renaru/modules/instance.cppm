@@ -49,6 +49,6 @@ export namespace renaru {
 		Instance& operator=(Instance&&) noexcept = delete;
 
 		[[nodiscard]] std::expected<Handle<Surface>, Error> createSurface(const Handle<winaru::Window>& window) const;
-		[[nodiscard]] std::expected<Handle<Adapter>, Error> requestAdapter(const std::queue<std::variant<std::optional<Handle<Surface>&>, AdapterType>>&) const;
+		[[nodiscard]] std::expected<Handle<Adapter>, Error> requestAdapter(std::queue<std::variant<std::optional<Handle<Surface>&>, AdapterType>>) const;
 	};
 }

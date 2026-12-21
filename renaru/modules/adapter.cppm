@@ -20,8 +20,8 @@ export namespace renaru {
 		vk::PhysicalDevice							physicalDevice_			{}	;
 		const std::string							deviceName_				{}	;
 		vk::PhysicalDeviceType						deviceType_				{}	;
-		std::vector<struct AdapterQueueFamily>		adapterQueueFamilies_	{}  ;
-		struct AdapterQueueFamily {
+		std::vector<struct QueueFamily>				queueFamilies_			{}  ;
+		struct QueueFamily {
 			vk::QueueFlags						flags_			{};
 			bool								surfaceSupport_	{};
 			std::vector<struct AdapterQueue>	adapterQueues_	{};
@@ -30,8 +30,8 @@ export namespace renaru {
 			};
 		};
 
-		Adapter(const Instance& baseInstance, vk::PhysicalDevice physicalDevice, std::string_view, vk::PhysicalDeviceType);
-		friend std::expected<Handle<Adapter>, Error> Instance::requestAdapter(const std::queue<std::variant<std::optional<Handle<Surface>&>, AdapterType>>&) const;
+		Adapter(const Instance& baseInstance, vk::PhysicalDevice physicalDevice, std::string_view, vk::PhysicalDeviceType, std::vector<QueueFamily>);
+		friend std::expected<Handle<Adapter>, Error> Instance::requestAdapter(std::queue<std::variant<std::optional<Handle<Surface>&>, AdapterType>>) const;
 		friend Device;
 
 		public:

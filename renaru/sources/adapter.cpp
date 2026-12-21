@@ -8,8 +8,12 @@ module;
 
 module renaru;
 
-template<class... Ts>
-struct overloaded : Ts... { using Ts::operator()...; };
+namespace {
+	template <class... Ts>
+	struct overloaded : Ts... {
+		using Ts::operator()...;
+	};
+}
 
 namespace renaru {
 	Adapter::Adapter(const Instance& baseInstance, const vk::PhysicalDevice physicalDevice, const std::string_view name, const vk::PhysicalDeviceType type)
@@ -24,7 +28,7 @@ namespace renaru {
 		std::println(stdout, "Vulkan adapter clear!!. name: {}.", deviceName_);
 #endif
 	}
-	std::expected<Handle<Adapter>, Error> Instance::requestAdapter(const std::queue<std::variant<std::optional<Handle<Surface>&>, AdapterType>>& priorities) const {
+	std::expected<Handle<Adapter>, Error> Instance::requestAdapter(std::queue<std::variant<std::optional<Handle<Surface>&>, AdapterType>> priorities) const {
 		auto [deviceResult, devices] = instance_.enumeratePhysicalDevices(dispatcher_);
 		if (deviceResult != vk::Result::eSuccess || devices.empty()) {
 			return std::unexpected{ Error{ .code = Error::Code::AdapterRequestFailed } };
@@ -36,50 +40,95 @@ namespace renaru {
 			return std::unique_ptr<Adapter>(new Adapter{*this, devices.front(), props.deviceName.data(), props.deviceType});
 		}
 
-		auto queueDevice = std::queue{std::from_range, devices};
-		while (queueDevice.size() != 1) {
-			auto device = queueDevice.front();
-			queueDevice.pop();
+		auto adapter = Adapter(*this, VK_NULL_HANDLE, "", vk::PhysicalDeviceType::eOther, std::vector<Adapter::QueueFamily>{});
 
-			for (const auto& priority : priorities) {
-				std::visit(overloaded {
-					[this, queueDevice, device](const std::optional<Handle<Surface>&>& surface) {
-						if (!surface.has_value() || !surface.value().get()->surface_) {
-							std::println(stderr, "[Error] : None of the surfaces provided or the surface is invalid!!");
-						}
-						auto props = device.getProperties(dispatcher_);
+		while(priorities.size() > 0	) {
+			auto priority = priorities.front();
+			priorities.pop();
+
+			std::expected<vk::SurfaceKHR, Error> value = std::visit(overloaded {
+				[this, devices](const std::optional<Handle<Surface>&>& surface)->std::expected<vk::SurfaceKHR, Error> {
+					const auto device = devices.front();
+
+					if (!surface.has_value() || !surface.value().get()->surface_) {
+						std::println(stderr, "[Error] : None of the surfaces provided or the surface is invalid!!");
+					}
+					auto props = device.getProperties(dispatcher_);
 #ifndef NDEBUG
-						std::println(stdout, "Adapter name: {}", props.deviceName.data());
-						std::println(stdout, "Adapter type: {}", vk::to_string(props.deviceType));
+					std::println(stdout, "Adapter name: {}", props.deviceName.data());
+					std::println(stdout, "Adapter type: {}", vk::to_string(props.deviceType));
 #endif
-						auto queueFamilyProperties = device.getQueueFamilyProperties(dispatcher_);
-						for (auto j = 0; j < queueFamilyProperties.size(); ++j) {
-							vk::Bool32 supported{vk::False};
-							if (device.getSurfaceSupportKHR(j, surface.value().get()->surface_, &supported, dispatcher_) != vk::Result::eSuccess) {
-								return std::unexpected{ Error{ .code = Error::Code::AdapterRequestFailed } };
-							}
-							if (!supported) continue;
-
+					const auto queueFamilyProperties = device.getQueueFamilyProperties(dispatcher_);
+					for (auto j = 0; j < queueFamilyProperties.size();) {
+						vk::Bool32 supported{vk::False};
+						if (device.getSurfaceSupportKHR(j, surface.value().get()->surface_, &supported, dispatcher_) != vk::Result::eSuccess) {
+							return std::unexpected{ Error{ .code = Error::Code::AdapterRequestFailed } };
 						}
-					},
-					[](const AdapterType& type) {
+						if (!supported) { return std::unexpected{ Error{ .code = Error::Code::AdapterRequestFailed } }; }
+						break;
+					}
 
-					},
-				}, priority);
+					return surface.value().get()->surface_;
+				},
+				[this, devices](const AdapterType& type) -> std::expected<vk::SurfaceKHR, Error> {
+					const auto device = devices.front();
+					const auto props = device.getProperties(dispatcher_);
+#ifndef NDEBUG
+					std::println(stdout, "Adapter name: {}", props.deviceName.data());
+					std::println(stdout, "Adapter type: {}", vk::to_string(props.deviceType));
+#endif
+					switch (type) {
+					case AdapterType::Discrete:
+						if (props.deviceType == vk::PhysicalDeviceType::eDiscreteGpu) {
+							return ;
+						}
+						break;
+					case AdapterType::Integrated:
+						if (props.deviceType == vk::PhysicalDeviceType::eIntegratedGpu) {
+							return true;
+						}
+						break;
+					case AdapterType::CPU:
+						if (props.deviceType == vk::PhysicalDeviceType::eCpu) {
+							return true;
+						}
+						break;
+					case AdapterType::Virtual:
+						if (props.deviceType == vk::PhysicalDeviceType::eVirtualGpu) {
+							return true;
+						}
+						break;
+					}
+					return false;
+				},
+			}, priority);
+			std::visit([](const auto&) {
+
+			}, value);
+			if (value.has_value()) {
+				return std::unexpected{ Error{ .code = Error::Code::AdapterRequestFailed } };
+			}
+			if (value.value() == true) {
+				break;
+			}
+			devices.erase(devices.begin());
+
+			if (devices.size() == 1) {
+				break;
 			}
 		}
 
+		const auto selectedDevice = devices.front();
+		auto props = selectedDevice.getProperties(dispatcher_);
 
-		for (const auto& device : devices.value) {
-			const auto deviceProps = device.getProperties(dispatcher_);
 #ifndef NDEBUG
-			std::println("Adapter name: {}", deviceProps.deviceName.data());
-			std::println("API version: {}", deviceProps.apiVersion);
-			std::println("Device type: {}", deviceProps.deviceType);
+		std::println(stdout, "Adapter name: {}", props.deviceName.data());
 #endif
+		const auto queueFamilyProperties = selectedDevice.getQueueFamilyProperties(dispatcher_);
+		for (auto j = 0; j < queueFamilyProperties.size(); ++j) {
+			vk::Bool32 supported{vk::False};
+			if (selectedDevice.getSurfaceSupportKHR(j, , dispatcher_) != vk::Result::eSuccess) {}
 		}
-
-
 
 	}
 }
