@@ -24,8 +24,8 @@ export namespace renaru {
 				bool alreadyRequested_{false};
 			};
 			vk::QueueFlags				flags_			{};
-			bool						surfaceSupport_	{};
 			std::vector<AdapterQueue>	adapterQueues_	{};
+			bool						surfaceSupport_	{};
 		};
 
 		const Instance&				baseInstance_		;
@@ -48,7 +48,7 @@ export namespace renaru {
 		Adapter(Adapter&&)				noexcept = delete;
 		Adapter& operator=(Adapter&&)	noexcept = delete;
 
-		std::expected<Handle<Device>, Error> createDevice(std::string_view) const;
+		[[nodiscard]] std::expected<Handle<Device>, Error> createDevice(std::string_view) const;
 
 	};
 }

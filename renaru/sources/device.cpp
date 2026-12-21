@@ -5,6 +5,7 @@ module;
 #include <expected>
 #include <memory>
 #include <print>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -12,8 +13,8 @@ module;
 module renaru;
 
 namespace renaru {
-	Device::Device(const Adapter& adapter, const vk::Device device, const std::string_view label)
-		: baseAdapter_(adapter), device_(device), label_(label)
+	Device::Device(const Adapter& adapter, const vk::Device device, const std::string_view label, vk::detail::DispatchLoaderDynamic dispatcher)
+		: baseAdapter_(adapter), device_(device), label_(label), dispatcher_(dispatcher)
 	{
 #ifndef NDEBUG
 		std::println(stdout, "Vulkan device created successfully!!, Label: {}", label_);
@@ -28,66 +29,83 @@ namespace renaru {
 #endif
 	}
 	std::expected<Handle<Device>, Error> Adapter::createDevice(const std::string_view label) const {
-		const auto queueFamilies = physicalDevice_.getQueueFamilyProperties(baseInstance_.dispatcher_);
-		uint32_t graphicsQueueFamilyIndex = UINT32_MAX;
-		for (uint32_t i = 0; i < static_cast<uint32_t>(queueFamilies.size()); ++i) {
-			if (queueFamilies[i].queueFlags & vk::QueueFlagBits::eGraphics) {
-				graphicsQueueFamilyIndex = i;
-				break;
+		std::optional<uint32_t> graphicsFamilyIndex = std::nullopt;
+		std::optional<uint32_t> presentFamilyIndex = std::nullopt;
+
+		const auto it = std::ranges::find_if(queueFamilies_, [](const QueueFamily& queueFamily) {
+			return ((queueFamily.flags_ & vk::QueueFlagBits::eGraphics) == vk::QueueFlagBits::eGraphics) && queueFamily.surfaceSupport_;
+		});
+		if (it != queueFamilies_.end()) {
+			const auto index = static_cast<uint32_t>(std::distance(queueFamilies_.begin(), it));
+			graphicsFamilyIndex = index;
+			presentFamilyIndex = index;
+		}
+		else {
+			const auto graphics_it = std::ranges::find_if(queueFamilies_, [](const QueueFamily& queueFamily) {
+				return ((queueFamily.flags_ & vk::QueueFlagBits::eGraphics) == vk::QueueFlagBits::eGraphics);
+			});
+			if (graphics_it != queueFamilies_.end()) {
+				const auto index = static_cast<uint32_t>(std::distance(queueFamilies_.begin(), graphics_it));
+				graphicsFamilyIndex = index;
+
+			}
+			const auto present_it = std::ranges::find_if(queueFamilies_, [](const QueueFamily& queueFamily) {
+				return queueFamily.surfaceSupport_;
+			});
+			if (present_it != queueFamilies_.end()) {
+				const auto index = static_cast<uint32_t>(std::distance(queueFamilies_.begin(), present_it));
+				presentFamilyIndex = index;
 			}
 		}
-		if (graphicsQueueFamilyIndex == UINT32_MAX) {
-			return std::unexpected{ Error{ .code = Error::Code::DeviceCreateFailed } };
+		if (!graphicsFamilyIndex || !presentFamilyIndex) {
+			return std::unexpected{ Error{ .code = Error::Code::DeviceCreateFailed}};
+		}
+		const auto deviceQueueFamilyIndices = std::set<uint32_t>{graphicsFamilyIndex, presentFamilyIndex};
+		auto deviceQueueInfos = std::vector<vk::DeviceQueueCreateInfo>{};
+
+		constexpr auto queuePriorities = float{1.0f};
+		for (const auto index : deviceQueueFamilyIndices) {
+			deviceQueueInfos.emplace_back(vk::DeviceQueueCreateInfo{
+				{},
+				index,
+				1,
+				&queuePriorities,
+				nullptr
+			});
 		}
 
-		const auto extensions = physicalDevice_.enumerateDeviceExtensionProperties(nullptr, baseInstance_.dispatcher_);
-		if (extensions.result != vk::Result::eSuccess) {
-			return std::unexpected{ Error{ .code = Error::Code::DeviceCreateFailed } };
-		}
+		const auto layers = std::vector<const char*>{};
+		const auto extensions = std::vector<const char*>{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+		constexpr auto features = vk::PhysicalDeviceFeatures{};
 
-		auto enableExtensions = std::vector<const char*>{};
-		for (const auto& extension : extensions.value) {
-			if (std::strcmp(extension.extensionName, VK_KHR_SWAPCHAIN_EXTENSION_NAME) == 0) {
-				enableExtensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
-			}
-		}
-
-		constexpr float queuePriority = 1.0f;
-		const vk::DeviceQueueCreateInfo queueCreateInfo{
+		auto deviceInfo = vk::DeviceCreateInfo{
 			{},
-			graphicsQueueFamilyIndex,
-			1,
-			&queuePriority,
+			deviceQueueInfos,
+			layers,
+			extensions,
+			&features,
 			nullptr
 		};
 
-		const vk::PhysicalDeviceFeatures deviceFeatures{};
-		const vk::DeviceCreateInfo createInfo{
-			{},
-			queueCreateInfo,
-			{},
-			enableExtensions,
-			&deviceFeatures,
-			nullptr
-		};
-
-		vk::Device device{};
-		if (physicalDevice_.createDevice(&createInfo, nullptr, &device, baseInstance_.dispatcher_) != vk::Result::eSuccess) {
-			return std::unexpected{ Error{ .code = Error::Code::DeviceCreateFailed } };
+		vk::Device device = VK_NULL_HANDLE;
+		if (physicalDevice_.createDevice(&deviceInfo, nullptr, &device, baseInstance_.dispatcher_) != vk::Result::eSuccess) {
+			return std::unexpected{ Error{ .code = Error::Code::DeviceCreateFailed}};
 		}
+		auto dispatcher = baseInstance_.dispatcher_;
+		dispatcher.init(device);
 
 #ifndef NDEBUG
-		if (!label.empty() && baseInstance_.dispatcher_.vkSetDebugUtilsObjectNameEXT != nullptr) {
-			const std::string labelStr{ label };
-			const vk::DebugUtilsObjectNameInfoEXT nameInfo{
-				vk::ObjectType::eDevice,
-				reinterpret_cast<uint64_t>(static_cast<VkDevice>(device)),
-				labelStr.c_str()
-			};
-			(void)device.setDebugUtilsObjectNameEXT(nameInfo, baseInstance_.dispatcher_);
+		auto DeviceDebugInfo = vk::DebugUtilsObjectNameInfoEXT{
+			vk::ObjectType::eDevice,
+			reinterpret_cast<uint64_t>(static_cast<VkDevice>(device)),
+			label.data(),
+			nullptr
+		};
+		if (device.setDebugUtilsObjectNameEXT(&DeviceDebugInfo, dispatcher) != vk::Result::eSuccess) {
+			return std::unexpected{ Error{ .code = Error::Code::DeviceCreateFailed }};
 		}
 #endif
 
-		return std::unique_ptr<Device>(new Device{ *this, device, label });
+		return std::unique_ptr<Device>(new Device{ *this, device, label, dispatcher});
 	}
 }
