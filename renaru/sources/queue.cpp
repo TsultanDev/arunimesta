@@ -23,9 +23,7 @@ namespace renaru {
 
 		for (const auto& [index_, flags_, queueCount_, surfaceSupport_] : baseAdapter_.queueFamilies_) {
 			for (auto i = uint32_t{0}; i < queueCount_; ++i) {
-				if (counter >= labels.size()) {
-					return std::unexpected(Error{ .code = Error::Code::Unknown });
-				}
+				auto labelString = (counter < labels.size()) ? std::string{labels[i]} : std::string{""};
 
 				auto deviceQueueInfo = vk::DeviceQueueInfo2{
 					{},
@@ -37,21 +35,32 @@ namespace renaru {
 				device_.getQueue2(&deviceQueueInfo, &vkQueue, dispatcher_);
 
 #ifndef NDEBUG
-				std::string labelStr{labels[counter]};
 				auto debugObjectName = vk::DebugUtilsObjectNameInfoEXT{
 					vk::ObjectType::eQueue,
 					reinterpret_cast<uint64_t>(static_cast<VkQueue>(vkQueue)),
-					"",
+					labelString.data(),
 					nullptr
 				};
 				if (device_.setDebugUtilsObjectNameEXT(&debugObjectName, dispatcher_) != vk::Result::eSuccess) {
 					return std::unexpected(Error{ .code = Error::Code::DebugFunctionFailed });
 				}
 #endif
-				queues.emplace_back(std::unique_ptr<Queue>(new Queue(*this, vkQueue, labels[counter], flags_, surfaceSupport_)));
+				queues.emplace_back(std::unique_ptr<Queue>(new Queue(*this, vkQueue, labelString, flags_, surfaceSupport_)));
 				counter++;
 			}
 		}
 		return queues;
+	}
+	bool Queue::isGraphics() const {
+		return static_cast<bool>((static_cast<uint32_t>(flags_) & static_cast<uint32_t>(vk::QueueFlagBits::eGraphics)));
+	}
+	bool Queue::isCompute() const {
+		return static_cast<bool>((static_cast<uint32_t>(flags_) & static_cast<uint32_t>(vk::QueueFlagBits::eCompute)));
+	}
+	bool Queue::isTransfer() const {
+		return static_cast<bool>((static_cast<uint32_t>(flags_) & static_cast<uint32_t>(vk::QueueFlagBits::eTransfer)));
+	}
+	bool Queue::isPresentSupported() const {
+		return surfaceSupport_;
 	}
 }

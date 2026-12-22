@@ -1,8 +1,6 @@
 # renaru API Reference
 
-`renaru` is the project's Vulkan bootstrap, surface, and adapter module. Its facade (`renaru/modules/lib.cppm`) re-exports the `renaru:error`, `renaru:instance`, `renaru:surface`, and `renaru:adapter` partitions. The current public API provides error reporting, Vulkan version packing, instance creation, Win32 surface creation, and priority-based physical-device adapter selection.
-
-An early `renaru:device` partition (`renaru/modules/device.cppm` and `renaru/sources/device.cpp`) is present in the tree for logical device creation, but is currently commented out in `renaru/CMakeLists.txt` and `renaru/modules/lib.cppm`.
+`renaru` is the project's Vulkan bootstrap, surface, adapter, device, and queue module. Its facade (`renaru/modules/lib.cppm`) re-exports the `renaru:error`, `renaru:instance`, `renaru:surface`, `renaru:adapter`, `renaru:device`, and `renaru:queue` partitions.
 
 ## `renaru::Handle<T>`
 
@@ -10,7 +8,7 @@ An early `renaru:device` partition (`renaru/modules/device.cppm` and `renaru/sou
 template <typename T> using Handle = std::unique_ptr<T>;
 ```
 
-Owning smart-pointer alias used for `Instance`, `Surface`, `Adapter`, and `Device` handles.
+Owning smart-pointer alias used for `Instance`, `Surface`, `Adapter`, `Device`, and `Queue` handles.
 
 ## `renaru::Error`
 
@@ -29,8 +27,9 @@ A scoped `uint32_t` enum describing the failure:
 | `SurfaceCreateFailed` | `0x00000004` | Win32 Vulkan surface creation failed. |
 | `MemoryAllocationFailed` | `0x00000005` | Reserved memory allocation error; not currently returned. |
 | `AdapterRequestFailed` | `0x00000006` | Physical-device enumeration failed, returned no devices, an invalid surface was provided, or no device supported the requested surface. |
-| `DeviceCreateFailed` | `0x00000007` | Logical device creation failed (used by `renaru:device`). |
-| `Unknown` | `0xFFFFFFFF` | Reserved unknown error; not currently returned. |
+| `DeviceCreateFailed` | `0x00000007` | Logical device creation failed. |
+| `DebugFunctionFailed` | `0x00000008` | Setting a Vulkan debug utils object name failed. |
+| `Unknown` | `0xFFFFFFFF` | Reserved/general unknown error. |
 
 ### `Error::code`
 
@@ -96,14 +95,7 @@ Queries the native Win32 `(hInstance, hwnd)` pair via `window->getPointer()`, fi
 [[nodiscard]] std::expected<Handle<Adapter>, Error> requestAdapter(std::queue<AdapterPriority> priorities) const;
 ```
 
-Enumerates available physical devices via `instance_.enumeratePhysicalDevices(dispatcher_)` and narrows the candidate list using `priorities` in FIFO order:
-
-- If `priorities` is empty, logs a warning to `stderr` and returns `devices.front()` with its queue families populated (`surfaceSupport_ = false`).
-- For a `const Handle<Surface>*` priority: validates the surface pointer/handle, records it as `targetSurface`, and filters candidates to devices with at least one queue family supporting presentation (`getSurfaceSupportKHR`). Returns `AdapterRequestFailed` if the surface is invalid or no candidate supports it.
-- For an `AdapterType` priority: when more than one candidate remains, narrows candidates to those matching the corresponding `vk::PhysicalDeviceType` if at least one matches (otherwise keeps the current candidates for fallback or later priorities).
-- After processing all priorities, selects `devices.front()` (either the single narrowed device or the first remaining candidate if priorities could not narrow to one) and populates `Adapter::queueFamilies_` (including `surfaceSupport_` against `targetSurface` when provided).
-
-Returns `AdapterRequestFailed` if physical-device enumeration fails, no devices are present, an invalid surface is provided, or no device supports a requested surface.
+Enumerates available physical devices and narrows candidates using `priorities` in FIFO order (surface presentation support and `AdapterType` preference), selecting `devices.front()` if priorities do not narrow to a single device, and caching the selected device's queue-family metadata on the returned `Adapter`.
 
 ## `renaru::Surface`
 
@@ -140,23 +132,92 @@ These members are private implementation details:
 | `physicalDevice_` | `vk::PhysicalDevice` | Selected Vulkan physical device handle. |
 | `deviceName_` | `const std::string` | Cached physical device name. |
 | `deviceType_` | `vk::PhysicalDeviceType` | Cached physical device type (e.g. discrete, integrated). |
-| `queueFamilies_` | `std::vector<QueueFamily>` | Enumerated queue families for the selected physical device. Each `QueueFamily` stores `flags_` (`vk::QueueFlags`), `surfaceSupport_` (`bool`), and `adapterQueues_` (`std::vector<AdapterQueue>` sized to `queueCount`, each tracking `alreadyRequested_`). |
+| `queueFamilies_` | `std::vector<QueueFamily>` | Enumerated queue families for the selected physical device. Each `QueueFamily` stores `index_` (`uint32_t`), `flags_` (`vk::QueueFlags`), `queueCount_` (`uint32_t`), and `surfaceSupport_` (`bool`). |
 
 ### `~Adapter() noexcept`
 
-Logs adapter teardown (including `deviceName_`) in Debug builds (`!NDEBUG`). Because `vk::PhysicalDevice` is implicitly owned by the parent `vk::Instance`, no explicit Vulkan destroy call is required.
+Destructor for the adapter wrapper. Because `vk::PhysicalDevice` is implicitly owned by the parent `vk::Instance`, no explicit Vulkan destroy call is required.
 
 ### Copy and move operations
 
 Copy construction, copy assignment, move construction, and move assignment are all deleted. Transfer ownership by moving the enclosing `Handle<Adapter>`.
 
-### `createDevice` *(work in progress)*
+### `createDevice`
 
 ```cpp
-std::expected<Handle<Device>, Error> createDevice(std::string_view label) const;
+[[nodiscard]] std::expected<Handle<Device>, Error> createDevice(std::string_view label) const;
 ```
 
-Declared on `Adapter` and implemented in `renaru/sources/device.cpp`, which is currently commented out in `renaru/CMakeLists.txt` and `renaru/modules/lib.cppm`.
+Creates a logical `vk::Device` for this adapter and assigns `label` as its debug label. Returns `DeviceCreateFailed` or `DebugFunctionFailed` on failure.
+
+## `renaru::Device`
+
+A non-copyable, non-movable owner of a `vk::Device` and its device-level `vk::detail::DispatchLoaderDynamic`. It holds a `const Adapter&` reference to its parent adapter, which must outlive the `Device`. Instances are created via `Adapter::createDevice` and returned inside `Handle<Device>`.
+
+### Data members
+
+These members are private implementation details:
+
+| Member | Type | Purpose |
+| --- | --- | --- |
+| `baseAdapter_` | `const Adapter&` | Parent adapter from which the logical device was created. |
+| `device_` | `vk::Device` | Owned Vulkan logical device. |
+| `label_` | `std::string` | Debug label associated with the device. |
+| `dispatcher_` | `vk::detail::DispatchLoaderDynamic` | Device-level Vulkan-Hpp dynamic dispatcher. |
+
+### `~Device() noexcept`
+
+Destroys `device_` if valid.
+
+### Copy and move operations
+
+Copy construction, copy assignment, move construction, and move assignment are all deleted. Transfer ownership by moving the enclosing `Handle<Device>`.
+
+### `requestQueues`
+
+```cpp
+[[nodiscard]] std::expected<std::vector<Handle<Queue>>, Error> requestQueues(const std::vector<std::string_view>& labels) const;
+```
+
+Retrieves `vk::Queue` handles from the logical device, associates them with debug labels from `labels`, and returns them wrapped in `Handle<Queue>`.
+
+## `renaru::Queue`
+
+A non-copyable, non-movable wrapper around a `vk::Queue` along with its debug label, queue family flags, and surface presentation support. It holds a `const Device&` reference to its parent device, which must outlive the `Queue`. Instances are created via `Device::requestQueues` and returned inside `Handle<Queue>`.
+
+### Data members
+
+These members are private implementation details:
+
+| Member | Type | Purpose |
+| --- | --- | --- |
+| `baseDevice_` | `const Device&` | Parent logical device owning the queue. |
+| `queue_` | `vk::Queue` | Underlying Vulkan queue handle. |
+| `label_` | `std::string` | Debug label associated with the queue. |
+| `flags_` | `vk::QueueFlags` | Queue family capability flags (`vk::QueueFlagBits`). |
+| `surfaceSupport_` | `bool` | Whether the queue's family supports presenting to the target surface. |
+
+### `~Queue() noexcept`
+
+Destructor for the queue wrapper. Vulkan queues are implicitly owned by the logical device and do not require explicit destruction.
+
+### Copy and move operations
+
+Copy construction, copy assignment, move construction, and move assignment are all deleted. Transfer ownership by moving the enclosing `Handle<Queue>`.
+
+### Capability queries
+
+```cpp
+[[nodiscard]] bool isGraphics() const;
+[[nodiscard]] bool isCompute() const;
+[[nodiscard]] bool isTransfer() const;
+[[nodiscard]] bool isPresentSupported() const;
+```
+
+- `isGraphics()` — returns whether the queue family supports graphics operations.
+- `isCompute()` — returns whether the queue family supports compute operations.
+- `isTransfer()` — returns whether the queue family supports transfer operations.
+- `isPresentSupported()` — returns whether the queue family supports presenting to the target surface.
 
 ## `renaru::makeVersion`
 
@@ -172,15 +233,13 @@ Packs major, minor, and patch components into the Vulkan version integer format 
 std::expected<Handle<Instance>, Error> createInstance(std::string_view name, uint32_t version);
 ```
 
-Loads `vkGetInstanceProcAddr` via a file-scope `static vk::detail::DynamicLoader`, queries the instance version and available extensions/layers, and creates a `vk::Instance` with the supplied application name and version. Available `VK_KHR_win32_surface`, `VK_KHR_surface`, and `VK_EXT_debug_utils` extensions are enabled. In Debug builds (`!NDEBUG`), `VK_LAYER_KHRONOS_validation` is enabled when available and a debug-utils messenger is created.
-
-Asserts that `name` is non-empty and `version` is non-zero in assertion-enabled builds.
+Creates a Vulkan instance with the supplied application name and version.
 
 Example:
 
 ```cpp
-import aru;
 #include <queue>
+import aru;
 
 auto windowResult = winaru::createWindow("My Window", 800, 600);
 if (!windowResult) {
@@ -207,9 +266,21 @@ auto adapterResult = instance->requestAdapter(std::move(adapterPriorities));
 if (!adapterResult) {
 	return 1;
 }
-auto adapter = std::move(adapterResult.value());
+const auto adapter = std::move(adapterResult.value());
+
+auto deviceResult = adapter->createDevice("Main Device");
+if (!deviceResult) {
+	return 1;
+}
+const auto device = std::move(deviceResult.value());
+
+auto queuesResult = device->requestQueues({"Queue 1", "Queue 2"});
+if (!queuesResult) {
+	return 1;
+}
+const auto queues = std::move(queuesResult.value());
 ```
 
 ## API scope
 
-This reference follows the declarations in `renaru/modules/` and implementations in `renaru/sources/instance.cpp`, `renaru/sources/surface.cpp`, and `renaru/sources/adapter.cpp` (plus the work-in-progress `renaru/sources/device.cpp`). Update it whenever the public interface or behavior changes.
+This reference follows the module interface declarations in `renaru/modules/`. Update it whenever the public interface changes.

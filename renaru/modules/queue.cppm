@@ -5,7 +5,7 @@ module;
 export module renaru:queue;
 import :device;
 
-namespace renaru {
+export namespace renaru {
 	template <typename T> using Handle = std::unique_ptr<T>;
 	class Queue {
 		const Device&	baseDevice_				;
@@ -23,7 +23,12 @@ namespace renaru {
 		Queue(const Queue&)				= delete;
 		Queue& operator=(const Queue&)	= delete;
 
-		Queue(const Queue&&)			noexcept = delete;
-		Queue& operator=(const Queue&&) noexcept = delete;
+		Queue(Queue&&)			noexcept = delete;
+		Queue& operator=(Queue&&) noexcept = delete;
+
+		[[nodiscard]] bool isGraphics() const;
+		[[nodiscard]] bool isCompute() const;
+		[[nodiscard]] bool isTransfer() const;
+		[[nodiscard]] bool isPresentSupported() const;
 	};
 }

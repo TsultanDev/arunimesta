@@ -41,7 +41,7 @@ int main() {
 	}
 	const auto device = std::move(deviceResult.value());
 
-	auto queuesResult = device->requestQueues({"Queue 1", "Queue 2", "Queue 3", "Queue 4"});
+	auto queuesResult = device->requestQueues({"Queue 1", "Queue 2", "Queue 3", "Queue 4", "Queue 5", "Queue 6", "Queue 7"});
 	const auto queues = std::move(queuesResult.value());
 
 

@@ -12,7 +12,7 @@
 
 </div>
 
-**Arunimesta** is an experimental, Windows-focused C++23 project. Its current prototype uses C++23 named modules, the native Win32 API (`winaru`) for window creation and event handling, and Vulkan (`renaru`) for dynamic instance bootstrap, Win32 surface creation, and physical-device adapter selection. Logical devices, swapchains, rendering pipelines, and other engine systems are still under development.
+**Arunimesta** is an experimental, Windows-focused C++23 project. Its current prototype uses C++23 named modules, the native Win32 API (`winaru`) for window creation and event handling, and Vulkan (`renaru`) for dynamic instance bootstrap, Win32 surface creation, physical-device adapter selection, logical device creation, and queue acquisition. Swapchains, rendering pipelines, and other engine systems are still under development.
 
 ## Build
 
