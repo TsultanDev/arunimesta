@@ -5,11 +5,11 @@ module;
 module renaru;
 
 namespace renaru {
-	Queue::Queue(const Device& baseDevice, const vk::Queue queue, const std::string_view label, const vk::QueueFlags flags, const bool surfaceSupport)
-		: baseDevice_(baseDevice), queue_(queue), label_(std::string{label}), flags_(flags), surfaceSupport_(surfaceSupport)
+	Queue::Queue(const Device& baseDevice, const vk::Queue queue, const std::string_view label, const uint32_t familyIndex, const uint32_t index, const vk::QueueFlags flags, const bool surfaceSupport)
+		: baseDevice_(baseDevice), queue_(queue), label_(std::string{label}), familyIndex_(familyIndex), index_(index), flags_(flags), surfaceSupport_(surfaceSupport)
 	{
 #ifndef NDEBUG
-		std::println(stdout, "Queue requested successfully!!. label: {}", label_);
+		std::println(stdout, "Queue requested successfully!!. label: {}, family: {}, index: {}", label_, familyIndex_, index_);
 #endif
 	}
 	Queue::~Queue() noexcept {
@@ -45,7 +45,7 @@ namespace renaru {
 					return std::unexpected(Error{ .code = Error::Code::DebugFunctionFailed });
 				}
 #endif
-				queues.emplace_back(std::unique_ptr<Queue>(new Queue(*this, vkQueue, labelString, flags_, surfaceSupport_)));
+				queues.emplace_back(std::unique_ptr<Queue>(new Queue(*this, vkQueue, labelString, index_, i, flags_, surfaceSupport_)));
 				counter++;
 			}
 		}

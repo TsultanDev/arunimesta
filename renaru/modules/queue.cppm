@@ -11,10 +11,12 @@ export namespace renaru {
 		const Device&	baseDevice_				;
 		vk::Queue		queue_				{}	;
 		std::string		label_				{}	;
+		uint32_t		familyIndex_		{}	;
+		uint32_t		index_				{}	;
 		vk::QueueFlags	flags_					;
 		bool			surfaceSupport_			;
 
-		Queue(const Device&, vk::Queue, std::string_view, vk::QueueFlags, bool);
+		Queue(const Device&, vk::Queue, std::string_view, uint32_t, uint32_t, vk::QueueFlags, bool);
 		friend std::expected<std::vector<Handle<Queue>>, Error> Device::requestQueues(const std::vector<std::string_view>&) const;
 
 		public:
