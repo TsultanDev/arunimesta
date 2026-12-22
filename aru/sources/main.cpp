@@ -34,7 +34,16 @@ int main() {
 	if (!adapterResult) {
 		std::println(stderr, "Failed to request adapter: {}", static_cast<uint32_t>(adapterResult.error().code));
 	}
-	auto adapter = std::move(adapterResult.value());
+	const auto adapter = std::move(adapterResult.value());
+	auto deviceResult = adapter->createDevice("Main Device");
+	if (!deviceResult) {
+		std::println(stderr, "Failed to create device: {}", static_cast<uint32_t>(deviceResult.error().code));
+	}
+	const auto device = std::move(deviceResult.value());
+
+	auto queuesResult = device->requestQueues({"Queue 1", "Queue 2", "Queue 3", "Queue 4"});
+	const auto queues = std::move(queuesResult.value());
+
 
 	while (window->isOpen()) {
 		window->pollEvents();

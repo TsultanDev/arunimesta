@@ -1,0 +1,29 @@
+module;
+#include <memory>
+#include <vulkan/vulkan.hpp>
+#include <expected>
+export module renaru:queue;
+import :device;
+
+namespace renaru {
+	template <typename T> using Handle = std::unique_ptr<T>;
+	class Queue {
+		const Device&	baseDevice_				;
+		vk::Queue		queue_				{}	;
+		std::string		label_				{}	;
+		vk::QueueFlags	flags_					;
+		bool			surfaceSupport_			;
+
+		Queue(const Device&, vk::Queue, std::string_view, vk::QueueFlags, bool);
+		friend std::expected<std::vector<Handle<Queue>>, Error> Device::requestQueues(const std::vector<std::string_view>&) const;
+
+		public:
+		~Queue() noexcept;
+
+		Queue(const Queue&)				= delete;
+		Queue& operator=(const Queue&)	= delete;
+
+		Queue(const Queue&&)			noexcept = delete;
+		Queue& operator=(const Queue&&) noexcept = delete;
+	};
+}

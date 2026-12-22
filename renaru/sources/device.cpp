@@ -72,7 +72,8 @@ namespace renaru {
 			nullptr
 		};
 		if (device.setDebugUtilsObjectNameEXT(&DeviceDebugInfo, dispatcher) != vk::Result::eSuccess) {
-			return std::unexpected{ Error{ .code = Error::Code::DeviceCreateFailed }};
+			device.destroy(nullptr, dispatcher);
+			return std::unexpected{ Error{ .code = Error::Code::DebugFunctionFailed }};
 		}
 #endif
 

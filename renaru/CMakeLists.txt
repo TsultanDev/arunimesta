@@ -5,12 +5,14 @@ set(RENARU_MODULES
         "modules/adapter.cppm"
         "modules/surface.cppm"
         "modules/device.cppm"
+        "modules/queue.cppm"
 )
 set(RENARU_SOURCES
         "sources/instance.cpp"
         "sources/surface.cpp"
         "sources/adapter.cpp"
         "sources/device.cpp"
+        "sources/queue.cpp"
 )
 find_package(Vulkan REQUIRED)
 

@@ -14,6 +14,7 @@ export namespace renaru {
 			MemoryAllocationFailed				= 0x00000005,
 			AdapterRequestFailed				= 0x00000006,
 			DeviceCreateFailed					= 0x00000007,
+			DebugFunctionFailed					= 0x00000008,
 			Unknown								= 0xFFFFFFFF,
 		};
 		Code code{};
