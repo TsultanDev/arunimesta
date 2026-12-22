@@ -20,11 +20,9 @@ export namespace renaru {
 
 	class Adapter {
 		struct QueueFamily {
-			struct AdapterQueue {
-				bool alreadyRequested_{false};
-			};
+			uint32_t					index_			{};
 			vk::QueueFlags				flags_			{};
-			std::vector<AdapterQueue>	adapterQueues_	{};
+			uint32_t					queueCount_		{};
 			bool						surfaceSupport_	{};
 		};
 

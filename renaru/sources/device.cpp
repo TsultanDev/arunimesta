@@ -29,49 +29,19 @@ namespace renaru {
 #endif
 	}
 	std::expected<Handle<Device>, Error> Adapter::createDevice(const std::string_view label) const {
-		std::optional<uint32_t> graphicsFamilyIndex = std::nullopt;
-		std::optional<uint32_t> presentFamilyIndex = std::nullopt;
-
-		const auto it = std::ranges::find_if(queueFamilies_, [](const QueueFamily& queueFamily) {
-			return ((queueFamily.flags_ & vk::QueueFlagBits::eGraphics) == vk::QueueFlagBits::eGraphics) && queueFamily.surfaceSupport_;
-		});
-		if (it != queueFamilies_.end()) {
-			const auto index = static_cast<uint32_t>(std::distance(queueFamilies_.begin(), it));
-			graphicsFamilyIndex = index;
-			presentFamilyIndex = index;
-		}
-		else {
-			const auto graphics_it = std::ranges::find_if(queueFamilies_, [](const QueueFamily& queueFamily) {
-				return ((queueFamily.flags_ & vk::QueueFlagBits::eGraphics) == vk::QueueFlagBits::eGraphics);
-			});
-			if (graphics_it != queueFamilies_.end()) {
-				const auto index = static_cast<uint32_t>(std::distance(queueFamilies_.begin(), graphics_it));
-				graphicsFamilyIndex = index;
-
-			}
-			const auto present_it = std::ranges::find_if(queueFamilies_, [](const QueueFamily& queueFamily) {
-				return queueFamily.surfaceSupport_;
-			});
-			if (present_it != queueFamilies_.end()) {
-				const auto index = static_cast<uint32_t>(std::distance(queueFamilies_.begin(), present_it));
-				presentFamilyIndex = index;
-			}
-		}
-		if (!graphicsFamilyIndex || !presentFamilyIndex) {
-			return std::unexpected{ Error{ .code = Error::Code::DeviceCreateFailed}};
-		}
-		const auto deviceQueueFamilyIndices = std::set<uint32_t>{graphicsFamilyIndex, presentFamilyIndex};
 		auto deviceQueueInfos = std::vector<vk::DeviceQueueCreateInfo>{};
 
-		constexpr auto queuePriorities = float{1.0f};
-		for (const auto index : deviceQueueFamilyIndices) {
-			deviceQueueInfos.emplace_back(vk::DeviceQueueCreateInfo{
-				{},
-				index,
-				1,
-				&queuePriorities,
-				nullptr
-			});
+		auto priority = 1.0f;
+		for (auto& queueFamily : queueFamilies_) {
+			deviceQueueInfos.emplace_back(
+				vk::DeviceQueueCreateInfo{
+					{},
+					queueFamily.index_,
+					queueFamily.queueCount_,
+					&priority,
+					nullptr
+				}
+			);
 		}
 
 		const auto layers = std::vector<const char*>{};

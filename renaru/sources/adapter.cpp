@@ -86,9 +86,10 @@ namespace renaru {
 					}
 				}
 				families.push_back(Adapter::QueueFamily{
+					.index_ = i,
 					.flags_ = qfProps.queueFlags,
+					.queueCount_ = qfProps.queueCount,
 					.surfaceSupport_ = surfaceSupport,
-					.adapterQueues_ = std::vector<Adapter::QueueFamily::AdapterQueue>(qfProps.queueCount)
 				});
 			}
 			return families;
