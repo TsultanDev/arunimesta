@@ -9,7 +9,7 @@
 1. **Graphics-First, 2D & 3D:** Fokus awal diarahkan ke fondasi RHI Vulkan modern dan pipeline rendering 2D/3D yang kokoh sebelum sistem gameplay tingkat tinggi (ECS, audio, physics, editor).
 2. **C++23 Named Modules Sejak Hari Pertama:** Mengeliminasi ketergantungan header klasik antar-modul internal, memperketat batas antarmuka publik, dan menjaga arah dependensi tetap asiklik.
 3. **Platform-Agnostic Public API:** Seluruh API publik engine tidak membocorkan tipe OS atau Vulkan. Backend Win32 Unicode (`...W`) diimplementasikan terlebih dahulu, dengan batas modul yang siap menerima backend Linux (Wayland/X11).
-4. **Hybrid Ownership & Zero-Exception:** Kepemilikan memori bersifat eksplisit dan deterministik (`Owner<T>` + `handle::T` untuk hierarki inti, `ResourcePool` + `GenerationalHandle` untuk resource GPU dinamis, value types untuk math/desc/flags), dengan penanganan error lewat `std::expected<T, Error>`.
+4. **Hybrid Ownership, Zero Exceptions & Zero Virtualism:** Kepemilikan memori bersifat eksplisit dan deterministik (`Owner<T>` + `handle::T` untuk hierarki inti, `ResourcePool` + `GenerationalHandle` untuk resource GPU dinamis, value types untuk math/desc/flags). Penanganan error memakai `std::expected<T, Error>` tanpa C++ exceptions, serta seluruh desain menghindari `virtual`, vtable, RTTI, dan `std::function`.
 5. **Minimal & Terkendali:** Vulkan dimuat secara dinamis (`vulkan-1.dll`), sementara library pihak ketiga hanya ditambahkan jika memberikan nilai nyata dan telah disetujui pemilik proyek.
 
 ---
@@ -145,7 +145,7 @@ export namespace aru::graphics {
     class Instance;
 
     class Device {
-        void*    vkDevice{};      // handle Vulkan disimpan opaque agar header Vulkan tidak bocor
+        void*    nativeHandle{};  // handle backend disimpan opaque agar header eksternal tidak bocor
         uint32_t queueFamily{};
 
         Device(void* rawDevice, uint32_t familyIndex) noexcept;
@@ -201,7 +201,7 @@ export namespace aru::graphics {
     };
 
     class Instance {
-        void*                    vkInstance{};
+        void*                    nativeHandle{};
         std::vector<DeviceOwner> devices;
 
         explicit Instance(void* rawInstance) noexcept;
@@ -233,7 +233,7 @@ export namespace aru::graphics {
 }
 ```
 
-> **Catatan tentang `Device` Handle & `std::expected`:** Apabila sebuah `handle::T` perlu di-assign ulang atau disimpan dalam kontainer standar, tim akan memutuskan pada Phase 1–2 apakah internalnya memakai pointer non-owning tervalidasi (`T*`) atau tetap referensi `T&` dengan konstruksi in-place — tanpa mengubah kontrak publik bahwa *data class* tetap *pinned* dan semua method berada di `handle::T`.
+> **Catatan tentang `handle::T` & Assignment:** Sejak Phase 2, seluruh `handle::T` (`handle::DynLib`, `handle::Window`, `handle::Context`) memegang referensi non-owning `T&`. Copy constructor dan move constructor aktif (`= default`), sementara copy/move assignment ter-delete secara implisit. Simpan ID ringan (mis. `uint32_t windowId`) bila membutuhkan referensi yang dapat di-assign ulang di dalam kontainer, sambil menjaga *data class* tetap *pinned* dan seluruh method publik berada di `handle::T`.
 
 ### 4.2 Resource GPU Dinamis — `ResourcePool<Data>` + `GenerationalHandle`
 
@@ -259,16 +259,26 @@ Parent bertanggung jawab menghancurkan seluruh anak dalam **urutan terbalik** se
 2. `Instance` menghancurkan seluruh `DeviceOwner`, `Surface`, debug messenger, lalu `vkDestroyInstance`.
 3. `Window` dan `Context` hanya dihancurkan **setelah** `Surface` dan `Instance` selesai dihancurkan.
 
+### 4.5 Zero Exceptions & Zero Virtualism
+
+Untuk menjaga prediktabilitas performa, ukuran biner, dan alur kontrol yang eksplisit di seluruh layer engine:
+
+- **Zero Exceptions:** Penggunaan `throw`, `try`, dan `catch` dilarang. Aturan ini ditegakkan langsung oleh compiler melalui flag `-fno-exceptions` (GCC/Clang) serta `/EHs-c-` dan definisi `_HAS_EXCEPTIONS=0` (MSVC). Seluruh kegagalan yang dapat dipulihkan wajib dikembalikan melalui `aru::base::Result<T>` (`std::expected<T, Error>`) dan `aru::base::makeUnexpected(...)`.
+- **Zero Virtualism & Tanpa RTTI:** Penggunaan `virtual`, vtable, inheritance polimorfik, `dynamic_cast`, maupun type-erasure ber-overhead seperti `std::function` dilarang. RTTI dinonaktifkan lewat `-fno-rtti` (GCC/Clang) dan `/GR-` (MSVC).
+- **Compile/Link-Time Polymorphism:** Abstraksi lintas platform menggunakan **satu interface `.cppm` konkret** yang seragam di semua OS, dipasangkan dengan unit implementasi `.cpp` spesifik platform yang dipilih langsung oleh CMake pada waktu build (mis. `if(WIN32)` memilih `engine/sources/core/windowing/win32/*.cpp`).
+
 ---
 
 ## 5. Arsitektur Platform Abstraction (`aru.core:windowing.*`)
 
 - **Interface OS-Agnostic (`.cppm`):** Mendefinisikan `Context`, `Window`, `WindowDesc`, `Event` (resize, close, minimize, focus, key, mouse), `InputState`, dan `DynLib` tanpa menyebut `HWND`, `HINSTANCE`, `HMODULE`, atau tipe Linux.
-- **Implementasi Per-OS (`.cpp`):**
+- **Implementasi Per-OS (`.cpp`) via Compile/Link-Time Polymorphism:**
   - `engine/sources/core/windowing/win32/` — Backend Windows native menggunakan **Unicode (`...W`) APIs**, konversi UTF-8 ↔ `std::wstring`, dan penanganan DPI / resize / minimize yang rapi.
   - `engine/sources/core/windowing/linux/` *(Phase 7)* — Backend Linux (Wayland/X11) di balik interface `.cppm` yang sama.
-- **Jembatan ke Vulkan Surface:** `handle::Window` menyediakan deskriptor *native surface* bertipe opaque/tagged (`NativeWindowHandle`) yang hanya dikonsumsi oleh `aru.core:graphics.Surface` di unit implementasi `.cpp` platform terkait.
-- **CMake Platform Selection:** Hanya file `.cpp` backend OS aktif yang dikompilasi ke target `aru.core`.
+- **Jembatan ke Vulkan Surface:** `handle::Window` menyediakan deskriptor *native surface* bertipe opaque/tagged (`NativeSurfaceHandle`) yang hanya dikonsumsi oleh `aru.core:graphics.Surface` di unit implementasi `.cpp` platform terkait.
+- **CMake Platform Selection:** Hanya file `.cpp` backend OS aktif yang dikompilasi ke target `aru.core` (tanpa class abstrak `virtual` maupun factory dinamis).
+
+Referensi API lengkap tersedia di [docs/api/windowing.md](api/windowing.md).
 
 ---
 
@@ -307,7 +317,11 @@ arunimesta/
 ├── docs/
 │   ├── architecture.md             # Dokumen ini
 │   ├── roadmap.md                  # Roadmap bertahap Phase 0–7
-│   └── coding-style.md             # Konvensi kode & anatomi file
+│   ├── coding-style.md             # Konvensi kode & anatomi file
+│   ├── building.md                 # Panduan build, preset CMake, & test
+│   └── api/
+│       ├── base.md                 # Referensi API aru.core:base.*
+│       └── windowing.md            # Referensi API aru.core:windowing.*
 ├── engine/                         # (Langkah 2+) Library utama (`aru.core`, `aru.renderer`, `aru.engine`, `aru`)
 │   ├── CMakeLists.txt
 │   ├── modules/
@@ -343,3 +357,6 @@ arunimesta/
 - [AGENTS.md](../AGENTS.md) — Aturan orkestrasi *human-in-the-loop* & Definition of Done
 - [roadmap.md](roadmap.md) — Urutan pengembangan Phase 0–7 & milestone verifikasi
 - [coding-style.md](coding-style.md) — Konvensi penamaan, formatting, dan anatomi `.cppm` / `.cpp`
+- [building.md](building.md) — Prasyarat toolchain, flag compiler, preset, & pengujian
+- [api/base.md](api/base.md) — Referensi API `aru.core:base.*`
+- [api/windowing.md](api/windowing.md) — Referensi API `aru.core:windowing.*`

@@ -1,5 +1,6 @@
 module;
 #include <atomic>
+#include <cstdint>
 #include <cstdio>
 #include <print>
 #include <string_view>

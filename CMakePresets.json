@@ -76,7 +76,7 @@
     {
       "name": "clang-x64-debug",
       "displayName": "Clang x64 - Debug",
-      "description": "Configure Debug build with Clang-cl and Ninja",
+      "description": "Configure Debug build with Clang (clang/clang++) and Ninja",
       "inherits": "clang-base",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug"
@@ -85,7 +85,7 @@
     {
       "name": "clang-x64-release",
       "displayName": "Clang x64 - Release",
-      "description": "Configure Release build with optimizations using Clang-cl and Ninja",
+      "description": "Configure Release build with optimizations using Clang (clang/clang++) and Ninja",
       "inherits": "clang-base",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release"
@@ -204,10 +204,27 @@
       }
     },
     {
+      "name": "clang-test-release",
+      "displayName": "Test Clang x64 - Release",
+      "configurePreset": "clang-x64-release",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
       "name": "msvc-test-debug",
       "displayName": "Test MSVC x64 - Debug",
       "configurePreset": "msvc-x64-debug",
       "configuration": "Debug",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "msvc-test-release",
+      "displayName": "Test MSVC x64 - Release",
+      "configurePreset": "msvc-x64-release",
+      "configuration": "Release",
       "output": {
         "outputOnFailure": true
       }

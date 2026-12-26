@@ -2,7 +2,6 @@
 
 #include <cstddef>
 #include <cstdio>
-#include <functional>
 #include <print>
 #include <string_view>
 #include <vector>
@@ -17,9 +16,11 @@ namespace aru::test {
         }
     };
 
+    using TestFn = void (*)(TestContext&);
+
     struct TestCase {
-        std::string_view             name{};
-        std::function<void(TestContext&)> fn{};
+        std::string_view name{};
+        TestFn           fn{};
     };
 
     inline std::vector<TestCase>& registry() {
@@ -28,10 +29,10 @@ namespace aru::test {
     }
 
     struct TestRegistrar {
-        TestRegistrar(std::string_view name, std::function<void(TestContext&)> fn) {
+        TestRegistrar(std::string_view name, TestFn fn) {
             registry().push_back(TestCase{
                 .name = name,
-                .fn   = std::move(fn)
+                .fn   = fn
             });
         }
     };

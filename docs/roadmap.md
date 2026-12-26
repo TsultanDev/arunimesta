@@ -10,7 +10,7 @@ Roadmap ini disusun dengan pendekatan **Graphics-first** untuk membangun **Aruni
 | :--- | :--- | :--- | :--- | :--- |
 | **Phase 0** | Fondasi orkestrasi, arsitektur, roadmap, coding style, `.clang-format`, `templates/` | — (dokumen & konfigurasi) | Dokumen lengkap & disetujui user | Selesai |
 | **Phase 1** | Build system (`CMakeLists.txt`, cleanup referensi lama, `README.md`) & `base` | `aru.core:base.*`, `aru.core`, `aru` | Build C++23 modules hijau di GCC 16.2.0 + unit test `base` lulus | Selesai |
-| **Phase 2** | Platform & Windowing Abstraction (backend Win32 Unicode `...W`) | `aru.core:windowing.*` | `sandbox.exe` buka window, respon resize/input, tutup bersih | Belum dimulai |
+| **Phase 2** | Platform & Windowing Abstraction (backend Win32 Unicode `...W`) | `aru.core:windowing.*` | `aru_sandbox.exe` buka window, respon resize/input, mode `--smoke`, & `aru_core_windowing_tests` lulus | Selesai |
 | **Phase 3** | Vulkan 1.3/1.4 Bootstrap & Swapchain | `aru.core:graphics.*` (Loader–Sync) | Clear-color animasi halus, tahan resize/minimize, 0 validation errors | Belum dimulai |
 | **Phase 4** | Dynamic Rendering, Shader, Buffer & Pipeline (+ GPU Resource Pool) | `aru.core:graphics.*` (Buffer, Shader, Pipeline) | *First Triangle* & *Textured Quad* | Belum dimulai |
 | **Phase 5** | Math Vulkan & **2D Renderer** | `aru.core:math.*`, `aru.renderer:render2d.*` | Render ribuan sprite 2D bertekstur + Camera2D | Belum dimulai |
@@ -21,7 +21,7 @@ Roadmap ini disusun dengan pendekatan **Graphics-first** untuk membangun **Aruni
 
 ## Rincian Setiap Fase
 
-### Phase 0 — Fondasi Orkestrasi & Arsitektur *(Saat Ini)*
+### Phase 0 — Fondasi Orkestrasi & Arsitektur
 - **Deliverable:**
   - [AGENTS.md](../AGENTS.md) (protokol orkestrasi *human-in-the-loop* & Definition of Done).
   - [docs/architecture.md](architecture.md) (5-layer, C++23 module partition, hybrid ownership, desain Vulkan 1.3/1.4).
@@ -55,12 +55,13 @@ Roadmap ini disusun dengan pendekatan **Graphics-first** untuk membangun **Aruni
   - `aru.core:windowing.Event` — struktur event OS-agnostic (Close, Resize, Minimize, Focus, Key, Mouse).
   - `aru.core:windowing.Input` — polling state keyboard/mouse sederhana.
   - `aru.core:windowing.DynLib` — pemuat library dinamis (`LoadLibraryW` / `GetProcAddress` di Win32).
-  - `aru.core:windowing.Window` — *data class* `Window` (`Owner<Window>`) + `handle::Window` + penyedia `NativeWindowHandle`.
-  - `aru.core:windowing.Context` — *data class* `Context` (owner seluruh `WindowOwner`) + `handle::Context` (`createWindow`, `pollEvents`).
+  - `aru.core:windowing.Window` — *data class* `Window` (`Owner<Window>`) + `handle::Window` + penyedia `NativeSurfaceHandle`.
+  - `aru.core:windowing.Context` — *data class* `Context` (owner seluruh `WindowOwner`) + `handle::Context` (`createWindow`, `destroyWindow`, `pollEvents`, `events`, `windowCount`).
 - **Deliverable:**
   - Implementasi backend `engine/sources/core/windowing/win32/` memakai API Unicode `...W` & UTF-8 ↔ `std::wstring`.
   - Penanganan resize, minimize/restore, DPI awareness, dan penutupan window deterministik.
-- **Verifikasi:** `sandbox.exe` membuka window, mencatat event resize/keyboard/mouse ke log, dan keluar bersih tanpa crash atau leak.
+  - Unit test `aru_core_windowing_tests` dan mode CLI `aru_sandbox.exe --smoke` + interaktif.
+- **Verifikasi:** `aru_sandbox.exe` membuka window, mencatat event resize/keyboard/mouse ke log, mode `--smoke` lulus, dan keluar bersih tanpa crash atau leak.
 - **Risiko Teknis:** Re-entrancy Win32 `WndProc` saat drag-resize atau close; mitigasi dengan menyimpan pointer `Window*` via `GWLP_USERDATA` secara hati-hati dan memisahkan antrean event dari penghancuran objek.
 
 ---
@@ -70,14 +71,14 @@ Roadmap ini disusun dengan pendekatan **Graphics-first** untuk membangun **Aruni
   - `aru.core:graphics.Types` — enum/flags Vulkan-agnostic (`Format`, `PresentMode`, `QueueType`, `ImageUsage`).
   - `aru.core:graphics.Loader` — dynamic loader `vulkan-1.dll` lewat `aru::windowing::DynLib` (tanpa link `vulkan-1.lib`).
   - `aru.core:graphics.Instance` — inisialisasi `VkInstance` Vulkan 1.3/1.4 + validation layer di Debug.
-  - `aru.core:graphics.Surface` — jembatan `NativeWindowHandle` → `VkSurfaceKHR`.
+  - `aru.core:graphics.Surface` — jembatan `NativeSurfaceHandle` → `VkSurfaceKHR`.
   - `aru.core:graphics.Adapter` — enumerasi & pemilihan `VkPhysicalDevice` (cek dukungan Vulkan 1.3/1.4, Dynamic Rendering, Sync2, Timeline Semaphore).
   - `aru.core:graphics.Device` — logical device + ownership child resources.
   - `aru.core:graphics.Queue` — graphics/compute/transfer/present queues.
   - `aru.core:graphics.Swapchain` — pembuatan, acquire/present, dan rekreasinya saat resize/out-of-date.
   - `aru.core:graphics.Command` — `CommandPool` & `CommandBuffer` + wrapper Sync2 barrier & Dynamic Rendering clear.
   - `aru.core:graphics.Sync` — timeline semaphore, binary semaphore, fence, dan *frames-in-flight*.
-- **Deliverable:** Loop render clear-color beranimasi halus di `sandbox.exe` dengan sinkronisasi *frames-in-flight* (2 atau 3 frame).
+- **Deliverable:** Loop render clear-color beranimasi halus di `aru_sandbox.exe` dengan sinkronisasi *frames-in-flight* (2 atau 3 frame).
 - **Verifikasi:**
   - 0 Vulkan validation errors & 0 leak saat startup, resize berulang, minimize/restore, dan shutdown.
   - Frame pacing halus dan tidak macet saat ukuran window `0×0` (minimized).

@@ -31,11 +31,18 @@ if(MSVC OR CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
         $<$<COMPILE_LANGUAGE:CXX>:/std:c++latest>
         $<$<COMPILE_LANGUAGE:CXX>:/utf-8>
         $<$<COMPILE_LANGUAGE:CXX>:/W4>
+        $<$<COMPILE_LANGUAGE:CXX>:/EHs-c->
+        $<$<COMPILE_LANGUAGE:CXX>:/GR->
+    )
+    target_compile_definitions(arunimesta_compiler_options INTERFACE
+        $<$<COMPILE_LANGUAGE:CXX>:_HAS_EXCEPTIONS=0>
     )
 elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     target_compile_options(arunimesta_compiler_options INTERFACE
         $<$<COMPILE_LANGUAGE:CXX>:-finput-charset=UTF-8>
         $<$<COMPILE_LANGUAGE:CXX>:-fexec-charset=UTF-8>
+        $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>
+        $<$<COMPILE_LANGUAGE:CXX>:-fno-rtti>
         -Wall
         -Wextra
         $<$<CONFIG:Debug>:-O0>
@@ -49,6 +56,8 @@ elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     endif()
 elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     target_compile_options(arunimesta_compiler_options INTERFACE
+        $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>
+        $<$<COMPILE_LANGUAGE:CXX>:-fno-rtti>
         -Wall
         -Wextra
     )

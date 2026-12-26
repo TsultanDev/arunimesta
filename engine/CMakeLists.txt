@@ -13,10 +13,26 @@ target_sources(aru_core
             "modules/core/base/flags.cppm"
             "modules/core/base/log.cppm"
             "modules/core/base/pool.cppm"
+            "modules/core/windowing/event.cppm"
+            "modules/core/windowing/input.cppm"
+            "modules/core/windowing/dynlib.cppm"
+            "modules/core/windowing/window.cppm"
+            "modules/core/windowing/context.cppm"
     PRIVATE
         "sources/core/base/error.cpp"
         "sources/core/base/log.cpp"
+        "sources/core/windowing/input.cpp"
 )
+
+if(WIN32)
+    target_sources(aru_core
+        PRIVATE
+            "sources/core/windowing/win32/dynlib_win32.cpp"
+            "sources/core/windowing/win32/window_win32.cpp"
+            "sources/core/windowing/win32/context_win32.cpp"
+    )
+    target_link_libraries(aru_core PRIVATE user32)
+endif()
 
 add_library(aru STATIC)
 target_link_libraries(aru PUBLIC aru_core)

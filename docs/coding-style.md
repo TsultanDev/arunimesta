@@ -50,12 +50,13 @@ Acuan boilerplate lengkap:
 ### 2.2 Module Implementation Unit (`.cpp`)
 
 Urutan wajib di setiap file `.cpp`:
-1. `module;` diikuti `#include` header OS (`<windows.h>`) atau Vulkan (`<vulkan/vulkan.h>`) bila perlu.
+1. `module;` diikuti `#include` header OS (`<windows.h>`) atau Vulkan (`<vulkan/vulkan.h>`) bila perlu (header dan simbol backend **hanya** boleh berada di unit `.cpp` atau header internal privat yang terisolasi, tidak pernah di `.cppm`).
 2. `module aru.core;` (mendaftarkan file sebagai unit implementasi primary module).
 3. `import :...;` untuk semua partisi yang dibutuhkan implementasi.
 4. Definisi method/fungsi di dalam `namespace aru::<subnamespace> { ... }`.
 
 ```cpp
+// engine/sources/core/graphics/device.cpp (contoh unit implementasi terisolasi)
 module;
 #include <cstdint>
 #include <vulkan/vulkan.h>
@@ -66,11 +67,11 @@ import :graphics.Device;
 
 namespace aru::graphics {
     Device::Device(void* rawDevice, uint32_t familyIndex) noexcept
-        : vkDevice{rawDevice}, queueFamily{familyIndex} {
+        : nativeHandle{rawDevice}, queueFamily{familyIndex} {
     }
 
     Device::~Device() noexcept {
-        // Pelepas resource Vulkan dilakukan secara deterministik
+        // Pelepasan handle backend dilakukan secara deterministik
     }
 
     handle::Device::Device(aru::graphics::Device& target) noexcept
@@ -78,7 +79,7 @@ namespace aru::graphics {
     }
 
     void handle::Device::waitIdle() const noexcept {
-        // Panggil vkDeviceWaitIdle melalui function table device
+        // Pemanggilan fungsi backend hanya berada di file .cpp ini melalui function table device
     }
 }
 ```
@@ -126,11 +127,13 @@ Operator bitwise (`|`, `&`, `^`, `~`) disediakan secara terpusat melalui helper 
 
 ---
 
-## 5. Error Handling, Safety & Platform Rules
+## 5. Error Handling, Zero Virtualism, Safety & Platform Rules
 
-1. **Tanpa Exceptions di API Publik:** Gunakan `std::expected<T, aru::base::Error>` dan `std::unexpected(...)` untuk setiap operasi yang bisa gagal (mis. load DLL, create window, create Vulkan instance/device/swapchain).
-2. **`[[nodiscard]]`:** Wajib pada fungsi factory, lookup pool, dan setiap fungsi yang mengembalikan `std::expected`.
-3. **`noexcept`:** Wajib pada destruktor, konstruktor ringan handle non-owning, dan operasi pembersihan resource.
-4. **Win32 Unicode (`...W`):** Di unit implementasi `engine/sources/core/windowing/win32/`, selalu panggil varian Unicode (`CreateWindowExW`, `RegisterClassExW`, `LoadLibraryW`, dll.) dan konversikan string UTF-8 dari/ke `std::wstring`.
-5. **Isolasi Header Native:** Header OS (`<windows.h>`) dan Vulkan (`<vulkan/vulkan.h>`) dilarang muncul di file `.cppm` publik agar waktu kompilasi tetap ringan dan API tetap platform-agnostic.
-6. **Static Analysis:** Patuhi aturan pada [.clang-tidy](../.clang-tidy) (hindari narrowing conversion, member uninitialized, copy tak perlu, raw `new`/`delete`, dan parameter tak terpakai).
+1. **Zero Exceptions:** Dilarang menggunakan `throw`, `try`, maupun `catch` di seluruh codebase (baik `.cppm` maupun `.cpp`). Ditegakkan melalui `-fno-exceptions` (GCC/Clang) serta `/EHs-c-` + `_HAS_EXCEPTIONS=0` (MSVC). Gunakan `aru::base::Result<T>` (`std::expected<T, aru::base::Error>`) dan `aru::base::makeUnexpected(...)` untuk setiap operasi yang dapat gagal (mis. load DLL, create window, create instance/device/swapchain).
+2. **Zero Virtualism / RTTI / `std::function`:** Dilarang menggunakan `virtual`, vtable, inheritance polimorfik, `dynamic_cast`, RTTI (`-fno-rtti` / `/GR-`), maupun type-erasure mahal seperti `std::function`. Abstraksi lintas platform wajib memakai **compile/link-time polymorphism** (1 interface `.cppm` konkret + implementasi `.cpp` per OS yang dipilih CMake).
+3. **Larangan Nama Tipe/Member Backend di `.cppm`:** Seluruh file `.cppm` wajib 100% memakai penamaan dan tipe milik Arunimesta. Bahkan nama member privat, tipe, atau enum di dalam `.cppm` **dilarang** membocorkan prefiks atau simbol backend (`Vk*`, `vk*`, `HWND`, `HINSTANCE`, `DWORD`, `HMODULE`). Simpan handle native sebagai `void*` dengan nama netral seperti `nativeHandle` atau `nativeInstance`.
+4. **`[[nodiscard]]`:** Wajib pada fungsi factory, lookup pool, dan setiap fungsi yang mengembalikan `std::expected` / `aru::base::Result`.
+5. **`noexcept`:** Wajib pada destruktor, konstruktor ringan handle non-owning, dan operasi pembersihan resource.
+6. **Win32 Unicode (`...W`):** Di unit implementasi `engine/sources/core/windowing/win32/`, selalu panggil varian Unicode (`CreateWindowExW`, `RegisterClassExW`, `LoadLibraryW`, dll.) dan konversikan string UTF-8 dari/ke `std::wstring`.
+7. **Isolasi Header Native:** Header OS (`<windows.h>`) dan Vulkan (`<vulkan/vulkan.h>`) dilarang muncul di file `.cppm` publik maupun header yang diekspor agar waktu kompilasi tetap ringan dan API tetap platform-agnostic.
+8. **Static Analysis:** Patuhi aturan pada [.clang-tidy](../.clang-tidy) (hindari narrowing conversion, member uninitialized, copy tak perlu, raw `new`/`delete` di luar factory `adoptOwner`, dan parameter tak terpakai).

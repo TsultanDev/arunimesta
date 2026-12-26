@@ -24,6 +24,16 @@ Agent **WAJIB bertanya dan meminta persetujuan pemilik proyek terlebih dahulu** 
 5. **Build & Verifikasi:** Jalankan build, pengujian, dan pengecekan static/runtime yang relevan.
 6. **Laporan & Konfirmasi Langkah Berikutnya:** Laporkan hasil, bukti verifikasi, dan risiko/catatan tersisa, lalu minta persetujuan untuk melangkah ke tahap berikutnya.
 
+### Struktur 5 Divisi & Batas Tanggung Jawab
+
+| Divisi | Pelaksana / Definisi | Fokus & Batas Izin |
+| :--- | :--- | :--- |
+| **Orkestra & Arsitektur** | Agent Utama | Koordinasi *human-in-the-loop*, arsitektur C++23/Vulkan, kontrak API, review akhir |
+| **Implementasi (`cpp-coder`)** | [.agents/agents/cpp-coder.md](.agents/agents/cpp-coder.md) | `engine/`, `apps/`, `CMakeLists.txt`, `CMakePresets.json` |
+| **QA & Verifikasi (`qa-tester`)** | [.agents/agents/qa-tester.md](.agents/agents/qa-tester.md) | `tests/`, build Debug/Release, `ctest`, audit *edge-case*/lifetime & Vulkan validation |
+| **Dokumentasi (`docs-writer`)** | [.agents/agents/docs-writer.md](.agents/agents/docs-writer.md) | `docs/` (termasuk `docs/api/*.md`, `docs/building.md`) & `README.md` |
+| **Riset (`research`)** | Subagent bawaan (*read-only*) | Survei codebase, spesifikasi Win32/Vulkan, investigasi toolchain |
+
 ---
 
 ## 2. Konvensi C++23 Named Modules & Namespace
@@ -58,6 +68,7 @@ Seluruh kode inti engine dikelompokkan dalam primary module `aru.core` dengan pe
 ### Global Module Fragment & Kebocoran Header
 - Setiap `#include` wajib berada di **Global Module Fragment** (setelah `module;` dan sebelum `export module ...;`).
 - Header OS (`<windows.h>`, X11/Wayland) dan header Vulkan (`<vulkan/vulkan.h>`) **dilarang** bocor ke API publik atau layer di atasnya — simpan di unit implementasi `.cpp` atau partisi internal yang terisolasi.
+- Seluruh file `.cppm` **wajib 100% memakai penamaan dan tipe milik Arunimesta** — bahkan nama member privat, tipe, atau enum di `.cppm` **dilarang** membocorkan prefiks/simbol backend (`Vk*`, `vk*`, `HWND`, `HINSTANCE`, `DWORD`).
 
 ---
 
@@ -73,9 +84,10 @@ Seluruh kode inti engine dikelompokkan dalam primary module `aru.core` dengan pe
 3. **Tipe Ringan / Value Types** (`Vec`, `Mat`, `Quat`, `*Desc`, `enum class : uint32_t` + `*FlagBits`):
    - Struct/enum value biasa tanpa heap allocation maupun `handle::`.
 
-### Error Handling
+### Error Handling & Performa (Zero Exceptions, Zero Virtualism)
 - Gunakan `std::expected<T, Error>` (`aru::base::Result<T>`) dan `std::unexpected(...)` (`aru::base::makeUnexpected(...)`) untuk seluruh kegagalan yang dapat dipulihkan.
-- Hindari C++ exceptions di batas API engine.
+- **No Exceptions:** Dilarang memakai `throw`, `try`, maupun `catch`. Ditegakkan lewat flag compiler `-fno-exceptions` (GCC/Clang) dan `/EHs-c-` + `_HAS_EXCEPTIONS=0` (MSVC).
+- **No Virtualism:** Dilarang memakai `virtual`, vtable, inheritance polimorfik, `dynamic_cast`, RTTI (`-fno-rtti` / `/GR-`), maupun type-erasure mahal seperti `std::function`. Abstraksi lintas platform menggunakan **compile/link-time polymorphism** (1 interface `.cppm` konkret + implementasi `.cpp` yang dipilih CMake per OS).
 - Tandai fungsi yang mengembalikan error/resource penting dengan `[[nodiscard]]`, dan pastikan destruktor `noexcept`.
 
 ---

@@ -77,11 +77,11 @@ export namespace aru::base {
                 index = static_cast<uint32_t>(slots.size());
                 Slot slot{};
                 slot.data.emplace(std::forward<Args>(args)...);
-                slots.push_back(std::move(slot));
-                // Reserve freeIndices up front so destroy() and clear() never allocate or throw.
-                if (freeIndices.capacity() < slots.size()) {
-                    freeIndices.reserve(slots.size());
+                // Reserve freeIndices before pushing into slots so destroy() and clear() never allocate.
+                if (freeIndices.capacity() < slots.size() + 1u) {
+                    freeIndices.reserve(slots.size() + 1u);
                 }
+                slots.push_back(std::move(slot));
             }
 
             ++activeCount;

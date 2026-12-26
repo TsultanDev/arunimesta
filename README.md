@@ -8,22 +8,23 @@
 <img src="https://img.shields.io/badge/CMake-3.28%2B-064F8C.svg" alt="CMake 3.28+">
 <img src="https://img.shields.io/badge/Vulkan-1.3%2F1.4-AC162C.svg" alt="Vulkan 1.3/1.4">
 <img src="https://img.shields.io/badge/Platform-Windows%20x64-lightgrey.svg" alt="Windows x64">
-<img src="https://img.shields.io/badge/Status-Phase%201-orange.svg" alt="Phase 1">
+<img src="https://img.shields.io/badge/Status-Phase%202-orange.svg" alt="Phase 2">
 
 </div>
 
 **Arunimesta** adalah game engine **2D/3D berbasis Vulkan 1.3/1.4 Modern** (prioritas *Graphics-first*) yang dibangun dari nol dengan **C++23 Named Modules (`.cppm`)**, CMake ≥ 3.28, dan Ninja.
 
-Arsitektur inti memakai primary module `aru.core` (partisi `aru.core:<subnamespace>.<Type>` dengan namespace `aru::<subnamespace>` tanpa prefiks `core::`), facade publik `aru`, model kepemilikan hybrid (`Owner<T>` + `handle::T` untuk hierarki inti serta `ResourcePool` + `GenerationalHandle` untuk resource GPU dinamis), dan error handling berbasis `std::expected` tanpa C++ exceptions.
+Arsitektur inti memakai primary module `aru.core` (partisi `aru.core:<subnamespace>.<Type>` dengan namespace `aru::<subnamespace>` tanpa prefiks `core::`), facade publik `aru`, model kepemilikan hybrid (`Owner<T>` + `handle::T` untuk hierarki inti serta `ResourcePool` + `GenerationalHandle` untuk resource GPU dinamis), error handling berbasis `std::expected`, **Zero Exceptions** (`-fno-exceptions` / `/EHs-c-` + `_HAS_EXCEPTIONS=0`), dan **Zero Virtualism** (tanpa `virtual`, RTTI/`-fno-rtti`/`/GR-`, maupun `std::function`).
 
 ## Status Saat Ini
 
 - **Phase 0 (Selesai):** Fondasi orkestrasi ([AGENTS.md](AGENTS.md)), arsitektur besar, roadmap, coding style, `.clang-format`, dan boilerplate `templates/`.
-- **Phase 1 (Selesai):** Build system baru (`engine/`, `apps/sandbox/`, `tests/`), modul dasar `aru.core:base.*` (`Types`, `Owner`, `Error`, `Flags`, `Log`, `Pool`), sandbox smoke demo, dan unit test CTest.
+- **Phase 1 (Selesai):** Build system baru (`engine/`, `apps/sandbox/`, `tests/`), modul dasar `aru.core:base.*` (`Types`, `Owner`, `Error`, `Flags`, `Log`, `Pool`), sandbox smoke demo, dan unit test CTest (`aru_core_base_tests`).
+- **Phase 2 (Selesai):** Platform & windowing abstraction `aru.core:windowing.*` (`Event`, `Input`, `DynLib`, `Window`, `Context`) dengan backend Win32 Unicode (`...W`), penegakan compile-time Zero Exceptions & Zero Virtualism, unit test `aru_core_windowing_tests`, serta `aru_sandbox.exe` (mode interaktif & `--smoke`).
 
 ## Build, Test, dan Run
 
-Prasyarat: **CMake ≥ 3.28**, **Ninja**, dan compiler **C++23 dengan dukungan Named Modules** (GCC 16+, Clang, atau MSVC). Untuk fase graphics (Phase 3+), **Vulkan SDK** juga diperlukan.
+Prasyarat: **CMake ≥ 3.28**, **Ninja**, dan compiler **C++23 dengan dukungan Named Modules** (GCC 16+, Clang, atau MSVC). Untuk fase graphics (Phase 3+), **Vulkan SDK** juga diperlukan. Lihat [Panduan Build](docs/building.md) untuk daftar preset, opsi CMake, dan troubleshooting lengkap.
 
 ### GCC (MinGW UCRT64) — Debug
 
@@ -31,7 +32,8 @@ Prasyarat: **CMake ≥ 3.28**, **Ninja**, dan compiler **C++23 dengan dukungan N
 cmake --preset gcc-x64-debug
 cmake --build --preset build-debug
 ctest --preset test-debug
-.\build\gcc-x64-debug\apps\sandbox\aru_sandbox.exe
+.\build\gcc-x64-debug\apps\sandbox\aru_sandbox.exe          # mode interaktif
+.\build\gcc-x64-debug\apps\sandbox\aru_sandbox.exe --smoke  # smoke check headless/CI
 ```
 
 ### GCC (MinGW UCRT64) — Release
@@ -52,11 +54,16 @@ ctest --preset clang-test-debug
 cmake --preset msvc-x64-debug
 cmake --build --preset msvc-build-debug
 ctest --preset msvc-test-debug
+
+# Release test presets juga tersedia: clang-test-release & msvc-test-release
 ```
 
 ## Dokumentasi
 
 - [AGENTS.md](AGENTS.md) — Protokol orkestrasi & aturan kerja
+- [Panduan Build](docs/building.md) — Prasyarat, preset CMake, target, & troubleshooting
+- [Referensi API Base](docs/api/base.md) — Dokumentasi lengkap `aru.core:base.*` & facade `aru`
+- [Referensi API Windowing](docs/api/windowing.md) — Dokumentasi lengkap `aru.core:windowing.*`
 - [Arsitektur Besar](docs/architecture.md)
 - [Roadmap Phase 0–7](docs/roadmap.md)
 - [Coding Style](docs/coding-style.md)

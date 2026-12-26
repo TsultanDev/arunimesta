@@ -1,0 +1,275 @@
+# Panduan Build, Test, dan Run — Arunimesta Engine
+
+Dokumen ini menjelaskan prasyarat toolchain, opsi dan target CMake, seluruh preset di [CMakePresets.json](../CMakePresets.json), perintah build/test/run, serta troubleshooting khusus **C++23 Named Modules** untuk **Arunimesta Engine**.
+
+---
+
+## 1. Prasyarat Toolchain
+
+| Komponen | Kebutuhan Minimum / Catatan |
+| :--- | :--- |
+| **CMake** | ≥ **3.28** (wajib untuk dukungan `FILE_SET CXX_MODULES` dan `CMAKE_CXX_SCAN_FOR_MODULES`) |
+| **Build Tool** | **Ninja** (untuk preset GCC & Clang) atau **Visual Studio 18 2026** (untuk preset MSVC) |
+| **Compiler C++23** | Mendukung **C++23 Named Modules (`.cppm`)** dan `<print>` / `<expected>` / `<format>` (GCC, Clang, atau MSVC) |
+| **Vulkan SDK** | Diperlukan mulai **Phase 3+** (graphics/RHI Vulkan 1.3/1.4; belum ditautkan pada Phase 1–2) |
+
+### Lingkungan Lokal Terverifikasi
+
+Sebagaimana tercatat di [AGENTS.md](../AGENTS.md):
+- `g++ 16.2.0` (MSYS2 UCRT64)
+- `cmake 4.5.2`
+- `ninja 1.13.2`
+- `Vulkan SDK 1.4.363.1` (disiapkan untuk Phase 3+)
+
+---
+
+## 2. Opsi, Konfigurasi & Target CMake
+
+Seluruh konfigurasi berikut mengacu pada [CMakeLists.txt](../CMakeLists.txt), [engine/CMakeLists.txt](../engine/CMakeLists.txt), [apps/sandbox/CMakeLists.txt](../apps/sandbox/CMakeLists.txt), dan [tests/CMakeLists.txt](../tests/CMakeLists.txt).
+
+### Pengaturan Standar Bahasa Global
+
+- `CMAKE_CXX_STANDARD = 23`, `CMAKE_CXX_STANDARD_REQUIRED = ON`, `CMAKE_CXX_EXTENSIONS = OFF`
+- `CMAKE_CXX_SCAN_FOR_MODULES = ON`
+- `CMAKE_C_STANDARD = 23`, `CMAKE_C_STANDARD_REQUIRED = ON`, `CMAKE_C_EXTENSIONS = OFF`
+- `CMAKE_EXPORT_COMPILE_COMMANDS = ON`
+
+### Opsi CMake
+
+| Opsi | Default | Deskripsi |
+| :--- | :--- | :--- |
+| `ARU_BUILD_SANDBOX` | `ON` | Membangun executable sandbox (`apps/sandbox`) |
+| `ARU_BUILD_TESTS` | `ON` | Mengaktifkan `enable_testing()` dan membangun unit test CTest (`tests`) |
+
+### Definisi Preprocessor
+
+| Definisi | Kondisi | Dampak Saat Ini (Phase 2) |
+| :--- | :--- | :--- |
+| `ARU_DEBUG=1` | Konfigurasi `Debug` | Default `LogLevel` adalah `LogLevel::Trace` |
+| `ARU_DEBUG=0` | Selain `Debug` (mis. `Release`) | Default `LogLevel` adalah `LogLevel::Info` |
+
+### Flag & Link per Toolchain (`arunimesta_compiler_options`)
+
+Seluruh toolchain menegakkan **Zero Exceptions** dan **Zero Virtualism / RTTI** secara langsung pada level compiler.
+
+| Kondisi Compiler | Compile Options & Definitions (`CXX`) | Link Libraries / Options |
+| :--- | :--- | :--- |
+| `MSVC` atau `CMAKE_CXX_COMPILER_FRONTEND_VARIANT == "MSVC"` | `/std:c++latest`, `/utf-8`, `/W4`, `/EHs-c-`, `/GR-`, definisi `_HAS_EXCEPTIONS=0` | — |
+| `GNU` (`CMAKE_CXX_COMPILER_ID == "GNU"`) | `-finput-charset=UTF-8`, `-fexec-charset=UTF-8`, `-fno-exceptions`, `-fno-rtti`, `-Wall`, `-Wextra`, `-O0` (khusus `Debug`) | Pada `MINGW`: link `stdc++exp` dan link option `-Wl,--allow-multiple-definition` (khusus `Debug`) |
+| `Clang` (`CMAKE_CXX_COMPILER_ID MATCHES "Clang"`, non-MSVC frontend) | `-fno-exceptions`, `-fno-rtti`, `-Wall`, `-Wextra` | — |
+
+### Target CMake
+
+| Target | Tipe | Sumber Utama | Dependensi / Keterangan |
+| :--- | :--- | :--- | :--- |
+| `arunimesta_compiler_options` | `INTERFACE` | [CMakeLists.txt](../CMakeLists.txt) | Fitur `c_std_23`, `cxx_std_23`, `ARU_DEBUG`, flag compiler (termasuk Zero Exceptions/RTTI), & opsi link MinGW |
+| `aru_core` | `STATIC` | [engine/CMakeLists.txt](../engine/CMakeLists.txt) | `FILE_SET CXX_MODULES`: `modules/core/lib.cppm`, `base/{types,owner,error,flags,log,pool}.cppm`, `windowing/{event,input,dynlib,window,context}.cppm`. `PRIVATE`: `sources/core/base/{error,log}.cpp`, `sources/core/windowing/input.cpp`, serta di bawah `if(WIN32)`: `sources/core/windowing/win32/{dynlib,window,context}_win32.cpp`. Link `PUBLIC arunimesta_compiler_options`; pada `WIN32`: link `PRIVATE user32`. |
+| `aru` | `STATIC` | [engine/CMakeLists.txt](../engine/CMakeLists.txt) | `FILE_SET CXX_MODULES`: `modules/aru.cppm`. Link `PUBLIC aru_core`. |
+| `aru_sandbox` | Executable | [apps/sandbox/CMakeLists.txt](../apps/sandbox/CMakeLists.txt) | `main.cpp`. Link `PRIVATE aru`. Dibangun bila `ARU_BUILD_SANDBOX=ON`. Mendukung mode interaktif dan `--smoke`. |
+| `aru_core_base_tests` | Executable + CTest | [tests/CMakeLists.txt](../tests/CMakeLists.txt) | `core_base_tests.cpp`. Link `PRIVATE aru`. Didaftarkan via `add_test(NAME aru_core_base_tests COMMAND aru_core_base_tests)`. Dibangun bila `ARU_BUILD_TESTS=ON`. |
+| `aru_core_windowing_tests` | Executable + CTest | [tests/CMakeLists.txt](../tests/CMakeLists.txt) | `core_windowing_tests.cpp`. Link `PRIVATE aru`. Didaftarkan via `add_test(NAME aru_core_windowing_tests COMMAND aru_core_windowing_tests)`. Dibangun bila `ARU_BUILD_TESTS=ON`. |
+
+---
+
+## 3. Referensi Lengkap CMake Presets
+
+[CMakePresets.json](../CMakePresets.json) menggunakan skema **versi 8** (`cmakeMinimumRequired: 3.28.0`). Seluruh `configurePresets` saat ini memiliki kondisi `hostSystemName == "Windows"`.
+
+### `configurePresets`
+
+Base preset tersembunyi (`hidden: true`):
+
+| Preset Base | Generator | Compiler C / C++ | `binaryDir` | `installDir` |
+| :--- | :--- | :--- | :--- | :--- |
+| `msvc-base` | `Visual Studio 18 2026` (`x64`) | Default MSVC | `${sourceDir}/build/${presetName}` | `${sourceDir}/build/install/${presetName}` |
+| `clang-base` | `Ninja` (`x64`, `host=x64` external) | `clang` / `clang++` | `${sourceDir}/build/${presetName}` | `${sourceDir}/build/install/${presetName}` |
+| `gcc-base` | `Ninja` (`x64`, `host=x64` external) | `gcc` / `g++` | `${sourceDir}/build/${presetName}` | `${sourceDir}/build/install/${presetName}` |
+
+Preset konfigurasi publik:
+
+| Nama Preset | Inherits | Tipe Build / Multi-Config | Catatan |
+| :--- | :--- | :--- | :--- |
+| `msvc-x64-debug` | `msvc-base` | Multi-config (`Debug;Release`) | Visual Studio 18 2026 x64 |
+| `msvc-x64-release` | `msvc-base` | Multi-config (`Debug;Release`) | Visual Studio 18 2026 x64 |
+| `clang-x64-debug` | `clang-base` | `CMAKE_BUILD_TYPE=Debug` | Ninja + `clang`/`clang++` |
+| `clang-x64-release` | `clang-base` | `CMAKE_BUILD_TYPE=Release` | Ninja + `clang`/`clang++` |
+| `gcc-x64-debug` | `gcc-base` | `CMAKE_BUILD_TYPE=Debug` | Ninja + `gcc`/`g++` |
+| `gcc-x64-release` | `gcc-base` | `CMAKE_BUILD_TYPE=Release` | Ninja + `gcc`/`g++` |
+
+> **Catatan:** Pada `clang-x64-debug` dan `clang-x64-release`, deskripsi di `CMakePresets.json` sudah selaras dengan `clang-base`: **`Clang (clang/clang++) and Ninja`** (`CMAKE_C_COMPILER=clang`, `CMAKE_CXX_COMPILER=clang++`).
+
+### `buildPresets`
+
+| Nama Preset | `configurePreset` | `configuration` |
+| :--- | :--- | :--- |
+| `msvc-build-debug` | `msvc-x64-debug` | `Debug` |
+| `msvc-build-release` | `msvc-x64-release` | `Release` |
+| `clang-build-debug` | `clang-x64-debug` | `Debug` |
+| `clang-build-release` | `clang-x64-release` | `Release` |
+| `build-debug` | `gcc-x64-debug` | `Debug` |
+| `build-release` | `gcc-x64-release` | `Release` |
+
+> **Perhatikan penamaan:** Preset build untuk GCC adalah **`build-debug`** dan **`build-release`** (tanpa prefiks `gcc-`).
+
+### `testPresets`
+
+Seluruh preset test mengaktifkan `output.outputOnFailure = true`.
+
+| Nama Preset | `configurePreset` | `configuration` |
+| :--- | :--- | :--- |
+| `test-debug` | `gcc-x64-debug` | *(single-config)* |
+| `test-release` | `gcc-x64-release` | *(single-config)* |
+| `clang-test-debug` | `clang-x64-debug` | *(single-config)* |
+| `clang-test-release` | `clang-x64-release` | *(single-config)* |
+| `msvc-test-debug` | `msvc-x64-debug` | `Debug` |
+| `msvc-test-release` | `msvc-x64-release` | `Release` |
+
+### `workflowPresets`
+
+Seluruh workflow menjalankan langkah `configure` diikuti `build` (**belum** mencakup langkah `test`):
+
+| Nama Workflow | Langkah 1 (`configure`) | Langkah 2 (`build`) |
+| :--- | :--- | :--- |
+| `msvc-x64-debug` | `msvc-x64-debug` | `msvc-build-debug` |
+| `msvc-x64-release` | `msvc-x64-release` | `msvc-build-release` |
+| `clang-x64-debug` | `clang-x64-debug` | `clang-build-debug` |
+| `clang-x64-release` | `clang-x64-release` | `clang-build-release` |
+| `gcc-x64-debug` | `gcc-x64-debug` | `build-debug` |
+| `gcc-x64-release` | `gcc-x64-release` | `build-release` |
+
+---
+
+## 4. Perintah Configure, Build, Test, dan Run
+
+### 4.1 GCC (MinGW UCRT64) — Debug
+
+```powershell
+cmake --preset gcc-x64-debug
+cmake --build --preset build-debug
+ctest --preset test-debug
+
+# Jalankan sandbox (mode interaktif / smoke) & unit test langsung
+.\build\gcc-x64-debug\apps\sandbox\aru_sandbox.exe
+.\build\gcc-x64-debug\apps\sandbox\aru_sandbox.exe --smoke
+.\build\gcc-x64-debug\tests\aru_core_base_tests.exe
+.\build\gcc-x64-debug\tests\aru_core_windowing_tests.exe
+```
+
+Atau ringkas configure + build memakai workflow:
+
+```powershell
+cmake --workflow --preset gcc-x64-debug
+ctest --preset test-debug
+```
+
+### 4.2 GCC (MinGW UCRT64) — Release
+
+```powershell
+cmake --preset gcc-x64-release
+cmake --build --preset build-release
+ctest --preset test-release
+
+.\build\gcc-x64-release\apps\sandbox\aru_sandbox.exe --smoke
+.\build\gcc-x64-release\tests\aru_core_base_tests.exe
+.\build\gcc-x64-release\tests\aru_core_windowing_tests.exe
+```
+
+### 4.3 Clang — Debug & Release
+
+```powershell
+# Debug
+cmake --preset clang-x64-debug
+cmake --build --preset clang-build-debug
+ctest --preset clang-test-debug
+.\build\clang-x64-debug\apps\sandbox\aru_sandbox.exe --smoke
+
+# Release
+cmake --preset clang-x64-release
+cmake --build --preset clang-build-release
+ctest --preset clang-test-release
+.\build\clang-x64-release\apps\sandbox\aru_sandbox.exe --smoke
+```
+
+### 4.4 MSVC (Visual Studio 18 2026) — Debug & Release
+
+```powershell
+# Debug
+cmake --preset msvc-x64-debug
+cmake --build --preset msvc-build-debug
+ctest --preset msvc-test-debug
+.\build\msvc-x64-debug\apps\sandbox\Debug\aru_sandbox.exe --smoke
+
+# Release
+cmake --preset msvc-x64-release
+cmake --build --preset msvc-build-release
+ctest --preset msvc-test-release
+.\build\msvc-x64-release\apps\sandbox\Release\aru_sandbox.exe --smoke
+```
+
+### 4.5 Mode CLI `aru_sandbox.exe`
+
+Berdasarkan [apps/sandbox/main.cpp](../apps/sandbox/main.cpp):
+
+| Mode / Argumen | Perilaku |
+| :--- | :--- |
+| `aru_sandbox.exe` *(tanpa argumen)* | **Mode Interaktif:** membuka window terlihat (`1280×720`, resizable, centered, High-DPI, judul `"Arunimesta Sandbox — Phase 2"`), mencatat event window/keyboard/mouse/scroll ke log (~16 ms per iterasi), dan keluar bersih saat tombol close ditekan atau `Escape` ditekan. |
+| `aru_sandbox.exe --smoke` | **Mode Smoke (Headless/CI):** membuat window tersembunyi `640×360`, menjalankan 3× `pollEvents()`, menguji `setTitle()`, memvalidasi `nativeSurfaceHandle()`, memuat `kernel32.dll` via `loadDynLib()` dan memanggil `GetCurrentProcessId`, menguji `requestClose()`/`shouldClose()`, menghancurkan window, mencetak log `"Smoke passed ..."`, lalu keluar dengan exit code `0`. |
+
+### 4.6 Menonaktifkan Sandbox atau Unit Tests
+
+```powershell
+cmake --preset gcc-x64-debug -DARU_BUILD_SANDBOX=OFF -DARU_BUILD_TESTS=OFF
+cmake --build --preset build-debug
+```
+
+---
+
+## 5. Catatan Penting MinGW (MSYS2 UCRT64)
+
+1. **`stdc++exp` untuk `<print>`:** Implementasi `aru.core:base.Log` memakai `std::println` (`<print>`). Pada GCC MinGW, simbol `<print>` berada di pustaka tambahan `stdc++exp`, sehingga [CMakeLists.txt](../CMakeLists.txt) secara otomatis menambahkan `target_link_libraries(arunimesta_compiler_options INTERFACE stdc++exp)`.
+2. **`-Wl,--allow-multiple-definition` pada Debug:** Dikonfigurasi khusus pada blok `if(MINGW)` untuk build `Debug` dengan `-O0` guna menghindari konflik simbol duplikat antar-unit modul/template saat debug build di MinGW.
+3. **Encoding UTF-8:** Build GNU meneruskan `-finput-charset=UTF-8` dan `-fexec-charset=UTF-8` khusus untuk kompilasi `CXX`.
+4. **Target di luar `arunimesta_compiler_options`:** Pastikan target executable/library baru selalu menautkan `aru` atau `aru_core` (yang meneruskan `arunimesta_compiler_options` secara `PUBLIC`) agar konfigurasi MinGW dan `ARU_DEBUG` ikut diwariskan.
+
+---
+
+## 6. Troubleshooting C++23 Named Modules
+
+### Cache BMI / Dependency Scan Basi
+- **Gejala:** Error BMI (*Built Module Interface*) tidak cocok, modul tidak ditemukan, atau error aneh setelah mengubah urutan `import`/`export`, mengganti nama partisi, atau memperbarui compiler.
+- **Solusi:** Hapus direktori build preset terkait (mis. `build\gcc-x64-debug`), lalu jalankan configure dan build ulang:
+  ```powershell
+  Remove-Item -Recurse -Force .\build\gcc-x64-debug
+  cmake --preset gcc-x64-debug
+  cmake --build --preset build-debug
+  ```
+
+### Validasi Manual `g++ -fmodules` (Jangan Kotori Repo dengan `gcm.cache`)
+- Saat menjalankan uji sintaks `g++ -std=c++23 -fmodules` secara manual di luar direktori build CMake, jalankan dari direktori sementara (`$env:TEMP`) agar folder `gcm.cache` tidak tercipta di dalam repositori:
+  ```powershell
+  Push-Location $env:TEMP
+  g++ -std=c++23 -fmodules -fsyntax-only C:\Codebase\arunimesta\engine\modules\core\base\types.cppm
+  Pop-Location
+  ```
+
+### Error `std::print` / `std::println` Tidak Ter-resolve di MinGW
+- Pastikan konfigurasi memakai `CMakeLists.txt` proyek ini sehingga `stdc++exp` tertaut melalui `arunimesta_compiler_options`, serta gunakan MSYS2 **UCRT64** GCC yang sudah berada di `PATH`.
+
+### Error Compiler atau Generator Tidak Ditemukan
+- Pastikan `cmake`, `ninja`, dan `gcc`/`g++` (atau `clang`/`clang++`) tersedia di `PATH` pada sesi PowerShell saat ini.
+- Untuk preset `msvc-*`, pastikan Visual Studio 18 2026 beserta workload C++ x64 sudah terpasang.
+
+### File `.cppm` / `.cpp` Baru Tidak Dikenali
+- Setiap module interface unit (`.cppm`) wajib didaftarkan pada blok `PUBLIC FILE_SET CXX_MODULES` di [engine/CMakeLists.txt](../engine/CMakeLists.txt), dan unit implementasi (`.cpp`) pada blok `PRIVATE`.
+- Bila menambahkan *module partition* baru pada `aru.core`, jangan lupa menambahkan `export import :<PartitionName>;` di [engine/modules/core/lib.cppm](../engine/modules/core/lib.cppm).
+
+---
+
+## 7. Referensi Terkait
+
+- [AGENTS.md](../AGENTS.md) — Protokol orkestrasi, toolchain lokal, & Definition of Done
+- [Referensi API Base](api/base.md) — Dokumentasi lengkap `aru.core:base.*` & facade `aru`
+- [Referensi API Windowing](api/windowing.md) — Dokumentasi lengkap `aru.core:windowing.*`
+- [Arsitektur Besar](architecture.md) — Desain 5-layer & model modul C++23
+- [Coding Style](coding-style.md) — Konvensi penamaan, formatting, & anatomi file `.cppm`/`.cpp`
+- [Roadmap Phase 0–7](roadmap.md) — Tahapan pengembangan & kebutuhan dependensi per fase
