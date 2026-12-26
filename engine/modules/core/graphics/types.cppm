@@ -1,0 +1,135 @@
+module;
+#include <compare>
+#include <cstdint>
+#include <format>
+#include <string>
+#include <string_view>
+
+export module aru.core:graphics.Types;
+
+import :base.Types;
+import :base.Flags;
+
+export namespace aru::graphics {
+    struct ApiVersion {
+        uint32_t major{0u};
+        uint32_t minor{0u};
+        uint32_t patch{0u};
+
+        [[nodiscard]] constexpr bool operator==(const ApiVersion&) const noexcept  = default;
+        [[nodiscard]] constexpr auto operator<=>(const ApiVersion&) const noexcept = default;
+
+        [[nodiscard]] constexpr bool isAtLeast(uint32_t requiredMajor, uint32_t requiredMinor) const noexcept {
+            return (major > requiredMajor) || (major == requiredMajor && minor >= requiredMinor);
+        }
+
+        [[nodiscard]] std::string format() const {
+            return std::format("{}.{}.{}", major, minor, patch);
+        }
+    };
+
+    enum class AdapterType : uint32_t {
+        Unknown    = 0,
+        Discrete   = 1,
+        Integrated = 2,
+        Virtual    = 3,
+        Cpu        = 4
+    };
+
+    [[nodiscard]] constexpr std::string_view adapterTypeName(AdapterType type) noexcept {
+        switch (type) {
+            case AdapterType::Discrete:
+                return "Discrete";
+            case AdapterType::Integrated:
+                return "Integrated";
+            case AdapterType::Virtual:
+                return "Virtual";
+            case AdapterType::Cpu:
+                return "Cpu";
+            case AdapterType::Unknown:
+            default:
+                return "Unknown";
+        }
+    }
+
+    enum class AdapterPreference : uint32_t {
+        HighPerformance = 0,
+        LowPower        = 1,
+        Any             = 2
+    };
+
+    enum class QueueFlag : uint32_t {
+        None     = 0x00000000,
+        Graphics = 0x00000001,
+        Compute  = 0x00000002,
+        Transfer = 0x00000004,
+        Present  = 0x00000008,
+        FlagMax  = 0xFFFFFFFF
+    };
+
+    using QueueFlagBits = uint32_t;
+
+    enum class FeatureFlag : uint32_t {
+        None                = 0x00000000,
+        DynamicRendering    = 0x00000001,
+        Synchronization2    = 0x00000002,
+        TimelineSemaphore   = 0x00000004,
+        BufferDeviceAddress = 0x00000008,
+        DescriptorIndexing  = 0x00000010,
+        Swapchain           = 0x00000020,
+        Api14               = 0x00000040,
+        FlagMax             = 0xFFFFFFFF
+    };
+
+    using FeatureFlagBits = uint32_t;
+
+    enum class Format : uint32_t {
+        Unknown        = 0,
+        R8G8B8A8Unorm  = 1,
+        R8G8B8A8Srgb   = 2,
+        B8G8R8A8Unorm  = 3,
+        B8G8R8A8Srgb   = 4,
+        D32Sfloat      = 5,
+        D24UnormS8Uint = 6
+    };
+
+    enum class PresentMode : uint32_t {
+        Immediate   = 0,
+        Mailbox     = 1,
+        Fifo        = 2,
+        FifoRelaxed = 3
+    };
+
+    enum class ImageUsageFlag : uint32_t {
+        None                   = 0x00000000,
+        TransferSrc            = 0x00000001,
+        TransferDst            = 0x00000002,
+        Sampled                = 0x00000004,
+        Storage                = 0x00000008,
+        ColorAttachment        = 0x00000010,
+        DepthStencilAttachment = 0x00000020,
+        FlagMax                = 0xFFFFFFFF
+    };
+
+    using ImageUsageFlagBits = uint32_t;
+
+    struct ClearColor {
+        float r{0.0f};
+        float g{0.0f};
+        float b{0.0f};
+        float a{1.0f};
+    };
+
+    struct Extent2D {
+        uint32_t width{0u};
+        uint32_t height{0u};
+
+        [[nodiscard]] constexpr bool operator==(const Extent2D&) const noexcept = default;
+    };
+
+    struct QueueFamilyInfo {
+        uint32_t                    familyIndex{aru::base::invalidIndex};
+        uint32_t                    queueCount{0u};
+        aru::base::Flags<QueueFlag> flags{};
+    };
+}

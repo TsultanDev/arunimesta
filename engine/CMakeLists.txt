@@ -1,5 +1,12 @@
+find_package(Vulkan REQUIRED)
+
 add_library(aru_core STATIC)
-target_link_libraries(aru_core PUBLIC arunimesta_compiler_options)
+target_link_libraries(aru_core
+    PUBLIC
+        arunimesta_compiler_options
+    PRIVATE
+        Vulkan::Headers
+)
 
 target_sources(aru_core
     PUBLIC
@@ -18,10 +25,23 @@ target_sources(aru_core
             "modules/core/windowing/dynlib.cppm"
             "modules/core/windowing/window.cppm"
             "modules/core/windowing/context.cppm"
+            "modules/core/graphics/types.cppm"
+            "modules/core/graphics/loader.cppm"
+            "modules/core/graphics/surface.cppm"
+            "modules/core/graphics/adapter.cppm"
+            "modules/core/graphics/queue.cppm"
+            "modules/core/graphics/device.cppm"
+            "modules/core/graphics/instance.cppm"
     PRIVATE
         "sources/core/base/error.cpp"
         "sources/core/base/log.cpp"
         "sources/core/windowing/input.cpp"
+        "sources/core/graphics/vulkan/loader_vulkan.cpp"
+        "sources/core/graphics/vulkan/surface_vulkan.cpp"
+        "sources/core/graphics/vulkan/adapter_vulkan.cpp"
+        "sources/core/graphics/vulkan/queue_vulkan.cpp"
+        "sources/core/graphics/vulkan/device_vulkan.cpp"
+        "sources/core/graphics/vulkan/instance_vulkan.cpp"
 )
 
 if(WIN32)

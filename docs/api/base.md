@@ -16,7 +16,7 @@ Dokumen ini adalah referensi API resmi untuk seluruh partisi fondasi Layer 1 pad
 
 | Modul | File Interface (`.cppm`) | Keterangan |
 | :--- | :--- | :--- |
-| `aru.core` | [engine/modules/core/lib.cppm](../../engine/modules/core/lib.cppm) | Primary module inti; me-re-export `:base.Types`, `:base.Owner`, `:base.Error`, `:base.Flags`, `:base.Log`, dan `:base.Pool` |
+| `aru.core` | [engine/modules/core/lib.cppm](../../engine/modules/core/lib.cppm) | Primary module inti; me-re-export `:base.*` (`Types`, `Owner`, `Error`, `Flags`, `Log`, `Pool`), `:windowing.*` (`Event`, `Input`, `DynLib`, `Window`, `Context`), dan `:graphics.*` Phase 3A (`Types`, `Loader`, `Surface`, `Adapter`, `Queue`, `Device`, `Instance`) |
 | `aru` | [engine/modules/aru.cppm](../../engine/modules/aru.cppm) | Facade publik engine; me-re-export `aru.core` |
 
 ### Partisi `aru.core:base.*`
@@ -511,6 +511,8 @@ Contoh lengkap yang terkompilasi dan diuji pada repo dapat dilihat di [apps/sand
 ## 9. Referensi Terkait
 
 - [AGENTS.md](../../AGENTS.md) — Konvensi modul, hybrid ownership, & aturan kerja
+- [Referensi API Windowing](windowing.md) — Dokumentasi lengkap `aru.core:windowing.*`
+- [Referensi API Graphics](graphics.md) — Dokumentasi lengkap `aru.core:graphics.*` (Phase 3A)
 - [Panduan Build](../building.md) — Prasyarat, preset CMake, target, & troubleshooting
 - [Arsitektur Besar](../architecture.md) — Desain 5-layer & pola Factory → Product
 - [Coding Style](../coding-style.md) — Aturan penamaan, formatting, & anatomi `.cppm` / `.cpp`

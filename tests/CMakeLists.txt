@@ -13,3 +13,11 @@ add_executable(aru_core_windowing_tests
 target_link_libraries(aru_core_windowing_tests PRIVATE aru)
 
 add_test(NAME aru_core_windowing_tests COMMAND aru_core_windowing_tests)
+
+add_executable(aru_core_graphics_tests
+    "core_graphics_tests.cpp"
+)
+
+target_link_libraries(aru_core_graphics_tests PRIVATE aru)
+
+add_test(NAME aru_core_graphics_tests COMMAND aru_core_graphics_tests)

@@ -11,7 +11,8 @@ Roadmap ini disusun dengan pendekatan **Graphics-first** untuk membangun **Aruni
 | **Phase 0** | Fondasi orkestrasi, arsitektur, roadmap, coding style, `.clang-format`, `templates/` | — (dokumen & konfigurasi) | Dokumen lengkap & disetujui user | Selesai |
 | **Phase 1** | Build system (`CMakeLists.txt`, cleanup referensi lama, `README.md`) & `base` | `aru.core:base.*`, `aru.core`, `aru` | Build C++23 modules hijau di GCC 16.2.0 + unit test `base` lulus | Selesai |
 | **Phase 2** | Platform & Windowing Abstraction (backend Win32 Unicode `...W`) | `aru.core:windowing.*` | `aru_sandbox.exe` buka window, respon resize/input, mode `--smoke`, & `aru_core_windowing_tests` lulus | Selesai |
-| **Phase 3** | Vulkan 1.3/1.4 Bootstrap & Swapchain | `aru.core:graphics.*` (Loader–Sync) | Clear-color animasi halus, tahan resize/minimize, 0 validation errors | Belum dimulai |
+| **Phase 3A** | Vulkan 1.3/1.4 Bootstrap (dynamic loader, instance, surface, adapter, queue, device) | `aru.core:graphics.*` (`Types`, `Loader`, `Surface`, `Adapter`, `Queue`, `Device`, `Instance`) | `aru_core_graphics_tests` & `aru_sandbox.exe --smoke` lulus, 0 validation errors | Selesai |
+| **Phase 3B** | Swapchain, Command, Sync & Animated Clear Screen | `aru.core:graphics.*` (`Swapchain`, `Command`, `Sync`) | Clear-color animasi halus, tahan resize/minimize, 0 validation errors | Berikutnya |
 | **Phase 4** | Dynamic Rendering, Shader, Buffer & Pipeline (+ GPU Resource Pool) | `aru.core:graphics.*` (Buffer, Shader, Pipeline) | *First Triangle* & *Textured Quad* | Belum dimulai |
 | **Phase 5** | Math Vulkan & **2D Renderer** | `aru.core:math.*`, `aru.renderer:render2d.*` | Render ribuan sprite 2D bertekstur + Camera2D | Belum dimulai |
 | **Phase 6** | **3D Renderer** & Frame Graph | `aru.renderer:graph.*`, `aru.renderer:render3d.*` | Scene 3D bertekstur + pencahayaan PBR dasar + Camera3D interaktif | Belum dimulai |
@@ -66,15 +67,25 @@ Roadmap ini disusun dengan pendekatan **Graphics-first** untuk membangun **Aruni
 
 ---
 
-### Phase 3 — Vulkan 1.3/1.4 Bootstrap & Swapchain (`aru.core:graphics.*`)
+### Phase 3A — Vulkan 1.3/1.4 Bootstrap (`aru.core:graphics.*`) — Selesai
 - **Partisi Modul:**
-  - `aru.core:graphics.Types` — enum/flags Vulkan-agnostic (`Format`, `PresentMode`, `QueueType`, `ImageUsage`).
-  - `aru.core:graphics.Loader` — dynamic loader `vulkan-1.dll` lewat `aru::windowing::DynLib` (tanpa link `vulkan-1.lib`).
-  - `aru.core:graphics.Instance` — inisialisasi `VkInstance` Vulkan 1.3/1.4 + validation layer di Debug.
-  - `aru.core:graphics.Surface` — jembatan `NativeSurfaceHandle` → `VkSurfaceKHR`.
-  - `aru.core:graphics.Adapter` — enumerasi & pemilihan `VkPhysicalDevice` (cek dukungan Vulkan 1.3/1.4, Dynamic Rendering, Sync2, Timeline Semaphore).
-  - `aru.core:graphics.Device` — logical device + ownership child resources.
-  - `aru.core:graphics.Queue` — graphics/compute/transfer/present queues.
+  - `aru.core:graphics.Types` — enum/flags/value types backend-agnostic (`ApiVersion`, `AdapterType`, `AdapterPreference`, `QueueFlag`, `FeatureFlag`, `Format`, `PresentMode`, `ImageUsageFlag`, `ClearColor`, `Extent2D`, `QueueFamilyInfo`).
+  - `aru.core:graphics.Loader` — dynamic loader `vulkan-1.dll` / `libvulkan.so.1` lewat `aru::windowing::DynLib` (header-only `Vulkan::Headers`, `#define VK_NO_PROTOTYPES`, tanpa link `vulkan-1.lib`).
+  - `aru.core:graphics.Surface` — jembatan `NativeSurfaceHandle` → handle surface opaque (`uint64_t`), diisolasi di `surface_vulkan.cpp`.
+  - `aru.core:graphics.Adapter` — enumerasi & pemilihan adapter (cek dukungan baseline Vulkan 1.3: Dynamic Rendering, Sync2, Timeline Semaphore, Buffer Device Address, Descriptor Indexing, Swapchain; dukungan presentasi surface; skor `HighPerformance`/`LowPower`/`Any`).
+  - `aru.core:graphics.Queue` — handle queue non-owning (`graphics`, `present`, `compute`, `transfer`) dengan `waitIdle()`.
+  - `aru.core:graphics.Device` — logical device + ownership `QueueOwner`, deduplikasi queue family & berbagi `QueueOwner`, opt-in Vulkan 1.4 (`enableApi14IfSupported`, tanpa aktivasi spekulatif struct fitur Vulkan 1.4).
+  - `aru.core:graphics.Instance` — negosiasi versi API Vulkan 1.3/1.4, `ValidationMode` (`Auto`/`Enabled`/`Disabled`), `requireValidation`, penghitung error/warning atomik, dan kepemilikan deterministik (`devices` → `surfaces` → `adapters` → debug messenger → native instance → `loader`).
+- **Deliverable:**
+  - Header internal GMF `engine/sources/core/graphics/vulkan/vulkan_internal.hpp` dan 6 unit implementasi `engine/sources/core/graphics/vulkan/*_vulkan.cpp`.
+  - Konfigurasi `find_package(Vulkan REQUIRED)` (tanpa `COMPONENTS Headers`) + `PRIVATE Vulkan::Headers` di `engine/CMakeLists.txt`.
+  - Unit test `aru_core_graphics_tests` ([tests/core_graphics_tests.cpp](../tests/core_graphics_tests.cpp)), bootstrap graphics di `aru_sandbox.exe` (interaktif & `--smoke`), dan referensi API [docs/api/graphics.md](api/graphics.md).
+- **Verifikasi:** `aru_core_graphics_tests` (`ApiVersion`, `Loader`, mode validasi & enumerasi adapter, lifecycle end-to-end `Surface`/`Adapter`/`Device`/`Queue`, siklus berulang teardown `Instance` sebelum `Context`, plus `static_assert` `PinnedDataClass` & non-polimorfik) serta verifikasi `0 validation errors` pada `aru_sandbox.exe --smoke`.
+
+---
+
+### Phase 3B — Swapchain, Command, Sync & Animated Clear Screen (`aru.core:graphics.*`) — Berikutnya
+- **Partisi Modul:**
   - `aru.core:graphics.Swapchain` — pembuatan, acquire/present, dan rekreasinya saat resize/out-of-date.
   - `aru.core:graphics.Command` — `CommandPool` & `CommandBuffer` + wrapper Sync2 barrier & Dynamic Rendering clear.
   - `aru.core:graphics.Sync` — timeline semaphore, binary semaphore, fence, dan *frames-in-flight*.
