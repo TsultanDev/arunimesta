@@ -178,6 +178,41 @@
       "configuration": "Release"
     }
   ],
+  "testPresets": [
+    {
+      "name": "test-debug",
+      "displayName": "Test GCC x64 - Debug",
+      "configurePreset": "gcc-x64-debug",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "test-release",
+      "displayName": "Test GCC x64 - Release",
+      "configurePreset": "gcc-x64-release",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "clang-test-debug",
+      "displayName": "Test Clang x64 - Debug",
+      "configurePreset": "clang-x64-debug",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "msvc-test-debug",
+      "displayName": "Test MSVC x64 - Debug",
+      "configurePreset": "msvc-x64-debug",
+      "configuration": "Debug",
+      "output": {
+        "outputOnFailure": true
+      }
+    }
+  ],
   "workflowPresets": [
     {
       "name": "msvc-x64-debug",

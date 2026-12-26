@@ -1,0 +1,133 @@
+# Roadmap Pengembangan — Arunimesta Engine
+
+Roadmap ini disusun dengan pendekatan **Graphics-first** untuk membangun **Arunimesta Engine** (2D/3D Vulkan 1.3/1.4, C++23 Named Modules) secara bertahap dan terukur. Setiap perpindahan fase dan penambahan dependensi eksternal **wajib mendapat persetujuan pemilik proyek** sesuai [AGENTS.md](../AGENTS.md).
+
+---
+
+## Ringkasan Fase (Phase 0 – Phase 7)
+
+| Fase | Fokus Utama | Primary Module / Partisi Baru | Milestone Verifikasi | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **Phase 0** | Fondasi orkestrasi, arsitektur, roadmap, coding style, `.clang-format`, `templates/` | — (dokumen & konfigurasi) | Dokumen lengkap & disetujui user | Selesai |
+| **Phase 1** | Build system (`CMakeLists.txt`, cleanup referensi lama, `README.md`) & `base` | `aru.core:base.*`, `aru.core`, `aru` | Build C++23 modules hijau di GCC 16.2.0 + unit test `base` lulus | Selesai |
+| **Phase 2** | Platform & Windowing Abstraction (backend Win32 Unicode `...W`) | `aru.core:windowing.*` | `sandbox.exe` buka window, respon resize/input, tutup bersih | Belum dimulai |
+| **Phase 3** | Vulkan 1.3/1.4 Bootstrap & Swapchain | `aru.core:graphics.*` (Loader–Sync) | Clear-color animasi halus, tahan resize/minimize, 0 validation errors | Belum dimulai |
+| **Phase 4** | Dynamic Rendering, Shader, Buffer & Pipeline (+ GPU Resource Pool) | `aru.core:graphics.*` (Buffer, Shader, Pipeline) | *First Triangle* & *Textured Quad* | Belum dimulai |
+| **Phase 5** | Math Vulkan & **2D Renderer** | `aru.core:math.*`, `aru.renderer:render2d.*` | Render ribuan sprite 2D bertekstur + Camera2D | Belum dimulai |
+| **Phase 6** | **3D Renderer** & Frame Graph | `aru.renderer:graph.*`, `aru.renderer:render3d.*` | Scene 3D bertekstur + pencahayaan PBR dasar + Camera3D interaktif | Belum dimulai |
+| **Phase 7** | Engine Core & Ekspansi Lintas Platform | `aru.engine:*`, backend Linux | Demo game mini 2D/3D end-to-end | Belum dimulai |
+
+---
+
+## Rincian Setiap Fase
+
+### Phase 0 — Fondasi Orkestrasi & Arsitektur *(Saat Ini)*
+- **Deliverable:**
+  - [AGENTS.md](../AGENTS.md) (protokol orkestrasi *human-in-the-loop* & Definition of Done).
+  - [docs/architecture.md](architecture.md) (5-layer, C++23 module partition, hybrid ownership, desain Vulkan 1.3/1.4).
+  - [docs/roadmap.md](roadmap.md) (dokumen ini).
+  - [docs/coding-style.md](coding-style.md) (konvensi penamaan, anatomi `.cppm`/`.cpp`, formatting).
+  - Penyelarasan [.clang-format](../.clang-format) & perapian syntax [templates/](../templates/).
+- **Verifikasi:** Validasi syntax C++23 template dengan `g++ 16.2.0` (`-std=c++23 -fmodules -fsyntax-only`), audit konsistensi konvensi, dan pemeriksaan `git status`.
+
+---
+
+### Phase 1 — Build System & Core Base (`aru.core:base.*`)
+- **Partisi Modul:**
+  - `aru.core:base.Types` — konstanta & utilitas dasar berbasis `<cstdint>`/`<cstddef>` (`invalidIndex`, `invalidGeneration`, `Platform`, `currentPlatform()`, `platformName()`).
+  - `aru.core:base.Owner` — `template <typename T> using Owner = std::unique_ptr<T>;` khusus untuk *data class*.
+  - `aru.core:base.Error` — tipe `Error`, `ErrorCode`, helper `std::expected` / `std::unexpected`.
+  - `aru.core:base.Log` — logging ringan terlevel (`Trace/Debug/Info/Warn/Error`) memakai `<print>`.
+  - `aru.core:base.Flags` — helper bitwise untuk `enum class : uint32_t` + `*FlagBits`.
+  - `aru.core:base.Pool` — `GenerationalHandle<Tag>` & `ResourcePool<Data, Tag>`.
+  - `aru.core` (`engine/modules/core/lib.cppm`) & `aru` (`engine/modules/aru.cppm`).
+- **Deliverable:**
+  - Membersihkan referensi folder lama (`winaru`, `renaru`, `aru`) di `CMakeLists.txt` dan memperbarui `README.md`.
+  - Menyiapkan `engine/`, `apps/sandbox/`, dan `tests/`.
+  - Evaluasi penggunaan test runner ringan (atau harness tes C++ minimal buatan sendiri tanpa dependensi eksternal — dimintakan persetujuan user).
+- **Verifikasi:** Configure & build preset GCC Debug + Release berhasil tanpa warning baru; unit test `Owner`, `Error`, `Flags`, dan `ResourcePool`/`GenerationalHandle` lulus 100%.
+- **Risiko Teknis:** Perbedaan perilaku *module dependency scanning* CMake 4.x / Ninja pada GCC 16.2.0 vs Clang/MSVC; mitigasi dengan menjaga semua `FILE_SET CXX_MODULES` eksplisit dan memverifikasi sejak unit pertama.
+
+---
+
+### Phase 2 — Platform & Windowing Layer (`aru.core:windowing.*`)
+- **Partisi Modul:**
+  - `aru.core:windowing.Event` — struktur event OS-agnostic (Close, Resize, Minimize, Focus, Key, Mouse).
+  - `aru.core:windowing.Input` — polling state keyboard/mouse sederhana.
+  - `aru.core:windowing.DynLib` — pemuat library dinamis (`LoadLibraryW` / `GetProcAddress` di Win32).
+  - `aru.core:windowing.Window` — *data class* `Window` (`Owner<Window>`) + `handle::Window` + penyedia `NativeWindowHandle`.
+  - `aru.core:windowing.Context` — *data class* `Context` (owner seluruh `WindowOwner`) + `handle::Context` (`createWindow`, `pollEvents`).
+- **Deliverable:**
+  - Implementasi backend `engine/sources/core/windowing/win32/` memakai API Unicode `...W` & UTF-8 ↔ `std::wstring`.
+  - Penanganan resize, minimize/restore, DPI awareness, dan penutupan window deterministik.
+- **Verifikasi:** `sandbox.exe` membuka window, mencatat event resize/keyboard/mouse ke log, dan keluar bersih tanpa crash atau leak.
+- **Risiko Teknis:** Re-entrancy Win32 `WndProc` saat drag-resize atau close; mitigasi dengan menyimpan pointer `Window*` via `GWLP_USERDATA` secara hati-hati dan memisahkan antrean event dari penghancuran objek.
+
+---
+
+### Phase 3 — Vulkan 1.3/1.4 Bootstrap & Swapchain (`aru.core:graphics.*`)
+- **Partisi Modul:**
+  - `aru.core:graphics.Types` — enum/flags Vulkan-agnostic (`Format`, `PresentMode`, `QueueType`, `ImageUsage`).
+  - `aru.core:graphics.Loader` — dynamic loader `vulkan-1.dll` lewat `aru::windowing::DynLib` (tanpa link `vulkan-1.lib`).
+  - `aru.core:graphics.Instance` — inisialisasi `VkInstance` Vulkan 1.3/1.4 + validation layer di Debug.
+  - `aru.core:graphics.Surface` — jembatan `NativeWindowHandle` → `VkSurfaceKHR`.
+  - `aru.core:graphics.Adapter` — enumerasi & pemilihan `VkPhysicalDevice` (cek dukungan Vulkan 1.3/1.4, Dynamic Rendering, Sync2, Timeline Semaphore).
+  - `aru.core:graphics.Device` — logical device + ownership child resources.
+  - `aru.core:graphics.Queue` — graphics/compute/transfer/present queues.
+  - `aru.core:graphics.Swapchain` — pembuatan, acquire/present, dan rekreasinya saat resize/out-of-date.
+  - `aru.core:graphics.Command` — `CommandPool` & `CommandBuffer` + wrapper Sync2 barrier & Dynamic Rendering clear.
+  - `aru.core:graphics.Sync` — timeline semaphore, binary semaphore, fence, dan *frames-in-flight*.
+- **Deliverable:** Loop render clear-color beranimasi halus di `sandbox.exe` dengan sinkronisasi *frames-in-flight* (2 atau 3 frame).
+- **Verifikasi:**
+  - 0 Vulkan validation errors & 0 leak saat startup, resize berulang, minimize/restore, dan shutdown.
+  - Frame pacing halus dan tidak macet saat ukuran window `0×0` (minimized).
+- **Risiko Teknis:** Swapchain recreation pada Win32 ketika minimized (`width == 0 || height == 0`) dan penghancuran `Surface` sebelum `Window`; mitigasi dengan jeda present saat minimized dan urutan destruksi eksplisit di `docs/architecture.md`.
+
+---
+
+### Phase 4 — Dynamic Rendering, Shader, Buffer & Pipeline
+- **Partisi Modul:**
+  - `aru.core:graphics.Memory` — alokator memori GPU (evaluasi **VMA** vs alokator kustom atas persetujuan user).
+  - `aru.core:graphics.Buffer` — `ResourcePool` + `GenerationalHandle<BufferTag>` (staging, vertex, index, uniform/storage, BDA).
+  - `aru.core:graphics.Shader` — pemuat SPIR-V (evaluasi **Slang** / **shaderc** / compile offline `glslc`/`slangc` atas persetujuan user).
+  - `aru.core:graphics.Pipeline` — `ResourcePool` + `GenerationalHandle<PipelineTag>` dengan Vulkan 1.3 Dynamic Rendering.
+  - `aru.core:graphics.Descriptor` — descriptor layout/set awal (desain siap menuju Bindless).
+- **Deliverable:** *First Triangle* dan *Textured Quad* memakai Dynamic Rendering + Synchronization2 + GPU Resource Pool.
+- **Verifikasi:** Output visual benar, 0 validation errors, *deferred destruction* buffer/pipeline teruji saat rekreasinya di runtime.
+- **Evaluasi Dependensi (butuh persetujuan user sebelum Phase 4 dimulai):**
+  - Apakah memakai **Vulkan Memory Allocator (VMA)** atau menulis alokator sendiri.
+  - Toolchain shader: **Slang**, **shaderc**, atau kompilasi offline ke SPIR-V via Vulkan SDK (`glslc`/`slangc`).
+
+---
+
+### Phase 5 — Core Math & 2D Renderer (`aru.core:math.*`, `aru.renderer:render2d.*`)
+- **Partisi Modul:**
+  - `aru.core:math.*` — `Vec2/3/4`, `Mat3/4`, `Quat`, `Transform`, proyeksi orthographic & perspective standar Vulkan (Y-flip/depth `[0, 1]`).
+  - `aru.core:graphics.Image` — `Image`, `ImageView`, `Sampler` di dalam `ResourcePool` + upload staging.
+  - `aru.renderer:render2d.*` — `Texture2D`, `Camera2D`, `SpriteBatch`, descriptor indexing / bindless texture array.
+- **Deliverable:** Batch renderer 2D mampu menggambar sprite bertekstur dengan alpha blending, tint warna, rotasi, skala, dan *camera pan/zoom*.
+- **Verifikasi:** Demo stress test ribuan sprite 2D berjalan lancar dengan draw call ter-batch & 0 validation errors.
+- **Evaluasi Dependensi:** Loader gambar ringan (mis. `stb_image` atau parser PNG/BMP sendiri) jika disetujui user.
+
+---
+
+### Phase 6 — 3D Renderer & Frame Graph (`aru.renderer:graph.*`, `aru.renderer:render3d.*`)
+- **Partisi Modul:**
+  - `aru.renderer:graph.FrameGraph` — deklarasi pass, resource lifetime & transisi barrier Sync2 otomatis.
+  - `aru.renderer:render3d.Camera` — `Camera3D` (perspective Vulkan, kontrol FPS/orbit).
+  - `aru.renderer:render3d.Mesh` — vertex/index mesh, normal, UV, tangent, frustum culling dasar.
+  - `aru.renderer:render3d.Material` — material PBR dasar (albedo, metallic/roughness, normal map) + lighting directional/point.
+- **Deliverable:** Scene 3D bertekstur dengan depth buffer, pencahayaan PBR dasar, dan kamera interaktif.
+- **Verifikasi:** Demo scene 3D tanpa z-fighting, barrier Sync2 terverifikasi 0 validation errors.
+- **Evaluasi Dependensi:** Loader model 3D (mis. `cgltf` / `fastgltf`) atas persetujuan user.
+
+---
+
+### Phase 7 — Engine Core & Ekspansi Lintas Platform (`aru.engine:*`)
+- **Partisi Modul & Fitur:**
+  - `aru.engine:App` & fixed-timestep game loop (pemisahan update tetap & interpolasi render).
+  - `aru.engine:Scene` — entity/component storage (ECS sederhana), hierarchy transform.
+  - `aru.engine:Asset` — asset registry & hot-reload shader.
+  - Evaluasi modul tambahan: Audio, Physics, Debug UI (mis. ImGui docking), dan **backend Linux (Wayland/X11)** di `engine/sources/core/windowing/linux/`.
+- **Deliverable:** Demo game mini 2D/3D end-to-end berjalan stabil di Windows (dan fondasi Linux bila dijadwalkan).
+- **Verifikasi:** Uji main interaktif, stabilitas memori jangka panjang, dan build lintas preset (GCC/Clang/MSVC).

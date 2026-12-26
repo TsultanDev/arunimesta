@@ -1,0 +1,46 @@
+module;
+#include <memory>
+
+export module aru.core:templateNamespace.TemplateClass;
+
+export namespace aru::templateNamespace {
+    namespace handle {
+        class TemplateClass;
+    }
+
+    class FactoryClass;
+
+    class TemplateClass {
+        int    a{};
+        float& b;
+
+        TemplateClass(float& bRef) noexcept;
+        void privateFunc();
+
+        friend class handle::TemplateClass;
+        friend class FactoryClass;
+
+        public:
+        ~TemplateClass() noexcept;
+
+        TemplateClass(const TemplateClass&)            = delete;
+        TemplateClass& operator=(const TemplateClass&) = delete;
+
+        TemplateClass(TemplateClass&&) noexcept            = delete;
+        TemplateClass& operator=(TemplateClass&&) noexcept = delete;
+    };
+
+    using TemplateClassOwner = std::unique_ptr<TemplateClass>;
+
+    namespace handle {
+        class TemplateClass {
+            aru::templateNamespace::TemplateClass& baseClass;
+
+            public:
+            explicit TemplateClass(aru::templateNamespace::TemplateClass& target) noexcept;
+
+            void func();
+            int  otherFunc() const;
+        };
+    }
+}

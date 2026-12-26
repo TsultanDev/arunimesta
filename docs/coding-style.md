@@ -1,29 +1,136 @@
-# Coding Style
+# Coding Style — Arunimesta Engine
 
-Use the conventions already established in the file or subsystem you are changing. The project is early in development and existing source files do not yet use one completely uniform formatting style; avoid reformatting unrelated code.
+Panduan ini menyelaraskan seluruh kode C++23 **Arunimesta Engine** dengan konfigurasi resmi di [.clang-format](../.clang-format), [.clang-tidy](../.clang-tidy), dan boilerplate di [templates/](../templates/).
 
-## C++ and modules
+---
 
-- Target C++23. CMake also enables C23 for C sources; keep both language standards required and disable compiler extensions as configured at the root.
-- Use named modules for the project APIs. Put necessary textual includes in the global module fragment (`module;`) before the module declaration.
-- Do not put conflicting `#define` macros before `#include` in individual module units; define shared preprocessor macros (such as `VULKAN_HPP_NO_EXCEPTIONS` and `VK_USE_PLATFORM_WIN32_KHR`) in the target's `CMakeLists.txt`.
-- In a module implementation unit, declare the primary module before importing other modules. Register module interface units in the target's `FILE_SET CXX_MODULES` list.
-- Keep module facades focused on re-exporting the intended public partitions.
+## 1. Konvensi Penamaan
 
-## Naming and layout
+| Elemen | Pola | Contoh |
+| :--- | :--- | :--- |
+| Primary module inti | `aru.core` | `export module aru.core;` |
+| Partisi modul inti | `aru.core:<subnamespace>.<TypeOrFunction>` | `aru.core:graphics.Instance`, `aru.core:windowing.Window`, `aru.core:base.Owner` |
+| Primary module layer atas | `aru.<layer>` | `aru.renderer`, `aru.engine`, facade `aru` |
+| Partisi layer atas | `aru.<layer>:<subnamespace>.<TypeOrFunction>` | `aru.renderer:render2d.SpriteBatch`, `aru.renderer:render3d.MeshPass` |
+| Namespace C++ | `aru::<subnamespace>` (**tanpa `core::`**) | `namespace aru::graphics`, `namespace aru::windowing`, `namespace aru::base` |
+| Namespace behavioral handle | `handle` (bersarang di dalam namespace pemilik) | `aru::graphics::handle::Instance` |
+| Class / Struct / Enum / Alias | `PascalCase` | `Instance`, `DeviceCreateDesc`, `QueueFlags`, `DeviceOwner` |
+| Alias kepemilikan data class | `<Type>Owner` atau `aru::base::Owner<Type>` | `using DeviceOwner = aru::base::Owner<Device>;` |
+| Fungsi / Method / Member | `camelCase` | `createDevice()`, `waitIdle()`, `baseClass`, `queueFamily` |
+| Enumerator | `PascalCase` (nilai hex untuk bitmask flags) | `None = 0x00000000`, `Graphics = 0x00000001`, `EnumMax = 0xFFFFFFFF` |
+| Nama file interface (`.cppm`) | `snake_case` atau `lowercase` sesuai tipe | `engine/modules/core/graphics/instance.cppm` |
+| Nama file implementasi (`.cpp`) | Mencerminkan file `.cppm` | `engine/sources/core/graphics/instance.cpp` |
 
-- Use descriptive names that match the surrounding code. Current types use `PascalCase`; functions generally use `camelCase`; private data members use a trailing underscore.
-- Follow the indentation and brace layout of the file being edited. Existing files include both tabs and spaces, so prefer a consistent local style over broad formatting changes.
-- Keep includes/imports near the start of the translation unit and group standard-library, third-party, and project dependencies clearly.
+> **Peringatan Penting:**
+> - **Jangan** gunakan keyword C++ (mis. `template`) sebagai nama modul/partisi.
+> - **Jangan** gunakan identifier yang diawali angka (mis. `:2d`, `:3d`, `namespace aru::2d`) — gunakan `render2d` dan `render3d`.
+> - **Jangan** menambahkan `core::` di dalam namespace C++ (`aru::core::graphics` **salah**; gunakan `aru::graphics`).
 
-## Ownership and errors
+---
 
-- Give Win32 and Vulkan resources one clear owner and release them through RAII in the owning object's destructor. Destroy dependent Vulkan objects (such as surfaces and debug messengers) before their parent instance.
-- Existing owning wrappers (`Window`, `Instance`, `Surface`, `Adapter`, `Device`, `Queue`) delete both copy and move operations and are exposed via `Handle<T>` (`std::unique_ptr<T>`).
-- Use `std::expected` and `std::unexpected` for recoverable operation failures at APIs that already follow that pattern. Keep error codes explicit and handle failures (including early returns) at call sites.
+## 2. Anatomi File C++23 Module
 
-## CMake
+### 2.1 Module Interface Unit (`.cppm`)
 
-- Keep target-specific sources, module file sets, compile definitions, compile features, and link dependencies in the corresponding subdirectory `CMakeLists.txt`.
-- Reuse the root `arunimesta_compiler_options` interface target for project compiler options rather than duplicating common flags.
-- Keep preset names and documentation aligned with `CMakePresets.json`.
+Urutan wajib di setiap file `.cppm`:
+1. **Global Module Fragment (`module;` + `#include`)** — hanya jika butuh header standar/eksternal.
+2. **Module Partition Declaration (`export module aru.core:<subnamespace>.<Name>;`)**.
+3. **Partition Imports (`import :...;`)** — hanya impor yang benar-benar dibutuhkan antarmuka (arah Factory → Product, hindari siklus).
+4. **Exported Namespace (`export namespace aru::<subnamespace> { ... }`)**:
+   - Forward declaration `namespace handle { class T; }` dan Factory class jika diperlukan.
+   - *Data class* `T` (pinned: copy & move `= delete`, konstruktor `private`, destruktor `public noexcept`, `friend class handle::T;`, `friend class Factory;`).
+   - Alias kepemilikan `using TOwner = std::unique_ptr<T>;` (atau `aru::base::Owner<T>`).
+   - `namespace handle { class T { ... }; }` berisi seluruh fungsi publik.
+
+Acuan boilerplate lengkap:
+- Class + handle: [templates/class/class](../templates/class/class)
+- Enum + flag bits: [templates/enum/enum](../templates/enum/enum)
+- Function: [templates/function/function](../templates/function/function)
+
+### 2.2 Module Implementation Unit (`.cpp`)
+
+Urutan wajib di setiap file `.cpp`:
+1. `module;` diikuti `#include` header OS (`<windows.h>`) atau Vulkan (`<vulkan/vulkan.h>`) bila perlu.
+2. `module aru.core;` (mendaftarkan file sebagai unit implementasi primary module).
+3. `import :...;` untuk semua partisi yang dibutuhkan implementasi.
+4. Definisi method/fungsi di dalam `namespace aru::<subnamespace> { ... }`.
+
+```cpp
+module;
+#include <cstdint>
+#include <vulkan/vulkan.h>
+
+module aru.core;
+
+import :graphics.Device;
+
+namespace aru::graphics {
+    Device::Device(void* rawDevice, uint32_t familyIndex) noexcept
+        : vkDevice{rawDevice}, queueFamily{familyIndex} {
+    }
+
+    Device::~Device() noexcept {
+        // Pelepas resource Vulkan dilakukan secara deterministik
+    }
+
+    handle::Device::Device(aru::graphics::Device& target) noexcept
+        : baseDevice{target} {
+    }
+
+    void handle::Device::waitIdle() const noexcept {
+        // Panggil vkDeviceWaitIdle melalui function table device
+    }
+}
+```
+
+---
+
+## 3. Aturan Formatting (`.clang-format`)
+
+Gaya penulisan diselaraskan dengan [templates/](../templates/) dan dikunci di [.clang-format](../.clang-format):
+- **Indentasi:** 4 spasi (`IndentWidth: 4`, `TabWidth: 4`, `UseTab: Never`).
+- **Braces:** Attached braces (`BreakBeforeBraces: Custom`, `AfterClass/Enum/Function/Namespace/Struct/Union/ControlStatement: false`), sementara `BeforeElse: true` dan `BeforeCatch: true`.
+- **Access Modifiers:** Sejajar dengan isi class (`AccessModifierOffset: 0`).
+- **Namespace:** Isi namespace diindentasi (`NamespaceIndentation: All`).
+- **Pointer & Reference:** Rata kiri (`PointerAlignment: Left`, contoh: `float& b`, `void* ptr`).
+- **Alignment Kolom:** Aktifkan alignment berurutan pada deklarasi dan assignment (`AlignConsecutiveDeclarations: Consecutive`, `AlignConsecutiveAssignments: Consecutive`).
+- **Panjang Baris:** Tidak dibatasi paksa (`ColumnLimit: 0`), tetap jaga keterbacaan.
+
+---
+
+## 4. Enum & Bitmask Flags
+
+Setiap enum yang merepresentasikan nilai flag/bitmask memakai `enum class` dengan underlying type eksplisit `uint32_t` dan alias `*FlagBits` (lihat [templates/enum/enum](../templates/enum/enum)):
+
+```cpp
+module;
+#include <cstdint>
+
+export module aru.core:graphics.QueueFlags;
+
+export namespace aru::graphics {
+    enum class QueueFlag : uint32_t {
+        None     = 0x00000000,
+        Graphics = 0x00000001,
+        Compute  = 0x00000002,
+        Transfer = 0x00000004,
+        Present  = 0x00000008,
+        FlagMax  = 0xFFFFFFFF
+    };
+
+    using QueueFlagBits = uint32_t;
+}
+```
+
+Operator bitwise (`|`, `&`, `^`, `~`) disediakan secara terpusat melalui helper di `aru.core:base.Flags` (Phase 1) agar tidak berulang di setiap file enum.
+
+---
+
+## 5. Error Handling, Safety & Platform Rules
+
+1. **Tanpa Exceptions di API Publik:** Gunakan `std::expected<T, aru::base::Error>` dan `std::unexpected(...)` untuk setiap operasi yang bisa gagal (mis. load DLL, create window, create Vulkan instance/device/swapchain).
+2. **`[[nodiscard]]`:** Wajib pada fungsi factory, lookup pool, dan setiap fungsi yang mengembalikan `std::expected`.
+3. **`noexcept`:** Wajib pada destruktor, konstruktor ringan handle non-owning, dan operasi pembersihan resource.
+4. **Win32 Unicode (`...W`):** Di unit implementasi `engine/sources/core/windowing/win32/`, selalu panggil varian Unicode (`CreateWindowExW`, `RegisterClassExW`, `LoadLibraryW`, dll.) dan konversikan string UTF-8 dari/ke `std::wstring`.
+5. **Isolasi Header Native:** Header OS (`<windows.h>`) dan Vulkan (`<vulkan/vulkan.h>`) dilarang muncul di file `.cppm` publik agar waktu kompilasi tetap ringan dan API tetap platform-agnostic.
+6. **Static Analysis:** Patuhi aturan pada [.clang-tidy](../.clang-tidy) (hindari narrowing conversion, member uninitialized, copy tak perlu, raw `new`/`delete`, dan parameter tak terpakai).

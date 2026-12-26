@@ -6,22 +6,57 @@
 
 <img src="https://img.shields.io/badge/C%2B%2B-23-blue.svg" alt="C++23">
 <img src="https://img.shields.io/badge/CMake-3.28%2B-064F8C.svg" alt="CMake 3.28+">
-<img src="https://img.shields.io/badge/Clang-LLVM-black.svg" alt="Clang">
+<img src="https://img.shields.io/badge/Vulkan-1.3%2F1.4-AC162C.svg" alt="Vulkan 1.3/1.4">
 <img src="https://img.shields.io/badge/Platform-Windows%20x64-lightgrey.svg" alt="Windows x64">
-<img src="https://img.shields.io/badge/Status-Experimental-orange.svg" alt="Experimental">
+<img src="https://img.shields.io/badge/Status-Phase%201-orange.svg" alt="Phase 1">
 
 </div>
 
-**Arunimesta** is an experimental, Windows-focused C++23 project. Its current prototype uses C++23 named modules, the native Win32 API (`winaru`) for window creation and event handling, and Vulkan (`renaru`) for dynamic instance bootstrap, Win32 surface creation, physical-device adapter selection, logical device creation, and queue acquisition. Swapchains, rendering pipelines, and other engine systems are still under development.
+**Arunimesta** adalah game engine **2D/3D berbasis Vulkan 1.3/1.4 Modern** (prioritas *Graphics-first*) yang dibangun dari nol dengan **C++23 Named Modules (`.cppm`)**, CMake ≥ 3.28, dan Ninja.
 
-## Build
+Arsitektur inti memakai primary module `aru.core` (partisi `aru.core:<subnamespace>.<Type>` dengan namespace `aru::<subnamespace>` tanpa prefiks `core::`), facade publik `aru`, model kepemilikan hybrid (`Owner<T>` + `handle::T` untuk hierarki inti serta `ResourcePool` + `GenerationalHandle` untuk resource GPU dinamis), dan error handling berbasis `std::expected` tanpa C++ exceptions.
 
-CMake 3.28+, a supported C++23 toolchain, the Windows SDK, and the Vulkan SDK (for `find_package(Vulkan REQUIRED)` / `Vulkan::Headers`) are required. See the [build guide](docs/building.md) for prerequisites and MSVC, Clang-cl, and GCC presets.
+## Status Saat Ini
 
-## Documentation
+- **Phase 0 (Selesai):** Fondasi orkestrasi ([AGENTS.md](AGENTS.md)), arsitektur besar, roadmap, coding style, `.clang-format`, dan boilerplate `templates/`.
+- **Phase 1 (Selesai):** Build system baru (`engine/`, `apps/sandbox/`, `tests/`), modul dasar `aru.core:base.*` (`Types`, `Owner`, `Error`, `Flags`, `Log`, `Pool`), sandbox smoke demo, dan unit test CTest.
 
-- [Architecture](docs/architecture.md)
-- [renaru API reference](docs/renaru-api.md)
-- [winaru API reference](docs/winaru-api.md)
-- [Coding style](docs/coding-style.md)
-- [Building](docs/building.md)
+## Build, Test, dan Run
+
+Prasyarat: **CMake ≥ 3.28**, **Ninja**, dan compiler **C++23 dengan dukungan Named Modules** (GCC 16+, Clang, atau MSVC). Untuk fase graphics (Phase 3+), **Vulkan SDK** juga diperlukan.
+
+### GCC (MinGW UCRT64) — Debug
+
+```powershell
+cmake --preset gcc-x64-debug
+cmake --build --preset build-debug
+ctest --preset test-debug
+.\build\gcc-x64-debug\apps\sandbox\aru_sandbox.exe
+```
+
+### GCC (MinGW UCRT64) — Release
+
+```powershell
+cmake --preset gcc-x64-release
+cmake --build --preset build-release
+ctest --preset test-release
+```
+
+### Preset Clang / MSVC
+
+```powershell
+cmake --preset clang-x64-debug
+cmake --build --preset clang-build-debug
+ctest --preset clang-test-debug
+
+cmake --preset msvc-x64-debug
+cmake --build --preset msvc-build-debug
+ctest --preset msvc-test-debug
+```
+
+## Dokumentasi
+
+- [AGENTS.md](AGENTS.md) — Protokol orkestrasi & aturan kerja
+- [Arsitektur Besar](docs/architecture.md)
+- [Roadmap Phase 0–7](docs/roadmap.md)
+- [Coding Style](docs/coding-style.md)

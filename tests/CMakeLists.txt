@@ -1,0 +1,7 @@
+add_executable(aru_core_base_tests
+    "core_base_tests.cpp"
+)
+
+target_link_libraries(aru_core_base_tests PRIVATE aru)
+
+add_test(NAME aru_core_base_tests COMMAND aru_core_base_tests)

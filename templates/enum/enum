@@ -1,0 +1,14 @@
+module;
+#include <cstdint>
+
+export module aru.core:templateNamespace.TemplateEnum;
+
+export namespace aru::templateNamespace {
+    enum class TemplateEnum : uint32_t {
+        None    = 0x00000000,
+        Enum1   = 0x00000001,
+        EnumMax = 0xFFFFFFFF
+    };
+
+    using TemplateEnumFlagBits = uint32_t;
+}

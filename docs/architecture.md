@@ -1,46 +1,345 @@
-# Architecture
+# Arsitektur Besar — Arunimesta Engine
 
-Arunimesta is an early Windows-oriented C++23 prototype. The executable creates a native Win32 window, bootstraps a Vulkan instance, creates a Win32 Vulkan surface, selects a compatible physical device (`Adapter`), creates a logical device (`Device`), requests device queues (`Queue`), and pumps the Win32 message queue until the window closes. Swapchains, rendering pipelines, and broader engine subsystems remain under development.
+**Arunimesta** adalah game engine **2D/3D berbasis Vulkan 1.3/1.4 Modern** dengan prioritas pengembangan **Graphics-first**, dibangun dari nol menggunakan **C++23 Named Modules (`.cppm`)**, CMake ≥ 3.28, dan Ninja.
 
-## Layers
+---
 
-```text
-aru executable
-  └── imports aru facade
-        ├── re-exports winaru
-        │     ├── winaru:window — Win32 window API and Handle<T> alias
-        │     └── winaru:error  — window error codes
-        └── re-exports renaru
-              ├── renaru:instance — Vulkan instance API, AdapterType, AdapterPriority, and Handle<T> alias
-              ├── renaru:surface  — Vulkan Win32 surface API
-              ├── renaru:adapter  — Vulkan physical-device adapter and cached queue family info
-              ├── renaru:device   — Vulkan logical device API and per-device dispatcher
-              ├── renaru:queue    — Vulkan device queue wrapper and capability queries
-              └── renaru:error    — Vulkan initialization, surface, adapter, device, and debug error codes
+## 1. Visi & Prinsip Desain
+
+1. **Graphics-First, 2D & 3D:** Fokus awal diarahkan ke fondasi RHI Vulkan modern dan pipeline rendering 2D/3D yang kokoh sebelum sistem gameplay tingkat tinggi (ECS, audio, physics, editor).
+2. **C++23 Named Modules Sejak Hari Pertama:** Mengeliminasi ketergantungan header klasik antar-modul internal, memperketat batas antarmuka publik, dan menjaga arah dependensi tetap asiklik.
+3. **Platform-Agnostic Public API:** Seluruh API publik engine tidak membocorkan tipe OS atau Vulkan. Backend Win32 Unicode (`...W`) diimplementasikan terlebih dahulu, dengan batas modul yang siap menerima backend Linux (Wayland/X11).
+4. **Hybrid Ownership & Zero-Exception:** Kepemilikan memori bersifat eksplisit dan deterministik (`Owner<T>` + `handle::T` untuk hierarki inti, `ResourcePool` + `GenerationalHandle` untuk resource GPU dinamis, value types untuk math/desc/flags), dengan penanganan error lewat `std::expected<T, Error>`.
+5. **Minimal & Terkendali:** Vulkan dimuat secara dinamis (`vulkan-1.dll`), sementara library pihak ketiga hanya ditambahkan jika memberikan nilai nyata dan telah disetujui pemilik proyek.
+
+---
+
+## 2. Arsitektur 5-Layer & Aturan Dependensi
+
+Seluruh sistem disusun dalam 5 layer tegas. Layer lebih rendah **dilarang** meng-import layer lebih tinggi.
+
+```mermaid
+flowchart TB
+    Sandbox["apps/sandbox<br/>(Executable — import aru;)"]
+
+    subgraph Engine["Arunimesta Engine (Facade: export module aru;)"]
+        L5["Layer 5: Engine & Scene<br/>Primary: aru.engine<br/>Namespace: aru::engine<br/>(App, Loop, Scene/ECS, Camera, Asset)"]
+        L4["Layer 4: High-Level Renderer (2D & 3D)<br/>Primary: aru.renderer<br/>Namespaces: aru::renderer, aru::render2d, aru::render3d<br/>(Frame Graph, Sprite Batch, PBR 3D)"]
+        L3["Layer 3: Graphics / RHI — Vulkan 1.3/1.4<br/>Primary: aru.core (partisi :graphics.*)<br/>Namespace: aru::graphics<br/>(Loader, Instance, Surface, Adapter, Device, Queue, Swapchain, Sync, Pool, Pipeline)"]
+        L2["Layer 2: Platform / Windowing<br/>Primary: aru.core (partisi :windowing.*)<br/>Namespace: aru::windowing<br/>(Context, Window, Event, Input, DynLib — Win32 dulu, siap Linux)"]
+        L1["Layer 1: Foundation & Math<br/>Primary: aru.core (partisi :base.*, :math.*)<br/>Namespaces: aru::base, aru::math<br/>(Types, Owner, Error, Log, Flags, ResourcePool, GenHandle, Vec/Mat/Quat)"]
+    end
+
+    Sandbox --> L5
+    Sandbox --> L4
+    Sandbox --> L3
+    Sandbox --> L2
+    L5 --> L4
+    L5 --> L2
+    L5 --> L1
+    L4 --> L3
+    L4 --> L1
+    L3 --> L2
+    L3 --> L1
+    L2 --> L1
 ```
 
-- **`aru/`** contains the executable entry point (`aru/sources/main.cpp`) and facade module (`aru/modules/lib.cppm`). `main` creates a window, creates a Vulkan instance, creates a Vulkan surface for that window, requests a Vulkan adapter via a FIFO priority queue (`&surface`, then `AdapterType::Discrete`), creates a logical device, requests device queues, and polls window events until `WM_QUIT`.
-- **`winaru/`** wraps native Win32 window creation (`RegisterClassEx` / `CreateWindowEx`) and message polling (`PeekMessage` / `TranslateMessage` / `DispatchMessage`), linking against `user32` and `gdi32`. Its facade re-exports `winaru:window` and `winaru:error`.
-- **`renaru/`** provides Vulkan instance bootstrap, Win32 surface creation, physical-device adapter selection, logical device creation, and queue acquisition using `vulkan.hpp` with exceptions disabled (`VULKAN_HPP_NO_EXCEPTIONS`), dynamic dispatch (`VULKAN_HPP_DISPATCH_LOADER_DYNAMIC`), and Win32 platform support (`VK_USE_PLATFORM_WIN32_KHR`). It links against `Vulkan::Headers` and `winaru`. Its facade re-exports `renaru:error`, `renaru:instance`, `renaru:surface`, `renaru:adapter`, `renaru:device`, and `renaru:queue`.
-- **CMake** defines shared compiler options in `arunimesta_compiler_options` and builds the `winaru` and `renaru` libraries linked by the `aru` executable.
+### Matriks Izin Impor Antar-Layer
 
-## Ownership, lifetime, and errors
+| Layer / Subsistem | Boleh Meng-import | Dilarang Meng-import |
+| :--- | :--- | :--- |
+| `aru.core:base.*` | Standard Library C++23 | Semua partisi lain |
+| `aru.core:math.*` | `aru.core:base.*` | `windowing`, `graphics`, `renderer`, `engine` |
+| `aru.core:windowing.*` | `aru.core:base.*` | `graphics`, `renderer`, `engine` |
+| `aru.core:graphics.*` | `aru.core:base.*`, `aru.core:math.*`, `aru.core:windowing.*` | `renderer`, `engine` |
+| `aru.renderer:*` | `aru.core` (`base`, `math`, `graphics`) | `windowing` (kecuali lewat kontrak ukuran/surface), `engine` |
+| `aru.engine:*` | `aru.core`, `aru.renderer` | `apps/*` |
+| `apps/sandbox` | `aru` (atau primary module spesifik) | Detail internal privat engine |
 
-Public resource classes (`winaru::Window`, `renaru::Instance`, `renaru::Surface`, `renaru::Adapter`, `renaru::Device`, `renaru::Queue`) are **non-copyable and non-movable** and are returned wrapped in `Handle<T>` (an alias for `std::unique_ptr<T>`). Ownership is transferred by moving the `Handle<T>` rather than the underlying object.
+---
 
-- `winaru::createWindow` returns `std::expected<Handle<Window>, Error>`. A `Window` owns its `HWND` and destroys it with `DestroyWindow` in `~Window()`. `Window::pollEvents` drains pending Win32 messages and sets `isOpen_` to `false` on `WM_QUIT`.
-- `renaru::createInstance` returns `std::expected<Handle<Instance>, Error>`. An `Instance` owns the `vk::Instance` and, in Debug builds when available, its `vk::DebugUtilsMessengerEXT`. `~Instance()` destroys the debug messenger before destroying the instance.
-- `Instance::createSurface` returns `std::expected<Handle<Surface>, Error>`. A `Surface` holds a reference to its parent `const Instance&` and owns the `vk::SurfaceKHR`, destroying it in `~Surface()`. The parent `Instance` must therefore outlive any `Surface` created from it (which happens automatically in `main` due to reverse destruction order).
-- `Instance::requestAdapter` takes a `std::queue<AdapterPriority>` and returns `std::expected<Handle<Adapter>, Error>`. An `Adapter` holds a reference to its parent `const Instance&` and stores the selected `vk::PhysicalDevice`, its name, device type, and cached queue-family metadata (`queueFamilies_`: index, queue flags, queue count, and surface presentation support). Because `vk::PhysicalDevice` is owned by the `vk::Instance`, the parent `Instance` must outlive any `Adapter` requested from it.
-- `Adapter::createDevice` returns `std::expected<Handle<Device>, Error>`. A `Device` holds a reference to its parent `const Adapter&`, owns the `vk::Device`, stores its debug `label_` and per-device `vk::detail::DispatchLoaderDynamic`, and destroys the logical device in `~Device()`. The parent `Adapter` (and `Instance`) must outlive the `Device`.
-- `Device::requestQueues` returns `std::expected<std::vector<Handle<Queue>>, Error>`. Each `Queue` holds a reference to its parent `const Device&` and wraps a `vk::Queue` along with its label, queue flags, and surface-present capability queries. The parent `Device` must outlive any `Queue` requested from it.
+## 3. Sistem C++23 Named Modules & Konvensi Namespace
 
-Keep Win32 and Vulkan handle ownership inside their wrapper classes. Return `std::expected` errors for recoverable setup failures and ensure newly added resources have clear RAII cleanup order.
+### Pemetaan Primary Module, Partisi, dan Namespace
 
-## C++ modules
+Kata **`core`** hanya dipakai untuk **folder** (`engine/modules/core/`, `engine/sources/core/`) dan **primary module** (`aru.core`). Di dalam kode C++, **`core` tidak pernah menjadi prefiks namespace**.
 
-The project uses CMake `FILE_SET CXX_MODULES` entries to register module interface units. Module facades re-export public partitions; implementation units declare the primary module (`module renaru;` / `module winaru;`) after their global module fragment includes. When adding a partition or module unit, register it in the owning target's `CMakeLists.txt` and update the facade if it is part of the public interface.
+| Primary Module | Contoh Partisi (`.cppm`) | Namespace C++ | Keterangan |
+| :--- | :--- | :--- | :--- |
+| `aru.core` | `aru.core:base.Owner` | `aru::base` | Tipe dasar, `Owner<T>`, `Error`, `Log`, `Flags`, `ResourcePool`, `GenerationalHandle` |
+| `aru.core` | `aru.core:math.Mat4` | `aru::math` | Vektor, matriks, quaternion, transformasi, proyeksi Vulkan |
+| `aru.core` | `aru.core:windowing.Window` | `aru::windowing` | Abstraksi platform, window, event loop, input, `DynLib` |
+| `aru.core` | `aru.core:graphics.Instance` | `aru::graphics` | Dynamic loader & RHI Vulkan 1.3/1.4 |
+| `aru.renderer` | `aru.renderer:graph.FrameGraph` | `aru::renderer` | Frame graph & orkestrasi render pass |
+| `aru.renderer` | `aru.renderer:render2d.SpriteBatch` | `aru::render2d` | Renderer 2D (menghindari identifier angka `2d`) |
+| `aru.renderer` | `aru.renderer:render3d.MeshPass` | `aru::render3d` | Renderer 3D (menghindari identifier angka `3d`) |
+| `aru.engine` | `aru.engine:Scene` | `aru::engine` | App, fixed-timestep loop, ECS/scene, asset |
+| `aru` | `export module aru;` | — | Facade yang me-re-export `aru.core`, `aru.renderer`, `aru.engine` |
 
-## Current scope
+### Alur Factory → Product Tanpa Siklus Impor
 
-The current source tree contains `aru`, `winaru`, and `renaru` (including instance bootstrap, Win32 surface creation, priority-based physical-device adapter selection, logical device creation, and queue acquisition). Swapchains, command buffers, and rendering pipelines are not yet implemented. Update this document as those engine subsystems are introduced.
+Dalam C++23, seluruh partisi dari primary module `aru.core` berbagi *module ownership* yang sama. Karena itu, *forward declaration* dan `friend` antar-partisi **sah**, sehingga arah impor antarmuka selalu satu arah dari **Factory ke Product**:
+
+```mermaid
+flowchart LR
+    subgraph InterfaceUnits["Module Interface Units (.cppm)"]
+        Product["aru.core:graphics.Device<br/>- forward decl: class Instance;<br/>- class Device (data, private ctor)<br/>- friend class Instance;<br/>- friend class handle::Device;<br/>- using DeviceOwner = Owner&lt;Device&gt;;<br/>- namespace handle { class Device; }"]
+        Factory["aru.core:graphics.Instance<br/>- import :graphics.Device;<br/>- menyimpan vector/DeviceOwner<br/>- handle::Instance::createDevice()<br/>  -&gt; std::expected&lt;handle::Device, Error&gt;"]
+    end
+
+    subgraph ImplUnits["Module Implementation Units (.cpp)"]
+        Impl["module aru.core;<br/>import :graphics.Instance;<br/>import :graphics.Device;<br/>(implementasi penuh bebas siklus)"]
+    end
+
+    Factory -->|"import :graphics.Device"| Product
+    Impl -.->|"implementasi"| Factory
+    Impl -.->|"implementasi"| Product
+```
+
+Manfaat desain ini:
+- Grafik impor file `.cppm` menjadi DAG murni (tidak pernah ada *circular import*).
+- State internal `Device` tetap terenkapsulasi penuh dari pengguna luar — hanya `Instance` (Factory) dan `handle::Device` (Behavioral Handle) yang dapat mengaksesnya.
+- File `.cpp` implementasi memakai `module aru.core;` (bukan *partition implementation unit* khusus bila perlu meng-import banyak partisi sekaligus) untuk menjaga kompilasi tetap sederhana lintas GCC, Clang, dan MSVC.
+
+---
+
+## 4. Hybrid Ownership Model
+
+Arunimesta memisahkan **tiga kategori tipe** agar kepemilikan memori, stabilitas alamat, dan performa GPU seimbang.
+
+### 4.1 Hierarki Inti — Data Class (`Owner<T>`) + Behavioral Handle (`handle::T`)
+
+Digunakan untuk objek hierarki inti berjumlah sedikit namun berumur panjang dan memiliki alamat memori sensitif:
+- `aru::windowing`: `Context`, `Window`, `DynLib`
+- `aru::graphics`: `Instance`, `Surface`, `Adapter`, `Device`, `Queue`, `Swapchain`, `CommandPool`, `CommandBuffer`
+
+Aturan:
+- **Data Class (`T`)**:
+  - Menyimpan data/state saja, tanpa method publik selain destruktor dan operator copy/move yang dihapus (`= delete`).
+  - Konstruktor `private` (hanya bisa dipanggil Factory via `friend`).
+  - Bersifat *pinned* — tidak dapat di-copy maupun di-move sehingga referensi `T&` pada `handle::T` tidak pernah menjadi *dangling* akibat relokasi memori.
+  - Dimiliki oleh Parent lewat alias `std::unique_ptr<T>` (contoh: `template <typename T> using Owner = std::unique_ptr<T>;` di `aru.core:base.Owner` — alias `std::unique_ptr` dipakai khusus untuk *data class*).
+- **Behavioral Handle (`namespace handle { class T { ... }; }`)**:
+  - Dibuat **setelah** *data class* `T` selesai dikonstruksi dan ter-pin di memori.
+  - Memegang referensi non-owning `T&`.
+  - **Seluruh fungsi publik** diletakkan pada `handle::T`.
+  - Aman dikembalikan di dalam `std::expected<handle::T, Error>` karena ukuran kecil (sebuah referensi/pointer) dan bersifat *trivially copyable* / *movable* secara konseptual (menggunakan referensi atau wrapper non-owning).
+
+#### Contoh Pola C++23 (`Instance` & `Device`)
+
+```cpp
+// engine/modules/core/graphics/device.cppm
+module;
+#include <cstdint>
+#include <memory>
+
+export module aru.core:graphics.Device;
+
+import :base.Owner;
+
+export namespace aru::graphics {
+    namespace handle {
+        class Device;
+    }
+
+    class Instance;
+
+    class Device {
+        void*    vkDevice{};      // handle Vulkan disimpan opaque agar header Vulkan tidak bocor
+        uint32_t queueFamily{};
+
+        Device(void* rawDevice, uint32_t familyIndex) noexcept;
+
+        friend class handle::Device;
+        friend class Instance;
+
+        public:
+        ~Device() noexcept;
+
+        Device(const Device&)            = delete;
+        Device& operator=(const Device&) = delete;
+
+        Device(Device&&) noexcept            = delete;
+        Device& operator=(Device&&) noexcept = delete;
+    };
+
+    using DeviceOwner = aru::base::Owner<Device>;
+
+    namespace handle {
+        class Device {
+            aru::graphics::Device& baseDevice;
+
+            public:
+            explicit Device(aru::graphics::Device& target) noexcept;
+
+            void waitIdle() const noexcept;
+        };
+    }
+}
+```
+
+```cpp
+// engine/modules/core/graphics/instance.cppm
+module;
+#include <cstdint>
+#include <expected>
+#include <vector>
+
+export module aru.core:graphics.Instance;
+
+import :base.Error;
+import :base.Owner;
+import :graphics.Device;
+
+export namespace aru::graphics {
+    namespace handle {
+        class Instance;
+    }
+
+    struct DeviceCreateDesc {
+        uint32_t adapterIndex{};
+    };
+
+    class Instance {
+        void*                    vkInstance{};
+        std::vector<DeviceOwner> devices;
+
+        explicit Instance(void* rawInstance) noexcept;
+
+        friend class handle::Instance;
+
+        public:
+        ~Instance() noexcept;
+
+        Instance(const Instance&)            = delete;
+        Instance& operator=(const Instance&) = delete;
+
+        Instance(Instance&&) noexcept            = delete;
+        Instance& operator=(Instance&&) noexcept = delete;
+    };
+
+    using InstanceOwner = aru::base::Owner<Instance>;
+
+    namespace handle {
+        class Instance {
+            aru::graphics::Instance& baseInstance;
+
+            public:
+            explicit Instance(aru::graphics::Instance& target) noexcept;
+
+            [[nodiscard]] std::expected<Device, aru::base::Error> createDevice(const DeviceCreateDesc& desc);
+        };
+    }
+}
+```
+
+> **Catatan tentang `Device` Handle & `std::expected`:** Apabila sebuah `handle::T` perlu di-assign ulang atau disimpan dalam kontainer standar, tim akan memutuskan pada Phase 1–2 apakah internalnya memakai pointer non-owning tervalidasi (`T*`) atau tetap referensi `T&` dengan konstruksi in-place — tanpa mengubah kontrak publik bahwa *data class* tetap *pinned* dan semua method berada di `handle::T`.
+
+### 4.2 Resource GPU Dinamis — `ResourcePool<Data>` + `GenerationalHandle`
+
+Digunakan untuk resource GPU yang jumlahnya banyak dan dibuat/dihancurkan secara dinamis:
+- `Buffer`, `Image`, `ImageView`, `Sampler`, `Shader`, `Pipeline`, `DescriptorSet`
+
+Struktur konseptual:
+- `GenerationalHandle<Tag>`: pasangan `{ uint32_t index; uint32_t generation; }`.
+- `ResourcePool<Data, Tag>`: menyimpan slot data dalam penyimpanan kontigu + array `generation` + free-list.
+- Saat resource dihancurkan: resource Vulkan dilepas (atau dijadwalkan *deferred destruction* sesuai timeline semaphore), `generation` slot dinaikkan, lalu slot dikembalikan ke free-list.
+- Setiap akses dengan handle lama otomatis terdeteksi tidak valid (`slot.generation != handle.generation`), mencegah *use-after-free* dan *ABA bug*.
+
+### 4.3 Tipe Ringan / Value Types
+
+Digunakan untuk data kecil bebas heap allocation:
+- Tipe matematika (`Vec2/3/4`, `Mat3/4`, `Quat`), struct deskripsi (`*Desc`), event payload, `enum class : uint32_t` + `*FlagBits`.
+- Tidak memakai `Owner<T>` maupun `handle::T`.
+
+### 4.4 Urutan Destruksi Deterministik
+
+Parent bertanggung jawab menghancurkan seluruh anak dalam **urutan terbalik** sebelum melepaskan handle native miliknya sendiri:
+1. `Device` menunggu idle (`waitIdle`) dan menghancurkan resource pool, `Swapchain`, `CommandPool`, `Pipeline`, `Buffer`, `Image`, lalu `vkDestroyDevice`.
+2. `Instance` menghancurkan seluruh `DeviceOwner`, `Surface`, debug messenger, lalu `vkDestroyInstance`.
+3. `Window` dan `Context` hanya dihancurkan **setelah** `Surface` dan `Instance` selesai dihancurkan.
+
+---
+
+## 5. Arsitektur Platform Abstraction (`aru.core:windowing.*`)
+
+- **Interface OS-Agnostic (`.cppm`):** Mendefinisikan `Context`, `Window`, `WindowDesc`, `Event` (resize, close, minimize, focus, key, mouse), `InputState`, dan `DynLib` tanpa menyebut `HWND`, `HINSTANCE`, `HMODULE`, atau tipe Linux.
+- **Implementasi Per-OS (`.cpp`):**
+  - `engine/sources/core/windowing/win32/` — Backend Windows native menggunakan **Unicode (`...W`) APIs**, konversi UTF-8 ↔ `std::wstring`, dan penanganan DPI / resize / minimize yang rapi.
+  - `engine/sources/core/windowing/linux/` *(Phase 7)* — Backend Linux (Wayland/X11) di balik interface `.cppm` yang sama.
+- **Jembatan ke Vulkan Surface:** `handle::Window` menyediakan deskriptor *native surface* bertipe opaque/tagged (`NativeWindowHandle`) yang hanya dikonsumsi oleh `aru.core:graphics.Surface` di unit implementasi `.cpp` platform terkait.
+- **CMake Platform Selection:** Hanya file `.cpp` backend OS aktif yang dikompilasi ke target `aru.core`.
+
+---
+
+## 6. Arsitektur Graphics / RHI — Vulkan 1.3/1.4 Modern (`aru.core:graphics.*`)
+
+### Fitur Inti yang Ditargetkan
+- **Dynamic Function Loader:** Memuat `vulkan-1.dll` (Windows) / `libvulkan.so.1` (Linux) lewat `aru::windowing::DynLib`, lalu me-resolve fungsi global, instance, dan device tanpa menautkan `vulkan-1.lib`.
+- **Dynamic Rendering (Vulkan 1.3):** Tanpa `VkRenderPass` dan `VkFramebuffer` legacy; pass rendering dideklarasikan langsung saat recording command buffer.
+- **Synchronization2 (Vulkan 1.3):** Menggunakan pipeline barrier2 dan `vkQueueSubmit2` agar transisi layout dan dependency memory lebih jelas serta minim bug.
+- **Timeline Semaphores:** Pelacakan kemajuan GPU lintas frame untuk *frames-in-flight* dan *deferred destruction* resource GPU.
+- **Buffer Device Address & Descriptor Indexing / Bindless (bertahap Phase 4–5):** Mengurangi overhead binding descriptor saat jumlah sprite/mesh meningkat.
+- **Validation Layers (Debug Build):** Aktif otomatis pada konfigurasi Debug jika tersedia di Vulkan SDK; target kualitas wajib **0 validation errors**.
+
+### Alur Render Target Jangka Menengah
+- **Phase 3:** `Instance` → `Surface` → `Adapter` → `Device` → `Queue` → `Swapchain` → `CommandPool/Buffer` → `Sync` (*Clear Screen*).
+- **Phase 4:** Dynamic Rendering + `Shader` + `Buffer` + `Pipeline` (*First Triangle* & *Textured Quad*).
+- **Phase 5:** `Image`/`Sampler` + Bindless Descriptor + `aru.renderer:render2d.*` (Sprite Batching & Camera2D).
+- **Phase 6:** Depth Buffer + `aru.renderer:graph.*` (Frame Graph) + `aru.renderer:render3d.*` (Mesh, PBR Lighting dasar, Camera3D).
+
+---
+
+## 7. Struktur Direktori Target (Untuk Dieksekusi Mulai Langkah 2)
+
+```text
+arunimesta/
+├── AGENTS.md                       # Protokol orkestrasi & aturan kerja
+├── CMakeLists.txt                  # Root build (Langkah 2)
+├── CMakePresets.json               # Preset GCC / Clang / MSVC
+├── .clang-format                   # Formatting selaras templates/
+├── .clang-tidy                     # Aturan static analysis
+├── .clangd                         # Konfigurasi LSP clangd
+├── templates/                      # Boilerplate resmi C++23 module
+│   ├── class/class
+│   ├── enum/enum
+│   └── function/function
+├── docs/
+│   ├── architecture.md             # Dokumen ini
+│   ├── roadmap.md                  # Roadmap bertahap Phase 0–7
+│   └── coding-style.md             # Konvensi kode & anatomi file
+├── engine/                         # (Langkah 2+) Library utama (`aru.core`, `aru.renderer`, `aru.engine`, `aru`)
+│   ├── CMakeLists.txt
+│   ├── modules/
+│   │   ├── aru.cppm                # export module aru; (facade publik)
+│   │   ├── core/
+│   │   │   ├── lib.cppm            # export module aru.core;
+│   │   │   ├── base/               # aru.core:base.*
+│   │   │   ├── math/               # aru.core:math.*
+│   │   │   ├── windowing/          # aru.core:windowing.*
+│   │   │   └── graphics/           # aru.core:graphics.*
+│   │   ├── renderer/               # (Phase 5+) aru.renderer:*
+│   │   └── engine/                 # (Phase 7) aru.engine:*
+│   └── sources/                    # Implementation units (.cpp, `module aru.core;`)
+│       ├── core/
+│       │   ├── base/
+│       │   ├── math/
+│       │   ├── windowing/
+│       │   │   └── win32/          # Backend Win32 Unicode (...W)
+│       │   └── graphics/
+│       ├── renderer/
+│       └── engine/
+├── apps/
+│   └── sandbox/                    # (Langkah 2+) Executable demo & smoke test
+├── tests/                          # (Langkah 2+) Automated unit tests
+├── shaders/                        # (Phase 4+) Source shader (.slang / .glsl)
+└── assets/                         # Aset & logo proyek
+```
+
+---
+
+## 8. Referensi Terkait
+
+- [AGENTS.md](../AGENTS.md) — Aturan orkestrasi *human-in-the-loop* & Definition of Done
+- [roadmap.md](roadmap.md) — Urutan pengembangan Phase 0–7 & milestone verifikasi
+- [coding-style.md](coding-style.md) — Konvensi penamaan, formatting, dan anatomi `.cppm` / `.cpp`
