@@ -222,8 +222,14 @@ namespace aru::graphics {
             });
         }
 
+        if (desc.useBindlessTextures && state->bindlessSetLayout == VK_NULL_HANDLE) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Global bindless descriptor set layout is not initialized");
+        }
+
         VkPipelineLayoutCreateInfo layoutCreateInfo{};
         layoutCreateInfo.sType                  = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+        layoutCreateInfo.setLayoutCount         = desc.useBindlessTextures ? 1u : 0u;
+        layoutCreateInfo.pSetLayouts            = desc.useBindlessTextures ? &state->bindlessSetLayout : nullptr;
         layoutCreateInfo.pushConstantRangeCount = static_cast<uint32_t>(vkPushConstants.size());
         layoutCreateInfo.pPushConstantRanges    = vkPushConstants.empty() ? nullptr : vkPushConstants.data();
 
@@ -371,7 +377,8 @@ namespace aru::graphics {
             .nativePipeline        = detail::handleToUint64(vkPipeline),
             .nativeLayout          = detail::handleToUint64(vkLayout),
             .maxPushConstantSize   = maxPushConstantSize,
-            .pushConstantStageMask = pushConstantStageMask
+            .pushConstantStageMask = pushConstantStageMask,
+            .usesBindlessTextures  = desc.useBindlessTextures
         };
 
         return baseDevice.pipelinePool.emplace(record);

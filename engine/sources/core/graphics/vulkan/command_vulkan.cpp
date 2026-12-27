@@ -16,6 +16,7 @@ import :base.Flags;
 import :graphics.Types;
 import :graphics.Swapchain;
 import :graphics.Buffer;
+import :graphics.Image;
 import :graphics.Pipeline;
 import :graphics.Command;
 import :graphics.Device;
@@ -264,6 +265,87 @@ namespace aru::graphics {
         return {};
     }
 
+    aru::base::Result<void> handle::CommandBuffer::transitionImage(ImageHandle image, ImageLayout oldLayout, ImageLayout newLayout) const {
+        if (!isValid()) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandBuffer handle is not valid");
+        }
+
+        auto* deviceState = static_cast<detail::DeviceNativeState*>(baseBuffer.ownerDeviceState);
+        if (deviceState->ownerDevicePtr == nullptr || deviceState->dispatch.cmdPipelineBarrier2 == nullptr) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Device pointer or vkCmdPipelineBarrier2 is not initialized");
+        }
+
+        auto*              ownerDevice = static_cast<aru::graphics::Device*>(deviceState->ownerDevicePtr);
+        const ImageRecord* record      = ownerDevice->imagePool.get(image);
+        if (record == nullptr || record->nativeImage == 0u) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Image handle is invalid or expired");
+        }
+        if (newLayout == ImageLayout::Undefined) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Target image layout must not be ImageLayout::Undefined");
+        }
+
+        VkPipelineStageFlags2 srcStage  = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        VkAccessFlags2        srcAccess = VK_ACCESS_2_MEMORY_WRITE_BIT;
+        VkPipelineStageFlags2 dstStage  = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        VkAccessFlags2        dstAccess = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+
+        if (oldLayout == ImageLayout::Undefined && newLayout == ImageLayout::ColorAttachment) {
+            srcStage  = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+            srcAccess = VK_ACCESS_2_NONE;
+            dstStage  = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+            dstAccess = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+        }
+        else if (oldLayout == ImageLayout::ShaderReadOnly && newLayout == ImageLayout::ColorAttachment) {
+            srcStage  = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+            srcAccess = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+            dstStage  = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+            dstAccess = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+        }
+        else if (oldLayout == ImageLayout::ColorAttachment && newLayout == ImageLayout::ShaderReadOnly) {
+            srcStage  = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+            srcAccess = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+            dstStage  = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+            dstAccess = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+        }
+        else if (oldLayout == ImageLayout::Undefined && newLayout == ImageLayout::TransferDst) {
+            srcStage  = VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT;
+            srcAccess = VK_ACCESS_2_NONE;
+            dstStage  = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+            dstAccess = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        }
+        else if (oldLayout == ImageLayout::TransferDst && newLayout == ImageLayout::ShaderReadOnly) {
+            srcStage  = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+            srcAccess = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+            dstStage  = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+            dstAccess = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+        }
+
+        VkImageMemoryBarrier2 barrier{};
+        barrier.sType                           = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+        barrier.srcStageMask                    = srcStage;
+        barrier.srcAccessMask                   = srcAccess;
+        barrier.dstStageMask                    = dstStage;
+        barrier.dstAccessMask                   = dstAccess;
+        barrier.oldLayout                       = detail::toVkImageLayout(static_cast<uint32_t>(oldLayout));
+        barrier.newLayout                       = detail::toVkImageLayout(static_cast<uint32_t>(newLayout));
+        barrier.srcQueueFamilyIndex             = VK_QUEUE_FAMILY_IGNORED;
+        barrier.dstQueueFamilyIndex             = VK_QUEUE_FAMILY_IGNORED;
+        barrier.image                           = detail::uint64ToHandle<VkImage>(record->nativeImage);
+        barrier.subresourceRange.aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT;
+        barrier.subresourceRange.baseMipLevel   = 0u;
+        barrier.subresourceRange.levelCount     = 1u;
+        barrier.subresourceRange.baseArrayLayer = 0u;
+        barrier.subresourceRange.layerCount     = 1u;
+
+        VkDependencyInfo dependencyInfo{};
+        dependencyInfo.sType                   = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+        dependencyInfo.imageMemoryBarrierCount = 1u;
+        dependencyInfo.pImageMemoryBarriers    = &barrier;
+
+        deviceState->dispatch.cmdPipelineBarrier2(static_cast<VkCommandBuffer>(baseBuffer.nativeHandle), &dependencyInfo);
+        return {};
+    }
+
     aru::base::Result<void> handle::CommandBuffer::copyBuffer(BufferHandle srcBuffer, BufferHandle dstBuffer, const BufferCopyRegion& region) const {
         if (!isValid()) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandBuffer handle is not valid");
@@ -405,6 +487,51 @@ namespace aru::graphics {
         return {};
     }
 
+    aru::base::Result<void> handle::CommandBuffer::beginRendering(ImageHandle colorTarget, const ColorAttachmentDesc& colorAttachment) const {
+        if (!isValid()) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandBuffer handle is not valid");
+        }
+
+        auto* deviceState = static_cast<detail::DeviceNativeState*>(baseBuffer.ownerDeviceState);
+        if (deviceState->ownerDevicePtr == nullptr || deviceState->dispatch.cmdBeginRendering == nullptr) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Device pointer or vkCmdBeginRendering is not initialized");
+        }
+
+        auto*              ownerDevice = static_cast<aru::graphics::Device*>(deviceState->ownerDevicePtr);
+        const ImageRecord* record      = ownerDevice->imagePool.get(colorTarget);
+        if (record == nullptr || record->nativeView == 0u) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Color target image handle is invalid or expired");
+        }
+        if (!record->info.usage.has(ImageUsageFlag::ColorAttachment)) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Color target image must be created with ImageUsageFlag::ColorAttachment");
+        }
+
+        VkRenderingAttachmentInfo attachmentInfo{};
+        attachmentInfo.sType       = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+        attachmentInfo.imageView   = detail::uint64ToHandle<VkImageView>(record->nativeView);
+        attachmentInfo.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        attachmentInfo.resolveMode = VK_RESOLVE_MODE_NONE;
+        attachmentInfo.loadOp      = detail::toVkLoadOp(static_cast<uint32_t>(colorAttachment.loadOp));
+        attachmentInfo.storeOp     = detail::toVkStoreOp(static_cast<uint32_t>(colorAttachment.storeOp));
+
+        attachmentInfo.clearValue.color.float32[0] = colorAttachment.clearColor.r;
+        attachmentInfo.clearValue.color.float32[1] = colorAttachment.clearColor.g;
+        attachmentInfo.clearValue.color.float32[2] = colorAttachment.clearColor.b;
+        attachmentInfo.clearValue.color.float32[3] = colorAttachment.clearColor.a;
+
+        VkRenderingInfo renderingInfo{};
+        renderingInfo.sType                = VK_STRUCTURE_TYPE_RENDERING_INFO;
+        renderingInfo.renderArea.offset    = VkOffset2D{0, 0};
+        renderingInfo.renderArea.extent    = VkExtent2D{record->info.extent.width, record->info.extent.height};
+        renderingInfo.layerCount           = 1u;
+        renderingInfo.viewMask             = 0u;
+        renderingInfo.colorAttachmentCount = 1u;
+        renderingInfo.pColorAttachments    = &attachmentInfo;
+
+        deviceState->dispatch.cmdBeginRendering(static_cast<VkCommandBuffer>(baseBuffer.nativeHandle), &renderingInfo);
+        return {};
+    }
+
     void handle::CommandBuffer::endRendering() const noexcept {
         if (!isValid()) {
             return;
@@ -472,6 +599,21 @@ namespace aru::graphics {
             VK_PIPELINE_BIND_POINT_GRAPHICS,
             detail::uint64ToHandle<VkPipeline>(record->nativePipeline)
         );
+        if (record->usesBindlessTextures) {
+            if (deviceState->bindlessSet == VK_NULL_HANDLE || deviceState->dispatch.cmdBindDescriptorSets == nullptr || record->nativeLayout == 0u) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Global bindless descriptor set or vkCmdBindDescriptorSets is not initialized");
+            }
+            deviceState->dispatch.cmdBindDescriptorSets(
+                static_cast<VkCommandBuffer>(baseBuffer.nativeHandle),
+                VK_PIPELINE_BIND_POINT_GRAPHICS,
+                detail::uint64ToHandle<VkPipelineLayout>(record->nativeLayout),
+                0u,
+                1u,
+                &deviceState->bindlessSet,
+                0u,
+                nullptr
+            );
+        }
         return {};
     }
 

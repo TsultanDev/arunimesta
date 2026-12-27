@@ -19,6 +19,8 @@ export namespace aru::ui {
         Color accentPrimary{};
         Color accentHover{};
         Color accentMuted{};
+        Color accentSecondary{};
+        Color accentWarm{};
         Color borderSubtle{};
         Color borderStrong{};
         Color borderFocus{};
@@ -76,6 +78,8 @@ export namespace aru::ui {
         t.accentPrimary   = Color::fromRgba8(208, 208, 208, 255);
         t.accentHover     = Color::fromRgba8(232, 232, 232, 255);
         t.accentMuted     = Color::fromRgba8(96, 96, 96, 255);
+        t.accentSecondary = Color::fromRgba8(168, 168, 168, 255);
+        t.accentWarm      = Color::fromRgba8(140, 140, 140, 255);
         t.borderSubtle    = Color::fromRgba8(72, 72, 72, 255);
         t.borderStrong    = Color::fromRgba8(136, 136, 136, 255);
         t.borderFocus     = Color::fromRgba8(240, 240, 240, 255);
@@ -95,24 +99,30 @@ export namespace aru::ui {
 
     [[nodiscard]] constexpr ThemeTokens darkDefaultTheme() noexcept {
         ThemeTokens t{};
-        t.bgCanvas        = Color::fromRgba8(16, 18, 22, 255);
-        t.bgPanel         = Color::fromRgba8(26, 29, 36, 255);
-        t.bgElevated      = Color::fromRgba8(36, 40, 50, 255);
-        t.bgInput         = Color::fromRgba8(20, 23, 29, 255);
-        t.textPrimary     = Color::fromRgba8(236, 240, 246, 255);
-        t.textSecondary   = Color::fromRgba8(176, 185, 200, 255);
-        t.textMuted       = Color::fromRgba8(118, 128, 144, 255);
+        t.bgCanvas        = Color::fromRgba8(22, 26, 32, 255);
+        t.bgPanel         = Color::fromRgba8(30, 35, 43, 255);
+        t.bgElevated      = Color::fromRgba8(39, 46, 56, 255);
+        t.bgInput         = Color::fromRgba8(23, 27, 34, 255);
+        t.textPrimary     = Color::fromRgba8(228, 233, 240, 255);
+        t.textSecondary   = Color::fromRgba8(154, 166, 182, 255);
+        t.textMuted       = Color::fromRgba8(105, 117, 134, 255);
         t.textOnAccent    = Color::fromRgba8(255, 255, 255, 255);
-        t.accentPrimary   = Color::fromRgba8(66, 133, 244, 255);
-        t.accentHover     = Color::fromRgba8(96, 154, 248, 255);
-        t.accentMuted     = Color::fromRgba8(48, 78, 128, 255);
-        t.borderSubtle    = Color::fromRgba8(48, 54, 66, 255);
-        t.borderStrong    = Color::fromRgba8(82, 92, 112, 255);
-        t.borderFocus     = Color::fromRgba8(116, 170, 255, 255);
-        t.statusOk        = Color::fromRgba8(68, 198, 122, 255);
-        t.statusWarn      = Color::fromRgba8(240, 184, 64, 255);
-        t.statusError     = Color::fromRgba8(234, 88, 92, 255);
-        t.badgeVulkanOnly = Color::fromRgba8(216, 72, 68, 255);
+        t.accentPrimary   = Color::fromRgba8(10, 157, 212, 255);
+        t.accentHover     = Color::fromRgba8(38, 180, 232, 255);
+        t.accentMuted     = Color::fromRgba8(22, 70, 92, 255);
+        t.accentSecondary = Color::fromRgba8(240, 138, 29, 255);
+        t.accentWarm      = Color::fromRgba8(224, 86, 43, 255);
+        t.borderSubtle    = Color::fromRgba8(45, 53, 66, 255);
+        t.borderStrong    = Color::fromRgba8(68, 80, 99, 255);
+        t.borderFocus     = Color::fromRgba8(38, 180, 232, 255);
+        t.statusOk        = Color::fromRgba8(63, 199, 122, 255);
+        t.statusWarn      = Color::fromRgba8(240, 165, 43, 255);
+        t.statusError     = Color::fromRgba8(232, 86, 92, 255);
+        t.badgeVulkanOnly = Color::fromRgba8(240, 138, 29, 255);
+
+        t.radiusSm = 4.0f;
+        t.radiusMd = 6.0f;
+        t.radiusLg = 8.0f;
         return t;
     }
 }

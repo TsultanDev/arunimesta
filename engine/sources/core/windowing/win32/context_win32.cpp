@@ -242,6 +242,17 @@ namespace aru::windowing {
         }
     }
 
+    void handle::Context::waitEvents(uint32_t timeoutMs) noexcept {
+        static_assert(infiniteWaitMs == static_cast<uint32_t>(INFINITE));
+
+        MSG msg{};
+        if (PeekMessageW(&msg, nullptr, 0, 0, PM_NOREMOVE) == 0) {
+            static_cast<void>(MsgWaitForMultipleObjects(0u, nullptr, FALSE, static_cast<DWORD>(timeoutMs), QS_ALLINPUT));
+        }
+
+        pollEvents();
+    }
+
     std::span<const Event> handle::Context::events() const noexcept {
         return baseContext.frameEvents;
     }

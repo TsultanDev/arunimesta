@@ -1,6 +1,6 @@
 # Referensi API Windowing — `aru.core:windowing.*`
 
-Dokumen ini adalah referensi API resmi untuk seluruh partisi Layer 2 (*Platform & Windowing*) pada primary module **`aru.core`** (partisi `:windowing.*`). Seluruh deklarasi, tipe, konstanta, enum, struct, dan signature di bawah mengacu langsung pada implementasi aktual Phase 2.
+Dokumen ini adalah referensi API resmi untuk seluruh partisi Layer 2 (*Platform & Windowing*) pada primary module **`aru.core`** (partisi `:windowing.*`). Seluruh deklarasi, tipe, konstanta, enum, struct, dan signature di bawah mengacu langsung pada implementasi aktual Phase 2 beserta perluasan Phase 5C (`EventType::TextInput`, `infiniteWaitMs`, dan `handle::Context::waitEvents()`).
 
 > **Konvensi Utama:**
 > - Primary module inti adalah **`aru.core`**, dengan partisi `aru.core:windowing.<Name>`.
@@ -19,7 +19,7 @@ Seluruh lima partisi di bawah diekspor ulang oleh [engine/modules/core/lib.cppm]
 
 | Partisi | Namespace | File Interface (`.cppm`) | File Implementasi (`.cpp`) | Isi Utama |
 | :--- | :--- | :--- | :--- | :--- |
-| `aru.core:windowing.Event` | `aru::windowing` | [event.cppm](../../engine/modules/core/windowing/event.cppm) | — (*interface-only*) | `KeyCode`, `MouseButton`, `KeyModifier`, `KeyModifierFlagBits`, `EventType`, `Event` |
+| `aru.core:windowing.Event` | `aru::windowing` | [event.cppm](../../engine/modules/core/windowing/event.cppm) | — (*interface-only*) | `KeyCode`, `MouseButton`, `KeyModifier`, `KeyModifierFlagBits`, `EventType` (termasuk `TextInput`), `infiniteWaitMs`, `Event` |
 | `aru.core:windowing.Input` | `aru::windowing` | [input.cppm](../../engine/modules/core/windowing/input.cppm) | [input.cpp](../../engine/sources/core/windowing/input.cpp) | `InputState` (*OS-agnostic*) |
 | `aru.core:windowing.DynLib` | `aru::windowing` | [dynlib.cppm](../../engine/modules/core/windowing/dynlib.cppm) | [dynlib_win32.cpp](../../engine/sources/core/windowing/win32/dynlib_win32.cpp) | `DynLib`, `DynLibOwner`, `loadDynLib()`, `handle::DynLib` |
 | `aru.core:windowing.Window` | `aru::windowing` | [window.cppm](../../engine/modules/core/windowing/window.cppm) | [window_win32.cpp](../../engine/sources/core/windowing/win32/window_win32.cpp) | `WindowExtent`, `WindowFlag`, `WindowFlagBits`, `WindowDesc`, `NativeSurfaceHandle`, `Window`, `WindowOwner`, `handle::Window` |
@@ -206,8 +206,11 @@ enum class EventType : uint32_t {
     MouseMoved           = 9,
     MouseButtonDown      = 10,
     MouseButtonUp        = 11,
-    MouseScrolled        = 12
+    MouseScrolled        = 12,
+    TextInput            = 13
 };
+
+inline constexpr uint32_t infiniteWaitMs = 0xFFFFFFFFu;
 ```
 
 ### Struct `Event`
@@ -225,6 +228,7 @@ struct Event {
     int32_t             mouseY{0};
     float               scrollDeltaX{0.0f};
     float               scrollDeltaY{0.0f};
+    uint32_t            codepoint{0u};
     bool                repeated{false};
 };
 ```
@@ -240,6 +244,7 @@ struct Event {
 | `MouseMoved` | `type`, `windowId`, `modifiers`, `mouseX`, `mouseY` |
 | `MouseButtonDown`, `MouseButtonUp` | `type`, `windowId`, `modifiers`, `mouseButton`, `mouseX`, `mouseY` |
 | `MouseScrolled` | `type`, `windowId`, `modifiers`, `mouseX`, `mouseY`, `scrollDeltaX`, `scrollDeltaY` |
+| `TextInput` | `type`, `windowId`, `modifiers`, `codepoint` (scalar Unicode UTF-32) |
 
 ---
 
@@ -437,6 +442,7 @@ class Window {
     bool                minimized{false};
     bool                focused{false};
     bool                visible{false};
+    uint16_t            pendingHighSurrogate{0u};
     InputState          input{};
     std::vector<Event>* eventSink{};
 
@@ -556,6 +562,7 @@ namespace handle {
         [[nodiscard]] aru::base::Result<Window> createWindow(const WindowDesc& desc);
         [[nodiscard]] bool                      destroyWindow(uint32_t windowId) noexcept;
         void                                    pollEvents() noexcept;
+        void                                    waitEvents(uint32_t timeoutMs = infiniteWaitMs) noexcept;
         [[nodiscard]] std::span<const Event>    events() const noexcept;
         [[nodiscard]] size_t                    windowCount() const noexcept;
     };
@@ -577,7 +584,8 @@ namespace handle {
 2. Buffer `frameEvents` dikosongkan (`clear()`).
 3. Antrean pesan OS dikuras secara non-blocking (`PeekMessageW(..., PM_REMOVE)` → `TranslateMessage` → `DispatchMessageW`). Event yang dihasilkan `aruWin32WindowProc` ditambahkan ke `frameEvents` melalui `WindowInternal::pushEvent()`.
 4. Seluruh event di `frameEvents` diteruskan ke `InputState::applyEvent(event)` milik window dengan `event.windowId` yang cocok.
-5. `events()` mengembalikan `std::span<const Event>` read-only yang menunjuk ke `frameEvents`. **Masa berlaku span:** valid hingga pemanggilan `pollEvents()` berikutnya atau penghancuran `Context`.
+5. `events()` mengembalikan `std::span<const Event>` read-only yang menunjuk ke `frameEvents`. **Masa berlaku span:** valid hingga pemanggilan `pollEvents()`/`waitEvents()` berikutnya atau penghancuran `Context`.
+6. **`waitEvents(uint32_t timeoutMs = infiniteWaitMs) noexcept`:** Pada backend Win32, memeriksa dulu keberadaan pesan dengan `PeekMessageW(..., PM_NOREMOVE)`. Bila antrean kosong, thread tidur menggunakan `MsgWaitForMultipleObjects(0u, nullptr, FALSE, timeoutMs, QS_ALLINPUT)` (dengan `infiniteWaitMs = 0xFFFFFFFFu` terverifikasi `static_assert` sama dengan `INFINITE`), lalu selalu memanggil `pollEvents()` untuk menguras event dan memperbarui `InputState`. Dipakai oleh editor saat idle (`UiRefreshMode::Auto`, mis. `context.waitEvents(250u)`) agar konsumsi CPU turun drastis.
 
 ---
 
@@ -608,6 +616,11 @@ namespace handle {
 - **Ukuran Client & Minimize:** `WM_SIZE` menganggap window minimized bila `wParam == SIZE_MINIMIZED || width == 0u || height == 0u`. Transisi masuk minimize hanya memancarkan satu `WindowMinimized`; transisi keluar minimize memancarkan `WindowRestored` diikuti `WindowResized` dengan dimensi client terbaru.
 - **Scroll Wheel:** `WM_MOUSEWHEEL` dan `WM_MOUSEHWHEEL` mengonversi koordinat layar menjadi koordinat client (`ScreenToClient`) serta menormalkan delta dengan membagi `120.0f`.
 - **Tombol Keyboard & Modifier:** `mapVirtualKey` memetakan huruf `A–Z`, angka `0–9`, `F1–F12`, navigasi/kontrol utama, serta membedakan `Left`/`Right` untuk `Shift` (melalui `MapVirtualKeyW`), `Control`, dan `Alt` (melalui flag extended key).
+- **Input Teks Unicode (`WM_CHAR` → `EventType::TextInput`):** `WindowInternal::handleChar()` menyaring karakter kontrol (`unit < 0x20u` atau `unit == 0x7Fu`, sembari mereset `pendingHighSurrogate`), menyimpan *high surrogate* UTF-16 (`0xD800u..0xDBFFu`) pada `Window::pendingHighSurrogate`, lalu menggabungkannya dengan *low surrogate* (`0xDC00u..0xDFFFu`) menjadi scalar Unicode 21-bit (`0x10000u + (((high - 0xD800u) << 10u) | (low - 0xDC00u))`) di field `Event::codepoint`. Pasangan *low surrogate* yatim tanpa *high surrogate* diabaikan secara aman.
+
+### 7.4 Status Verifikasi
+
+Unit test [tests/core_windowing_tests.cpp](../../tests/core_windowing_tests.cpp) (`aru_core_windowing_tests`) terverifikasi **8/8 PASS** (termasuk `windowing.waitEvents and TextInput event`).
 
 ---
 

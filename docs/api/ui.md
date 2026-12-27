@@ -1,6 +1,6 @@
 # Referensi API UI — `aru.ui` (*Headless Core*)
 
-Dokumen ini adalah referensi API resmi untuk primary module **`aru.ui`** beserta keenam partisinya. Seluruh deklarasi, nilai default, struct, enum, dan signature di bawah mengacu langsung pada implementasi aktual Phase 5B.
+Dokumen ini adalah referensi API resmi untuk primary module **`aru.ui`** beserta keenam partisinya. Seluruh deklarasi, nilai default, struct, enum, dan signature di bawah mengacu langsung pada implementasi aktual **Phase 5B–5D**.
 
 > **Isolasi Tooling & Konvensi Utama:**
 > - Primary module adalah **`aru.ui`** dengan namespace **`aru::ui`**, dan target CMake **`aru_ui`**.
@@ -17,12 +17,12 @@ Dokumen ini adalah referensi API resmi untuk primary module **`aru.ui`** beserta
 | Modul / Partisi | File Interface (`.cppm`) | File Implementasi (`.cpp`) | Isi Utama |
 | :--- | :--- | :--- | :--- |
 | `aru.ui` | [engine/modules/ui/lib.cppm](../../engine/modules/ui/lib.cppm) | — (*facade*) | Me-re-export `:Types`, `:Theme`, `:Layout`, `:Command`, `:Context`, `:Widgets` |
-| `aru.ui:Types` | [types.cppm](../../engine/modules/ui/types.cppm) | — (*interface-only*) | `WidgetId`, `makeWidgetId()`, `combineWidgetId()`, `Color`, `DrawPrimitiveKind`, `UiDrawCommand`, `UiRefreshMode`, `FrameRefreshHint`, `TextMetrics` |
-| `aru.ui:Theme` | [theme.cppm](../../engine/modules/ui/theme.cppm) | — (*interface-only*) | `ThemeTokens` (6 kategori), `wireframeNeutralTheme()`, `darkDefaultTheme()` |
+| `aru.ui:Types` | [types.cppm](../../engine/modules/ui/types.cppm) | — (*interface-only*) | `WidgetId`, `makeWidgetId()`, `combineWidgetId()`, `Color`, `DrawPrimitiveKind` (termasuk `DotGrid`), `UiDrawCommand`, `UiRefreshMode`, `FrameRefreshHint`, `TextMetrics` (monospace & proporsional) |
+| `aru.ui:Theme` | [theme.cppm](../../engine/modules/ui/theme.cppm) | — (*interface-only*) | `ThemeTokens` (6 kategori, 20 token warna), `wireframeNeutralTheme()`, `darkDefaultTheme()` |
 | `aru.ui:Layout` | [layout.cppm](../../engine/modules/ui/layout.cppm) | [layout.cpp](../../engine/sources/ui/layout.cpp) | `LayoutDirection`, `SizeMode`, `SizeSpec`, `LayoutAlign`, `LayoutNodeDesc`, `LayoutNode`, `LayoutTree` (*2-pass solver* & *water-fill*) |
 | `aru.ui:Command` | [command.cppm](../../engine/modules/ui/command.cppm) | [command.cpp](../../engine/sources/ui/command.cpp) | `CommandTypeId`, `maxCommandPayloadBytes`, `CommandPayload`, `packCommandPayload()`, `unpackCommandPayload()`, `Command`, `CommandApplyFn`, `CommandUndoFn`, `CommandHandler`, `CommandHistory` |
-| `aru.ui:Context` | [context.cppm](../../engine/modules/ui/context.cppm) | [context.cpp](../../engine/sources/ui/context.cpp) | `UiContext`, `UiContextOwner`, `createUiContext()`, `handle::UiContext` |
-| `aru.ui:Widgets` | [widgets.cppm](../../engine/modules/ui/widgets.cppm) | [widgets.cpp](../../engine/sources/ui/widgets.cpp) | `PanelDesc`, `ButtonResult`, `ViewportSlotResult`, `GraphCanvasDesc`, `GraphNodeResult`, `beginPanel()`/`endPanel()`, `label()`, `button()`, `toggle()`, `sliderFloat()`, `splitter()`, `tabBar()`, `viewportSlot()`, `beginGraphCanvas()`/`graphNode()`/`graphEdge()`/`endGraphCanvas()` |
+| `aru.ui:Context` | [context.cppm](../../engine/modules/ui/context.cppm) | [context.cpp](../../engine/sources/ui/context.cpp) | `ActiveMenuPopup`, `UiContext` (`overlayDraws`, `closeMenuAtEndOfFrame`), `UiContextOwner`, `createUiContext()`, `handle::UiContext` (`textInputCodepoints()`) |
+| `aru.ui:Widgets` | [widgets.cppm](../../engine/modules/ui/widgets.cppm) | [widgets.cpp](../../engine/sources/ui/widgets.cpp) | `PanelDesc`, `ButtonTone`, `ButtonDesc`, `ButtonResult`, `ViewportSlotResult`, `GraphCanvasDesc`, `GraphNodeDesc`, `GraphNodeResult`, `beginPanel()`/`endPanel()`, `label()`, `separatorVertical()`/`separatorHorizontal()`/`spacer()`, `beginMenuBar()`/`endMenuBar()`/`beginMenu()`/`menuItem()`/`menuSeparator()`/`endMenu()`, `collapsingHeader()`, `searchBox()`, `button()`, `toggle()`, `sliderFloat()`, `sliderFloatRow()`, `splitter()`, `tabBar()`, `viewportSlot()`, `beginGraphCanvas()`/`graphNode()`/`graphEdge()`/`endGraphCanvas()` |
 
 ### Grafik Impor Internal
 
@@ -108,7 +108,8 @@ enum class DrawPrimitiveKind : uint32_t {
     Border          = 2,
     BezierEdge      = 3,
     TextGlyph       = 4,
-    ViewportTexture = 5
+    ViewportTexture = 5,
+    DotGrid         = 6
 };
 
 struct UiDrawCommand {
@@ -128,6 +129,7 @@ struct UiDrawCommand {
 };
 ```
 
+- `DotGrid = 6` digunakan oleh `beginGraphCanvas()` untuk menggambar latar grid titik *procedural* dengan `p0` = offset pan dan `p1` = `{spacing, radius}` (`{20.0f * zoom, 1.25f}`).
 - `resourceHandleId` menyimpan handle tekstur *opaque* untuk `ViewportTexture` (tanpa dependensi ke `aru::graphics`).
 - `textOffset` dan `textLength` mengindeks buffer teks per-frame yang dibaca lewat `handle::UiContext::commandText(cmd)`.
 
@@ -147,14 +149,19 @@ enum class FrameRefreshHint : uint32_t {
 };
 
 struct TextMetrics {
-    float charWidth{8.0f};
-    float lineHeight{16.0f};
+    float                 charWidth{8.0f};
+    float                 lineHeight{16.0f};
+    std::array<float, 96> asciiAdvances{};
+    bool                  useProportional{false};
 
+    [[nodiscard]] constexpr float           advanceOf(char ch) const noexcept;
     [[nodiscard]] constexpr aru::math::Vec2 measureText(std::string_view text) const noexcept;
 };
 ```
 
-`measureText()` menghitung ukuran bounding box monospace untuk string satu baris maupun multi-baris (`\n`, mengabaikan `\r`); mengembalikan `{0.0f, 0.0f}` untuk string kosong.
+- `asciiAdvances` menyimpan *advance width* untuk 96 glif ASCII cetak (`0x20..0x7F`).
+- `advanceOf(ch)`: bila `useProportional == true` dan `ch` berada di `0x20..0x7F` dengan entri `> 0.0f`, mengembalikan `asciiAdvances[ch - 0x20]`; selain itu jatuh kembali ke `charWidth` (monospace).
+- `measureText()` menghitung bounding box satu baris maupun multi-baris (`\n`, mengabaikan `\r`) memakai `advanceOf(ch)`; mengembalikan `{0.0f, 0.0f}` untuk string kosong.
 
 ---
 
@@ -166,7 +173,7 @@ Sumber: [engine/modules/ui/theme.cppm](../../engine/modules/ui/theme.cppm) · Na
 
 ```cpp
 struct ThemeTokens {
-    // 1. Color roles (18 token)
+    // 1. Color roles (20 token)
     Color bgCanvas{};
     Color bgPanel{};
     Color bgElevated{};
@@ -178,6 +185,8 @@ struct ThemeTokens {
     Color accentPrimary{};
     Color accentHover{};
     Color accentMuted{};
+    Color accentSecondary{};
+    Color accentWarm{};
     Color borderSubtle{};
     Color borderStrong{};
     Color borderFocus{};
@@ -226,8 +235,19 @@ struct ThemeTokens {
 [[nodiscard]] constexpr ThemeTokens darkDefaultTheme() noexcept;
 ```
 
-- **`wireframeNeutralTheme()`:** Palet abu-abu netral (*grayscale*), `radiusNone = radiusSm = 0.0f`, `radiusMd = radiusLg = 2.0f`, dan `shadowLevel1 = shadowLevel2 = 0.0f` — dipakai sebagai tema default untuk pengujian struktur *wireframe*.
-- **`darkDefaultTheme()`:** Palet gelap dengan aksen biru dan status semantik hijau/kuning/merah serta mempertahankan radius & bayangan default `ThemeTokens`.
+- **`wireframeNeutralTheme()`:** Palet abu-abu netral (*grayscale*), termasuk `accentSecondary = (168, 168, 168)` dan `accentWarm = (140, 140, 140)`; `radiusNone = radiusSm = 0.0f`, `radiusMd = radiusLg = 2.0f`, dan `shadowLevel1 = shadowLevel2 = 0.0f` — dipakai untuk mode *wireframe* netral.
+- **`darkDefaultTheme()`:** Palet **Arunimesta Dark Theme** yang diselaraskan dengan mockup [assets/UI.jpeg](../../assets/UI.jpeg) & ikon [assets/icon.png](../../assets/icon.png):
+
+| Token | Nilai RGBA8 | Peran |
+| :--- | :--- | :--- |
+| `bgCanvas` / `bgInput` | `(22, 26, 32)` / `(23, 27, 34)` | Latar canvas graph & kolom input |
+| `bgPanel` / `bgElevated` | `(30, 35, 43)` / `(39, 46, 56)` | Panel dock & permukaan terangkat/popup |
+| `textPrimary` / `textSecondary` / `textMuted` | `(228, 233, 240)` / `(154, 166, 182)` / `(105, 117, 134)` | Hierarki tipografi |
+| `accentPrimary` / `accentHover` / `accentMuted` | `(10, 157, 212)` / `(38, 180, 232)` / `(22, 70, 92)` | Aksen cyan-biru utama |
+| `accentSecondary` / `accentWarm` / `badgeVulkanOnly` | `(240, 138, 29)` / `(224, 86, 43)` / `(240, 138, 29)` | Aksen amber/oranye sekunder & hangat (node graph, tombol sekunder, badge) |
+| `borderSubtle` / `borderStrong` / `borderFocus` | `(45, 53, 66)` / `(68, 80, 99)` / `(38, 180, 232)` | Border hierarkis & fokus |
+| `statusOk` / `statusWarn` / `statusError` | `(63, 199, 122)` / `(240, 165, 43)` / `(232, 86, 92)` | Status semantik |
+| `radiusSm` / `radiusMd` / `radiusLg` | `4.0f` / `6.0f` / `8.0f` | Sudut membulat panel, tombol, & node |
 
 ---
 
@@ -437,6 +457,7 @@ namespace handle {
 
         void                                            feedEvents(std::span<const aru::windowing::Event> events) noexcept;
         [[nodiscard]] const aru::windowing::InputState& input() const noexcept;
+        [[nodiscard]] std::span<const uint32_t>         textInputCodepoints() const noexcept;
 
         void beginFrame(aru::math::Rect viewport, float deltaSeconds) noexcept;
         void endFrame() noexcept;
@@ -460,11 +481,16 @@ namespace handle {
 }
 ```
 
-### Kontrak Siklus Frame, Guard Kursor & Transisi `FrameRefreshHint`
+### Kontrak Siklus Frame, Layer Overlay, Guard Kursor & Transisi `FrameRefreshHint`
 
 - **Model Opsi A Hybrid:**
-  - *Retained state* antar-frame: `splitterStates`, `tabBarStates`, `scrollStates`, `graphCanvasStates`, `prevFrameRects` (dipakai *hit-test* 1-frame lebih dulu sebelum layout frame aktif selesai), serta `hoveredId`/`activeId`/`focusedId`.
-  - *Declarative 2-pass* tiap frame: `beginFrame()` mereset `LayoutTree`, `deferredDraws`, `frameDrawCommands`, dan `frameTextBuffer` lalu membuka root node `__aru_ui_root`; `endFrame()` menutup stack node terbuka, menjalankan `LayoutTree::solve(viewport)`, memperbarui `prevFrameRects`, menyelesaikan seluruh `DeferredDrawItem` menjadi `UiDrawCommand`, memproses navigasi keyboard `Tab` / `Shift+Tab`, melepas `activeId` bila semua tombol mouse dilepas, lalu menetapkan `refreshHint()`.
+  - *Retained state* antar-frame: `splitterStates`, `tabBarStates`, `scrollStates`, `graphCanvasStates`, `prevFrameRects` (dipakai *hit-test* 1-frame lebih dulu sebelum layout frame aktif selesai), `openMenuId`/`openMenuRect`/`openMenuTriggerRect`, serta `hoveredId`/`activeId`/`focusedId`.
+  - *Declarative 2-pass* tiap frame: `beginFrame()` mereset `LayoutTree`, `deferredDraws`, `overlayDraws`, `frameDrawCommands`, `frameTextBuffer`, serta flag menu per-frame (`menuBarActive`, `menuInteractedThisFrame`, `menuOpenedThisFrame`, `closeMenuAtEndOfFrame`, `activeMenuPopup`) lalu membuka root node `__aru_ui_root`; `endFrame()` menutup stack node terbuka, menjalankan `LayoutTree::solve(viewport)`, memperbarui `prevFrameRects`, menyelesaikan seluruh `deferredDraws` terlebih dahulu lalu diikuti **`overlayDraws`** ke `frameDrawCommands` (menjamin popup menu selalu di atas widget biasa dalam *Z-order*), mengevaluasi penutupan popup menu, memproses navigasi keyboard `Tab` / `Shift+Tab`, melepas `activeId` bila semua tombol mouse dilepas, menetapkan `refreshHint()`, lalu mengosongkan `frameTextCodepoints`.
+- **Layer Overlay Popup (`overlayDraws`, `ActiveMenuPopup`, & Guard *Click-Through* `closeMenuAtEndOfFrame`):**
+  - Struct internal `ActiveMenuPopup` (`id`, `popupRect`, `cursorY`, `itemIndex`, `itemWidth`, `bgOverlayIndex`, `borderOverlayIndex`) menyimpan posisi baris dan indeks draw background/border di `overlayDraws` agar tinggi dan lebar akhir popup dapat diperbarui di `endMenu()`.
+  - Selama `openMenuId` aktif dan `!menuBarActive`, *hit-test* widget reguler (termasuk `graphNode`) di dalam `openMenuRect` diblokir agar tidak memicu interaksi di belakang popup.
+  - Memilih item menu atau mengklik ulang trigger menu yang sedang terbuka menetapkan `closeMenuAtEndOfFrame = true` sehingga popup tetap tertutup di `endFrame()` tanpa *click-through* ke widget di bawahnya. Klik kiri di luar popup (`!menuInteractedThisFrame`) atau penekanan `Escape` juga menutup popup.
+- **Input Teks (`textInputCodepoints()`):** `feedEvents()` menampung seluruh `event.codepoint` non-nol dari `EventType::TextInput` ke `frameTextCodepoints` selama frame berlangsung (dibaca oleh `searchBox()`), lalu mengosongkannya di `endFrame()`.
 - **Guard `hasCursorPosition` (anti *phantom hover*):** Sebelum ada event `MouseMoved`, `MouseButtonDown`, atau `MouseButtonUp` yang masuk ke `feedEvents()`, `hasCursorPosition` bernilai `false` sehingga *hit-test* tidak memicu *hover* palsu di koordinat awal `(0, 0)`.
 - **Transisi `FrameRefreshHint` (evaluasi di `endFrame()`):**
   - **`Continuous`:** jika `refreshMode() == UiRefreshMode::Uncapped`, `requestContinuousRefresh()` dipanggil pada frame tersebut, atau `activeId().isValid()` (mis. sedang drag widget/pan canvas).
@@ -491,6 +517,20 @@ struct PanelDesc {
     bool                  elevated{false};
 };
 
+enum class ButtonTone : uint32_t {
+    Default   = 0,
+    Primary   = 1,
+    Secondary = 2,
+    Ghost     = 3
+};
+
+struct ButtonDesc {
+    bool       selected{false};
+    ButtonTone tone{ButtonTone::Default};
+    SizeSpec   width{SizeSpec::fit()};
+    bool       alignLeft{false};
+};
+
 struct ButtonResult {
     bool            clicked{false};
     bool            hovered{false};
@@ -512,6 +552,13 @@ struct GraphCanvasDesc {
     SizeSpec        height{SizeSpec::fill()};
 };
 
+struct GraphNodeDesc {
+    Color headerColor{};
+    bool  useCustomHeaderColor{false};
+    bool  hasInputPort{true};
+    bool  hasOutputPort{true};
+};
+
 struct GraphNodeResult {
     aru::math::Rect screenRect{};
     bool            selected{false};
@@ -527,9 +574,25 @@ void endPanel(handle::UiContext& ui);
 
 void label(handle::UiContext& ui, std::string_view text);
 
+void separatorVertical(handle::UiContext& ui, float height = 20.0f);
+void separatorHorizontal(handle::UiContext& ui);
+void spacer(handle::UiContext& ui, SizeSpec width = SizeSpec::fill(), SizeSpec height = SizeSpec::fixed(1.0f));
+
+void               beginMenuBar(handle::UiContext& ui, std::string_view id = "MenuBar");
+void               endMenuBar(handle::UiContext& ui);
+[[nodiscard]] bool beginMenu(handle::UiContext& ui, std::string_view label);
+[[nodiscard]] bool menuItem(handle::UiContext& ui, std::string_view label, std::string_view shortcut = {});
+void               menuSeparator(handle::UiContext& ui);
+void               endMenu(handle::UiContext& ui);
+
+bool collapsingHeader(handle::UiContext& ui, std::string_view title, bool& open);
+bool searchBox(handle::UiContext& ui, std::string_view id, std::string_view placeholder, std::string& text, size_t maxLength = 64u);
+
 [[nodiscard]] ButtonResult button(handle::UiContext& ui, std::string_view text);
+[[nodiscard]] ButtonResult button(handle::UiContext& ui, std::string_view text, const ButtonDesc& desc);
 bool toggle(handle::UiContext& ui, std::string_view text, bool& value);
 bool sliderFloat(handle::UiContext& ui, std::string_view text, float& value, float minVal, float maxVal);
+bool sliderFloatRow(handle::UiContext& ui, std::string_view labelText, float& value, float minVal, float maxVal, std::string_view formattedValue);
 bool splitter(handle::UiContext& ui, std::string_view id, LayoutDirection direction, float& ratio, float minRatio = 0.1f, float maxRatio = 0.9f);
 bool tabBar(handle::UiContext& ui, std::string_view id, std::span<const std::string_view> labels, uint32_t& activeIndex);
 
@@ -549,6 +612,14 @@ void beginGraphCanvas(handle::UiContext& ui, std::string_view id, const GraphCan
     aru::math::Vec2&   position,
     aru::math::Vec2    size = {180.0f, 80.0f}
 );
+[[nodiscard]] GraphNodeResult graphNode(
+    handle::UiContext&   ui,
+    std::string_view     id,
+    std::string_view     title,
+    aru::math::Vec2&     position,
+    aru::math::Vec2      size,
+    const GraphNodeDesc& desc
+);
 void graphEdge(handle::UiContext& ui, aru::math::Vec2 fromPos, aru::math::Vec2 toPos);
 void endGraphCanvas(handle::UiContext& ui);
 ```
@@ -557,16 +628,21 @@ void endGraphCanvas(handle::UiContext& ui);
 
 - **`beginPanel` / `endPanel`:** Membuka kontainer `LayoutTree` dengan `clipsChildren = true`, opsional menggambar background & border, serta mendorong/mengeluarkan `pushId`/`popId` untuk scoping ID anak.
 - **`label`:** Leaf teks berukuran `fit()` mengikuti `theme().fontUiBody`.
-- **`button`:** Fokus via `Tab` atau klik; klik terjadi saat mouse dilepas di atas tombol atau saat tombol `Enter`/`Space` ditekan ketika fokus.
+- **`separatorVertical` / `separatorHorizontal` / `spacer`:** Garis pemisah 1-px (`borderSubtle`, ketebalan `theme().strokeThin`) di dalam row/column toolbar serta pengisi ruang kosong fleksibel (`SizeSpec`).
+- **`beginMenuBar` / `endMenuBar` / `beginMenu` / `menuItem` / `menuSeparator` / `endMenu`:** Menu bar horizontal setinggi `28px` dengan perpindahan hover antar-menu saat popup terbuka, popup mengambang di layer `overlayDraws` (lebar minimal `220px`, otomatis menyesuaikan lebar label + teks `shortcut`), garis pemisah horizontal menu, penutupan via `closeMenuAtEndOfFrame` (anti *click-through*), klik di luar popup, atau tombol `Escape`.
+- **`collapsingHeader`:** Baris header lipat setinggi `26px` dengan prefiks `"v "` / `"> "`; mendukung klik mouse maupun `Enter`/`Space` saat fokus untuk membalik `open`.
+- **`searchBox`:** Kolom pencarian teks 1 baris setinggi `26px` yang menampilkan `placeholder` (`textMuted`) saat kosong; saat fokus menerima karakter ASCII cetak `0x20..0x7E` dari `ui.textInputCodepoints()` hingga `maxLength`, mendukung `Backspace`, dan melepas fokus saat `Escape` atau klik di luar.
+- **`button(ui, text)` / `button(ui, text, desc)`:** Overload `ButtonDesc` mengatur status `selected`, `tone` (`Default`, `Primary`, `Secondary` memakai `accentSecondary`, `Ghost` tanpa latar/border saat diam), lebar `SizeSpec`, dan perataan teks kiri (`alignLeft`). Fokus via `Tab` atau klik; klik terjadi saat mouse dilepas di atas tombol atau saat `Enter`/`Space` ditekan ketika fokus.
 - **`toggle`:** Baris kotak centang + label; membalik `value` pada pelepasan klik di atas widget atau `Enter`/`Space` saat fokus, dan mengembalikan `true` bila berubah.
-- **`sliderFloat`:** Menggeser `value` secara linier mengikuti posisi kursor horizontal dan meng-*clamp* ke `[minVal, maxVal]` (mengembalikan `true` bila berubah).
+- **`sliderFloat` / `sliderFloatRow`:** `sliderFloat` menggeser `value` secara linier pada satu baris penuh; `sliderFloatRow` menampilkan tata letak 3 kolom (label `64px` | track pill dengan *thumb* bundar `12px` | kotak readout `formattedValue` selebar `54px`) dan meng-*clamp* `value` ke `[minVal, maxVal]`.
 - **`splitter`:** Menyimpan *retained* `ratio` di `UiContext` (di-*clamp* ke `[minRatio, maxRatio]`); rasio dihitung relatif terhadap ukuran `parentRect` yang ter-cache (fallback `viewport`).
-- **`tabBar`:** Menyimpan *retained* `activeIndex` di `UiContext`; setiap tab diberi ID `combineWidgetId(id, index + 1u)` dan mendukung aktivasi mouse maupun `Enter`/`Space` saat fokus.
+- **`tabBar`:** Menyimpan *retained* `activeIndex` di `UiContext`; setiap tab diberi ID `combineWidgetId(id, index + 1u)`, mendukung aktivasi mouse maupun `Enter`/`Space` saat fokus, serta menggambar garis dasar `borderSubtle` dan **bottom accent bar `2px` (`theme().accentPrimary`)** pada tab aktif.
 - **`viewportSlot`:** Mendaftarkan area `DrawPrimitiveKind::ViewportTexture` dengan `resourceHandleId = textureHandleId` serta mengembalikan `localMousePos` relatif terhadap sudut kiri-atas slot.
 - **`beginGraphCanvas` / `graphNode` / `graphEdge` / `endGraphCanvas`:**
+  - `beginGraphCanvas` memancarkan primitif latar **`DrawPrimitiveKind::DotGrid`** (`p0 = state.pan`, `p1 = {20.0f * state.zoom, 1.25f}`, `color = theme.borderSubtle`).
   - *Zoom* via scroll wheel di-*clamp* ke `[0.25f, 4.0f]`.
   - *Pan* dengan drag tombol mouse tengah/kanan, atau drag tombol kiri pada area kosong canvas (`nodeClaimedLeftPress == false`).
-  - `graphNode` mengklaim klik kiri terlebih dahulu untuk menggeser `position` dalam koordinat dunia canvas (dibagi `safeZoom`).
+  - `graphNode` memiliki overload `GraphNodeDesc` untuk header berwarna (`headerColor` / `useCustomHeaderColor`, default `theme.accentPrimary`) setinggi `26px * safeZoom` serta titik port bundar input/output (`hasInputPort`, `hasOutputPort`). Node mengklaim klik kiri terlebih dahulu untuk menggeser `position` dalam koordinat dunia canvas (dibagi `safeZoom`) dan menghormati blokir area `openMenuRect`.
   - `graphEdge` memancarkan primitif `DrawPrimitiveKind::BezierEdge` dengan titik kontrol kubik horizontal di antara `fromPos` dan `toPos`.
 
 ---
@@ -661,15 +737,18 @@ int main() {
 
 ## 9. Status Verifikasi
 
-Unit test [tests/ui_tests.cpp](../../tests/ui_tests.cpp) (`aru_ui_tests`) terverifikasi **7/7 PASS** (100% ***headless*** tanpa window maupun GPU):
+Unit test [tests/ui_tests.cpp](../../tests/ui_tests.cpp) (`aru_ui_tests`) terverifikasi **10/10 PASS** (100% ***headless*** tanpa window maupun GPU):
 
 1. `ui.WidgetId and TextMetrics`
-2. `ui.LayoutTree 2-pass solver`
-3. `ui.CommandHistory transactional Undo/Redo`
-4. `ui.ThemeTokens skin swap`
-5. `ui.Widgets headless interaction`
-6. `ui.GraphCanvas pan, node drag, and bezier edge`
-7. `ui.FrameRefreshHint policy`
+2. `ui.TextMetrics proportional measurement`
+3. `ui.LayoutTree 2-pass solver`
+4. `ui.CommandHistory transactional Undo/Redo`
+5. `ui.ThemeTokens skin swap`
+6. `ui.Widgets headless interaction`
+7. `ui.GraphCanvas pan, node drag, and bezier edge`
+8. `ui.FrameRefreshHint policy`
+9. `ui.MenuBar popup overlay, Z-order, click-through guard, and dismissal`
+10. `ui.CollapsingHeader, SearchBox, SliderFloatRow, DotGrid, and colored GraphNode`
 
 Seluruh tipe utama diverifikasi dengan `static_assert`: `PinnedDataClass<UiContext>` serta `!std::is_polymorphic_v<...>` pada `WidgetId`, `Color`, `UiDrawCommand`, `TextMetrics`, `ThemeTokens`, `SizeSpec`, `LayoutNodeDesc`, `LayoutNode`, `LayoutTree`, `CommandPayload`, `Command`, `CommandHandler`, `CommandHistory`, `UiContext`, dan `handle::UiContext`.
 

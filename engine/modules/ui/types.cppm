@@ -1,4 +1,5 @@
 module;
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
@@ -79,7 +80,8 @@ export namespace aru::ui {
         Border          = 2,
         BezierEdge      = 3,
         TextGlyph       = 4,
-        ViewportTexture = 5
+        ViewportTexture = 5,
+        DotGrid         = 6
     };
 
     struct UiDrawCommand {
@@ -111,33 +113,44 @@ export namespace aru::ui {
     };
 
     struct TextMetrics {
-        float charWidth{8.0f};
-        float lineHeight{16.0f};
+        float                  charWidth{8.0f};
+        float                  lineHeight{16.0f};
+        std::array<float, 96>  asciiAdvances{};
+        bool                   useProportional{false};
+
+        [[nodiscard]] constexpr float advanceOf(char ch) const noexcept {
+            const uint8_t code = static_cast<uint8_t>(ch);
+            if (useProportional && code >= 0x20u && code <= 0x7Fu) {
+                const float advance = asciiAdvances[static_cast<size_t>(code - 0x20u)];
+                return (advance > 0.0f) ? advance : charWidth;
+            }
+            return charWidth;
+        }
 
         [[nodiscard]] constexpr aru::math::Vec2 measureText(std::string_view text) const noexcept {
             if (text.empty()) {
                 return {0.0f, 0.0f};
             }
-            size_t maxLineChars = 0u;
-            size_t currentChars = 0u;
+            float  maxLineWidth = 0.0f;
+            float  currentWidth = 0.0f;
             size_t lineCount    = 1u;
             for (const char ch : text) {
                 if (ch == '\n') {
-                    if (currentChars > maxLineChars) {
-                        maxLineChars = currentChars;
+                    if (currentWidth > maxLineWidth) {
+                        maxLineWidth = currentWidth;
                     }
-                    currentChars = 0u;
+                    currentWidth = 0.0f;
                     ++lineCount;
                 }
                 else if (ch != '\r') {
-                    ++currentChars;
+                    currentWidth += advanceOf(ch);
                 }
             }
-            if (currentChars > maxLineChars) {
-                maxLineChars = currentChars;
+            if (currentWidth > maxLineWidth) {
+                maxLineWidth = currentWidth;
             }
             return {
-                static_cast<float>(maxLineChars) * charWidth,
+                maxLineWidth,
                 static_cast<float>(lineCount) * lineHeight
             };
         }

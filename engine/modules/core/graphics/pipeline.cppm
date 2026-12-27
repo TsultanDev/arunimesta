@@ -60,6 +60,7 @@ export namespace aru::graphics {
         CullMode                           cullMode{CullMode::None};
         FrontFace                          frontFace{FrontFace::CounterClockwise};
         BlendMode                          blendMode{BlendMode::Opaque};
+        bool                               useBindlessTextures{false};
     };
 }
 
@@ -69,6 +70,7 @@ namespace aru::graphics {
         uint64_t nativeLayout{0u};
         uint32_t maxPushConstantSize{0u};
         uint32_t pushConstantStageMask{0u};
+        bool     usesBindlessTextures{false};
     };
 
     struct PendingPipelineDestroy {

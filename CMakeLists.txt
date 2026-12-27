@@ -14,6 +14,7 @@ set(CMAKE_C_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(ARU_BUILD_SANDBOX "Build Arunimesta sandbox executable" ON)
+option(ARU_BUILD_EDITOR "Build Arunimesta editor executable" ON)
 option(ARU_BUILD_TESTS "Build Arunimesta unit tests" ON)
 
 add_library(arunimesta_compiler_options INTERFACE)
@@ -68,6 +69,10 @@ add_subdirectory("shaders")
 
 if(ARU_BUILD_SANDBOX)
     add_subdirectory("apps/sandbox")
+endif()
+
+if(ARU_BUILD_EDITOR)
+    add_subdirectory("apps/editor")
 endif()
 
 if(ARU_BUILD_TESTS)

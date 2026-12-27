@@ -52,6 +52,7 @@ target_sources(aru_core
             "modules/core/graphics/sync.cppm"
             "modules/core/graphics/swapchain.cppm"
             "modules/core/graphics/buffer.cppm"
+            "modules/core/graphics/image.cppm"
             "modules/core/graphics/shader.cppm"
             "modules/core/graphics/pipeline.cppm"
             "modules/core/graphics/command.cppm"
@@ -69,6 +70,7 @@ target_sources(aru_core
         "sources/core/graphics/vulkan/swapchain_vulkan.cpp"
         "sources/core/graphics/vulkan/vma_impl.cpp"
         "sources/core/graphics/vulkan/buffer_vulkan.cpp"
+        "sources/core/graphics/vulkan/image_vulkan.cpp"
         "sources/core/graphics/vulkan/shader_vulkan.cpp"
         "sources/core/graphics/vulkan/pipeline_vulkan.cpp"
         "sources/core/graphics/vulkan/command_vulkan.cpp"
@@ -124,4 +126,19 @@ target_sources(aru_ui
         "sources/ui/command.cpp"
         "sources/ui/context.cpp"
         "sources/ui/widgets.cpp"
+)
+
+add_library(aru_editor_lib STATIC)
+target_link_libraries(aru_editor_lib PUBLIC aru_core aru_ui)
+
+target_sources(aru_editor_lib
+    PUBLIC
+        FILE_SET CXX_MODULES
+        BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/modules"
+        FILES
+            "modules/editor/lib.cppm"
+            "modules/editor/types.cppm"
+            "modules/editor/workspace.cppm"
+    PRIVATE
+        "sources/editor/workspace.cpp"
 )

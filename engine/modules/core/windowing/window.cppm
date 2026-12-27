@@ -69,6 +69,7 @@ export namespace aru::windowing {
         bool                minimized{false};
         bool                focused{false};
         bool                visible{false};
+        uint16_t            pendingHighSurrogate{0u};
         InputState          input{};
         std::vector<Event>* eventSink{};
 

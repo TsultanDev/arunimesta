@@ -56,6 +56,16 @@ namespace aru::ui {
         bool            nodeClaimedLeftPress{false};
     };
 
+    struct ActiveMenuPopup {
+        WidgetId        id{};
+        aru::math::Rect popupRect{};
+        float           cursorY{0.0f};
+        uint32_t        itemIndex{0u};
+        float           itemWidth{220.0f};
+        uint32_t        bgOverlayIndex{aru::base::invalidIndex};
+        uint32_t        borderOverlayIndex{aru::base::invalidIndex};
+    };
+
     struct DeferredDrawItem {
         DrawPrimitiveKind     kind{DrawPrimitiveKind::Rect};
         uint32_t              layoutNodeIndex{aru::base::invalidIndex};
@@ -65,6 +75,10 @@ namespace aru::ui {
         aru::math::EdgeInsets boundsInset{};
         bool                  useFractionWidth{false};
         float                 fractionWidth{1.0f};
+        bool                  centerAtFractionX{false};
+        float                 fractionX{0.0f};
+        float                 fixedSizeX{0.0f};
+        float                 fixedSizeY{0.0f};
         Color                 color{};
         float                 cornerRadius{0.0f};
         float                 thickness{1.0f};
@@ -97,8 +111,10 @@ export namespace aru::ui {
         aru::windowing::InputState    inputState{};
         LayoutTree                    layoutTree{};
         std::vector<DeferredDrawItem> deferredDraws{};
+        std::vector<DeferredDrawItem> overlayDraws{};
         std::vector<UiDrawCommand>    frameDrawCommands{};
         std::string                   frameTextBuffer{};
+        std::vector<uint32_t>         frameTextCodepoints{};
         std::vector<WidgetId>         scopeStack{};
         std::vector<WidgetId>         focusablesThisFrame{};
         std::vector<CachedWidgetRect> prevFrameRects{};
@@ -118,6 +134,15 @@ export namespace aru::ui {
         WidgetId currentActiveId{};
         WidgetId currentFocusedId{};
         WidgetId prevFocusedId{};
+
+        WidgetId                       openMenuId{};
+        aru::math::Rect                openMenuRect{};
+        aru::math::Rect                openMenuTriggerRect{};
+        bool                           menuBarActive{false};
+        bool                           menuInteractedThisFrame{false};
+        bool                           menuOpenedThisFrame{false};
+        bool                           closeMenuAtEndOfFrame{false};
+        std::optional<ActiveMenuPopup> activeMenuPopup{};
 
         bool     hadEventsThisFrame{false};
         bool     themeChangedThisFrame{true};
@@ -165,6 +190,7 @@ export namespace aru::ui {
 
             void                               feedEvents(std::span<const aru::windowing::Event> events) noexcept;
             [[nodiscard]] const aru::windowing::InputState& input() const noexcept;
+            [[nodiscard]] std::span<const uint32_t>         textInputCodepoints() const noexcept;
 
             void                               beginFrame(aru::math::Rect viewport, float deltaSeconds) noexcept;
             void                               endFrame() noexcept;

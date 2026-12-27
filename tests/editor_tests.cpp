@@ -1,0 +1,349 @@
+#include "test_harness.hpp"
+
+#include <array>
+#include <cstdint>
+#include <span>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+
+import aru.editor;
+import aru.ui;
+import aru.core;
+
+namespace {
+    namespace ed   = aru::editor;
+    namespace ui   = aru::ui;
+    namespace math = aru::math;
+
+    [[nodiscard]] bool hasViewportTextureCommand(const ui::handle::UiContext& uiCtx, uint64_t expectedTextureId) noexcept {
+        for (const ui::UiDrawCommand& cmd : uiCtx.drawCommands()) {
+            if (cmd.kind == ui::DrawPrimitiveKind::ViewportTexture && cmd.resourceHandleId == expectedTextureId) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    [[nodiscard]] size_t countDrawCommandsOfKind(const ui::handle::UiContext& uiCtx, ui::DrawPrimitiveKind kind) noexcept {
+        size_t count = 0u;
+        for (const ui::UiDrawCommand& cmd : uiCtx.drawCommands()) {
+            if (cmd.kind == kind) {
+                ++count;
+            }
+        }
+        return count;
+    }
+
+    [[nodiscard]] bool hasTextContaining(const ui::handle::UiContext& uiCtx, std::string_view needle) noexcept {
+        for (const ui::UiDrawCommand& cmd : uiCtx.drawCommands()) {
+            if (cmd.kind == ui::DrawPrimitiveKind::TextGlyph) {
+                if (uiCtx.commandText(cmd).find(needle) != std::string_view::npos) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    [[nodiscard]] bool hasExactTextInRect(const ui::handle::UiContext& uiCtx, std::string_view text, const math::Rect& rect) noexcept {
+        for (const ui::UiDrawCommand& cmd : uiCtx.drawCommands()) {
+            if (cmd.kind == ui::DrawPrimitiveKind::TextGlyph &&
+                uiCtx.commandText(cmd) == text &&
+                rect.contains(cmd.bounds.center())) {
+                return true;
+            }
+        }
+        return false;
+    }
+}
+
+static_assert(!std::is_polymorphic_v<ed::EditorWorkspaceState>);
+static_assert(!std::is_polymorphic_v<ed::EditorFrameStats>);
+static_assert(!std::is_polymorphic_v<ed::EditorGraphNode>);
+static_assert(!std::is_polymorphic_v<ed::EditorBuildResult>);
+
+ARU_TEST("editor.initEditorWorkspace and CommandHistory Undo/Redo") {
+    ed::EditorWorkspaceState state{};
+    const auto               initRes = ed::initEditorWorkspace(state);
+    ARU_EXPECT(initRes.has_value());
+    if (!initRes.has_value()) {
+        return;
+    }
+
+    // Verify initial state and seeded node graphs
+    ARU_EXPECT_EQ(state.layerMode, ed::EditorLayerMode::Creator);
+    ARU_EXPECT_EQ(state.targetProfile, ed::TargetBuildProfile::Portable);
+    ARU_EXPECT(state.darkTheme);
+    ARU_EXPECT(state.playing);
+    ARU_EXPECT(!state.wireframePipeline);
+    ARU_EXPECT_EQ(state.behaviorNodes.size(), static_cast<size_t>(3u));
+    ARU_EXPECT_EQ(state.renderGraphNodes.size(), static_cast<size_t>(3u));
+    ARU_EXPECT_EQ(state.commandHistory.undoCount(), static_cast<size_t>(0u));
+    ARU_EXPECT_EQ(state.commandHistory.redoCount(), static_cast<size_t>(0u));
+
+    // Dispatch sequence of commands
+    ARU_EXPECT(ed::setLayerMode(state, ed::EditorLayerMode::Builder).has_value());
+    ARU_EXPECT_EQ(state.layerMode, ed::EditorLayerMode::Builder);
+
+    ARU_EXPECT(ed::setLayerMode(state, ed::EditorLayerMode::Systems).has_value());
+    ARU_EXPECT_EQ(state.layerMode, ed::EditorLayerMode::Systems);
+
+    ARU_EXPECT(ed::setTargetProfile(state, ed::TargetBuildProfile::DedicatedVulkan).has_value());
+    ARU_EXPECT_EQ(state.targetProfile, ed::TargetBuildProfile::DedicatedVulkan);
+
+    ARU_EXPECT(ed::setPlaying(state, false).has_value());
+    ARU_EXPECT(!state.playing);
+
+    ARU_EXPECT(ed::setDarkTheme(state, false).has_value());
+    ARU_EXPECT(!state.darkTheme);
+
+    ARU_EXPECT(ed::setWireframe(state, true).has_value());
+    ARU_EXPECT(state.wireframePipeline);
+
+    ARU_EXPECT_EQ(state.commandHistory.undoCount(), static_cast<size_t>(6u));
+    ARU_EXPECT_EQ(state.commandHistory.redoCount(), static_cast<size_t>(0u));
+
+    // Undo step by step and verify exact state restoration
+    const auto u1 = state.commandHistory.undo();
+    ARU_EXPECT(u1.has_value() && u1.value());
+    ARU_EXPECT(!state.wireframePipeline);
+
+    const auto u2 = state.commandHistory.undo();
+    ARU_EXPECT(u2.has_value() && u2.value());
+    ARU_EXPECT(state.darkTheme);
+
+    const auto u3 = state.commandHistory.undo();
+    ARU_EXPECT(u3.has_value() && u3.value());
+    ARU_EXPECT(state.playing);
+
+    const auto u4 = state.commandHistory.undo();
+    ARU_EXPECT(u4.has_value() && u4.value());
+    ARU_EXPECT_EQ(state.targetProfile, ed::TargetBuildProfile::Portable);
+
+    const auto u5 = state.commandHistory.undo();
+    ARU_EXPECT(u5.has_value() && u5.value());
+    ARU_EXPECT_EQ(state.layerMode, ed::EditorLayerMode::Builder);
+
+    const auto u6 = state.commandHistory.undo();
+    ARU_EXPECT(u6.has_value() && u6.value());
+    ARU_EXPECT_EQ(state.layerMode, ed::EditorLayerMode::Creator);
+
+    ARU_EXPECT_EQ(state.commandHistory.undoCount(), static_cast<size_t>(0u));
+    ARU_EXPECT_EQ(state.commandHistory.redoCount(), static_cast<size_t>(6u));
+    const auto uExtra = state.commandHistory.undo();
+    ARU_EXPECT(uExtra.has_value() && !uExtra.value());
+
+    // Redo step by step and verify state reapplies cleanly
+    const auto r1 = state.commandHistory.redo();
+    ARU_EXPECT(r1.has_value() && r1.value());
+    ARU_EXPECT_EQ(state.layerMode, ed::EditorLayerMode::Builder);
+
+    const auto r2 = state.commandHistory.redo();
+    ARU_EXPECT(r2.has_value() && r2.value());
+    ARU_EXPECT_EQ(state.layerMode, ed::EditorLayerMode::Systems);
+
+    const auto r3 = state.commandHistory.redo();
+    ARU_EXPECT(r3.has_value() && r3.value());
+    ARU_EXPECT_EQ(state.targetProfile, ed::TargetBuildProfile::DedicatedVulkan);
+
+    const auto r4 = state.commandHistory.redo();
+    ARU_EXPECT(r4.has_value() && r4.value());
+    ARU_EXPECT(!state.playing);
+
+    const auto r5 = state.commandHistory.redo();
+    ARU_EXPECT(r5.has_value() && r5.value());
+    ARU_EXPECT(!state.darkTheme);
+
+    const auto r6 = state.commandHistory.redo();
+    ARU_EXPECT(r6.has_value() && r6.value());
+    ARU_EXPECT(state.wireframePipeline);
+
+    ARU_EXPECT_EQ(state.commandHistory.undoCount(), static_cast<size_t>(6u));
+    ARU_EXPECT_EQ(state.commandHistory.redoCount(), static_cast<size_t>(0u));
+    const auto rExtra = state.commandHistory.redo();
+    ARU_EXPECT(rExtra.has_value() && !rExtra.value());
+}
+
+ARU_TEST("editor.buildEditorWorkspace 3 modes and DrawCommands") {
+    constexpr uint64_t viewportTexId = 42u;
+    const math::Rect   viewport{0.0f, 0.0f, 1280.0f, 720.0f};
+
+    ed::EditorWorkspaceState state{};
+    ARU_EXPECT(ed::initEditorWorkspace(state).has_value());
+
+    auto uiOwnerResult = ui::createUiContext(ui::darkDefaultTheme());
+    ARU_EXPECT(uiOwnerResult.has_value());
+    if (!uiOwnerResult.has_value()) {
+        return;
+    }
+
+    ui::UiContextOwner    uiOwner = std::move(uiOwnerResult.value());
+    ui::handle::UiContext uiCtx{*uiOwner};
+
+    const ed::EditorFrameStats stats{
+        .fps                = 60.0f,
+        .drawCommands       = 128u,
+        .gpuDrawCalls       = 2u,
+        .layoutNodes        = 64u,
+        .vramAllocatedBytes = 4096u,
+        .allocationCount    = 4u,
+        .validationErrors   = 0u,
+        .validationWarnings = 0u,
+        .lastHint           = ui::FrameRefreshHint::Continuous
+    };
+
+    // 1. Creator mode (default Visual Behavior tab -> DotGrid + BezierEdge + ViewportTexture + Status Bar)
+    ARU_EXPECT_EQ(state.layerMode, ed::EditorLayerMode::Creator);
+    state.bottomTabIndex = 0u;
+    uiCtx.beginFrame(viewport, 1.0f / 60.0f);
+    const ed::EditorBuildResult creatorBuild = ed::buildEditorWorkspace(uiCtx, state, viewportTexId, stats);
+    uiCtx.endFrame();
+
+    ARU_EXPECT(!creatorBuild.themeChanged);
+    ARU_EXPECT(!creatorBuild.requestExit);
+    ARU_EXPECT(hasViewportTextureCommand(uiCtx, viewportTexId));
+    ARU_EXPECT(countDrawCommandsOfKind(uiCtx, ui::DrawPrimitiveKind::DotGrid) >= static_cast<size_t>(1u));
+    ARU_EXPECT(countDrawCommandsOfKind(uiCtx, ui::DrawPrimitiveKind::BezierEdge) >= static_cast<size_t>(2u));
+    ARU_EXPECT(hasTextContaining(uiCtx, "GPU Draws: 2"));
+    ARU_EXPECT(hasTextContaining(uiCtx, "UI Prims:"));
+    ARU_EXPECT_EQ(uiCtx.theme().bgCanvas, ui::darkDefaultTheme().bgCanvas);
+
+    // 2. Builder mode (ViewportTexture present)
+    ARU_EXPECT(ed::setLayerMode(state, ed::EditorLayerMode::Builder).has_value());
+    state.bottomTabIndex = 0u;
+    uiCtx.beginFrame(viewport, 1.0f / 60.0f);
+    const ed::EditorBuildResult builderBuild = ed::buildEditorWorkspace(uiCtx, state, viewportTexId, stats);
+    uiCtx.endFrame();
+
+    ARU_EXPECT(!builderBuild.themeChanged);
+    ARU_EXPECT(hasViewportTextureCommand(uiCtx, viewportTexId));
+
+    // 3. Systems mode + Portable profile (DotGrid + BezierEdge + [Vulkan-only] + ViewportTexture)
+    ARU_EXPECT(ed::setLayerMode(state, ed::EditorLayerMode::Systems).has_value());
+    ARU_EXPECT_EQ(state.targetProfile, ed::TargetBuildProfile::Portable);
+    state.bottomTabIndex = 0u;
+    uiCtx.beginFrame(viewport, 1.0f / 60.0f);
+    const ed::EditorBuildResult systemsBuild = ed::buildEditorWorkspace(uiCtx, state, viewportTexId, stats);
+    uiCtx.endFrame();
+
+    ARU_EXPECT(!systemsBuild.themeChanged);
+    ARU_EXPECT(hasViewportTextureCommand(uiCtx, viewportTexId));
+    ARU_EXPECT(countDrawCommandsOfKind(uiCtx, ui::DrawPrimitiveKind::DotGrid) >= static_cast<size_t>(1u));
+    ARU_EXPECT(countDrawCommandsOfKind(uiCtx, ui::DrawPrimitiveKind::BezierEdge) >= static_cast<size_t>(2u));
+    ARU_EXPECT(hasTextContaining(uiCtx, "[Vulkan-only]"));
+
+    // 4. setDarkTheme(false) switches ui.theme() to wireframeNeutralTheme(), Undo switches back to darkDefaultTheme()
+    ARU_EXPECT(ed::setDarkTheme(state, false).has_value());
+    uiCtx.beginFrame(viewport, 1.0f / 60.0f);
+    const ed::EditorBuildResult wireBuild = ed::buildEditorWorkspace(uiCtx, state, viewportTexId, stats);
+    uiCtx.endFrame();
+
+    ARU_EXPECT(wireBuild.themeChanged);
+    ARU_EXPECT_EQ(uiCtx.theme().bgCanvas, ui::wireframeNeutralTheme().bgCanvas);
+    ARU_EXPECT_EQ(uiCtx.theme().accentPrimary, ui::wireframeNeutralTheme().accentPrimary);
+
+    const auto undoTheme = state.commandHistory.undo();
+    ARU_EXPECT(undoTheme.has_value() && undoTheme.value());
+    ARU_EXPECT(state.darkTheme);
+
+    uiCtx.beginFrame(viewport, 1.0f / 60.0f);
+    const ed::EditorBuildResult revertBuild = ed::buildEditorWorkspace(uiCtx, state, viewportTexId, stats);
+    uiCtx.endFrame();
+
+    ARU_EXPECT(revertBuild.themeChanged);
+    ARU_EXPECT_EQ(uiCtx.theme().bgCanvas, ui::darkDefaultTheme().bgCanvas);
+    ARU_EXPECT_EQ(uiCtx.theme().accentPrimary, ui::darkDefaultTheme().accentPrimary);
+}
+
+ARU_TEST("editor.sceneSearchFilter and File Exit menu flow") {
+    constexpr uint64_t viewportTexId = 99u;
+    const math::Rect   viewport{0.0f, 0.0f, 1280.0f, 720.0f};
+
+    ed::EditorWorkspaceState state{};
+    ARU_EXPECT(ed::initEditorWorkspace(state).has_value());
+
+    auto uiOwnerResult = ui::createUiContext(ui::darkDefaultTheme());
+    ARU_EXPECT(uiOwnerResult.has_value());
+    if (!uiOwnerResult.has_value()) {
+        return;
+    }
+
+    ui::UiContextOwner    uiOwner = std::move(uiOwnerResult.value());
+    ui::handle::UiContext uiCtx{*uiOwner};
+
+    const ed::EditorFrameStats stats{.gpuDrawCalls = 2u};
+
+    const auto runFrame = [&](std::span<const aru::windowing::Event> events) -> ed::EditorBuildResult {
+        uiCtx.feedEvents(events);
+        uiCtx.beginFrame(viewport, 1.0f / 60.0f);
+        const ed::EditorBuildResult res = ed::buildEditorWorkspace(uiCtx, state, viewportTexId, stats);
+        uiCtx.endFrame();
+        return res;
+    };
+
+    // Frame 1: populate cached rects and confirm all Creator rows show initially.
+    ARU_EXPECT(!runFrame({}).requestExit);
+    const ui::WidgetId middleId    = ui::makeWidgetId("MiddleArea");
+    const ui::WidgetId leftPanelId = ui::makeWidgetId("LeftPanel", middleId);
+    const ui::WidgetId fileId      = ui::makeWidgetId("File", ui::makeWidgetId("MainMenuBar"));
+    const auto         leftRect    = uiCtx.findWidgetRect(leftPanelId);
+    const auto         fileRect    = uiCtx.findWidgetRect(fileId);
+    ARU_EXPECT(leftRect.has_value() && !leftRect->empty());
+    ARU_EXPECT(fileRect.has_value() && !fileRect->empty());
+    if (!leftRect || !fileRect) {
+        return;
+    }
+    ARU_EXPECT(hasExactTextInRect(uiCtx, "Triangle", *leftRect));
+    ARU_EXPECT(hasExactTextInRect(uiCtx, "Camera", *leftRect));
+    ARU_EXPECT(hasExactTextInRect(uiCtx, "Light", *leftRect));
+
+    // Apply case-insensitive sceneSearchFilter ("cam" -> only Camera visible in LeftPanel).
+    state.sceneSearchFilter = "cam";
+    ARU_EXPECT(!runFrame({}).requestExit);
+    ARU_EXPECT(hasExactTextInRect(uiCtx, "Camera", *leftRect));
+    ARU_EXPECT(!hasExactTextInRect(uiCtx, "Triangle", *leftRect));
+    ARU_EXPECT(!hasExactTextInRect(uiCtx, "Light", *leftRect));
+    state.sceneSearchFilter.clear();
+
+    // Frame 2: click "File" menu trigger -> popup opens with "Exit" item.
+    const math::Vec2 fileCenter = fileRect->center();
+    const std::array<aru::windowing::Event, 2> openFileEv{{
+        {.type = aru::windowing::EventType::MouseMoved, .mouseX = static_cast<int32_t>(fileCenter.x), .mouseY = static_cast<int32_t>(fileCenter.y)},
+        {.type = aru::windowing::EventType::MouseButtonDown, .mouseButton = aru::windowing::MouseButton::Left}
+    }};
+    ARU_EXPECT(!runFrame(openFileEv).requestExit);
+
+    math::Rect exitRect{};
+    bool       foundExit = false;
+    for (const ui::UiDrawCommand& cmd : uiCtx.drawCommands()) {
+        if (cmd.kind == ui::DrawPrimitiveKind::TextGlyph && uiCtx.commandText(cmd) == "Exit") {
+            exitRect  = cmd.bounds;
+            foundExit = true;
+            break;
+        }
+    }
+    ARU_EXPECT(foundExit);
+    if (!foundExit) {
+        return;
+    }
+
+    // Release mouse from File trigger, then click "Exit" item -> requestExit == true without click-through.
+    const std::array<aru::windowing::Event, 1> releaseEv{{
+        {.type = aru::windowing::EventType::MouseButtonUp, .mouseButton = aru::windowing::MouseButton::Left}
+    }};
+    ARU_EXPECT(!runFrame(releaseEv).requestExit);
+
+    const math::Vec2 exitCenter = exitRect.center();
+    const std::array<aru::windowing::Event, 2> clickExitEv{{
+        {.type = aru::windowing::EventType::MouseMoved, .mouseX = static_cast<int32_t>(exitCenter.x), .mouseY = static_cast<int32_t>(exitCenter.y)},
+        {.type = aru::windowing::EventType::MouseButtonDown, .mouseButton = aru::windowing::MouseButton::Left}
+    }};
+    const ed::EditorBuildResult exitBuild = runFrame(clickExitEv);
+    ARU_EXPECT(exitBuild.requestExit);
+    ARU_EXPECT(!uiCtx.focusedId().isValid());
+}
+
+int main() {
+    return aru::test::runAllTests();
+}

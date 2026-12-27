@@ -105,8 +105,11 @@ export namespace aru::windowing {
         MouseMoved           = 9,
         MouseButtonDown      = 10,
         MouseButtonUp        = 11,
-        MouseScrolled        = 12
+        MouseScrolled        = 12,
+        TextInput            = 13
     };
+
+    inline constexpr uint32_t infiniteWaitMs = 0xFFFFFFFFu;
 
     struct Event {
         EventType           type{EventType::None};
@@ -120,6 +123,7 @@ export namespace aru::windowing {
         int32_t             mouseY{0};
         float               scrollDeltaX{0.0f};
         float               scrollDeltaY{0.0f};
+        uint32_t            codepoint{0u};
         bool                repeated{false};
     };
 }

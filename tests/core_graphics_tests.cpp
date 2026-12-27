@@ -67,6 +67,36 @@ namespace {
 #endif
         return readSpirvFile("shaders/triangle.spv");
     }
+
+    [[nodiscard]] std::vector<uint32_t> loadUiSpirv() {
+#if defined(ARU_SHADERS_DIR)
+        std::vector<uint32_t> words = readSpirvFile(ARU_SHADERS_DIR "/ui.spv");
+        if (!words.empty()) {
+            return words;
+        }
+#endif
+        return readSpirvFile("shaders/ui.spv");
+    }
+
+    struct alignas(16) GpuUiPrimitive {
+        float    bounds[4]{};
+        float    clipRect[4]{};
+        float    color[4]{};
+        float    p0p1[4]{};
+        float    p2p3[4]{};
+        uint32_t kind{0u};
+        uint32_t textureIndex{0u};
+        float    cornerRadius{0.0f};
+        float    thickness{1.0f};
+    };
+    static_assert(sizeof(GpuUiPrimitive) == 96u);
+
+    struct alignas(16) UiPushConstants {
+        uint64_t primitivesAddress{0u};
+        float    viewportWidth{0.0f};
+        float    viewportHeight{0.0f};
+    };
+    static_assert(sizeof(UiPushConstants) == 16u);
 }
 
 static_assert(base::PinnedDataClass<gfx::Loader>);
@@ -122,6 +152,14 @@ static_assert(!std::is_polymorphic_v<gfx::Viewport>);
 static_assert(!std::is_polymorphic_v<gfx::Rect2D>);
 static_assert(!gfx::ShaderHandle{}.isValid());
 static_assert(!gfx::PipelineHandle{}.isValid());
+
+static_assert(!std::is_polymorphic_v<gfx::ImageHandle>);
+static_assert(!std::is_polymorphic_v<gfx::SamplerHandle>);
+static_assert(!std::is_polymorphic_v<gfx::ImageDesc>);
+static_assert(!std::is_polymorphic_v<gfx::ImageInfo>);
+static_assert(!std::is_polymorphic_v<gfx::SamplerDesc>);
+static_assert(!gfx::ImageHandle{}.isValid());
+static_assert(!gfx::SamplerHandle{}.isValid());
 
 static_assert(gfx::ApiVersion{1u, 3u, 0u} == gfx::ApiVersion{1u, 3u, 0u});
 static_assert(!(gfx::ApiVersion{1u, 3u, 0u} == gfx::ApiVersion{1u, 3u, 1u}));
@@ -2650,6 +2688,678 @@ ARU_TEST("graphics.First Triangle draw and indexed draw") {
             device.shaderCount(),
             device.bufferCount(),
             device.pendingDestructionCount(),
+            inst.validationErrorCount(),
+            inst.validationWarningCount()
+        );
+        ARU_EXPECT_EQ(inst.validationErrorCount(), uint64_t{0u});
+        ARU_EXPECT_EQ(inst.validationWarningCount(), uint64_t{0u});
+    }
+}
+
+ARU_TEST("graphics.Image, Sampler, and Bindless Offscreen Rendering") {
+    auto ctxResult = win::createContext();
+    ARU_EXPECT(ctxResult.has_value());
+    if (!ctxResult.has_value()) {
+        return;
+    }
+
+    win::ContextOwner    ctxOwner = std::move(ctxResult.value());
+    win::handle::Context ctx{*ctxOwner};
+
+    auto winResult = ctx.createWindow(win::WindowDesc{
+        .title  = "ArunimestaGraphicsBindlessTestHidden",
+        .extent = win::WindowExtent{640u, 360u},
+        .flags  = base::Flags<win::WindowFlag>{win::WindowFlag::Resizable}
+    });
+    ARU_EXPECT(winResult.has_value());
+    if (!winResult.has_value()) {
+        return;
+    }
+
+    win::handle::Window window = winResult.value();
+    ARU_EXPECT(!window.isVisible());
+    ARU_EXPECT(window.nativeSurfaceHandle().isValid());
+
+    // Inner scope guarantees InstanceOwner is destroyed BEFORE ContextOwner.
+    {
+        const gfx::InstanceDesc instDesc{
+            .applicationName         = "ArunimestaGraphicsBindlessTests",
+            .validation              = gfx::ValidationMode::Enabled,
+            .requireValidation       = false,
+            .enableSurfaceExtensions = true
+        };
+        auto instResult = gfx::createInstance(instDesc);
+        ARU_EXPECT(instResult.has_value());
+        if (!instResult.has_value()) {
+            return;
+        }
+
+        gfx::InstanceOwner    instOwner = std::move(instResult.value());
+        gfx::handle::Instance inst{*instOwner};
+
+        auto surfaceResult = inst.createSurface(window.nativeSurfaceHandle());
+        ARU_EXPECT(surfaceResult.has_value());
+        if (!surfaceResult.has_value()) {
+            return;
+        }
+        gfx::handle::Surface surface = surfaceResult.value();
+
+        const auto adapterResult = inst.selectBestAdapter(gfx::AdapterPreference::HighPerformance, &surface);
+        ARU_EXPECT(adapterResult.has_value());
+        if (!adapterResult.has_value()) {
+            return;
+        }
+
+        const gfx::DeviceDesc deviceDesc{
+            .adapterIndex                  = adapterResult.value().info().adapterIndex,
+            .enableApi14IfSupported        = true,
+            .requestDedicatedTransferQueue = true,
+            .requestDedicatedComputeQueue  = true
+        };
+        auto deviceResult = inst.createDevice(deviceDesc, &surface);
+        ARU_EXPECT(deviceResult.has_value());
+        if (!deviceResult.has_value()) {
+            return;
+        }
+        gfx::handle::Device device = deviceResult.value();
+
+        // Invalid ImageDesc validation checks
+        const base::Flags<gfx::ImageUsageFlag> sampledDstUsage =
+            base::Flags<gfx::ImageUsageFlag>{gfx::ImageUsageFlag::Sampled} | gfx::ImageUsageFlag::TransferDst;
+
+        const auto zeroWidthImg = device.createImage(gfx::ImageDesc{
+            .extent = gfx::Extent2D{0u, 4u},
+            .format = gfx::Format::R8G8B8A8Unorm,
+            .usage  = sampledDstUsage
+        });
+        ARU_EXPECT(!zeroWidthImg.has_value());
+        if (!zeroWidthImg.has_value()) {
+            ARU_EXPECT_EQ(zeroWidthImg.error().code, base::ErrorCode::InvalidArgument);
+        }
+
+        const auto zeroHeightImg = device.createImage(gfx::ImageDesc{
+            .extent = gfx::Extent2D{4u, 0u},
+            .format = gfx::Format::R8G8B8A8Unorm,
+            .usage  = sampledDstUsage
+        });
+        ARU_EXPECT(!zeroHeightImg.has_value());
+        if (!zeroHeightImg.has_value()) {
+            ARU_EXPECT_EQ(zeroHeightImg.error().code, base::ErrorCode::InvalidArgument);
+        }
+
+        const auto unknownFormatImg = device.createImage(gfx::ImageDesc{
+            .extent = gfx::Extent2D{4u, 4u},
+            .format = gfx::Format::Unknown,
+            .usage  = sampledDstUsage
+        });
+        ARU_EXPECT(!unknownFormatImg.has_value());
+        if (!unknownFormatImg.has_value()) {
+            ARU_EXPECT_EQ(unknownFormatImg.error().code, base::ErrorCode::InvalidArgument);
+        }
+
+        const auto emptyUsageImg = device.createImage(gfx::ImageDesc{
+            .extent = gfx::Extent2D{4u, 4u},
+            .format = gfx::Format::R8G8B8A8Unorm,
+            .usage  = {}
+        });
+        ARU_EXPECT(!emptyUsageImg.has_value());
+        if (!emptyUsageImg.has_value()) {
+            ARU_EXPECT_EQ(emptyUsageImg.error().code, base::ErrorCode::InvalidArgument);
+        }
+
+        ARU_EXPECT_EQ(device.imageCount(), static_cast<size_t>(0u));
+
+        // Invalid / OOB handle checks
+        const gfx::ImageHandle   invalidImg{};
+        const gfx::SamplerHandle invalidSampler{};
+        ARU_EXPECT(!device.isImageAlive(invalidImg));
+        ARU_EXPECT(!device.destroyImage(invalidImg));
+        ARU_EXPECT(!device.isSamplerAlive(invalidSampler));
+        ARU_EXPECT(!device.destroySampler(invalidSampler));
+
+        // Valid 4x4 RGBA8 image creation + info check
+        const auto testImgResult = device.createImage(gfx::ImageDesc{
+            .extent = gfx::Extent2D{4u, 4u},
+            .format = gfx::Format::R8G8B8A8Unorm,
+            .usage  = sampledDstUsage
+        });
+        ARU_EXPECT(testImgResult.has_value());
+        if (!testImgResult.has_value()) {
+            return;
+        }
+        const gfx::ImageHandle testImg = testImgResult.value();
+        ARU_EXPECT(testImg.isValid());
+        ARU_EXPECT(device.isImageAlive(testImg));
+        ARU_EXPECT_EQ(device.imageCount(), static_cast<size_t>(1u));
+
+        const auto infoResult = device.imageInfo(testImg);
+        ARU_EXPECT(infoResult.has_value());
+        if (infoResult.has_value()) {
+            ARU_EXPECT_EQ(infoResult.value().extent, (gfx::Extent2D{4u, 4u}));
+            ARU_EXPECT_EQ(infoResult.value().format, gfx::Format::R8G8B8A8Unorm);
+            ARU_EXPECT_EQ(infoResult.value().bytesPerPixel, 4u);
+        }
+
+        // uploadImageData validation & valid upload
+        std::array<std::byte, 12> wrongSizePixels{};
+        const auto badSizeUpload = device.uploadImageData(testImg, std::span{wrongSizePixels}, gfx::ImageLayout::ShaderReadOnly);
+        ARU_EXPECT(!badSizeUpload.has_value());
+        if (!badSizeUpload.has_value()) {
+            ARU_EXPECT_EQ(badSizeUpload.error().code, base::ErrorCode::InvalidArgument);
+        }
+
+        std::array<std::byte, 64> validPixels{};
+        for (size_t i = 0u; i < validPixels.size(); i += 4u) {
+            validPixels[i + 0u] = std::byte{0xFF};
+            validPixels[i + 1u] = std::byte{0x80};
+            validPixels[i + 2u] = std::byte{0x40};
+            validPixels[i + 3u] = std::byte{0xFF};
+        }
+
+        const auto badLayoutUpload = device.uploadImageData(testImg, std::span{validPixels}, gfx::ImageLayout::Undefined);
+        ARU_EXPECT(!badLayoutUpload.has_value());
+        if (!badLayoutUpload.has_value()) {
+            ARU_EXPECT_EQ(badLayoutUpload.error().code, base::ErrorCode::InvalidArgument);
+        }
+
+        ARU_EXPECT(device.uploadImageData(testImg, std::span{validPixels}, gfx::ImageLayout::ShaderReadOnly).has_value());
+
+        // Samplers (Nearest & Linear)
+        const auto nearestResult = device.createSampler(gfx::SamplerDesc{
+            .minFilter = gfx::FilterMode::Nearest,
+            .magFilter = gfx::FilterMode::Nearest,
+            .addressU  = gfx::AddressMode::ClampToEdge,
+            .addressV  = gfx::AddressMode::ClampToEdge
+        });
+        const auto linearResult = device.createSampler(gfx::SamplerDesc{
+            .minFilter = gfx::FilterMode::Linear,
+            .magFilter = gfx::FilterMode::Linear,
+            .addressU  = gfx::AddressMode::ClampToEdge,
+            .addressV  = gfx::AddressMode::ClampToEdge
+        });
+        ARU_EXPECT(nearestResult.has_value());
+        ARU_EXPECT(linearResult.has_value());
+        if (!nearestResult.has_value() || !linearResult.has_value()) {
+            if (nearestResult.has_value()) {
+                static_cast<void>(device.destroySampler(nearestResult.value()));
+            }
+            if (linearResult.has_value()) {
+                static_cast<void>(device.destroySampler(linearResult.value()));
+            }
+            static_cast<void>(device.destroyImage(testImg));
+            return;
+        }
+        const gfx::SamplerHandle nearestSampler = nearestResult.value();
+        const gfx::SamplerHandle linearSampler  = linearResult.value();
+        ARU_EXPECT(device.isSamplerAlive(nearestSampler));
+        ARU_EXPECT(device.isSamplerAlive(linearSampler));
+        ARU_EXPECT_EQ(device.samplerCount(), static_cast<size_t>(2u));
+
+        // Bindless registration validation (non-Sampled image must fail)
+        const auto nonSampledResult = device.createImage(gfx::ImageDesc{
+            .extent = gfx::Extent2D{4u, 4u},
+            .format = gfx::Format::R8G8B8A8Unorm,
+            .usage  = base::Flags<gfx::ImageUsageFlag>{gfx::ImageUsageFlag::TransferDst}
+        });
+        ARU_EXPECT(nonSampledResult.has_value());
+        if (nonSampledResult.has_value()) {
+            const auto badBindless = device.registerBindlessTexture(nonSampledResult.value(), nearestSampler);
+            ARU_EXPECT(!badBindless.has_value());
+            if (!badBindless.has_value()) {
+                ARU_EXPECT_EQ(badBindless.error().code, base::ErrorCode::InvalidArgument);
+            }
+            ARU_EXPECT(device.destroyImage(nonSampledResult.value()));
+        }
+
+        // Valid bindless register, unregister(0), double unregister, and slot reuse
+        const auto slot1Result = device.registerBindlessTexture(testImg, nearestSampler);
+        ARU_EXPECT(slot1Result.has_value());
+        if (!slot1Result.has_value()) {
+            static_cast<void>(device.destroySampler(nearestSampler));
+            static_cast<void>(device.destroySampler(linearSampler));
+            static_cast<void>(device.destroyImage(testImg));
+            return;
+        }
+        const uint32_t slot1 = slot1Result.value();
+        ARU_EXPECT(slot1 >= 1u);
+        ARU_EXPECT(slot1 != gfx::invalidBindlessIndex);
+        ARU_EXPECT_EQ(device.bindlessTextureCount(), static_cast<size_t>(1u));
+
+        ARU_EXPECT(!device.unregisterBindlessTexture(0u));
+        ARU_EXPECT(!device.unregisterBindlessTexture(gfx::maxBindlessTextures + 10u));
+        ARU_EXPECT(device.unregisterBindlessTexture(slot1));
+        ARU_EXPECT_EQ(device.bindlessTextureCount(), static_cast<size_t>(0u));
+        ARU_EXPECT(!device.unregisterBindlessTexture(slot1));
+
+        const auto slot2Result = device.registerBindlessTexture(testImg, nearestSampler);
+        ARU_EXPECT(slot2Result.has_value());
+        if (slot2Result.has_value()) {
+            ARU_EXPECT_EQ(slot2Result.value(), slot1);
+            ARU_EXPECT_EQ(device.bindlessTextureCount(), static_cast<size_t>(1u));
+            ARU_EXPECT(device.unregisterBindlessTexture(slot2Result.value()));
+            ARU_EXPECT_EQ(device.bindlessTextureCount(), static_cast<size_t>(0u));
+        }
+
+        // deferDestroyImage via TimelineSemaphore (0 -> 2 -> 4)
+        auto deferTimelineResult = device.createTimelineSemaphore(0u);
+        ARU_EXPECT(deferTimelineResult.has_value());
+        if (!deferTimelineResult.has_value()) {
+            static_cast<void>(device.destroySampler(nearestSampler));
+            static_cast<void>(device.destroySampler(linearSampler));
+            static_cast<void>(device.destroyImage(testImg));
+            return;
+        }
+        gfx::handle::TimelineSemaphore deferTimeline = deferTimelineResult.value();
+
+        ARU_EXPECT(device.deferDestroyImage(testImg, deferTimeline, 4u).has_value());
+        ARU_EXPECT(!device.isImageAlive(testImg));
+        ARU_EXPECT_EQ(device.imageCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(1u));
+        ARU_EXPECT(!device.destroyImage(testImg));
+
+        ARU_EXPECT(deferTimeline.signal(2u).has_value());
+        ARU_EXPECT_EQ(device.collectDeferredDestructions(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(1u));
+
+        ARU_EXPECT(deferTimeline.signal(4u).has_value());
+        ARU_EXPECT_EQ(device.collectDeferredDestructions(), static_cast<size_t>(1u));
+        ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(0u));
+
+        ARU_EXPECT(device.destroySampler(nearestSampler));
+        ARU_EXPECT(!device.isSamplerAlive(nearestSampler));
+        ARU_EXPECT(!device.destroySampler(nearestSampler));
+        ARU_EXPECT_EQ(device.samplerCount(), static_cast<size_t>(1u));
+
+        // Offscreen triangle render pass + Bindless UI pass onto hidden window swapchain
+        auto gfxQueueResult     = device.graphicsQueue();
+        auto presentQueueResult = device.presentQueue();
+        ARU_EXPECT(gfxQueueResult.has_value());
+        ARU_EXPECT(presentQueueResult.has_value());
+        if (!gfxQueueResult.has_value() || !presentQueueResult.has_value()) {
+            static_cast<void>(device.destroySampler(linearSampler));
+            return;
+        }
+        gfx::handle::Queue graphicsQueue = gfxQueueResult.value();
+        gfx::handle::Queue presentQueue  = presentQueueResult.value();
+
+        gfx::SwapchainDesc swapchainDesc{
+            .desiredExtent        = gfx::Extent2D{640u, 360u},
+            .preferredPresentMode = gfx::PresentMode::Fifo
+        };
+        auto swapchainResult = device.createSwapchain(surface, swapchainDesc);
+        ARU_EXPECT(swapchainResult.has_value());
+        if (!swapchainResult.has_value()) {
+            static_cast<void>(device.destroySampler(linearSampler));
+            return;
+        }
+        gfx::handle::Swapchain swapchain = swapchainResult.value();
+
+        const base::Flags<gfx::ImageUsageFlag> offscreenUsage =
+            base::Flags<gfx::ImageUsageFlag>{gfx::ImageUsageFlag::ColorAttachment} | gfx::ImageUsageFlag::Sampled;
+        const auto offscreenResult = device.createImage(gfx::ImageDesc{
+            .extent = gfx::Extent2D{128u, 128u},
+            .format = gfx::Format::R8G8B8A8Unorm,
+            .usage  = offscreenUsage
+        });
+        ARU_EXPECT(offscreenResult.has_value());
+        if (!offscreenResult.has_value()) {
+            static_cast<void>(device.destroySampler(linearSampler));
+            return;
+        }
+        const gfx::ImageHandle offscreenImg = offscreenResult.value();
+
+        const auto offscreenSlotResult = device.registerBindlessTexture(offscreenImg, linearSampler);
+        ARU_EXPECT(offscreenSlotResult.has_value());
+        if (!offscreenSlotResult.has_value()) {
+            static_cast<void>(device.destroyImage(offscreenImg));
+            static_cast<void>(device.destroySampler(linearSampler));
+            return;
+        }
+        const uint32_t offscreenBindlessIdx = offscreenSlotResult.value();
+        ARU_EXPECT(offscreenBindlessIdx >= 1u);
+
+        const std::vector<uint32_t> triSpirv = loadTriangleSpirv();
+        const std::vector<uint32_t> uiSpirv  = loadUiSpirv();
+        ARU_EXPECT(!triSpirv.empty());
+        ARU_EXPECT(!uiSpirv.empty());
+        if (triSpirv.empty() || uiSpirv.empty()) {
+            static_cast<void>(device.unregisterBindlessTexture(offscreenBindlessIdx));
+            static_cast<void>(device.destroyImage(offscreenImg));
+            static_cast<void>(device.destroySampler(linearSampler));
+            return;
+        }
+
+        const auto triShaderResult = device.createShader(gfx::ShaderDesc{.spirvWords = std::span{triSpirv}});
+        const auto uiShaderResult  = device.createShader(gfx::ShaderDesc{.spirvWords = std::span{uiSpirv}});
+        ARU_EXPECT(triShaderResult.has_value());
+        ARU_EXPECT(uiShaderResult.has_value());
+        if (!triShaderResult.has_value() || !uiShaderResult.has_value()) {
+            if (triShaderResult.has_value()) {
+                static_cast<void>(device.destroyShader(triShaderResult.value()));
+            }
+            if (uiShaderResult.has_value()) {
+                static_cast<void>(device.destroyShader(uiShaderResult.value()));
+            }
+            static_cast<void>(device.unregisterBindlessTexture(offscreenBindlessIdx));
+            static_cast<void>(device.destroyImage(offscreenImg));
+            static_cast<void>(device.destroySampler(linearSampler));
+            return;
+        }
+
+        const std::array<gfx::Format, 1>            offscreenFormats{gfx::Format::R8G8B8A8Unorm};
+        const std::array<gfx::PushConstantRange, 1> triPcRanges{
+            gfx::PushConstantRange{
+                .stages = gfx::ShaderStageFlag::Vertex,
+                .offset = 0u,
+                .size   = static_cast<uint32_t>(sizeof(TrianglePushConstants))
+            }
+        };
+        const auto triPipeResult = device.createGraphicsPipeline(gfx::GraphicsPipelineDesc{
+            .vertexStage            = gfx::ShaderStageDesc{.shader = triShaderResult.value(), .stage = gfx::ShaderStageFlag::Vertex, .entryPoint = "vsMain"},
+            .fragmentStage          = gfx::ShaderStageDesc{.shader = triShaderResult.value(), .stage = gfx::ShaderStageFlag::Fragment, .entryPoint = "fsMain"},
+            .colorAttachmentFormats = std::span{offscreenFormats},
+            .depthAttachmentFormat  = gfx::Format::Unknown,
+            .pushConstantRanges     = std::span{triPcRanges},
+            .topology               = gfx::PrimitiveTopology::TriangleList,
+            .polygonMode            = gfx::PolygonMode::Fill,
+            .cullMode               = gfx::CullMode::None,
+            .frontFace              = gfx::FrontFace::CounterClockwise,
+            .blendMode              = gfx::BlendMode::Opaque,
+            .useBindlessTextures    = false
+        });
+
+        const std::array<gfx::Format, 1>            swapchainFormats{swapchain.format()};
+        const std::array<gfx::PushConstantRange, 1> uiPcRanges{
+            gfx::PushConstantRange{
+                .stages = gfx::ShaderStageFlag::AllGraphics,
+                .offset = 0u,
+                .size   = static_cast<uint32_t>(sizeof(UiPushConstants))
+            }
+        };
+        const auto uiPipeResult = device.createGraphicsPipeline(gfx::GraphicsPipelineDesc{
+            .vertexStage            = gfx::ShaderStageDesc{.shader = uiShaderResult.value(), .stage = gfx::ShaderStageFlag::Vertex, .entryPoint = "vsMain"},
+            .fragmentStage          = gfx::ShaderStageDesc{.shader = uiShaderResult.value(), .stage = gfx::ShaderStageFlag::Fragment, .entryPoint = "fsMain"},
+            .colorAttachmentFormats = std::span{swapchainFormats},
+            .depthAttachmentFormat  = gfx::Format::Unknown,
+            .pushConstantRanges     = std::span{uiPcRanges},
+            .topology               = gfx::PrimitiveTopology::TriangleList,
+            .polygonMode            = gfx::PolygonMode::Fill,
+            .cullMode               = gfx::CullMode::None,
+            .frontFace              = gfx::FrontFace::CounterClockwise,
+            .blendMode              = gfx::BlendMode::AlphaBlend,
+            .useBindlessTextures    = true
+        });
+
+        // Destroy both shaders immediately after pipeline creation
+        ARU_EXPECT(device.destroyShader(triShaderResult.value()));
+        ARU_EXPECT(device.destroyShader(uiShaderResult.value()));
+        ARU_EXPECT_EQ(device.shaderCount(), static_cast<size_t>(0u));
+
+        ARU_EXPECT(triPipeResult.has_value());
+        ARU_EXPECT(uiPipeResult.has_value());
+        if (!triPipeResult.has_value() || !uiPipeResult.has_value()) {
+            if (triPipeResult.has_value()) {
+                static_cast<void>(device.destroyPipeline(triPipeResult.value()));
+            }
+            if (uiPipeResult.has_value()) {
+                static_cast<void>(device.destroyPipeline(uiPipeResult.value()));
+            }
+            static_cast<void>(device.unregisterBindlessTexture(offscreenBindlessIdx));
+            static_cast<void>(device.destroyImage(offscreenImg));
+            static_cast<void>(device.destroySampler(linearSampler));
+            return;
+        }
+        const gfx::PipelineHandle triPipeline = triPipeResult.value();
+        const gfx::PipelineHandle uiPipeline  = uiPipeResult.value();
+
+        // Upload 3-vertex RGB triangle buffer (GpuOnly) and 3-primitive UI buffer (CpuToGpu)
+        constexpr std::array<TriangleVertex, 3> vertices{
+            TriangleVertex{.position = {0.0f, -0.6f, 0.0f, 1.0f}, .color = {1.0f, 0.0f, 0.0f, 1.0f}},
+            TriangleVertex{.position = {0.6f, 0.5f, 0.0f, 1.0f}, .color = {0.0f, 1.0f, 0.0f, 1.0f}},
+            TriangleVertex{.position = {-0.6f, 0.5f, 0.0f, 1.0f}, .color = {0.0f, 0.0f, 1.0f, 1.0f}}
+        };
+        const base::Flags<gfx::BufferUsageFlag> vbUsage =
+            base::Flags<gfx::BufferUsageFlag>{gfx::BufferUsageFlag::Vertex} | gfx::BufferUsageFlag::TransferDst | gfx::BufferUsageFlag::DeviceAddress;
+        const auto vbResult = device.createBuffer(gfx::BufferDesc{
+            .size        = sizeof(vertices),
+            .usage       = vbUsage,
+            .memoryUsage = gfx::MemoryUsage::GpuOnly
+        });
+
+        constexpr std::array<GpuUiPrimitive, 3> uiPrimitivesTemplate{
+            GpuUiPrimitive{
+                .bounds       = {32.0f, 32.0f, 256.0f, 256.0f},
+                .clipRect     = {0.0f, 0.0f, 640.0f, 360.0f},
+                .color        = {1.0f, 1.0f, 1.0f, 1.0f},
+                .p0p1         = {0.0f, 0.0f, 1.0f, 1.0f},
+                .p2p3         = {0.0f, 0.0f, 0.0f, 0.0f},
+                .kind         = 5u, // ViewportTexture
+                .textureIndex = 0u,
+                .cornerRadius = 0.0f,
+                .thickness    = 1.0f
+            },
+            GpuUiPrimitive{
+                .bounds       = {320.0f, 64.0f, 220.0f, 100.0f},
+                .clipRect     = {0.0f, 0.0f, 640.0f, 360.0f},
+                .color        = {0.25f, 0.45f, 0.85f, 0.85f},
+                .p0p1         = {0.0f, 0.0f, 0.0f, 0.0f},
+                .p2p3         = {0.0f, 0.0f, 0.0f, 0.0f},
+                .kind         = 1u, // RoundedRect
+                .textureIndex = 0u,
+                .cornerRadius = 8.0f,
+                .thickness    = 1.0f
+            },
+            GpuUiPrimitive{
+                .bounds       = {0.0f, 0.0f, 0.0f, 0.0f},
+                .clipRect     = {0.0f, 0.0f, 640.0f, 360.0f},
+                .color        = {0.9f, 0.9f, 0.2f, 1.0f},
+                .p0p1         = {320.0f, 220.0f, 400.0f, 200.0f},
+                .p2p3         = {460.0f, 300.0f, 540.0f, 260.0f},
+                .kind         = 3u, // BezierEdge
+                .textureIndex = 0u,
+                .cornerRadius = 0.0f,
+                .thickness    = 2.0f
+            }
+        };
+        std::array<GpuUiPrimitive, 3> uiPrimitives = uiPrimitivesTemplate;
+        uiPrimitives[0].textureIndex               = offscreenBindlessIdx;
+
+        const base::Flags<gfx::BufferUsageFlag> uiBufUsage =
+            base::Flags<gfx::BufferUsageFlag>{gfx::BufferUsageFlag::Storage} | gfx::BufferUsageFlag::DeviceAddress;
+        const auto uiBufResult = device.createBuffer(gfx::BufferDesc{
+            .size               = sizeof(uiPrimitives),
+            .usage              = uiBufUsage,
+            .memoryUsage        = gfx::MemoryUsage::CpuToGpu,
+            .persistentlyMapped = true
+        });
+
+        ARU_EXPECT(vbResult.has_value());
+        ARU_EXPECT(uiBufResult.has_value());
+        if (!vbResult.has_value() || !uiBufResult.has_value()) {
+            if (vbResult.has_value()) {
+                static_cast<void>(device.destroyBuffer(vbResult.value()));
+            }
+            if (uiBufResult.has_value()) {
+                static_cast<void>(device.destroyBuffer(uiBufResult.value()));
+            }
+            static_cast<void>(device.destroyPipeline(uiPipeline));
+            static_cast<void>(device.destroyPipeline(triPipeline));
+            static_cast<void>(device.unregisterBindlessTexture(offscreenBindlessIdx));
+            static_cast<void>(device.destroyImage(offscreenImg));
+            static_cast<void>(device.destroySampler(linearSampler));
+            return;
+        }
+
+        const gfx::BufferHandle vertexBuffer = vbResult.value();
+        const gfx::BufferHandle uiPrimBuffer = uiBufResult.value();
+
+        ARU_EXPECT(device.uploadBufferData(vertexBuffer, 0u, std::as_bytes(std::span{vertices})).has_value());
+        ARU_EXPECT(device.writeBuffer(uiPrimBuffer, 0u, std::as_bytes(std::span{uiPrimitives})).has_value());
+
+        const auto vbInfo = device.bufferInfo(vertexBuffer);
+        const auto uiInfo = device.bufferInfo(uiPrimBuffer);
+        ARU_EXPECT(vbInfo.has_value());
+        ARU_EXPECT(uiInfo.has_value());
+        const uint64_t vbAddress = vbInfo.has_value() ? vbInfo.value().deviceAddress : 0u;
+        const uint64_t uiAddress = uiInfo.has_value() ? uiInfo.value().deviceAddress : 0u;
+        ARU_EXPECT(vbAddress != uint64_t{0u});
+        ARU_EXPECT(uiAddress != uint64_t{0u});
+
+        auto frameTimelineResult = device.createTimelineSemaphore(0u);
+        auto poolResult          = device.createCommandPool();
+        auto acquireSemResult    = device.createBinarySemaphore();
+        ARU_EXPECT(frameTimelineResult.has_value());
+        ARU_EXPECT(poolResult.has_value());
+        ARU_EXPECT(acquireSemResult.has_value());
+
+        if (frameTimelineResult.has_value() && poolResult.has_value() && acquireSemResult.has_value()) {
+            gfx::handle::TimelineSemaphore frameTimeline    = frameTimelineResult.value();
+            gfx::handle::CommandPool       pool             = poolResult.value();
+            gfx::handle::BinarySemaphore   acquireSemaphore = acquireSemResult.value();
+            auto                           cmdResult        = pool.allocateCommandBuffer();
+            ARU_EXPECT(cmdResult.has_value());
+
+            if (cmdResult.has_value()) {
+                const gfx::handle::CommandBuffer cmd = cmdResult.value();
+                bool                               presented = false;
+                for (uint32_t attempt = 0u; attempt < 4u && !presented; ++attempt) {
+                    ctx.pollEvents();
+                    auto acquireResult = swapchain.acquireNextImage(acquireSemaphore);
+                    ARU_EXPECT(acquireResult.has_value());
+                    if (!acquireResult.has_value()) {
+                        break;
+                    }
+                    const gfx::AcquiredImage acquired = acquireResult.value();
+                    if (acquired.status == gfx::SwapchainStatus::OutOfDate) {
+                        ARU_EXPECT(swapchain.recreate(swapchainDesc).has_value());
+                        continue;
+                    }
+
+                    auto renderFinishedResult = swapchain.renderFinishedSemaphore(acquired.imageIndex);
+                    ARU_EXPECT(renderFinishedResult.has_value());
+                    if (!renderFinishedResult.has_value()) {
+                        break;
+                    }
+                    const gfx::handle::BinarySemaphore renderFinished = renderFinishedResult.value();
+
+                    ARU_EXPECT(pool.reset().has_value());
+                    ARU_EXPECT(cmd.begin(gfx::CommandBufferUsageFlag::OneTimeSubmit).has_value());
+
+                    // Pass 1: Render triangle into offscreen 128x128 image
+                    ARU_EXPECT(cmd.transitionImage(offscreenImg, gfx::ImageLayout::Undefined, gfx::ImageLayout::ColorAttachment).has_value());
+                    ARU_EXPECT(cmd.beginRendering(offscreenImg, gfx::ColorAttachmentDesc{
+                        .loadOp     = gfx::LoadOp::Clear,
+                        .storeOp    = gfx::StoreOp::Store,
+                        .clearColor = gfx::ClearColor{0.05f, 0.08f, 0.14f, 1.0f}
+                    }).has_value());
+                    cmd.setViewport(gfx::Viewport{0.0f, 0.0f, 128.0f, 128.0f, 0.0f, 1.0f});
+                    cmd.setScissor(gfx::Rect2D{0, 0, 128u, 128u});
+                    ARU_EXPECT(cmd.bindGraphicsPipeline(triPipeline).has_value());
+                    const TrianglePushConstants triPc{
+                        .vertexBufferAddress = vbAddress,
+                        .time                = 0.5f,
+                        .aspectRatio         = 1.0f
+                    };
+                    ARU_EXPECT(cmd.pushConstants(triPipeline, gfx::ShaderStageFlag::Vertex, 0u, std::as_bytes(std::span{&triPc, 1u})).has_value());
+                    cmd.draw(3u);
+                    cmd.endRendering();
+                    ARU_EXPECT(cmd.transitionImage(offscreenImg, gfx::ImageLayout::ColorAttachment, gfx::ImageLayout::ShaderReadOnly).has_value());
+
+                    // Pass 2: Render bindless UI primitives onto swapchain
+                    const gfx::Extent2D extent = swapchain.extent();
+                    ARU_EXPECT(cmd.transitionSwapchainImage(swapchain, acquired.imageIndex, gfx::ImageLayout::Undefined, gfx::ImageLayout::ColorAttachment).has_value());
+                    ARU_EXPECT(cmd.beginSwapchainRendering(swapchain, acquired.imageIndex, gfx::ColorAttachmentDesc{
+                        .loadOp     = gfx::LoadOp::Clear,
+                        .storeOp    = gfx::StoreOp::Store,
+                        .clearColor = gfx::ClearColor{0.1f, 0.1f, 0.12f, 1.0f}
+                    }).has_value());
+                    cmd.setViewport(gfx::Viewport{0.0f, 0.0f, static_cast<float>(extent.width), static_cast<float>(extent.height), 0.0f, 1.0f});
+                    cmd.setScissor(gfx::Rect2D{0, 0, extent.width, extent.height});
+                    ARU_EXPECT(cmd.bindGraphicsPipeline(uiPipeline).has_value());
+                    const UiPushConstants uiPc{
+                        .primitivesAddress = uiAddress,
+                        .viewportWidth     = static_cast<float>(extent.width),
+                        .viewportHeight    = static_cast<float>(extent.height)
+                    };
+                    ARU_EXPECT(cmd.pushConstants(uiPipeline, gfx::ShaderStageFlag::AllGraphics, 0u, std::as_bytes(std::span{&uiPc, 1u})).has_value());
+                    cmd.draw(static_cast<uint32_t>(uiPrimitives.size()) * 6u);
+                    cmd.endRendering();
+                    ARU_EXPECT(cmd.transitionSwapchainImage(swapchain, acquired.imageIndex, gfx::ImageLayout::ColorAttachment, gfx::ImageLayout::PresentSrc).has_value());
+                    ARU_EXPECT(cmd.end().has_value());
+
+                    const std::array<gfx::handle::CommandBuffer, 1> cmdSpan{cmd};
+                    const std::array<gfx::BinarySemaphoreOp, 1>     waitBinary{
+                        gfx::BinarySemaphoreOp{
+                            .semaphore = acquireSemaphore,
+                            .stage     = gfx::PipelineStageFlag::ColorAttachmentOutput
+                        }
+                    };
+                    const std::array<gfx::BinarySemaphoreOp, 1> signalBinary{
+                        gfx::BinarySemaphoreOp{
+                            .semaphore = renderFinished,
+                            .stage     = gfx::PipelineStageFlag::AllCommands
+                        }
+                    };
+                    const std::array<gfx::TimelineSemaphoreOp, 1> signalTimeline{
+                        gfx::TimelineSemaphoreOp{
+                            .semaphore = frameTimeline,
+                            .value     = 1u,
+                            .stage     = gfx::PipelineStageFlag::AllCommands
+                        }
+                    };
+
+                    const auto submitResult = graphicsQueue.submit(gfx::QueueSubmitDesc{
+                        .commandBuffers           = std::span{cmdSpan},
+                        .waitBinarySemaphores     = std::span{waitBinary},
+                        .signalBinarySemaphores   = std::span{signalBinary},
+                        .signalTimelineSemaphores = std::span{signalTimeline}
+                    });
+                    ARU_EXPECT(submitResult.has_value());
+                    if (!submitResult.has_value()) {
+                        break;
+                    }
+
+                    const std::array<gfx::handle::BinarySemaphore, 1> presentWaits{renderFinished};
+                    const auto presentResult = presentQueue.present(gfx::QueuePresentDesc{
+                        .swapchain      = &swapchain,
+                        .imageIndex     = acquired.imageIndex,
+                        .waitSemaphores = std::span{presentWaits}
+                    });
+                    ARU_EXPECT(presentResult.has_value());
+                    presented = presentResult.has_value();
+                }
+                ARU_EXPECT(presented);
+            }
+        }
+
+        ARU_EXPECT(device.waitIdle().has_value());
+        ARU_EXPECT(device.unregisterBindlessTexture(offscreenBindlessIdx));
+        ARU_EXPECT(device.destroyImage(offscreenImg));
+        ARU_EXPECT(device.destroySampler(linearSampler));
+        ARU_EXPECT(device.destroyPipeline(uiPipeline));
+        ARU_EXPECT(device.destroyPipeline(triPipeline));
+        ARU_EXPECT(device.destroyBuffer(uiPrimBuffer));
+        ARU_EXPECT(device.destroyBuffer(vertexBuffer));
+
+        ARU_EXPECT_EQ(device.imageCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.samplerCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.pipelineCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.shaderCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.bufferCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.bindlessTextureCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.memoryStats().allocationCount, uint64_t{0u});
+
+        std::println(
+            "  [info] bindless offscreen images={} samplers={} bindless={} pipelines={} shaders={} buffers={} pending={} allocations={} validationErrors={} validationWarnings={}",
+            device.imageCount(),
+            device.samplerCount(),
+            device.bindlessTextureCount(),
+            device.pipelineCount(),
+            device.shaderCount(),
+            device.bufferCount(),
+            device.pendingDestructionCount(),
+            device.memoryStats().allocationCount,
             inst.validationErrorCount(),
             inst.validationWarningCount()
         );

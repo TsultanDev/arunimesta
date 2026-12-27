@@ -56,6 +56,39 @@ namespace aru::windowing {
             window.focused = isFocused;
             pushEvent(window, Event{.type = isFocused ? EventType::WindowFocused : EventType::WindowUnfocused});
         }
+
+        static void handleChar(Window& window, uint16_t unit, KeyModifierFlagBits modifiers) noexcept {
+            if (unit < 0x20u || unit == 0x7Fu) {
+                window.pendingHighSurrogate = 0u;
+                return;
+            }
+            if (unit >= 0xD800u && unit <= 0xDBFFu) {
+                window.pendingHighSurrogate = unit;
+                return;
+            }
+            if (unit >= 0xDC00u && unit <= 0xDFFFu) {
+                if (window.pendingHighSurrogate == 0u) {
+                    return;
+                }
+                const uint32_t high         = static_cast<uint32_t>(window.pendingHighSurrogate);
+                const uint32_t low          = static_cast<uint32_t>(unit);
+                window.pendingHighSurrogate = 0u;
+                const uint32_t scalar       = 0x10000u + (((high - 0xD800u) << 10u) | (low - 0xDC00u));
+                pushEvent(window, Event{
+                    .type      = EventType::TextInput,
+                    .modifiers = modifiers,
+                    .codepoint = scalar
+                });
+                return;
+            }
+
+            window.pendingHighSurrogate = 0u;
+            pushEvent(window, Event{
+                .type      = EventType::TextInput,
+                .modifiers = modifiers,
+                .codepoint = static_cast<uint32_t>(unit)
+            });
+        }
     };
 
     namespace {
@@ -316,6 +349,11 @@ extern "C" LRESULT CALLBACK aruWin32WindowProc(HWND hwnd, UINT msg, WPARAM wPara
                 });
             }
             return (msg == WM_SYSKEYUP) ? DefWindowProcW(hwnd, msg, wParam, lParam) : 0;
+        }
+        case WM_CHAR: {
+            const uint16_t unit = static_cast<uint16_t>(wParam);
+            WindowInternal::handleChar(*window, unit, aru::windowing::queryModifiers());
+            return 0;
         }
         case WM_MOUSEMOVE: {
             WindowInternal::pushEvent(*window, Event{

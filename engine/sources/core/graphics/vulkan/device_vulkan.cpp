@@ -20,6 +20,7 @@ import :graphics.Adapter;
 import :graphics.Sync;
 import :graphics.Swapchain;
 import :graphics.Buffer;
+import :graphics.Image;
 import :graphics.Shader;
 import :graphics.Pipeline;
 import :graphics.Command;
@@ -114,6 +115,63 @@ namespace aru::graphics {
                 pipelinePool.clear();
                 shaderPool.clear();
             }
+            if (state->device != VK_NULL_HANDLE) {
+                for (const PendingImageDestroy& pending : deferredImageDestructions) {
+                    if (state->dispatch.destroyImageView != nullptr && pending.nativeView != 0u) {
+                        state->dispatch.destroyImageView(state->device, detail::uint64ToHandle<VkImageView>(pending.nativeView), nullptr);
+                    }
+                    if (allocator != nullptr && pending.nativeImage != 0u) {
+                        vmaDestroyImage(
+                            allocator,
+                            detail::uint64ToHandle<VkImage>(pending.nativeImage),
+                            static_cast<VmaAllocation>(pending.nativeAllocation)
+                        );
+                    }
+                }
+                deferredImageDestructions.clear();
+
+                imagePool.forEachAlive([state, allocator](ImageHandle, ImageRecord& record) noexcept {
+                    if (state->dispatch.destroyImageView != nullptr && record.nativeView != 0u) {
+                        state->dispatch.destroyImageView(state->device, detail::uint64ToHandle<VkImageView>(record.nativeView), nullptr);
+                    }
+                    if (allocator != nullptr && record.nativeImage != 0u) {
+                        vmaDestroyImage(
+                            allocator,
+                            detail::uint64ToHandle<VkImage>(record.nativeImage),
+                            static_cast<VmaAllocation>(record.nativeAllocation)
+                        );
+                    }
+                    record.nativeImage      = 0u;
+                    record.nativeView       = 0u;
+                    record.nativeAllocation = nullptr;
+                });
+                imagePool.clear();
+
+                samplerPool.forEachAlive([state](SamplerHandle, SamplerRecord& record) noexcept {
+                    if (state->dispatch.destroySampler != nullptr && record.nativeSampler != 0u) {
+                        state->dispatch.destroySampler(state->device, detail::uint64ToHandle<VkSampler>(record.nativeSampler), nullptr);
+                    }
+                    record.nativeSampler = 0u;
+                });
+                samplerPool.clear();
+
+                if (state->dispatch.destroyDescriptorPool != nullptr && state->bindlessPool != VK_NULL_HANDLE) {
+                    state->dispatch.destroyDescriptorPool(state->device, state->bindlessPool, nullptr);
+                    state->bindlessPool = VK_NULL_HANDLE;
+                    state->bindlessSet  = VK_NULL_HANDLE;
+                }
+                if (state->dispatch.destroyDescriptorSetLayout != nullptr && state->bindlessSetLayout != VK_NULL_HANDLE) {
+                    state->dispatch.destroyDescriptorSetLayout(state->device, state->bindlessSetLayout, nullptr);
+                    state->bindlessSetLayout = VK_NULL_HANDLE;
+                }
+            }
+            else {
+                deferredImageDestructions.clear();
+                imagePool.clear();
+                samplerPool.clear();
+            }
+            activeBindlessSlots.clear();
+            freeBindlessSlots.clear();
             if (allocator != nullptr) {
                 for (const PendingBufferDestroy& pending : deferredBufferDestructions) {
                     if (pending.nativeBuffer != 0u) {
@@ -174,6 +232,11 @@ namespace aru::graphics {
             deferredPipelineDestructions.clear();
             pipelinePool.clear();
             shaderPool.clear();
+            deferredImageDestructions.clear();
+            imagePool.clear();
+            samplerPool.clear();
+            activeBindlessSlots.clear();
+            freeBindlessSlots.clear();
             deferredBufferDestructions.clear();
             bufferPool.clear();
             while (!queues.empty()) {
@@ -289,7 +352,7 @@ namespace aru::graphics {
         if (baseDevice.nativeState == nullptr) {
             return 0u;
         }
-        if (baseDevice.deferredBufferDestructions.empty() && baseDevice.deferredPipelineDestructions.empty()) {
+        if (baseDevice.deferredBufferDestructions.empty() && baseDevice.deferredImageDestructions.empty() && baseDevice.deferredPipelineDestructions.empty()) {
             return 0u;
         }
 
@@ -343,6 +406,33 @@ namespace aru::graphics {
             baseDevice.deferredPipelineDestructions.resize(writeIndex);
         }
 
+        if (!baseDevice.deferredImageDestructions.empty()) {
+            size_t writeIndex = 0u;
+            for (size_t readIndex = 0u; readIndex < baseDevice.deferredImageDestructions.size(); ++readIndex) {
+                const PendingImageDestroy& pending = baseDevice.deferredImageDestructions[readIndex];
+                if (isRetired(pending.timelineId, pending.retireValue)) {
+                    if (state->dispatch.destroyImageView != nullptr && pending.nativeView != 0u) {
+                        state->dispatch.destroyImageView(state->device, detail::uint64ToHandle<VkImageView>(pending.nativeView), nullptr);
+                    }
+                    if (allocator != nullptr && pending.nativeImage != 0u) {
+                        vmaDestroyImage(
+                            allocator,
+                            detail::uint64ToHandle<VkImage>(pending.nativeImage),
+                            static_cast<VmaAllocation>(pending.nativeAllocation)
+                        );
+                    }
+                    ++destroyedCount;
+                }
+                else {
+                    if (writeIndex != readIndex) {
+                        baseDevice.deferredImageDestructions[writeIndex] = pending;
+                    }
+                    ++writeIndex;
+                }
+            }
+            baseDevice.deferredImageDestructions.resize(writeIndex);
+        }
+
         if (allocator != nullptr && !baseDevice.deferredBufferDestructions.empty()) {
             size_t writeIndex = 0u;
             for (size_t readIndex = 0u; readIndex < baseDevice.deferredBufferDestructions.size(); ++readIndex) {
@@ -371,7 +461,7 @@ namespace aru::graphics {
     }
 
     size_t handle::Device::pendingDestructionCount() const noexcept {
-        return baseDevice.deferredBufferDestructions.size() + baseDevice.deferredPipelineDestructions.size();
+        return baseDevice.deferredBufferDestructions.size() + baseDevice.deferredImageDestructions.size() + baseDevice.deferredPipelineDestructions.size();
     }
 
     aru::base::Result<void> handle::Device::waitIdle() const {
@@ -550,6 +640,9 @@ namespace aru::graphics {
         enabled13.sType            = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
         enabled13.dynamicRendering = VK_TRUE;
         enabled13.synchronization2 = VK_TRUE;
+        if (supported13.shaderDemoteToHelperInvocation == VK_TRUE) {
+            enabled13.shaderDemoteToHelperInvocation = VK_TRUE;
+        }
 
         VkPhysicalDeviceVulkan12Features enabled12{};
         enabled12.sType               = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
@@ -661,8 +754,18 @@ namespace aru::graphics {
         dispatch.destroyBuffer                   = detail::loadDeviceProc<PFN_vkDestroyBuffer>(getDeviceProc, vkDevice, "vkDestroyBuffer");
         dispatch.createImage                     = detail::loadDeviceProc<PFN_vkCreateImage>(getDeviceProc, vkDevice, "vkCreateImage");
         dispatch.destroyImage                    = detail::loadDeviceProc<PFN_vkDestroyImage>(getDeviceProc, vkDevice, "vkDestroyImage");
+        dispatch.createSampler                   = detail::loadDeviceProc<PFN_vkCreateSampler>(getDeviceProc, vkDevice, "vkCreateSampler");
+        dispatch.destroySampler                  = detail::loadDeviceProc<PFN_vkDestroySampler>(getDeviceProc, vkDevice, "vkDestroySampler");
         dispatch.cmdCopyBuffer                   = detail::loadDeviceProc<PFN_vkCmdCopyBuffer>(getDeviceProc, vkDevice, "vkCmdCopyBuffer");
+        dispatch.cmdCopyBufferToImage            = detail::loadDeviceProc<PFN_vkCmdCopyBufferToImage>(getDeviceProc, vkDevice, "vkCmdCopyBufferToImage");
         dispatch.getBufferDeviceAddress          = detail::loadDeviceProc<PFN_vkGetBufferDeviceAddress>(getDeviceProc, vkDevice, "vkGetBufferDeviceAddress");
+        dispatch.createDescriptorSetLayout       = detail::loadDeviceProc<PFN_vkCreateDescriptorSetLayout>(getDeviceProc, vkDevice, "vkCreateDescriptorSetLayout");
+        dispatch.destroyDescriptorSetLayout      = detail::loadDeviceProc<PFN_vkDestroyDescriptorSetLayout>(getDeviceProc, vkDevice, "vkDestroyDescriptorSetLayout");
+        dispatch.createDescriptorPool            = detail::loadDeviceProc<PFN_vkCreateDescriptorPool>(getDeviceProc, vkDevice, "vkCreateDescriptorPool");
+        dispatch.destroyDescriptorPool           = detail::loadDeviceProc<PFN_vkDestroyDescriptorPool>(getDeviceProc, vkDevice, "vkDestroyDescriptorPool");
+        dispatch.allocateDescriptorSets          = detail::loadDeviceProc<PFN_vkAllocateDescriptorSets>(getDeviceProc, vkDevice, "vkAllocateDescriptorSets");
+        dispatch.updateDescriptorSets            = detail::loadDeviceProc<PFN_vkUpdateDescriptorSets>(getDeviceProc, vkDevice, "vkUpdateDescriptorSets");
+        dispatch.cmdBindDescriptorSets           = detail::loadDeviceProc<PFN_vkCmdBindDescriptorSets>(getDeviceProc, vkDevice, "vkCmdBindDescriptorSets");
         dispatch.createShaderModule              = detail::loadDeviceProc<PFN_vkCreateShaderModule>(getDeviceProc, vkDevice, "vkCreateShaderModule");
         dispatch.destroyShaderModule             = detail::loadDeviceProc<PFN_vkDestroyShaderModule>(getDeviceProc, vkDevice, "vkDestroyShaderModule");
         dispatch.createPipelineLayout            = detail::loadDeviceProc<PFN_vkCreatePipelineLayout>(getDeviceProc, vkDevice, "vkCreatePipelineLayout");
@@ -677,7 +780,7 @@ namespace aru::graphics {
         dispatch.cmdDraw                         = detail::loadDeviceProc<PFN_vkCmdDraw>(getDeviceProc, vkDevice, "vkCmdDraw");
         dispatch.cmdDrawIndexed                  = detail::loadDeviceProc<PFN_vkCmdDrawIndexed>(getDeviceProc, vkDevice, "vkCmdDrawIndexed");
 
-        const bool dispatchComplete = (dispatch.destroyDevice != nullptr) && (dispatch.getDeviceQueue != nullptr) && (dispatch.deviceWaitIdle != nullptr) && (dispatch.queueWaitIdle != nullptr) && (dispatch.createSwapchainKhr != nullptr) && (dispatch.destroySwapchainKhr != nullptr) && (dispatch.getSwapchainImagesKhr != nullptr) && (dispatch.acquireNextImageKhr != nullptr) && (dispatch.queuePresentKhr != nullptr) && (dispatch.createImageView != nullptr) && (dispatch.destroyImageView != nullptr) && (dispatch.createSemaphore != nullptr) && (dispatch.destroySemaphore != nullptr) && (dispatch.waitSemaphores != nullptr) && (dispatch.signalSemaphore != nullptr) && (dispatch.getSemaphoreCounterValue != nullptr) && (dispatch.createCommandPool != nullptr) && (dispatch.destroyCommandPool != nullptr) && (dispatch.resetCommandPool != nullptr) && (dispatch.allocateCommandBuffers != nullptr) && (dispatch.resetCommandBuffer != nullptr) && (dispatch.beginCommandBuffer != nullptr) && (dispatch.endCommandBuffer != nullptr) && (dispatch.cmdPipelineBarrier2 != nullptr) && (dispatch.cmdBeginRendering != nullptr) && (dispatch.cmdEndRendering != nullptr) && (dispatch.queueSubmit2 != nullptr) && (dispatch.allocateMemory != nullptr) && (dispatch.freeMemory != nullptr) && (dispatch.mapMemory != nullptr) && (dispatch.unmapMemory != nullptr) && (dispatch.flushMappedMemoryRanges != nullptr) && (dispatch.invalidateMappedMemoryRanges != nullptr) && (dispatch.bindBufferMemory != nullptr) && (dispatch.bindImageMemory != nullptr) && (dispatch.bindBufferMemory2 != nullptr) && (dispatch.bindImageMemory2 != nullptr) && (dispatch.getBufferMemoryRequirements != nullptr) && (dispatch.getImageMemoryRequirements != nullptr) && (dispatch.getBufferMemoryRequirements2 != nullptr) && (dispatch.getImageMemoryRequirements2 != nullptr) && (dispatch.getDeviceBufferMemoryRequirements != nullptr) && (dispatch.getDeviceImageMemoryRequirements != nullptr) && (dispatch.createBuffer != nullptr) && (dispatch.destroyBuffer != nullptr) && (dispatch.createImage != nullptr) && (dispatch.destroyImage != nullptr) && (dispatch.cmdCopyBuffer != nullptr) && (dispatch.getBufferDeviceAddress != nullptr) && (dispatch.createShaderModule != nullptr) && (dispatch.destroyShaderModule != nullptr) && (dispatch.createPipelineLayout != nullptr) && (dispatch.destroyPipelineLayout != nullptr) && (dispatch.createGraphicsPipelines != nullptr) && (dispatch.destroyPipeline != nullptr) && (dispatch.cmdSetViewport != nullptr) && (dispatch.cmdSetScissor != nullptr) && (dispatch.cmdBindPipeline != nullptr) && (dispatch.cmdPushConstants != nullptr) && (dispatch.cmdBindIndexBuffer != nullptr) && (dispatch.cmdDraw != nullptr) && (dispatch.cmdDrawIndexed != nullptr);
+        const bool dispatchComplete = (dispatch.destroyDevice != nullptr) && (dispatch.getDeviceQueue != nullptr) && (dispatch.deviceWaitIdle != nullptr) && (dispatch.queueWaitIdle != nullptr) && (dispatch.createSwapchainKhr != nullptr) && (dispatch.destroySwapchainKhr != nullptr) && (dispatch.getSwapchainImagesKhr != nullptr) && (dispatch.acquireNextImageKhr != nullptr) && (dispatch.queuePresentKhr != nullptr) && (dispatch.createImageView != nullptr) && (dispatch.destroyImageView != nullptr) && (dispatch.createSemaphore != nullptr) && (dispatch.destroySemaphore != nullptr) && (dispatch.waitSemaphores != nullptr) && (dispatch.signalSemaphore != nullptr) && (dispatch.getSemaphoreCounterValue != nullptr) && (dispatch.createCommandPool != nullptr) && (dispatch.destroyCommandPool != nullptr) && (dispatch.resetCommandPool != nullptr) && (dispatch.allocateCommandBuffers != nullptr) && (dispatch.resetCommandBuffer != nullptr) && (dispatch.beginCommandBuffer != nullptr) && (dispatch.endCommandBuffer != nullptr) && (dispatch.cmdPipelineBarrier2 != nullptr) && (dispatch.cmdBeginRendering != nullptr) && (dispatch.cmdEndRendering != nullptr) && (dispatch.queueSubmit2 != nullptr) && (dispatch.allocateMemory != nullptr) && (dispatch.freeMemory != nullptr) && (dispatch.mapMemory != nullptr) && (dispatch.unmapMemory != nullptr) && (dispatch.flushMappedMemoryRanges != nullptr) && (dispatch.invalidateMappedMemoryRanges != nullptr) && (dispatch.bindBufferMemory != nullptr) && (dispatch.bindImageMemory != nullptr) && (dispatch.bindBufferMemory2 != nullptr) && (dispatch.bindImageMemory2 != nullptr) && (dispatch.getBufferMemoryRequirements != nullptr) && (dispatch.getImageMemoryRequirements != nullptr) && (dispatch.getBufferMemoryRequirements2 != nullptr) && (dispatch.getImageMemoryRequirements2 != nullptr) && (dispatch.getDeviceBufferMemoryRequirements != nullptr) && (dispatch.getDeviceImageMemoryRequirements != nullptr) && (dispatch.createBuffer != nullptr) && (dispatch.destroyBuffer != nullptr) && (dispatch.createImage != nullptr) && (dispatch.destroyImage != nullptr) && (dispatch.createSampler != nullptr) && (dispatch.destroySampler != nullptr) && (dispatch.cmdCopyBuffer != nullptr) && (dispatch.cmdCopyBufferToImage != nullptr) && (dispatch.getBufferDeviceAddress != nullptr) && (dispatch.createDescriptorSetLayout != nullptr) && (dispatch.destroyDescriptorSetLayout != nullptr) && (dispatch.createDescriptorPool != nullptr) && (dispatch.destroyDescriptorPool != nullptr) && (dispatch.allocateDescriptorSets != nullptr) && (dispatch.updateDescriptorSets != nullptr) && (dispatch.cmdBindDescriptorSets != nullptr) && (dispatch.createShaderModule != nullptr) && (dispatch.destroyShaderModule != nullptr) && (dispatch.createPipelineLayout != nullptr) && (dispatch.destroyPipelineLayout != nullptr) && (dispatch.createGraphicsPipelines != nullptr) && (dispatch.destroyPipeline != nullptr) && (dispatch.cmdSetViewport != nullptr) && (dispatch.cmdSetScissor != nullptr) && (dispatch.cmdBindPipeline != nullptr) && (dispatch.cmdPushConstants != nullptr) && (dispatch.cmdBindIndexBuffer != nullptr) && (dispatch.cmdDraw != nullptr) && (dispatch.cmdDrawIndexed != nullptr);
 
         if (!dispatchComplete) {
             if (dispatch.destroyDevice != nullptr) {
@@ -748,6 +851,86 @@ namespace aru::graphics {
             );
         }
 
+        const bool bindlessUpdateAfterBind = (supported12.descriptorBindingPartiallyBound == VK_TRUE) && (supported12.descriptorBindingSampledImageUpdateAfterBind == VK_TRUE);
+
+        VkDescriptorSetLayoutBinding bindlessBinding{};
+        bindlessBinding.binding         = 0u;
+        bindlessBinding.descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        bindlessBinding.descriptorCount = maxBindlessTextures;
+        bindlessBinding.stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT;
+
+        const VkDescriptorBindingFlags bindlessBindingFlags = VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT;
+
+        VkDescriptorSetLayoutBindingFlagsCreateInfo bindingFlagsInfo{};
+        bindingFlagsInfo.sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO;
+        bindingFlagsInfo.bindingCount  = 1u;
+        bindingFlagsInfo.pBindingFlags = &bindlessBindingFlags;
+
+        VkDescriptorSetLayoutCreateInfo setLayoutInfo{};
+        setLayoutInfo.sType        = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+        setLayoutInfo.bindingCount = 1u;
+        setLayoutInfo.pBindings    = &bindlessBinding;
+        if (bindlessUpdateAfterBind) {
+            setLayoutInfo.pNext = &bindingFlagsInfo;
+            setLayoutInfo.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT;
+        }
+
+        VkDescriptorSetLayout bindlessSetLayout = VK_NULL_HANDLE;
+        const VkResult        setLayoutResult   = dispatch.createDescriptorSetLayout(vkDevice, &setLayoutInfo, nullptr, &bindlessSetLayout);
+        if (setLayoutResult != VK_SUCCESS || bindlessSetLayout == VK_NULL_HANDLE) {
+            vmaDestroyAllocator(vmaAllocator);
+            dispatch.destroyDevice(vkDevice, nullptr);
+            return aru::base::makeUnexpected(
+                aru::base::ErrorCode::GraphicsFailure,
+                std::string{"vkCreateDescriptorSetLayout (bindless) failed: "} + std::string{detail::vkResultName(setLayoutResult)},
+                static_cast<int64_t>(setLayoutResult)
+            );
+        }
+
+        VkDescriptorPoolSize bindlessPoolSize{};
+        bindlessPoolSize.type            = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        bindlessPoolSize.descriptorCount = maxBindlessTextures;
+
+        VkDescriptorPoolCreateInfo bindlessPoolInfo{};
+        bindlessPoolInfo.sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+        bindlessPoolInfo.flags         = bindlessUpdateAfterBind ? static_cast<VkDescriptorPoolCreateFlags>(VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT) : VkDescriptorPoolCreateFlags{0u};
+        bindlessPoolInfo.maxSets       = 1u;
+        bindlessPoolInfo.poolSizeCount = 1u;
+        bindlessPoolInfo.pPoolSizes    = &bindlessPoolSize;
+
+        VkDescriptorPool bindlessPool       = VK_NULL_HANDLE;
+        const VkResult   bindlessPoolResult = dispatch.createDescriptorPool(vkDevice, &bindlessPoolInfo, nullptr, &bindlessPool);
+        if (bindlessPoolResult != VK_SUCCESS || bindlessPool == VK_NULL_HANDLE) {
+            dispatch.destroyDescriptorSetLayout(vkDevice, bindlessSetLayout, nullptr);
+            vmaDestroyAllocator(vmaAllocator);
+            dispatch.destroyDevice(vkDevice, nullptr);
+            return aru::base::makeUnexpected(
+                aru::base::ErrorCode::GraphicsFailure,
+                std::string{"vkCreateDescriptorPool (bindless) failed: "} + std::string{detail::vkResultName(bindlessPoolResult)},
+                static_cast<int64_t>(bindlessPoolResult)
+            );
+        }
+
+        VkDescriptorSetAllocateInfo bindlessAllocInfo{};
+        bindlessAllocInfo.sType              = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+        bindlessAllocInfo.descriptorPool     = bindlessPool;
+        bindlessAllocInfo.descriptorSetCount = 1u;
+        bindlessAllocInfo.pSetLayouts        = &bindlessSetLayout;
+
+        VkDescriptorSet bindlessSet       = VK_NULL_HANDLE;
+        const VkResult  bindlessSetResult = dispatch.allocateDescriptorSets(vkDevice, &bindlessAllocInfo, &bindlessSet);
+        if (bindlessSetResult != VK_SUCCESS || bindlessSet == VK_NULL_HANDLE) {
+            dispatch.destroyDescriptorPool(vkDevice, bindlessPool, nullptr);
+            dispatch.destroyDescriptorSetLayout(vkDevice, bindlessSetLayout, nullptr);
+            vmaDestroyAllocator(vmaAllocator);
+            dispatch.destroyDevice(vkDevice, nullptr);
+            return aru::base::makeUnexpected(
+                aru::base::ErrorCode::GraphicsFailure,
+                std::string{"vkAllocateDescriptorSets (bindless) failed: "} + std::string{detail::vkResultName(bindlessSetResult)},
+                static_cast<int64_t>(bindlessSetResult)
+            );
+        }
+
         aru::base::Flags<FeatureFlag> enabledFeatures{};
         enabledFeatures.set(FeatureFlag::DynamicRendering)
             .set(FeatureFlag::Synchronization2)
@@ -759,15 +942,19 @@ namespace aru::graphics {
             enabledFeatures.set(FeatureFlag::Api14);
         }
 
-        auto* deviceState                   = new detail::DeviceNativeState{};
-        deviceState->device                 = vkDevice;
-        deviceState->physicalDevice         = physicalDevice;
-        deviceState->ownerInstanceState     = instanceState;
-        deviceState->allocatorHandle        = static_cast<void*>(vmaAllocator);
-        deviceState->activeVulkanApiVersion = activeVulkanApiVersion;
-        deviceState->maxPushConstantsSize   = physicalProperties.limits.maxPushConstantsSize;
-        deviceState->fillModeNonSolid       = (enabled2.features.fillModeNonSolid == VK_TRUE);
-        deviceState->dispatch               = dispatch;
+        auto* deviceState                    = new detail::DeviceNativeState{};
+        deviceState->device                  = vkDevice;
+        deviceState->physicalDevice          = physicalDevice;
+        deviceState->ownerInstanceState      = instanceState;
+        deviceState->allocatorHandle         = static_cast<void*>(vmaAllocator);
+        deviceState->activeVulkanApiVersion  = activeVulkanApiVersion;
+        deviceState->maxPushConstantsSize    = physicalProperties.limits.maxPushConstantsSize;
+        deviceState->fillModeNonSolid        = (enabled2.features.fillModeNonSolid == VK_TRUE);
+        deviceState->bindlessSetLayout       = bindlessSetLayout;
+        deviceState->bindlessPool            = bindlessPool;
+        deviceState->bindlessSet             = bindlessSet;
+        deviceState->bindlessUpdateAfterBind = bindlessUpdateAfterBind;
+        deviceState->dispatch                = dispatch;
 
         const uint32_t deviceId    = baseInstance.nextDeviceId;
         DeviceOwner    deviceOwner = aru::base::adoptOwner(new aru::graphics::Device(
@@ -778,6 +965,12 @@ namespace aru::graphics {
             enabledFeatures
         ));
         deviceState->ownerDevicePtr = static_cast<void*>(deviceOwner.get());
+
+        deviceOwner->activeBindlessSlots.assign(maxBindlessTextures, false);
+        deviceOwner->freeBindlessSlots.reserve(maxBindlessTextures - 1u);
+        for (uint32_t slot = maxBindlessTextures - 1u; slot >= 1u; --slot) {
+            deviceOwner->freeBindlessSlots.push_back(slot);
+        }
 
         const auto registerFamilyQueue = [&](uint32_t familyIndex) -> uint32_t {
             if (familyIndex == aru::base::invalidIndex) {

@@ -17,8 +17,9 @@ Roadmap ini disusun untuk membangun **Arunimesta Engine** (2D/3D ringan/*stylize
 | **Phase 4B** | Slang (`slangc` → SPIR-V), `Shader`, Dynamic Rendering `Pipeline`, Push Constants & *First Triangle* *(checkpoint fondasi RHI Vulkan)* | `aru.core:graphics.*` (`Shader`, `Pipeline`) (+ perluasan `Types`, `Command`, `Device`) | *First Triangle* RGB teranimasi, **28/28 unit tests PASS** (`graphics` 13/13), 0 validation errors/warnings | Selesai |
 | **Phase 5A** | Blueprint Visi, Arsitektur `aru.ui`/`aru.editor` & Wireframe/Mockup UI/UX | — (dokumen `vision.md`, `ui-editor-architecture.md`, penyelarasan arsitektur & roadmap) | Blueprint & wireframe 3 mode lengkap, tautan valid, nol kebocoran backend | Selesai (Blueprint) |
 | **Phase 5B** | Fondasi `aru.core:math.*` & `aru.ui` Headless Core + *Command Bus* / Undo-Redo | `aru.core:math.*`, `aru.ui:*` (di luar facade `aru`) | Build Debug/Release 0 error/0 warning, **40/40 unit tests PASS** (`math` 5/5, `ui` 7/7 100% *headless* tanpa GPU) | Selesai |
-| **Phase 5C** | UI Vulkan Renderer & `apps/editor` Wireframe Shell | `aru.core:graphics.Image` (minimal), `aru.editor:*`, `apps/editor` (`aru_editor.exe`) | `aru_editor.exe` mode *Wireframe* (`Creator`/`Builder`/`Systems`, docking, viewport *First Triangle*) + `--smoke`, 0 validation errors, **0 byte** editor di `aru` | Berikutnya |
-| **Phase 6** | Modular 2D/3D Renderer Non-AAA & *Graphics Inspector* via UI | `aru.renderer:render2d.*`, `aru.renderer:graph.*`, `aru.renderer:render3d.*` | Sprite 2D + scene 3D ringan/*stylized* & pembuktian *Progressive Disclosure* membuka/merombak pass grafis di *Systems Mode*, 0 validation errors | Belum dimulai |
+| **Phase 5C** | UI Vulkan Renderer & `apps/editor` Wireframe Shell | `aru.core:graphics.Image`, `aru.editor:*`, `apps/editor` (`aru_editor.exe`) | Build Debug/Release 0 error/0 warning, **44/44 unit tests PASS** (`windowing` 8/8, `graphics` 14/14, `editor` 2/2), `aru_editor.exe --smoke` exit `0`, 0 validation errors/warnings, **0 byte** tooling di `aru` | Selesai |
+| **Phase 5D** | Editor Visual Polish (`assets/UI.jpeg` Mockup, `stb_truetype` `.ttf`, & Menu Bar Popups) | Perluasan `aru.ui:*` (`DotGrid`, `TextMetrics` proporsional, `overlayDraws`, `MenuBar` popups, widget baru), `aru.editor:*`, `apps/editor` (`stb` header-only terisolasi) | Build Debug/Release 0 error/0 warning, **48/48 unit tests PASS** (`ui` 10/10, `editor` 3/3), `aru_editor.exe --smoke` exit `0` (`font=TTF`), 0 validation errors/warnings, **0 byte** `stb`/tooling di luar targetnya | Selesai |
+| **Phase 6** | Modular 2D/3D Renderer Non-AAA & *Graphics Inspector* via UI | `aru.renderer:render2d.*`, `aru.renderer:graph.*`, `aru.renderer:render3d.*` | Sprite 2D + scene 3D ringan/*stylized* & pembuktian *Progressive Disclosure* membuka/merombak pass grafis di *Systems Mode*, 0 validation errors | Berikutnya |
 | **Phase 7** | `aru.engine` (*Step-Loop*, Scene, *Visual Behavior*, *In-Engine Micro-Editors*) & Multi-Target (Linux + Web/WebGPU Profile) | `aru.engine:*`, backend Linux, profil Web/WASM + WebGPU | Demo game mini end-to-end dengan *micro-editor*, *step-loop*, & kesiapan profil Linux / WebGPU | Belum dimulai |
 
 ---
@@ -159,19 +160,36 @@ Roadmap ini disusun untuk membangun **Arunimesta Engine** (2D/3D ringan/*stylize
 
 ---
 
-### Phase 5C — UI Vulkan Renderer & `apps/editor` Wireframe Shell — Berikutnya
-- **Evaluasi Kecil (bila diperlukan di Phase 5C):** Perluasan event teks Unicode pada `aru.core:windowing.Event` untuk kebutuhan `InputField` (dimintakan persetujuan sebelum implementasi bila mengubah tanda tangan API publik `windowing`).
+### Phase 5C — UI Vulkan Renderer & `apps/editor` Wireframe Shell — Selesai
 - **Partisi Modul & Target:**
-  - `aru.core:graphics.Image` minimal — `Image`, `ImageView`, `Sampler` di dalam `ResourcePool` + upload staging untuk font atlas MSDF dan *viewport render target*.
-  - Backend render `UiDrawList` berbasis Vulkan (**BDA + SDF** untuk primitif tajam + **MSDF** untuk teks multi-zoom).
-  - `aru.editor:*` *(di luar facade `aru`)* & target executable `apps/editor` (`aru_editor.exe`).
-- **Deliverable:** `aru_editor.exe` interaktif dalam mode visual *Wireframe* dengan *Layer Switcher* (`Creator` | `Builder` | `Systems`), *Target Profile Switcher*, docking dasar, dan *Viewport Slot* yang menampilkan *First Triangle* hasil render offscreen.
-- **Verifikasi:** Uji interaktif & mode `--smoke`, **0 Vulkan validation errors**, *zero-leak* (`allocationCount == 0`, seluruh pool kosong saat exit), serta verifikasi **0 byte** kode Editor di build runtime `aru`.
-- **Evaluasi Dependensi:** Font rasterizer / generator atlas MSDF (atau atlas font pra-bangun ringan) bila disetujui pemilik proyek.
+  - `aru.core:windowing.*` — penambahan `EventType::TextInput` (`uint32_t codepoint` dengan decoding surrogate pair UTF-16 `WM_CHAR`), `infiniteWaitMs`, dan `handle::Context::waitEvents()`.
+  - `aru.core:graphics.Image` — `ImageHandle`, `SamplerHandle`, `FilterMode`, `AddressMode`, `ImageDesc`, `ImageInfo`, `SamplerDesc`, staging upload gambar, *offscreen rendering* (`transitionImage()`, `beginRendering()`), serta tabel tekstur bindless global (`maxBindlessTextures = 1024u`, `GraphicsPipelineDesc::useBindlessTextures`, fitur kondisional `shaderDemoteToHelperInvocation`).
+  - `aru.editor` (`aru_editor_lib`, **0 byte** di `aru` / `aru_sandbox.exe`, nol referensi `aru::graphics`) — `:Types` (`EditorLayerMode`, `TargetBuildProfile`, `EditorFrameStats`, `EditorGraphNode`, `EditorWorkspaceState`) & `:Workspace` (`initEditorWorkspace()`, dispatcher Undo/Redo `CommandHistory`, `buildEditorWorkspace()`).
+  - `shaders/ui.slang` → `ui.spv` (SDF + bindless) dan `apps/editor` (`aru_editor.exe` + font atlas bitmap 8×16 bawaan `font8x16.hpp`).
+- **Deliverable:** `aru_editor.exe` interaktif (`1280×720`) dalam mode *Wireframe* 3 mode (`Creator` | `Builder` | `Systems`), *Target Profile Switcher*, docking splitter dasar, mode refresh `Auto` (`waitEvents(250u)`) / `PowerSaver` (~60 Hz) / `Uncapped`, *Viewport Slot* *First Triangle* offscreen, dokumentasi [docs/api/editor.md](api/editor.md), pembaruan [windowing.md](api/windowing.md), [graphics.md](api/graphics.md), & [building.md](building.md), serta unit test [tests/editor_tests.cpp](../tests/editor_tests.cpp).
+- **Verifikasi:**
+  - Build Debug & Release hijau (**0 error, 0 warning**).
+  - **6/6 CTest suites, 44/44 unit tests PASS** (`base` 8/8, `windowing` 8/8, `graphics` 14/14, `math` 5/5, `ui` 7/7, `editor` 2/2).
+  - `aru_editor.exe --smoke` exit **`0`** (8 frame 2-pass + 1× recreate), **0 Vulkan validation errors & warnings**, **0 leaks** (`images=0`, `samplers=0`, `pipelines=0`, `shaders=0`, `buffers=0`, `bindless=0`, `allocations=0`).
+  - `aru` dan `aru_sandbox.exe` terisolasi penuh (tidak menautkan `aru_ui` maupun `aru_editor_lib`).
 
 ---
 
-### Phase 6 — Modular 2D/3D Renderer Non-AAA & *Graphics Inspector* via UI — Belum dimulai
+### Phase 5D — Editor Visual Polish (`assets/UI.jpeg`, `stb_truetype` `.ttf`, & Menu Bar Popups) — Selesai
+- **Perluasan `aru.ui:*` & `aru.editor:*`:**
+  - `aru.ui:Types` & `:Theme`: `DrawPrimitiveKind::DotGrid = 6`, `TextMetrics` proporsional (`asciiAdvances`, `useProportional`, `advanceOf(char)`), serta perluasan `ThemeTokens` (`accentSecondary`, `accentWarm`, 20 token warna) dan palet **Arunimesta Dark Theme** (`darkDefaultTheme()` selaras `assets/UI.jpeg` & `assets/icon.png`).
+  - `aru.ui:Context` & `:Widgets`: layer popup `overlayDraws`, `ActiveMenuPopup`, guard anti *click-through* `closeMenuAtEndOfFrame`, `handle::UiContext::textInputCodepoints()`, `ButtonTone`/`ButtonDesc`, `separatorVertical`/`separatorHorizontal`/`spacer`, `beginMenuBar`/`endMenuBar`/`beginMenu`/`menuItem`/`menuSeparator`/`endMenu`, `collapsingHeader`, `searchBox`, `sliderFloatRow`, `tabBar` dengan bottom accent bar, `GraphNodeDesc` (header berwarna & port), dan latar `DotGrid` pada `beginGraphCanvas`.
+  - `aru.editor`: tata letak 2-baris **Menu Bar + Grouped Toolbar**, `darkTheme{true}` default, `EditorFrameStats::gpuDrawCalls{2u}`, `EditorBuildResult::requestExit` (`File -> Exit`), filter live `SceneSearch` + toggle visibilitas `[o]`/`[-]`, `ViewportHeader`, tab `Inspector | Overrides`, serta status bar `GPU Draws: 2` / `UI Prims`.
+- **Tipografi `stb_truetype` `.ttf` Terisolasi (`apps/editor`):** Integrasi opsional `stb` header-only via `FetchContent` ketat di [apps/editor/CMakeLists.txt](../apps/editor/CMakeLists.txt) (`stb_truetype_impl.cpp` dengan `-w`/`/w`, `font_ttf.hpp`, atlas `512×512` 2×2 oversampled, fallback `font8x16.hpp`) — **0 byte** di `aru`, `aru_core`, `aru_ui`, `aru_editor_lib`, maupun `aru_sandbox.exe`.
+- **Deliverable:** Pembaruan visual `aru_editor.exe` (`"Arunimesta Editor — Phase 5D"`), perluasan [tests/ui_tests.cpp](../tests/ui_tests.cpp) & [tests/editor_tests.cpp](../tests/editor_tests.cpp), serta pembaruan [docs/api/ui.md](api/ui.md), [docs/api/editor.md](api/editor.md), dan [docs/building.md](building.md).
+- **Verifikasi:**
+  - Build Debug & Release hijau (**0 error, 0 warning**).
+  - **6/6 CTest suites, 48/48 unit tests PASS** (`base` 8/8, `windowing` 8/8, `graphics` 14/14, `math` 5/5, `ui` 10/10, `editor` 3/3).
+  - `aru_editor.exe --smoke` exit **`0`** (**`font=TTF`**, 8 frame 2-pass + `DotGrid` + popup overlay + 1× recreate), **0 Vulkan validation errors & warnings**, **0 leaks**.
+
+---
+
+### Phase 6 — Modular 2D/3D Renderer Non-AAA & *Graphics Inspector* via UI — Berikutnya
 - **Partisi Modul:**
   - `aru.renderer:render2d.*` — `Texture2D`, `Camera2D`, `SpriteBatch`, descriptor indexing / bindless texture array.
   - `aru.renderer:graph.FrameGraph` — deklarasi pass, resource lifetime, & transisi barrier Sync2 otomatis.

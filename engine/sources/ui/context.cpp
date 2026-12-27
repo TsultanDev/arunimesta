@@ -82,12 +82,19 @@ namespace aru::ui {
                                                 ctx.inputState.isKeyDown(aru::windowing::KeyCode::RightShift);
                     ctx.pendingTabSteps += shiftDown ? -1 : 1;
                 }
+                if (event.type == aru::windowing::EventType::TextInput && event.codepoint != 0u) {
+                    ctx.frameTextCodepoints.push_back(event.codepoint);
+                }
                 ctx.inputState.applyEvent(event);
             }
         }
 
         const aru::windowing::InputState& UiContext::input() const noexcept {
             return ctx.inputState;
+        }
+
+        std::span<const uint32_t> UiContext::textInputCodepoints() const noexcept {
+            return ctx.frameTextCodepoints;
         }
 
         void UiContext::beginFrame(aru::math::Rect viewport, float deltaSeconds) noexcept {
@@ -102,12 +109,18 @@ namespace aru::ui {
 
             ctx.layoutTree.clear();
             ctx.deferredDraws.clear();
+            ctx.overlayDraws.clear();
             ctx.frameDrawCommands.clear();
             ctx.frameTextBuffer.clear();
             ctx.scopeStack.clear();
             ctx.focusablesThisFrame.clear();
             ctx.extraFrameRects.clear();
             ctx.activeGraphCanvases.clear();
+            ctx.menuBarActive           = false;
+            ctx.menuInteractedThisFrame = false;
+            ctx.menuOpenedThisFrame     = false;
+            ctx.closeMenuAtEndOfFrame   = false;
+            ctx.activeMenuPopup.reset();
 
             LayoutNodeDesc rootDesc{};
             rootDesc.id            = makeWidgetId("__aru_ui_root");
@@ -139,8 +152,8 @@ namespace aru::ui {
                 }
             }
 
-            // Resolve deferred draw items into final draw commands using solved rects and clips.
-            for (const DeferredDrawItem& item : ctx.deferredDraws) {
+            // Resolve deferred draw items followed by overlay draw items into final draw commands.
+            auto resolveDrawItem = [&](const DeferredDrawItem& item) noexcept {
                 aru::math::Rect bounds{};
                 if (item.useExplicitBounds) {
                     bounds = item.explicitBounds;
@@ -148,13 +161,23 @@ namespace aru::ui {
                 else {
                     const LayoutNode* node = ctx.layoutTree.node(item.layoutNodeIndex);
                     if (node == nullptr) {
-                        continue;
+                        return;
                     }
                     bounds = node->computedRect;
                 }
                 bounds = bounds.inset(item.boundsInset);
                 if (item.useFractionWidth) {
                     bounds.width *= aru::math::clamp(item.fractionWidth, 0.0f, 1.0f);
+                }
+                if (item.centerAtFractionX) {
+                    const float cx = bounds.x + bounds.width * aru::math::clamp(item.fractionX, 0.0f, 1.0f);
+                    const float cy = bounds.y + bounds.height * 0.5f;
+                    bounds         = {
+                        cx - item.fixedSizeX * 0.5f,
+                        cy - item.fixedSizeY * 0.5f,
+                        item.fixedSizeX,
+                        item.fixedSizeY
+                    };
                 }
 
                 aru::math::Rect clipRect = ctx.currentViewport;
@@ -181,7 +204,35 @@ namespace aru::ui {
                 cmd.textOffset       = item.textOffset;
                 cmd.textLength       = item.textLength;
                 ctx.frameDrawCommands.push_back(cmd);
+            };
+
+            for (const DeferredDrawItem& item : ctx.deferredDraws) {
+                resolveDrawItem(item);
             }
+            for (const DeferredDrawItem& item : ctx.overlayDraws) {
+                resolveDrawItem(item);
+            }
+
+            if (ctx.closeMenuAtEndOfFrame) {
+                ctx.openMenuId            = {};
+                ctx.openMenuRect          = {};
+                ctx.openMenuTriggerRect   = {};
+                ctx.closeMenuAtEndOfFrame = false;
+            }
+            else if (ctx.openMenuId.isValid() && !ctx.menuOpenedThisFrame &&
+                     ctx.inputState.isMouseButtonPressed(aru::windowing::MouseButton::Left) &&
+                     !ctx.menuInteractedThisFrame) {
+                ctx.openMenuId          = {};
+                ctx.openMenuRect        = {};
+                ctx.openMenuTriggerRect = {};
+            }
+            else if (ctx.openMenuId.isValid() && ctx.inputState.isKeyPressed(aru::windowing::KeyCode::Escape)) {
+                ctx.openMenuId          = {};
+                ctx.openMenuRect        = {};
+                ctx.openMenuTriggerRect = {};
+            }
+            ctx.activeMenuPopup.reset();
+            ctx.menuBarActive = false;
 
             // Handle keyboard Tab / Shift+Tab focus traversal.
             if (ctx.pendingTabSteps != 0 && !ctx.focusablesThisFrame.empty()) {
@@ -242,6 +293,7 @@ namespace aru::ui {
             ctx.themeChangedThisFrame       = false;
             ctx.viewportChangedThisFrame    = false;
             ctx.refreshModeChangedThisFrame = false;
+            ctx.frameTextCodepoints.clear();
             ctx.inputState.beginFrame();
         }
 

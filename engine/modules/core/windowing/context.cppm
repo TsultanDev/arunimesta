@@ -57,6 +57,7 @@ export namespace aru::windowing {
             [[nodiscard]] aru::base::Result<Window> createWindow(const WindowDesc& desc);
             [[nodiscard]] bool                      destroyWindow(uint32_t windowId) noexcept;
             void                                    pollEvents() noexcept;
+            void                                    waitEvents(uint32_t timeoutMs = infiniteWaitMs) noexcept;
             [[nodiscard]] std::span<const Event>    events() const noexcept;
             [[nodiscard]] size_t                    windowCount() const noexcept;
         };

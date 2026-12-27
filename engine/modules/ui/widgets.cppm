@@ -1,6 +1,8 @@
 module;
+#include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string>
 #include <string_view>
 
 export module aru.ui:Widgets;
@@ -20,6 +22,20 @@ export namespace aru::ui {
         bool                  drawBackground{true};
         bool                  drawBorder{true};
         bool                  elevated{false};
+    };
+
+    enum class ButtonTone : uint32_t {
+        Default   = 0,
+        Primary   = 1,
+        Secondary = 2,
+        Ghost     = 3
+    };
+
+    struct ButtonDesc {
+        bool       selected{false};
+        ButtonTone tone{ButtonTone::Default};
+        SizeSpec   width{SizeSpec::fit()};
+        bool       alignLeft{false};
     };
 
     struct ButtonResult {
@@ -43,6 +59,13 @@ export namespace aru::ui {
         SizeSpec        height{SizeSpec::fill()};
     };
 
+    struct GraphNodeDesc {
+        Color headerColor{};
+        bool  useCustomHeaderColor{false};
+        bool  hasInputPort{true};
+        bool  hasOutputPort{true};
+    };
+
     struct GraphNodeResult {
         aru::math::Rect screenRect{};
         bool            selected{false};
@@ -54,9 +77,25 @@ export namespace aru::ui {
 
     void label(handle::UiContext& ui, std::string_view text);
 
+    void separatorVertical(handle::UiContext& ui, float height = 20.0f);
+    void separatorHorizontal(handle::UiContext& ui);
+    void spacer(handle::UiContext& ui, SizeSpec width = SizeSpec::fill(), SizeSpec height = SizeSpec::fixed(1.0f));
+
+    void beginMenuBar(handle::UiContext& ui, std::string_view id = "MenuBar");
+    void endMenuBar(handle::UiContext& ui);
+    [[nodiscard]] bool beginMenu(handle::UiContext& ui, std::string_view label);
+    [[nodiscard]] bool menuItem(handle::UiContext& ui, std::string_view label, std::string_view shortcut = {});
+    void menuSeparator(handle::UiContext& ui);
+    void endMenu(handle::UiContext& ui);
+
+    bool collapsingHeader(handle::UiContext& ui, std::string_view title, bool& open);
+    bool searchBox(handle::UiContext& ui, std::string_view id, std::string_view placeholder, std::string& text, size_t maxLength = 64u);
+
     [[nodiscard]] ButtonResult button(handle::UiContext& ui, std::string_view text);
+    [[nodiscard]] ButtonResult button(handle::UiContext& ui, std::string_view text, const ButtonDesc& desc);
     bool toggle(handle::UiContext& ui, std::string_view text, bool& value);
     bool sliderFloat(handle::UiContext& ui, std::string_view text, float& value, float minVal, float maxVal);
+    bool sliderFloatRow(handle::UiContext& ui, std::string_view labelText, float& value, float minVal, float maxVal, std::string_view formattedValue);
     bool splitter(handle::UiContext& ui, std::string_view id, LayoutDirection direction, float& ratio, float minRatio = 0.1f, float maxRatio = 0.9f);
     bool tabBar(handle::UiContext& ui, std::string_view id, std::span<const std::string_view> labels, uint32_t& activeIndex);
 
@@ -75,6 +114,14 @@ export namespace aru::ui {
         std::string_view   title,
         aru::math::Vec2&   position,
         aru::math::Vec2    size = {180.0f, 80.0f}
+    );
+    [[nodiscard]] GraphNodeResult graphNode(
+        handle::UiContext&   ui,
+        std::string_view     id,
+        std::string_view     title,
+        aru::math::Vec2&     position,
+        aru::math::Vec2      size,
+        const GraphNodeDesc& desc
     );
     void graphEdge(handle::UiContext& ui, aru::math::Vec2 fromPos, aru::math::Vec2 toPos);
     void endGraphCanvas(handle::UiContext& ui);

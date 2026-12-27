@@ -1,5 +1,6 @@
 #include "test_harness.hpp"
 
+#include <chrono>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -352,6 +353,62 @@ ARU_TEST("windowing.Context repeated create and destroy cycles") {
         ctx.pollEvents();
         ARU_EXPECT(ctx.events().size() < static_cast<size_t>(100000u));
     }
+}
+
+ARU_TEST("windowing.waitEvents and TextInput event") {
+    static_assert(std::is_trivially_copyable_v<Event>);
+    static_assert(infiniteWaitMs == 0xFFFFFFFFu);
+
+    ARU_EXPECT_EQ(infiniteWaitMs, 0xFFFFFFFFu);
+
+    const Event textEvent{.type = EventType::TextInput, .codepoint = 0x1F600u};
+    ARU_EXPECT_EQ(textEvent.type, EventType::TextInput);
+    ARU_EXPECT_EQ(textEvent.codepoint, 0x1F600u);
+
+    InputState input{};
+    input.beginFrame();
+    input.applyEvent(textEvent);
+    ARU_EXPECT(!input.isKeyDown(KeyCode::A));
+    ARU_EXPECT(!input.isKeyPressed(KeyCode::A));
+    ARU_EXPECT(!input.isKeyDown(KeyCode::Space));
+    ARU_EXPECT(!input.isKeyPressed(KeyCode::Space));
+    ARU_EXPECT(!input.isMouseButtonDown(MouseButton::Left));
+    ARU_EXPECT_EQ(input.mouseDeltaX(), 0);
+    ARU_EXPECT_EQ(input.mouseDeltaY(), 0);
+
+    auto ctxResult = createContext();
+    ARU_EXPECT(ctxResult.has_value());
+    if (!ctxResult.has_value()) {
+        return;
+    }
+
+    ContextOwner    ctxOwner = std::move(ctxResult.value());
+    handle::Context ctx{*ctxOwner};
+
+    auto winResult = ctx.createWindow(WindowDesc{
+        .title  = "WaitEventsHiddenTest",
+        .extent = WindowExtent{320u, 240u},
+        .flags  = Flags<WindowFlag>{WindowFlag::Resizable}
+    });
+    ARU_EXPECT(winResult.has_value());
+    if (!winResult.has_value()) {
+        return;
+    }
+    ARU_EXPECT(!winResult.value().isVisible());
+
+    const auto startZero = std::chrono::steady_clock::now();
+    ctx.waitEvents(0u);
+    const auto elapsedZero = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - startZero
+    );
+    ARU_EXPECT(elapsedZero.count() < 1000);
+
+    const auto startShort = std::chrono::steady_clock::now();
+    ctx.waitEvents(5u);
+    const auto elapsedShort = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - startShort
+    );
+    ARU_EXPECT(elapsedShort.count() < 1000);
 }
 
 int main() {

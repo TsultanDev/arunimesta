@@ -13,6 +13,7 @@ import :base.Flags;
 import :graphics.Types;
 import :graphics.Swapchain;
 import :graphics.Buffer;
+import :graphics.Image;
 import :graphics.Pipeline;
 
 namespace aru::graphics {
@@ -135,9 +136,11 @@ export namespace aru::graphics {
             [[nodiscard]] aru::base::Result<void> begin(aru::base::Flags<CommandBufferUsageFlag> usage = CommandBufferUsageFlag::OneTimeSubmit) const;
             [[nodiscard]] aru::base::Result<void> end() const;
             [[nodiscard]] aru::base::Result<void> transitionSwapchainImage(const handle::Swapchain& swapchain, uint32_t imageIndex, ImageLayout oldLayout, ImageLayout newLayout) const;
+            [[nodiscard]] aru::base::Result<void> transitionImage(ImageHandle image, ImageLayout oldLayout, ImageLayout newLayout) const;
             [[nodiscard]] aru::base::Result<void> copyBuffer(BufferHandle srcBuffer, BufferHandle dstBuffer, const BufferCopyRegion& region) const;
             [[nodiscard]] aru::base::Result<void> bufferBarrier(BufferHandle buffer, aru::base::Flags<PipelineStageFlag> srcStage, aru::base::Flags<PipelineStageFlag> dstStage) const;
             [[nodiscard]] aru::base::Result<void> beginSwapchainRendering(const handle::Swapchain& swapchain, uint32_t imageIndex, const ColorAttachmentDesc& colorAttachment) const;
+            [[nodiscard]] aru::base::Result<void> beginRendering(ImageHandle colorTarget, const ColorAttachmentDesc& colorAttachment) const;
             void                                  endRendering() const noexcept;
             void                                  setViewport(const Viewport& viewport) const noexcept;
             void                                  setScissor(const Rect2D& scissor) const noexcept;

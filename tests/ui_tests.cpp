@@ -2,7 +2,9 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <type_traits>
 #include <vector>
@@ -111,6 +113,32 @@ ARU_TEST("ui.WidgetId and TextMetrics") {
     ARU_EXPECT_EQ(metrics.measureText("Hello"), (Vec2{40.0f, 16.0f}));
     ARU_EXPECT_EQ(metrics.measureText("Hi\nWorld!\nOk"), (Vec2{48.0f, 48.0f}));
     ARU_EXPECT_EQ(metrics.measureText("AB\r\nCDEF"), (Vec2{32.0f, 32.0f}));
+}
+
+ARU_TEST("ui.TextMetrics proportional measurement") {
+    TextMetrics metrics{};
+    metrics.charWidth       = 8.0f;
+    metrics.lineHeight      = 16.0f;
+    metrics.useProportional = true;
+    metrics.asciiAdvances[static_cast<size_t>('i' - 0x20)] = 4.0f;
+    metrics.asciiAdvances[static_cast<size_t>('W' - 0x20)] = 14.0f;
+
+    ARU_EXPECT(approxEqual(metrics.advanceOf('i'), 4.0f));
+    ARU_EXPECT(approxEqual(metrics.advanceOf('W'), 14.0f));
+    // Unset ASCII entry and out-of-range bytes fall back to charWidth.
+    ARU_EXPECT(approxEqual(metrics.advanceOf('a'), 8.0f));
+    ARU_EXPECT(approxEqual(metrics.advanceOf('\t'), 8.0f));
+    ARU_EXPECT(approxEqual(metrics.advanceOf(static_cast<char>(0x80)), 8.0f));
+
+    // Empty, single-line, multi-line, and CR skipping.
+    ARU_EXPECT(approxVec2(metrics.measureText(""), Vec2{0.0f, 0.0f}));
+    ARU_EXPECT(approxVec2(metrics.measureText("iWa"), Vec2{26.0f, 16.0f}));
+    ARU_EXPECT(approxVec2(metrics.measureText("i\rW"), Vec2{18.0f, 16.0f}));
+    ARU_EXPECT(approxVec2(metrics.measureText("iW\nWai\r\na"), Vec2{26.0f, 48.0f}));
+
+    // When useProportional is false, asciiAdvances are ignored.
+    metrics.useProportional = false;
+    ARU_EXPECT(approxVec2(metrics.measureText("iW"), Vec2{16.0f, 16.0f}));
 }
 
 ARU_TEST("ui.LayoutTree 2-pass solver") {
@@ -691,6 +719,280 @@ ARU_TEST("ui.FrameRefreshHint policy") {
     ARU_EXPECT_EQ(ui.refreshHint(), FrameRefreshHint::RedrawOnce);
     buildFrame({});
     ARU_EXPECT_EQ(ui.refreshHint(), FrameRefreshHint::Idle);
+}
+
+ARU_TEST("ui.MenuBar popup overlay, Z-order, click-through guard, and dismissal") {
+    auto ownerResult = createUiContext(darkDefaultTheme());
+    ARU_EXPECT(ownerResult.has_value());
+    if (!ownerResult.has_value()) {
+        return;
+    }
+    UiContextOwner             owner = std::move(ownerResult.value());
+    aru::ui::handle::UiContext ui{*owner};
+
+    const Rect   viewport{0.0f, 0.0f, 640.0f, 480.0f};
+    bool         menuOpen      = false;
+    bool         newClicked    = false;
+    bool         exitClicked   = false;
+    ButtonResult behindResult{};
+
+    const auto findTextCommandIndex = [&](std::string_view needle) -> std::optional<size_t> {
+        const auto cmds = ui.drawCommands();
+        for (size_t i = 0u; i < cmds.size(); ++i) {
+            if (cmds[i].kind == DrawPrimitiveKind::TextGlyph && ui.commandText(cmds[i]) == needle) {
+                return i;
+            }
+        }
+        return std::nullopt;
+    };
+
+    const auto buildFrame = [&](std::span<const Event> events) {
+        menuOpen     = false;
+        newClicked   = false;
+        exitClicked  = false;
+        behindResult = {};
+        ui.feedEvents(events);
+        ui.beginFrame(viewport, 0.016f);
+        beginMenuBar(ui, "MainMenuBar");
+        if (beginMenu(ui, "File")) {
+            menuOpen    = true;
+            newClicked  = menuItem(ui, "New");
+            exitClicked = menuItem(ui, "Exit", "Ctrl+Q");
+            endMenu(ui);
+        }
+        endMenuBar(ui);
+        // Position BehindPopup directly underneath the "Exit" menu item (MenuBar=28, pad=4, New=24 -> y=56).
+        spacer(ui, SizeSpec::fixed(1.0f), SizeSpec::fixed(28.0f));
+        behindResult = button(ui, "BehindPopup", ButtonDesc{.width = SizeSpec::fill()});
+        ui.endFrame();
+    };
+
+    // Frame 1: cache trigger and BehindPopup rects.
+    buildFrame({});
+    const WidgetId fileId   = makeWidgetId("File", makeWidgetId("MainMenuBar"));
+    const WidgetId behindId = makeWidgetId("BehindPopup");
+    const auto     fileRect = ui.findWidgetRect(fileId);
+    const auto     behindRect = ui.findWidgetRect(behindId);
+    ARU_EXPECT(fileRect.has_value() && !fileRect->empty());
+    ARU_EXPECT(behindRect.has_value() && !behindRect->empty());
+    if (!fileRect || !behindRect) {
+        return;
+    }
+
+    // Frame 2: click File trigger -> popup opens and overlay items appear after deferred draws.
+    const Vec2 fileCenter = fileRect->center();
+    const std::array<Event, 2> openFileEv{{
+        {.type = EventType::MouseMoved, .mouseX = static_cast<int32_t>(fileCenter.x), .mouseY = static_cast<int32_t>(fileCenter.y)},
+        {.type = EventType::MouseButtonDown, .mouseButton = MouseButton::Left}
+    }};
+    buildFrame(openFileEv);
+    ARU_EXPECT(menuOpen);
+    ARU_EXPECT(!newClicked);
+    ARU_EXPECT(!exitClicked);
+
+    const auto behindCmdIdx = findTextCommandIndex("BehindPopup");
+    const auto newCmdIdx    = findTextCommandIndex("New");
+    const auto exitCmdIdx   = findTextCommandIndex("Exit");
+    ARU_EXPECT(behindCmdIdx.has_value());
+    ARU_EXPECT(newCmdIdx.has_value());
+    ARU_EXPECT(exitCmdIdx.has_value());
+    if (!behindCmdIdx || !newCmdIdx || !exitCmdIdx) {
+        return;
+    }
+    ARU_EXPECT(*newCmdIdx > *behindCmdIdx);
+    ARU_EXPECT(*exitCmdIdx > *behindCmdIdx);
+
+    const Rect exitTextRect   = ui.drawCommands()[*exitCmdIdx].bounds;
+    const Vec2 exitCenter     = exitTextRect.center();
+    ARU_EXPECT(behindRect->contains(exitCenter));
+
+    // Frame 3: release mouse from File trigger; popup remains open.
+    const std::array<Event, 1> releaseEv{{{.type = EventType::MouseButtonUp, .mouseButton = MouseButton::Left}}};
+    buildFrame(releaseEv);
+    ARU_EXPECT(menuOpen);
+
+    // Frame 4: press Left on "Exit" inside openMenuRect -> menuItem returns true, popup closes, no click-through!
+    const std::array<Event, 2> clickExitDown{{
+        {.type = EventType::MouseMoved, .mouseX = static_cast<int32_t>(exitCenter.x), .mouseY = static_cast<int32_t>(exitCenter.y)},
+        {.type = EventType::MouseButtonDown, .mouseButton = MouseButton::Left}
+    }};
+    buildFrame(clickExitDown);
+    ARU_EXPECT(exitClicked);
+    ARU_EXPECT(!behindResult.clicked);
+    ARU_EXPECT(!behindResult.held);
+
+    // Frame 5: release Left to complete the click on "Exit" -> popup stays closed and BehindPopup must NOT click!
+    buildFrame(releaseEv);
+    ARU_EXPECT(!menuOpen);
+    ARU_EXPECT(!behindResult.clicked);
+
+    // Re-open File menu -> click outside openMenuRect -> popup closes cleanly.
+    buildFrame(openFileEv);
+    ARU_EXPECT(menuOpen);
+    buildFrame(releaseEv);
+    ARU_EXPECT(menuOpen);
+    const std::array<Event, 2> clickOutside{{
+        {.type = EventType::MouseMoved, .mouseX = 500, .mouseY = 400},
+        {.type = EventType::MouseButtonDown, .mouseButton = MouseButton::Left}
+    }};
+    buildFrame(clickOutside);
+    buildFrame(releaseEv);
+    ARU_EXPECT(!menuOpen);
+
+    // Re-open File menu -> Escape closes an open popup.
+    buildFrame(openFileEv);
+    ARU_EXPECT(menuOpen);
+    buildFrame(releaseEv);
+    ARU_EXPECT(menuOpen);
+    const std::array<Event, 1> escapeEv{{{.type = EventType::KeyDown, .key = KeyCode::Escape}}};
+    buildFrame(escapeEv);
+    const std::array<Event, 1> escapeUp{{{.type = EventType::KeyUp, .key = KeyCode::Escape}}};
+    buildFrame(escapeUp);
+    ARU_EXPECT(!menuOpen);
+}
+
+ARU_TEST("ui.CollapsingHeader, SearchBox, SliderFloatRow, DotGrid, and colored GraphNode") {
+    auto ownerResult = createUiContext(darkDefaultTheme());
+    ARU_EXPECT(ownerResult.has_value());
+    if (!ownerResult.has_value()) {
+        return;
+    }
+    UiContextOwner             owner = std::move(ownerResult.value());
+    aru::ui::handle::UiContext ui{*owner};
+
+    const Rect        viewport{0.0f, 0.0f, 800.0f, 600.0f};
+    const Color       customHeader = Color::fromRgba8(240, 100, 30, 255);
+    bool              headerOpen   = true;
+    std::string       searchText{};
+    bool              searchChanged = false;
+    float             gainValue     = 0.0f;
+    bool              sliderChanged = false;
+    Vec2              nodePos{40.0f, 40.0f};
+
+    const auto buildFrame = [&](std::span<const Event> events) {
+        ui.feedEvents(events);
+        ui.beginFrame(viewport, 0.016f);
+        (void)collapsingHeader(ui, "Section", headerOpen);
+        searchChanged = searchBox(ui, "Search", "Type here...", searchText, 16u);
+        sliderChanged = sliderFloatRow(ui, "Gain", gainValue, 0.0f, 10.0f, "5.00x");
+        beginGraphCanvas(ui, "ColoredGraph", {.defaultPan = {0.0f, 0.0f}, .defaultZoom = 1.0f});
+        const GraphNodeDesc nodeDesc{
+            .headerColor          = customHeader,
+            .useCustomHeaderColor = true,
+            .hasInputPort         = true,
+            .hasOutputPort        = true
+        };
+        (void)graphNode(ui, "coloredNode", "Custom", nodePos, {160.0f, 70.0f}, nodeDesc);
+        endGraphCanvas(ui);
+        ui.endFrame();
+    };
+
+    // Frame 1: cache rects and verify DotGrid, readout text, custom header color, and both ports.
+    buildFrame({});
+
+    const WidgetId headerId = makeWidgetId("Section");
+    const WidgetId searchId = makeWidgetId("Search");
+    const WidgetId trackId  = combineWidgetId(makeWidgetId("Gain"), 1u);
+
+    const auto headerRect = ui.findWidgetRect(headerId);
+    const auto searchRect = ui.findWidgetRect(searchId);
+    const auto trackRect  = ui.findWidgetRect(trackId);
+    ARU_EXPECT(headerRect.has_value() && !headerRect->empty());
+    ARU_EXPECT(searchRect.has_value() && !searchRect->empty());
+    ARU_EXPECT(trackRect.has_value() && !trackRect->empty());
+    if (!headerRect || !searchRect || !trackRect) {
+        return;
+    }
+
+    bool     foundDotGrid      = false;
+    bool     foundReadout      = false;
+    bool     foundCustomHeader = false;
+    uint32_t portBorderCount   = 0u;
+    for (const UiDrawCommand& cmd : ui.drawCommands()) {
+        if (cmd.kind == DrawPrimitiveKind::DotGrid) {
+            foundDotGrid = true;
+        }
+        if (cmd.kind == DrawPrimitiveKind::TextGlyph && ui.commandText(cmd) == "5.00x") {
+            foundReadout = true;
+        }
+        if (cmd.kind == DrawPrimitiveKind::RoundedRect && cmd.color == customHeader) {
+            foundCustomHeader = true;
+        }
+        if (cmd.kind == DrawPrimitiveKind::Border && cmd.color == customHeader && approxEqual(cmd.cornerRadius, ui.theme().radiusPill)) {
+            ++portBorderCount;
+        }
+    }
+    ARU_EXPECT(foundDotGrid);
+    ARU_EXPECT(foundReadout);
+    ARU_EXPECT(foundCustomHeader);
+    ARU_EXPECT_EQ(portBorderCount, 2u);
+
+    // CollapsingHeader toggles closed -> open on click.
+    const Vec2 headerCenter = headerRect->center();
+    const std::array<Event, 2> headerDown{{
+        {.type = EventType::MouseMoved, .mouseX = static_cast<int32_t>(headerCenter.x), .mouseY = static_cast<int32_t>(headerCenter.y)},
+        {.type = EventType::MouseButtonDown, .mouseButton = MouseButton::Left}
+    }};
+    const std::array<Event, 1> mouseUp{{{.type = EventType::MouseButtonUp, .mouseButton = MouseButton::Left}}};
+    buildFrame(headerDown);
+    buildFrame(mouseUp);
+    ARU_EXPECT(!headerOpen);
+    buildFrame(headerDown);
+    buildFrame(mouseUp);
+    ARU_EXPECT(headerOpen);
+
+    // SearchBox focus, TextInput ('a', 'b'), ignore control chars outside 0x20..0x7E, Backspace, Escape.
+    const Vec2 searchCenter = searchRect->center();
+    const std::array<Event, 2> searchDown{{
+        {.type = EventType::MouseMoved, .mouseX = static_cast<int32_t>(searchCenter.x), .mouseY = static_cast<int32_t>(searchCenter.y)},
+        {.type = EventType::MouseButtonDown, .mouseButton = MouseButton::Left}
+    }};
+    buildFrame(searchDown);
+    buildFrame(mouseUp);
+    ARU_EXPECT_EQ(ui.focusedId(), searchId);
+
+    const std::array<Event, 5> textEvents{{
+        {.type = EventType::TextInput, .codepoint = 0x01u},
+        {.type = EventType::TextInput, .codepoint = static_cast<uint32_t>('a')},
+        {.type = EventType::TextInput, .codepoint = 0x1Fu},
+        {.type = EventType::TextInput, .codepoint = static_cast<uint32_t>('b')},
+        {.type = EventType::TextInput, .codepoint = 0x7Fu}
+    }};
+    buildFrame(textEvents);
+    ARU_EXPECT(searchChanged);
+    ARU_EXPECT_EQ(searchText, std::string_view{"ab"});
+
+    const std::array<Event, 2> backspaceEv{{
+        {.type = EventType::KeyDown, .key = KeyCode::Backspace},
+        {.type = EventType::KeyUp, .key = KeyCode::Backspace}
+    }};
+    buildFrame(backspaceEv);
+    ARU_EXPECT(searchChanged);
+    ARU_EXPECT_EQ(searchText, std::string_view{"a"});
+
+    const std::array<Event, 2> escapeEv{{
+        {.type = EventType::KeyDown, .key = KeyCode::Escape},
+        {.type = EventType::KeyUp, .key = KeyCode::Escape}
+    }};
+    buildFrame(escapeEv);
+    ARU_EXPECT(!ui.focusedId().isValid());
+
+    // SliderFloatRow click/drag updates value accurately.
+    const Vec2 trackCenter = trackRect->center();
+    const std::array<Event, 2> sliderDown{{
+        {.type = EventType::MouseMoved, .mouseX = static_cast<int32_t>(trackCenter.x), .mouseY = static_cast<int32_t>(trackCenter.y)},
+        {.type = EventType::MouseButtonDown, .mouseButton = MouseButton::Left}
+    }};
+    buildFrame(sliderDown);
+    ARU_EXPECT(sliderChanged);
+    ARU_EXPECT(approxEqual(gainValue, 5.0f, 0.25f));
+
+    const std::array<Event, 1> sliderDragMax{{
+        {.type = EventType::MouseMoved, .mouseX = static_cast<int32_t>(trackRect->right() + 100.0f), .mouseY = static_cast<int32_t>(trackCenter.y)}
+    }};
+    buildFrame(sliderDragMax);
+    ARU_EXPECT(approxEqual(gainValue, 10.0f));
+    buildFrame(mouseUp);
 }
 
 int main() {

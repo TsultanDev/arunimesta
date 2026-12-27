@@ -39,3 +39,11 @@ add_executable(aru_ui_tests
 target_link_libraries(aru_ui_tests PRIVATE aru_ui)
 
 add_test(NAME aru_ui_tests COMMAND aru_ui_tests)
+
+add_executable(aru_editor_tests
+    "editor_tests.cpp"
+)
+
+target_link_libraries(aru_editor_tests PRIVATE aru_editor_lib aru_ui aru_core)
+
+add_test(NAME aru_editor_tests COMMAND aru_editor_tests)

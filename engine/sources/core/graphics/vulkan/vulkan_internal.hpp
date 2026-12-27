@@ -127,8 +127,18 @@ namespace aru::graphics::detail {
         PFN_vkDestroyBuffer                   destroyBuffer{};
         PFN_vkCreateImage                     createImage{};
         PFN_vkDestroyImage                    destroyImage{};
+        PFN_vkCreateSampler                   createSampler{};
+        PFN_vkDestroySampler                  destroySampler{};
         PFN_vkCmdCopyBuffer                   cmdCopyBuffer{};
+        PFN_vkCmdCopyBufferToImage            cmdCopyBufferToImage{};
         PFN_vkGetBufferDeviceAddress          getBufferDeviceAddress{};
+        PFN_vkCreateDescriptorSetLayout       createDescriptorSetLayout{};
+        PFN_vkDestroyDescriptorSetLayout      destroyDescriptorSetLayout{};
+        PFN_vkCreateDescriptorPool            createDescriptorPool{};
+        PFN_vkDestroyDescriptorPool           destroyDescriptorPool{};
+        PFN_vkAllocateDescriptorSets          allocateDescriptorSets{};
+        PFN_vkUpdateDescriptorSets            updateDescriptorSets{};
+        PFN_vkCmdBindDescriptorSets           cmdBindDescriptorSets{};
         PFN_vkCreateShaderModule              createShaderModule{};
         PFN_vkDestroyShaderModule             destroyShaderModule{};
         PFN_vkCreatePipelineLayout            createPipelineLayout{};
@@ -164,9 +174,13 @@ namespace aru::graphics::detail {
         void*                allocatorHandle{};
         void*                ownerDevicePtr{};
         uint32_t             activeVulkanApiVersion{vulkanApiVersion13};
-        uint32_t             maxPushConstantsSize{128u};
-        bool                 fillModeNonSolid{false};
-        DeviceDispatch       dispatch{};
+        uint32_t              maxPushConstantsSize{128u};
+        bool                  fillModeNonSolid{false};
+        VkDescriptorSetLayout bindlessSetLayout{VK_NULL_HANDLE};
+        VkDescriptorPool      bindlessPool{VK_NULL_HANDLE};
+        VkDescriptorSet       bindlessSet{VK_NULL_HANDLE};
+        bool                  bindlessUpdateAfterBind{false};
+        DeviceDispatch        dispatch{};
     };
 
     struct SwapchainNativeState {
@@ -242,6 +256,38 @@ namespace aru::graphics::detail {
             case VK_FORMAT_UNDEFINED:
             default:
                 return 0u;
+        }
+    }
+
+    [[nodiscard]] constexpr uint32_t imageFormatBytesPerPixel(uint32_t formatValue) noexcept {
+        switch (formatValue) {
+            case 1u:
+            case 2u:
+            case 3u:
+            case 4u:
+                return 4u;
+            default:
+                return 0u;
+        }
+    }
+
+    [[nodiscard]] constexpr VkFilter toVkFilter(uint32_t filterValue) noexcept {
+        switch (filterValue) {
+            case 0u:
+                return VK_FILTER_NEAREST;
+            case 1u:
+            default:
+                return VK_FILTER_LINEAR;
+        }
+    }
+
+    [[nodiscard]] constexpr VkSamplerAddressMode toVkSamplerAddressMode(uint32_t addressModeValue) noexcept {
+        switch (addressModeValue) {
+            case 1u:
+                return VK_SAMPLER_ADDRESS_MODE_REPEAT;
+            case 0u:
+            default:
+                return VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
         }
     }
 
