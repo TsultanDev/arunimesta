@@ -1,12 +1,17 @@
 module;
 #include <cstdint>
+#include <span>
 
 export module aru.core:graphics.Queue;
 
+import :base.Types;
 import :base.Owner;
 import :base.Error;
 import :base.Flags;
 import :graphics.Types;
+import :graphics.Sync;
+import :graphics.Swapchain;
+import :graphics.Command;
 
 namespace aru::graphics {
     struct QueueInternal;
@@ -46,6 +51,20 @@ export namespace aru::graphics {
 
     using QueueOwner = aru::base::Owner<Queue>;
 
+    struct QueueSubmitDesc {
+        std::span<const handle::CommandBuffer> commandBuffers{};
+        std::span<const BinarySemaphoreOp>     waitBinarySemaphores{};
+        std::span<const TimelineSemaphoreOp>   waitTimelineSemaphores{};
+        std::span<const BinarySemaphoreOp>     signalBinarySemaphores{};
+        std::span<const TimelineSemaphoreOp>   signalTimelineSemaphores{};
+    };
+
+    struct QueuePresentDesc {
+        const handle::Swapchain*                 swapchain{};
+        uint32_t                                 imageIndex{aru::base::invalidIndex};
+        std::span<const handle::BinarySemaphore> waitSemaphores{};
+    };
+
     namespace handle {
         class Queue {
             aru::graphics::Queue& baseQueue;
@@ -56,11 +75,13 @@ export namespace aru::graphics {
             Queue(const Queue&) noexcept = default;
             Queue(Queue&&) noexcept      = default;
 
-            [[nodiscard]] uint32_t                    familyIndex() const noexcept;
-            [[nodiscard]] uint32_t                    queueIndex() const noexcept;
-            [[nodiscard]] aru::base::Flags<QueueFlag> flags() const noexcept;
-            [[nodiscard]] bool                        isValid() const noexcept;
-            [[nodiscard]] aru::base::Result<void>     waitIdle() const;
+            [[nodiscard]] uint32_t                         familyIndex() const noexcept;
+            [[nodiscard]] uint32_t                         queueIndex() const noexcept;
+            [[nodiscard]] aru::base::Flags<QueueFlag>      flags() const noexcept;
+            [[nodiscard]] bool                             isValid() const noexcept;
+            [[nodiscard]] aru::base::Result<void>          submit(const QueueSubmitDesc& desc) const;
+            [[nodiscard]] aru::base::Result<SwapchainStatus> present(const QueuePresentDesc& desc) const;
+            [[nodiscard]] aru::base::Result<void>          waitIdle() const;
         };
     }
 }

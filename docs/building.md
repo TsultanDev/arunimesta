@@ -43,7 +43,7 @@ Seluruh konfigurasi berikut mengacu pada [CMakeLists.txt](../CMakeLists.txt), [e
 
 ### Definisi Preprocessor
 
-| Definisi | Kondisi | Dampak Saat Ini (Phase 3A) |
+| Definisi | Kondisi | Dampak Saat Ini (Phase 3A–3B) |
 | :--- | :--- | :--- |
 | `ARU_DEBUG=1` | Konfigurasi `Debug` | Default `LogLevel` adalah `LogLevel::Trace`; `ValidationMode::Auto` mengaktifkan Vulkan validation layer |
 | `ARU_DEBUG=0` | Selain `Debug` (mis. `Release`) | Default `LogLevel` adalah `LogLevel::Info`; `ValidationMode::Auto` menonaktifkan Vulkan validation layer |
@@ -63,7 +63,7 @@ Seluruh toolchain menegakkan **Zero Exceptions** dan **Zero Virtualism / RTTI** 
 | Target | Tipe | Sumber Utama | Dependensi / Keterangan |
 | :--- | :--- | :--- | :--- |
 | `arunimesta_compiler_options` | `INTERFACE` | [CMakeLists.txt](../CMakeLists.txt) | Fitur `c_std_23`, `cxx_std_23`, `ARU_DEBUG`, flag compiler (termasuk Zero Exceptions/RTTI), & opsi link MinGW |
-| `aru_core` | `STATIC` | [engine/CMakeLists.txt](../engine/CMakeLists.txt) | `FILE_SET CXX_MODULES`: `modules/core/lib.cppm`, `base/{types,owner,error,flags,log,pool}.cppm`, `windowing/{event,input,dynlib,window,context}.cppm`, `graphics/{types,loader,surface,adapter,queue,device,instance}.cppm`. `PRIVATE`: `sources/core/base/{error,log}.cpp`, `sources/core/windowing/input.cpp`, `sources/core/graphics/vulkan/{loader,surface,adapter,queue,device,instance}_vulkan.cpp` (dengan header internal GMF `sources/core/graphics/vulkan/vulkan_internal.hpp`), serta di bawah `if(WIN32)`: `sources/core/windowing/win32/{dynlib,window,context}_win32.cpp`. Link `PUBLIC arunimesta_compiler_options`, `PRIVATE Vulkan::Headers` (dari `find_package(Vulkan REQUIRED)` tanpa `COMPONENTS Headers`, header-only tanpa `vulkan-1.lib`); pada `WIN32`: link `PRIVATE user32`. |
+| `aru_core` | `STATIC` | [engine/CMakeLists.txt](../engine/CMakeLists.txt) | `FILE_SET CXX_MODULES`: `modules/core/lib.cppm`, `base/{types,owner,error,flags,log,pool}.cppm`, `windowing/{event,input,dynlib,window,context}.cppm`, `graphics/{types,loader,surface,adapter,sync,swapchain,command,queue,device,instance}.cppm`. `PRIVATE`: `sources/core/base/{error,log}.cpp`, `sources/core/windowing/input.cpp`, `sources/core/graphics/vulkan/{loader,surface,adapter,sync,swapchain,command,queue,device,instance}_vulkan.cpp` (dengan header internal GMF `sources/core/graphics/vulkan/vulkan_internal.hpp`), serta di bawah `if(WIN32)`: `sources/core/windowing/win32/{dynlib,window,context}_win32.cpp`. Link `PUBLIC arunimesta_compiler_options`, `PRIVATE Vulkan::Headers` (dari `find_package(Vulkan REQUIRED)` tanpa `COMPONENTS Headers`, header-only tanpa `vulkan-1.lib`); pada `WIN32`: link `PRIVATE user32`. |
 | `aru` | `STATIC` | [engine/CMakeLists.txt](../engine/CMakeLists.txt) | `FILE_SET CXX_MODULES`: `modules/aru.cppm`. Link `PUBLIC aru_core`. |
 | `aru_sandbox` | Executable | [apps/sandbox/CMakeLists.txt](../apps/sandbox/CMakeLists.txt) | `main.cpp`. Link `PRIVATE aru`. Dibangun bila `ARU_BUILD_SANDBOX=ON`. Mendukung mode interaktif dan `--smoke`. |
 | `aru_core_base_tests` | Executable + CTest | [tests/CMakeLists.txt](../tests/CMakeLists.txt) | `core_base_tests.cpp`. Link `PRIVATE aru`. Didaftarkan via `add_test(NAME aru_core_base_tests COMMAND aru_core_base_tests)`. Dibangun bila `ARU_BUILD_TESTS=ON`. |
@@ -215,8 +215,8 @@ Berdasarkan [apps/sandbox/main.cpp](../apps/sandbox/main.cpp):
 
 | Mode / Argumen | Perilaku |
 | :--- | :--- |
-| `aru_sandbox.exe` *(tanpa argumen)* | **Mode Interaktif:** membuka window terlihat (`1280×720`, resizable, centered, High-DPI, judul `"Arunimesta Sandbox — Phase 3A"`), mem-bootstrap graphics Vulkan (`createInstance` → `createSurface` → `selectBestAdapter` → `createDevice` → `waitIdle` pada graphics/present queue & device), mencatat event window/keyboard/mouse/scroll ke log (~16 ms per iterasi), memverifikasi `validationErrorCount() == 0`, menghancurkan objek graphics sebelum `Window`/`Context`, dan keluar bersih saat tombol close atau `Escape` ditekan. |
-| `aru_sandbox.exe --smoke` | **Mode Smoke (Headless/CI):** membuat window tersembunyi `640×360`, menjalankan 3× `pollEvents()`, menguji `setTitle()`, memvalidasi `nativeSurfaceHandle()`, memuat `kernel32.dll` via `loadDynLib()` dan memanggil `GetCurrentProcessId`, menjalankan bootstrap graphics lengkap (`createInstance` → `createSurface` → `selectBestAdapter` → `createDevice` → `waitIdle` queue & device → cek `validationErrorCount() == 0`) di dalam *inner scope*, menguji `requestClose()`/`shouldClose()`, menghancurkan window, mencetak log `"Smoke passed ..."`, lalu keluar dengan exit code `0`. |
+| `aru_sandbox.exe` *(tanpa argumen)* | **Mode Interaktif:** membuka window terlihat (`1280×720`, resizable, centered, High-DPI, judul `"Arunimesta Sandbox — Phase 3B"`), mem-bootstrap graphics Vulkan (`createInstance` → `createSurface` → `selectBestAdapter` → `createDevice` → `createSwapchain` → `createTimelineSemaphore` → 2 slot `CommandPool`/`CommandBuffer`/`BinarySemaphore`), menjalankan loop *animated clear screen* 2 *frames-in-flight* yang tahan resize dan menjeda rendering saat window minimized (`0×0`), mencatat event window/keyboard/mouse/scroll ke log, menjalankan `device.waitIdle()` serta memverifikasi `validationErrorCount() == 0`, menghancurkan objek graphics sebelum `Window`/`Context`, dan keluar bersih saat tombol close atau `Escape` ditekan. |
+| `aru_sandbox.exe --smoke` | **Mode Smoke (Headless/CI):** membuat window tersembunyi `640×360`, menjalankan 3× `pollEvents()`, menguji `setTitle()`, memvalidasi `nativeSurfaceHandle()`, memuat `kernel32.dll` via `loadDynLib()` dan memanggil `GetCurrentProcessId`, menjalankan *clear screen* 2 *frames-in-flight* di dalam *inner scope* (5 frame → `swapchain.recreate()` eksplisit → 2 frame → `device.waitIdle()` → cek `validationErrorCount() == 0` dan `validationWarningCount() == 0`), menguji `requestClose()`/`shouldClose()`, menghancurkan window, mencetak log `"Smoke passed ..."`, lalu keluar dengan exit code `0`. |
 
 ### 4.6 Menonaktifkan Sandbox atau Unit Tests
 
@@ -273,7 +273,7 @@ cmake --build --preset build-debug
 - [AGENTS.md](../AGENTS.md) — Protokol orkestrasi, toolchain lokal, & Definition of Done
 - [Referensi API Base](api/base.md) — Dokumentasi lengkap `aru.core:base.*` & facade `aru`
 - [Referensi API Windowing](api/windowing.md) — Dokumentasi lengkap `aru.core:windowing.*`
-- [Referensi API Graphics](api/graphics.md) — Dokumentasi lengkap `aru.core:graphics.*` (Phase 3A)
+- [Referensi API Graphics](api/graphics.md) — Dokumentasi lengkap `aru.core:graphics.*` (Phase 3A–3B)
 - [Arsitektur Besar](architecture.md) — Desain 5-layer & model modul C++23
 - [Coding Style](coding-style.md) — Konvensi penamaan, formatting, & anatomi file `.cppm`/`.cpp`
 - [Roadmap Phase 0–7](roadmap.md) — Tahapan pengembangan & kebutuhan dependensi per fase

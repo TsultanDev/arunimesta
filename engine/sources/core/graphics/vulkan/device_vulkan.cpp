@@ -3,6 +3,7 @@ module;
 
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <string>
 #include <utility>
 #include <vector>
@@ -16,6 +17,9 @@ import :base.Flags;
 import :graphics.Types;
 import :graphics.Surface;
 import :graphics.Adapter;
+import :graphics.Sync;
+import :graphics.Swapchain;
+import :graphics.Command;
 import :graphics.Queue;
 import :graphics.Device;
 import :graphics.Instance;
@@ -57,6 +61,18 @@ namespace aru::graphics {
             if (state->device != VK_NULL_HANDLE && state->dispatch.deviceWaitIdle != nullptr) {
                 static_cast<void>(state->dispatch.deviceWaitIdle(state->device));
             }
+            while (!commandPools.empty()) {
+                commandPools.pop_back();
+            }
+            while (!swapchains.empty()) {
+                swapchains.pop_back();
+            }
+            while (!timelineSemaphores.empty()) {
+                timelineSemaphores.pop_back();
+            }
+            while (!binarySemaphores.empty()) {
+                binarySemaphores.pop_back();
+            }
             while (!queues.empty()) {
                 queues.pop_back();
             }
@@ -68,6 +84,18 @@ namespace aru::graphics {
             nativeState = nullptr;
         }
         else {
+            while (!commandPools.empty()) {
+                commandPools.pop_back();
+            }
+            while (!swapchains.empty()) {
+                swapchains.pop_back();
+            }
+            while (!timelineSemaphores.empty()) {
+                timelineSemaphores.pop_back();
+            }
+            while (!binarySemaphores.empty()) {
+                binarySemaphores.pop_back();
+            }
             while (!queues.empty()) {
                 queues.pop_back();
             }
@@ -123,6 +151,58 @@ namespace aru::graphics {
             return aru::base::makeUnexpected(aru::base::ErrorCode::NotFound, "Transfer queue is not available on this device");
         }
         return handle::Queue{*baseDevice.queues[baseDevice.transferQueueIndex]};
+    }
+
+    aru::base::Result<handle::BinarySemaphore> handle::Device::createBinarySemaphore() {
+        if (baseDevice.nativeState == nullptr) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Device is not initialized");
+        }
+
+        const uint32_t semaphoreId = baseDevice.nextSemaphoreId;
+        auto           result      = aru::graphics::BinarySemaphore::create(semaphoreId, baseDevice.nativeState);
+        if (!result.has_value()) {
+            return std::unexpected(result.error());
+        }
+
+        ++baseDevice.nextSemaphoreId;
+        baseDevice.binarySemaphores.push_back(std::move(result.value()));
+        return handle::BinarySemaphore{*baseDevice.binarySemaphores.back()};
+    }
+
+    bool handle::Device::destroyBinarySemaphore(uint32_t semaphoreId) noexcept {
+        for (size_t i = 0u; i < baseDevice.binarySemaphores.size(); ++i) {
+            if (baseDevice.binarySemaphores[i]->id == semaphoreId) {
+                baseDevice.binarySemaphores.erase(baseDevice.binarySemaphores.begin() + static_cast<std::ptrdiff_t>(i));
+                return true;
+            }
+        }
+        return false;
+    }
+
+    aru::base::Result<handle::TimelineSemaphore> handle::Device::createTimelineSemaphore(uint64_t initialValue) {
+        if (baseDevice.nativeState == nullptr) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Device is not initialized");
+        }
+
+        const uint32_t semaphoreId = baseDevice.nextSemaphoreId;
+        auto           result      = aru::graphics::TimelineSemaphore::create(semaphoreId, baseDevice.nativeState, initialValue);
+        if (!result.has_value()) {
+            return std::unexpected(result.error());
+        }
+
+        ++baseDevice.nextSemaphoreId;
+        baseDevice.timelineSemaphores.push_back(std::move(result.value()));
+        return handle::TimelineSemaphore{*baseDevice.timelineSemaphores.back()};
+    }
+
+    bool handle::Device::destroyTimelineSemaphore(uint32_t semaphoreId) noexcept {
+        for (size_t i = 0u; i < baseDevice.timelineSemaphores.size(); ++i) {
+            if (baseDevice.timelineSemaphores[i]->id == semaphoreId) {
+                baseDevice.timelineSemaphores.erase(baseDevice.timelineSemaphores.begin() + static_cast<std::ptrdiff_t>(i));
+                return true;
+            }
+        }
+        return false;
     }
 
     aru::base::Result<void> handle::Device::waitIdle() const {
@@ -348,13 +428,39 @@ namespace aru::graphics {
             );
         }
 
+        const auto             getDeviceProc = instanceState->dispatch.getDeviceProcAddr;
         detail::DeviceDispatch dispatch{};
-        dispatch.destroyDevice  = detail::loadDeviceProc<PFN_vkDestroyDevice>(instanceState->dispatch.getDeviceProcAddr, vkDevice, "vkDestroyDevice");
-        dispatch.getDeviceQueue = detail::loadDeviceProc<PFN_vkGetDeviceQueue>(instanceState->dispatch.getDeviceProcAddr, vkDevice, "vkGetDeviceQueue");
-        dispatch.deviceWaitIdle = detail::loadDeviceProc<PFN_vkDeviceWaitIdle>(instanceState->dispatch.getDeviceProcAddr, vkDevice, "vkDeviceWaitIdle");
-        dispatch.queueWaitIdle  = detail::loadDeviceProc<PFN_vkQueueWaitIdle>(instanceState->dispatch.getDeviceProcAddr, vkDevice, "vkQueueWaitIdle");
+        dispatch.destroyDevice            = detail::loadDeviceProc<PFN_vkDestroyDevice>(getDeviceProc, vkDevice, "vkDestroyDevice");
+        dispatch.getDeviceQueue           = detail::loadDeviceProc<PFN_vkGetDeviceQueue>(getDeviceProc, vkDevice, "vkGetDeviceQueue");
+        dispatch.deviceWaitIdle           = detail::loadDeviceProc<PFN_vkDeviceWaitIdle>(getDeviceProc, vkDevice, "vkDeviceWaitIdle");
+        dispatch.queueWaitIdle            = detail::loadDeviceProc<PFN_vkQueueWaitIdle>(getDeviceProc, vkDevice, "vkQueueWaitIdle");
+        dispatch.createSwapchainKhr       = detail::loadDeviceProc<PFN_vkCreateSwapchainKHR>(getDeviceProc, vkDevice, "vkCreateSwapchainKHR");
+        dispatch.destroySwapchainKhr      = detail::loadDeviceProc<PFN_vkDestroySwapchainKHR>(getDeviceProc, vkDevice, "vkDestroySwapchainKHR");
+        dispatch.getSwapchainImagesKhr    = detail::loadDeviceProc<PFN_vkGetSwapchainImagesKHR>(getDeviceProc, vkDevice, "vkGetSwapchainImagesKHR");
+        dispatch.acquireNextImageKhr      = detail::loadDeviceProc<PFN_vkAcquireNextImageKHR>(getDeviceProc, vkDevice, "vkAcquireNextImageKHR");
+        dispatch.queuePresentKhr          = detail::loadDeviceProc<PFN_vkQueuePresentKHR>(getDeviceProc, vkDevice, "vkQueuePresentKHR");
+        dispatch.createImageView          = detail::loadDeviceProc<PFN_vkCreateImageView>(getDeviceProc, vkDevice, "vkCreateImageView");
+        dispatch.destroyImageView         = detail::loadDeviceProc<PFN_vkDestroyImageView>(getDeviceProc, vkDevice, "vkDestroyImageView");
+        dispatch.createSemaphore          = detail::loadDeviceProc<PFN_vkCreateSemaphore>(getDeviceProc, vkDevice, "vkCreateSemaphore");
+        dispatch.destroySemaphore         = detail::loadDeviceProc<PFN_vkDestroySemaphore>(getDeviceProc, vkDevice, "vkDestroySemaphore");
+        dispatch.waitSemaphores           = detail::loadDeviceProc<PFN_vkWaitSemaphores>(getDeviceProc, vkDevice, "vkWaitSemaphores");
+        dispatch.signalSemaphore          = detail::loadDeviceProc<PFN_vkSignalSemaphore>(getDeviceProc, vkDevice, "vkSignalSemaphore");
+        dispatch.getSemaphoreCounterValue = detail::loadDeviceProc<PFN_vkGetSemaphoreCounterValue>(getDeviceProc, vkDevice, "vkGetSemaphoreCounterValue");
+        dispatch.createCommandPool        = detail::loadDeviceProc<PFN_vkCreateCommandPool>(getDeviceProc, vkDevice, "vkCreateCommandPool");
+        dispatch.destroyCommandPool       = detail::loadDeviceProc<PFN_vkDestroyCommandPool>(getDeviceProc, vkDevice, "vkDestroyCommandPool");
+        dispatch.resetCommandPool         = detail::loadDeviceProc<PFN_vkResetCommandPool>(getDeviceProc, vkDevice, "vkResetCommandPool");
+        dispatch.allocateCommandBuffers   = detail::loadDeviceProc<PFN_vkAllocateCommandBuffers>(getDeviceProc, vkDevice, "vkAllocateCommandBuffers");
+        dispatch.resetCommandBuffer       = detail::loadDeviceProc<PFN_vkResetCommandBuffer>(getDeviceProc, vkDevice, "vkResetCommandBuffer");
+        dispatch.beginCommandBuffer       = detail::loadDeviceProc<PFN_vkBeginCommandBuffer>(getDeviceProc, vkDevice, "vkBeginCommandBuffer");
+        dispatch.endCommandBuffer         = detail::loadDeviceProc<PFN_vkEndCommandBuffer>(getDeviceProc, vkDevice, "vkEndCommandBuffer");
+        dispatch.cmdPipelineBarrier2      = detail::loadDeviceProc<PFN_vkCmdPipelineBarrier2>(getDeviceProc, vkDevice, "vkCmdPipelineBarrier2");
+        dispatch.cmdBeginRendering        = detail::loadDeviceProc<PFN_vkCmdBeginRendering>(getDeviceProc, vkDevice, "vkCmdBeginRendering");
+        dispatch.cmdEndRendering          = detail::loadDeviceProc<PFN_vkCmdEndRendering>(getDeviceProc, vkDevice, "vkCmdEndRendering");
+        dispatch.queueSubmit2             = detail::loadDeviceProc<PFN_vkQueueSubmit2>(getDeviceProc, vkDevice, "vkQueueSubmit2");
 
-        if (dispatch.destroyDevice == nullptr || dispatch.getDeviceQueue == nullptr || dispatch.deviceWaitIdle == nullptr || dispatch.queueWaitIdle == nullptr) {
+        const bool dispatchComplete = (dispatch.destroyDevice != nullptr) && (dispatch.getDeviceQueue != nullptr) && (dispatch.deviceWaitIdle != nullptr) && (dispatch.queueWaitIdle != nullptr) && (dispatch.createSwapchainKhr != nullptr) && (dispatch.destroySwapchainKhr != nullptr) && (dispatch.getSwapchainImagesKhr != nullptr) && (dispatch.acquireNextImageKhr != nullptr) && (dispatch.queuePresentKhr != nullptr) && (dispatch.createImageView != nullptr) && (dispatch.destroyImageView != nullptr) && (dispatch.createSemaphore != nullptr) && (dispatch.destroySemaphore != nullptr) && (dispatch.waitSemaphores != nullptr) && (dispatch.signalSemaphore != nullptr) && (dispatch.getSemaphoreCounterValue != nullptr) && (dispatch.createCommandPool != nullptr) && (dispatch.destroyCommandPool != nullptr) && (dispatch.resetCommandPool != nullptr) && (dispatch.allocateCommandBuffers != nullptr) && (dispatch.resetCommandBuffer != nullptr) && (dispatch.beginCommandBuffer != nullptr) && (dispatch.endCommandBuffer != nullptr) && (dispatch.cmdPipelineBarrier2 != nullptr) && (dispatch.cmdBeginRendering != nullptr) && (dispatch.cmdEndRendering != nullptr) && (dispatch.queueSubmit2 != nullptr);
+
+        if (!dispatchComplete) {
             if (dispatch.destroyDevice != nullptr) {
                 dispatch.destroyDevice(vkDevice, nullptr);
             }
@@ -384,10 +490,11 @@ namespace aru::graphics {
             enabledFeatures.set(FeatureFlag::Api14);
         }
 
-        auto* deviceState           = new detail::DeviceNativeState{};
-        deviceState->device         = vkDevice;
-        deviceState->physicalDevice = physicalDevice;
-        deviceState->dispatch       = dispatch;
+        auto* deviceState               = new detail::DeviceNativeState{};
+        deviceState->device             = vkDevice;
+        deviceState->physicalDevice     = physicalDevice;
+        deviceState->ownerInstanceState = instanceState;
+        deviceState->dispatch           = dispatch;
 
         const uint32_t deviceId    = baseInstance.nextDeviceId;
         DeviceOwner    deviceOwner = aru::base::adoptOwner(new aru::graphics::Device(

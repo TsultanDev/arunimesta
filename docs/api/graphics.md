@@ -1,15 +1,15 @@
-# Referensi API Graphics — `aru.core:graphics.*` (Phase 3A)
+# Referensi API Graphics — `aru.core:graphics.*` (Phase 3A–3B)
 
-Dokumen ini adalah referensi API resmi untuk seluruh partisi Layer 3 (*Vulkan 1.3/1.4 Bootstrap*) tahap **Phase 3A** pada primary module **`aru.core`** (partisi `:graphics.*`). Seluruh deklarasi, tipe, konstanta, enum, struct, nilai default, dan signature di bawah mengacu langsung pada implementasi aktual Phase 3A.
+Dokumen ini adalah referensi API resmi untuk seluruh partisi Layer 3 (*Vulkan 1.3/1.4 Bootstrap & Presentation*) tahap **Phase 3A–3B** pada primary module **`aru.core`** (partisi `:graphics.*`). Seluruh deklarasi, tipe, konstanta, enum, struct, nilai default, dan signature di bawah mengacu langsung pada implementasi aktual Phase 3A–3B.
 
 > **Konvensi Utama:**
 > - Primary module inti adalah **`aru.core`**, dengan partisi `aru.core:graphics.<Name>`.
 > - Namespace C++ yang diekspor adalah **`aru::graphics`** (**tanpa** prefiks `core::`).
 > - Seluruh tipe numerik dasar memakai standar C++ (`<cstdint>` / `<cstddef>`: `uint32_t`, `uint64_t`, `int32_t`, `int64_t`, `float`, `size_t`) tanpa alias pendek Rust-style.
 > - **Zero Exceptions & Zero Virtualism:** Tidak ada `throw`/`try`/`catch`, `virtual`, vtable, RTTI (`dynamic_cast`), maupun `std::function`. Kegagalan yang dapat dipulihkan dikembalikan lewat `aru::base::Result<T>` (`std::expected<T, Error>`).
-> - **Isolasi Backend Penuh:** Seluruh file `.cppm` bebas dari header, tipe, maupun penamaan simbol OS/Vulkan (`<vulkan/vulkan.h>`, `<windows.h>`, prefiks tipe/fungsi backend, maupun handle OS). Handle native disimpan secara opaque sebagai `void*` (atau `uint64_t` untuk handle *surface* agar aman pada arsitektur 32/64-bit).
+> - **Isolasi Backend Penuh:** Seluruh file `.cppm` bebas dari header, tipe, maupun penamaan simbol OS/Vulkan (`<vulkan/vulkan.h>`, `<windows.h>`, prefiks tipe/fungsi backend, maupun handle OS). Handle native disimpan secara opaque sebagai `void*` (atau `uint64_t` untuk handle *non-dispatchable* agar aman pada arsitektur 32/64-bit).
 
-> **Cakupan Phase 3A vs Phase 3B:** Dokumen ini mencakup tujuh partisi bootstrap Phase 3A (`Types`, `Loader`, `Surface`, `Adapter`, `Queue`, `Device`, `Instance`). Partisi presentasi & rendering (`Swapchain`, `Command`, `Sync`) dijadwalkan pada **Phase 3B** (lihat [Roadmap](../roadmap.md)).
+> **Cakupan Phase 3A–3B:** Dokumen ini mencakup kesepuluh partisi Layer 3: tujuh partisi bootstrap Phase 3A (`Types`, `Loader`, `Surface`, `Adapter`, `Queue`, `Device`, `Instance`) serta tiga partisi presentasi & command recording Phase 3B (`Sync`, `Swapchain`, `Command`). Pipeline, shader, dan buffer GPU dijadwalkan pada **Phase 4** (lihat [Roadmap](../roadmap.md)).
 
 ---
 
@@ -17,24 +17,27 @@ Dokumen ini adalah referensi API resmi untuk seluruh partisi Layer 3 (*Vulkan 1.
 
 ### Partisi `aru.core:graphics.*`
 
-Seluruh tujuh partisi di bawah diekspor ulang oleh [engine/modules/core/lib.cppm](../../engine/modules/core/lib.cppm) (`export module aru.core;`), yang pada gilirannya diekspor ulang oleh facade publik [engine/modules/aru.cppm](../../engine/modules/aru.cppm) (`export module aru;`).
+Seluruh sepuluh partisi di bawah diekspor ulang oleh [engine/modules/core/lib.cppm](../../engine/modules/core/lib.cppm) (`export module aru.core;`), yang pada gilirannya diekspor ulang oleh facade publik [engine/modules/aru.cppm](../../engine/modules/aru.cppm) (`export module aru;`).
 
 | Partisi | Namespace | File Interface (`.cppm`) | File Implementasi (`.cpp`) | Isi Utama |
 | :--- | :--- | :--- | :--- | :--- |
-| `aru.core:graphics.Types` | `aru::graphics` | [types.cppm](../../engine/modules/core/graphics/types.cppm) | — (*interface-only*) | `ApiVersion`, `AdapterType`, `adapterTypeName()`, `AdapterPreference`, `QueueFlag`, `FeatureFlag`, `Format`, `PresentMode`, `ImageUsageFlag`, `ClearColor`, `Extent2D`, `QueueFamilyInfo` |
+| `aru.core:graphics.Types` | `aru::graphics` | [types.cppm](../../engine/modules/core/graphics/types.cppm) | — (*interface-only*) | `ApiVersion`, `AdapterType`, `adapterTypeName()`, `AdapterPreference`, `QueueFlag`, `FeatureFlag`, `Format`, `PresentMode`, `ImageUsageFlag`, `infiniteTimeout`, `ImageLayout`, `LoadOp`, `StoreOp`, `PipelineStageFlag`, `SwapchainStatus`, `ClearColor`, `Extent2D`, `QueueFamilyInfo` |
 | `aru.core:graphics.Loader` | `aru::graphics` | [loader.cppm](../../engine/modules/core/graphics/loader.cppm) | [loader_vulkan.cpp](../../engine/sources/core/graphics/vulkan/loader_vulkan.cpp) | `Loader`, `LoaderOwner`, `createLoader()`, `handle::Loader` |
 | `aru.core:graphics.Surface` | `aru::graphics` | [surface.cppm](../../engine/modules/core/graphics/surface.cppm) | [surface_vulkan.cpp](../../engine/sources/core/graphics/vulkan/surface_vulkan.cpp) | `Surface`, `SurfaceOwner`, `handle::Surface`, serta `createSurface()`, `destroySurface()`, `surfaceCount()` pada `handle::Instance` |
 | `aru.core:graphics.Adapter` | `aru::graphics` | [adapter.cppm](../../engine/modules/core/graphics/adapter.cppm) | [adapter_vulkan.cpp](../../engine/sources/core/graphics/vulkan/adapter_vulkan.cpp) | `AdapterInfo`, `Adapter`, `AdapterOwner`, `handle::Adapter`, serta `adapterCount()`, `adapter()`, `selectBestAdapter()` pada `handle::Instance` |
-| `aru.core:graphics.Queue` | `aru::graphics` | [queue.cppm](../../engine/modules/core/graphics/queue.cppm) | [queue_vulkan.cpp](../../engine/sources/core/graphics/vulkan/queue_vulkan.cpp) | `Queue`, `QueueOwner`, `handle::Queue` |
-| `aru.core:graphics.Device` | `aru::graphics` | [device.cppm](../../engine/modules/core/graphics/device.cppm) | [device_vulkan.cpp](../../engine/sources/core/graphics/vulkan/device_vulkan.cpp) | `DeviceDesc`, `Device`, `DeviceOwner`, `handle::Device`, serta `createDevice()`, `destroyDevice()`, `deviceCount()` pada `handle::Instance` |
+| `aru.core:graphics.Sync` | `aru::graphics` | [sync.cppm](../../engine/modules/core/graphics/sync.cppm) | [sync_vulkan.cpp](../../engine/sources/core/graphics/vulkan/sync_vulkan.cpp) | `BinarySemaphore`, `TimelineSemaphore`, `handle::BinarySemaphore`, `handle::TimelineSemaphore`, `BinarySemaphoreOp`, `TimelineSemaphoreOp` |
+| `aru.core:graphics.Swapchain` | `aru::graphics` | [swapchain.cppm](../../engine/modules/core/graphics/swapchain.cppm) | [swapchain_vulkan.cpp](../../engine/sources/core/graphics/vulkan/swapchain_vulkan.cpp) | `SwapchainDesc`, `AcquiredImage`, `Swapchain`, `SwapchainOwner`, `handle::Swapchain`, serta `createSwapchain()`, `destroySwapchain()`, `swapchainCount()` pada `handle::Device` |
+| `aru.core:graphics.Command` | `aru::graphics` | [command.cppm](../../engine/modules/core/graphics/command.cppm) | [command_vulkan.cpp](../../engine/sources/core/graphics/vulkan/command_vulkan.cpp) | `CommandPoolFlag`, `CommandPoolDesc`, `CommandBufferUsageFlag`, `ColorAttachmentDesc`, `CommandBuffer`, `CommandPool`, `handle::*`, serta `createCommandPool()`, `destroyCommandPool()`, `commandPoolCount()` pada `handle::Device` |
+| `aru.core:graphics.Queue` | `aru::graphics` | [queue.cppm](../../engine/modules/core/graphics/queue.cppm) | [queue_vulkan.cpp](../../engine/sources/core/graphics/vulkan/queue_vulkan.cpp) | `Queue`, `QueueOwner`, `QueueSubmitDesc`, `QueuePresentDesc`, `handle::Queue` (`submit()`, `present()`, `waitIdle()`) |
+| `aru.core:graphics.Device` | `aru::graphics` | [device.cppm](../../engine/modules/core/graphics/device.cppm) | [device_vulkan.cpp](../../engine/sources/core/graphics/vulkan/device_vulkan.cpp) | `DeviceDesc`, `Device`, `DeviceOwner`, `handle::Device` (queue, swapchain, command pool, binary & timeline semaphore factories) |
 | `aru.core:graphics.Instance` | `aru::graphics` | [instance.cppm](../../engine/modules/core/graphics/instance.cppm) | [instance_vulkan.cpp](../../engine/sources/core/graphics/vulkan/instance_vulkan.cpp) | `ValidationMode`, `InstanceDesc`, `Instance`, `InstanceOwner`, `createInstance()`, `handle::Instance` |
 
 Header internal privat khusus backend Vulkan (hanya di-`#include` pada Global Module Fragment di `vulkan/*.cpp`, **tidak** diekspor ke modul mana pun):
-- [engine/sources/core/graphics/vulkan/vulkan_internal.hpp](../../engine/sources/core/graphics/vulkan/vulkan_internal.hpp) — mendefinisikan `VK_NO_PROTOTYPES` (serta `WIN32_LEAN_AND_MEAN`, `NOMINMAX`, `<windows.h>`, dan `VK_USE_PLATFORM_WIN32_KHR` di Windows), meng-`#include <vulkan/vulkan.h>`, mendeklarasikan tabel dispatch internal (`GlobalDispatch`, `InstanceDispatch`, `DeviceDispatch`), state native opaque (`LoaderNativeState`, `InstanceNativeState`, `DeviceNativeState`), serta helper pemuat simbol (`loadGlobalProc`, `loadInstanceProc`, `loadDeviceProc`), konversi handle surface 64-bit, decoding versi API, dan pemetaan nama status error backend.
+- [engine/sources/core/graphics/vulkan/vulkan_internal.hpp](../../engine/sources/core/graphics/vulkan/vulkan_internal.hpp) — mendefinisikan `VK_NO_PROTOTYPES` (serta `WIN32_LEAN_AND_MEAN`, `NOMINMAX`, `<windows.h>`, dan `VK_USE_PLATFORM_WIN32_KHR` di Windows), meng-`#include <vulkan/vulkan.h>`, mendeklarasikan tabel dispatch internal (`GlobalDispatch`, `InstanceDispatch`, `DeviceDispatch`), state native opaque (`LoaderNativeState`, `InstanceNativeState`, `DeviceNativeState`, `SwapchainNativeState`), helper pemuat simbol (`loadGlobalProc`, `loadInstanceProc`, `loadDeviceProc`), konversi handle 64-bit (`handleToUint64`, `uint64ToHandle`, `uint64ToSurface`), konversi enum `uint32_t`-based (diverifikasi `static_assert` pada file `.cpp` terkait), decoding versi API, dan pemetaan nama status error backend.
 
 ### Grafik Impor Internal
 
-Seluruh grafik impor antar-interface `.cppm` bersifat asiklik (DAG murni):
+Seluruh grafik impor antar-interface `.cppm` bersifat asiklik (DAG murni): `Types → Sync → Swapchain → Command → Queue → Device → Instance`.
 
 ```mermaid
 flowchart LR
@@ -49,6 +52,9 @@ flowchart LR
     GfxLoader[":graphics.Loader"]
     GfxSurface[":graphics.Surface"]
     GfxAdapter[":graphics.Adapter"]
+    GfxSync[":graphics.Sync"]
+    GfxSwapchain[":graphics.Swapchain"]
+    GfxCommand[":graphics.Command"]
     GfxQueue[":graphics.Queue"]
     GfxDevice[":graphics.Device"]
     GfxInstance[":graphics.Instance"]
@@ -64,31 +70,31 @@ flowchart LR
     GfxSurface --> BaseOwner
     GfxSurface --> WinWindow
 
-    GfxAdapter --> BaseTypes
-    GfxAdapter --> BaseOwner
-    GfxAdapter --> BaseFlags
     GfxAdapter --> GfxTypes
     GfxAdapter --> GfxSurface
 
-    GfxQueue --> BaseOwner
-    GfxQueue --> BaseError
-    GfxQueue --> BaseFlags
-    GfxQueue --> GfxTypes
+    GfxSync --> GfxTypes
 
-    GfxDevice --> BaseTypes
-    GfxDevice --> BaseOwner
-    GfxDevice --> BaseError
-    GfxDevice --> BaseFlags
-    GfxDevice --> GfxTypes
+    GfxSwapchain --> GfxTypes
+    GfxSwapchain --> GfxSurface
+    GfxSwapchain --> GfxSync
+
+    GfxCommand --> GfxTypes
+    GfxCommand --> GfxSwapchain
+
+    GfxQueue --> GfxTypes
+    GfxQueue --> GfxSync
+    GfxQueue --> GfxSwapchain
+    GfxQueue --> GfxCommand
+
     GfxDevice --> GfxAdapter
+    GfxDevice --> GfxSurface
+    GfxDevice --> GfxSync
+    GfxDevice --> GfxSwapchain
+    GfxDevice --> GfxCommand
     GfxDevice --> GfxQueue
 
-    GfxInstance --> BaseTypes
-    GfxInstance --> BaseOwner
-    GfxInstance --> BaseError
-    GfxInstance --> BaseFlags
     GfxInstance --> WinWindow
-    GfxInstance --> GfxTypes
     GfxInstance --> GfxLoader
     GfxInstance --> GfxSurface
     GfxInstance --> GfxAdapter
@@ -99,8 +105,11 @@ Unit implementasi `.cpp` memakai `module aru.core;` dan meng-import partisi yang
 - `loader_vulkan.cpp` → `:base.Owner`, `:base.Error`, `:windowing.DynLib`, `:graphics.Types`, `:graphics.Loader`
 - `surface_vulkan.cpp` → `:base.Types`, `:base.Owner`, `:base.Error`, `:windowing.Window`, `:graphics.Surface`, `:graphics.Instance`
 - `adapter_vulkan.cpp` → `:base.Types`, `:base.Error`, `:base.Flags`, `:graphics.Types`, `:graphics.Surface`, `:graphics.Adapter`, `:graphics.Instance`
-- `queue_vulkan.cpp` → `:base.Error`, `:base.Flags`, `:graphics.Types`, `:graphics.Queue`
-- `device_vulkan.cpp` → `:base.Types`, `:base.Owner`, `:base.Error`, `:base.Flags`, `:graphics.Types`, `:graphics.Surface`, `:graphics.Adapter`, `:graphics.Queue`, `:graphics.Device`, `:graphics.Instance`
+- `sync_vulkan.cpp` → `:base.Owner`, `:base.Error`, `:graphics.Types`, `:graphics.Sync`
+- `swapchain_vulkan.cpp` → `:base.Types`, `:base.Owner`, `:base.Error`, `:base.Flags`, `:graphics.Types`, `:graphics.Surface`, `:graphics.Sync`, `:graphics.Swapchain`, `:graphics.Device`
+- `command_vulkan.cpp` → `:base.Types`, `:base.Owner`, `:base.Error`, `:base.Flags`, `:graphics.Types`, `:graphics.Swapchain`, `:graphics.Command`, `:graphics.Device`
+- `queue_vulkan.cpp` → `:base.Types`, `:base.Error`, `:base.Flags`, `:graphics.Types`, `:graphics.Sync`, `:graphics.Swapchain`, `:graphics.Command`, `:graphics.Queue`
+- `device_vulkan.cpp` → `:base.Types`, `:base.Owner`, `:base.Error`, `:base.Flags`, `:graphics.Types`, `:graphics.Surface`, `:graphics.Adapter`, `:graphics.Sync`, `:graphics.Swapchain`, `:graphics.Command`, `:graphics.Queue`, `:graphics.Device`, `:graphics.Instance`
 - `instance_vulkan.cpp` → `:base.Types`, `:base.Owner`, `:base.Error`, `:base.Flags`, `:base.Log`, `:graphics.Types`, `:graphics.Loader`, `:graphics.Adapter`, `:graphics.Instance`
 
 ### Cara Mengimpor
@@ -205,7 +214,7 @@ enum class FeatureFlag : uint32_t {
 using FeatureFlagBits = uint32_t;
 ```
 
-### Enum & Value Types (Siap untuk Phase 3B)
+### Enum & Value Types (Presentasi, Sinkronisasi & Rendering — Phase 3B)
 
 ```cpp
 enum class Format : uint32_t {
@@ -238,6 +247,48 @@ enum class ImageUsageFlag : uint32_t {
 
 using ImageUsageFlagBits = uint32_t;
 
+inline constexpr uint64_t infiniteTimeout = std::numeric_limits<uint64_t>::max();
+
+enum class ImageLayout : uint32_t {
+    Undefined              = 0,
+    General                = 1,
+    ColorAttachment        = 2,
+    DepthStencilAttachment = 3,
+    ShaderReadOnly         = 4,
+    TransferSrc            = 5,
+    TransferDst            = 6,
+    PresentSrc             = 7
+};
+
+enum class LoadOp : uint32_t {
+    Load     = 0,
+    Clear    = 1,
+    DontCare = 2
+};
+
+enum class StoreOp : uint32_t {
+    Store    = 0,
+    DontCare = 1
+};
+
+enum class PipelineStageFlag : uint32_t {
+    None                  = 0x00000000,
+    TopOfPipe             = 0x00000001,
+    ColorAttachmentOutput = 0x00000002,
+    Transfer              = 0x00000004,
+    BottomOfPipe          = 0x00000008,
+    AllCommands           = 0x00000010,
+    FlagMax               = 0xFFFFFFFF
+};
+
+using PipelineStageFlagBits = uint32_t;
+
+enum class SwapchainStatus : uint32_t {
+    Ok         = 0,
+    Suboptimal = 1,
+    OutOfDate  = 2
+};
+
 struct ClearColor {
     float r{0.0f};
     float g{0.0f};
@@ -258,8 +309,6 @@ struct QueueFamilyInfo {
     aru::base::Flags<QueueFlag> flags{};
 };
 ```
-
-`Format`, `PresentMode`, `ImageUsageFlag`/`ImageUsageFlagBits`, `ClearColor`, dan `Extent2D` sudah disiapkan di `:graphics.Types` untuk dipakai oleh `Swapchain` dan `Command` pada Phase 3B.
 
 ---
 
@@ -531,45 +580,227 @@ Jika skor sama, pemenang ditentukan berdasarkan **`dedicatedVideoMemoryBytes` te
 
 ---
 
-## 6. `aru.core:graphics.Queue`
+## 6. `aru.core:graphics.Sync` *(Phase 3B)*
 
-Sumber: [engine/modules/core/graphics/queue.cppm](../../engine/modules/core/graphics/queue.cppm) · Implementasi: [engine/sources/core/graphics/vulkan/queue_vulkan.cpp](../../engine/sources/core/graphics/vulkan/queue_vulkan.cpp) · Namespace: `aru::graphics` · Impor internal: `:base.Owner`, `:base.Error`, `:base.Flags`, `:graphics.Types`
+Sumber: [engine/modules/core/graphics/sync.cppm](../../engine/modules/core/graphics/sync.cppm) · Implementasi: [engine/sources/core/graphics/vulkan/sync_vulkan.cpp](../../engine/sources/core/graphics/vulkan/sync_vulkan.cpp) · Namespace: `aru::graphics` · Impor internal: `:base.Owner`, `:base.Error`, `:base.Flags`, `:graphics.Types`
+
+Arunimesta menggunakan **`TimelineSemaphore`** untuk sinkronisasi CPU↔GPU lintas *frames-in-flight* (menggantikan *fence* legacy) dan **`BinarySemaphore`** khusus operasi WSI swapchain (*acquire* per-frame & *renderFinished* per-swapchain-image).
 
 ### Deklarasi Publik
 
 ```cpp
+class BinarySemaphore;
+using BinarySemaphoreOwner = aru::base::Owner<BinarySemaphore>;
+
+class TimelineSemaphore;
+using TimelineSemaphoreOwner = aru::base::Owner<TimelineSemaphore>;
+
 namespace handle {
-    class Queue;
-    class Device;
+    class BinarySemaphore {
+        aru::graphics::BinarySemaphore& baseSemaphore;
+
+        public:
+        explicit BinarySemaphore(aru::graphics::BinarySemaphore& target) noexcept;
+
+        BinarySemaphore(const BinarySemaphore&) noexcept = default;
+        BinarySemaphore(BinarySemaphore&&) noexcept      = default;
+
+        [[nodiscard]] uint32_t id() const noexcept;
+        [[nodiscard]] bool     isValid() const noexcept;
+    };
+
+    class TimelineSemaphore {
+        aru::graphics::TimelineSemaphore& baseSemaphore;
+
+        public:
+        explicit TimelineSemaphore(aru::graphics::TimelineSemaphore& target) noexcept;
+
+        TimelineSemaphore(const TimelineSemaphore&) noexcept = default;
+        TimelineSemaphore(TimelineSemaphore&&) noexcept      = default;
+
+        [[nodiscard]] uint32_t                    id() const noexcept;
+        [[nodiscard]] bool                        isValid() const noexcept;
+        [[nodiscard]] aru::base::Result<uint64_t> value() const;
+        [[nodiscard]] aru::base::Result<bool>     wait(uint64_t targetValue, uint64_t timeoutNanoseconds = infiniteTimeout) const;
+        [[nodiscard]] aru::base::Result<void>     signal(uint64_t nextValue) const;
+    };
 }
 
-class Device;
-
-class Queue {
-    void*                       nativeHandle{};
-    void*                       ownerDeviceState{};
-    uint32_t                    familyIndex{0u};
-    uint32_t                    queueIndex{0u};
-    aru::base::Flags<QueueFlag> flags{};
-
-    Queue(void* rawHandle, void* deviceState, uint32_t queueFamilyIndex, uint32_t indexInFamily, aru::base::Flags<QueueFlag> queueFlags) noexcept;
-
-    friend struct QueueInternal;
-    friend class handle::Queue;
-    friend class handle::Device;
-    friend class Device;
-
-    public:
-    ~Queue() noexcept;
-
-    Queue(const Queue&)            = delete;
-    Queue& operator=(const Queue&) = delete;
-
-    Queue(Queue&&) noexcept            = delete;
-    Queue& operator=(Queue&&) noexcept = delete;
+struct BinarySemaphoreOp {
+    handle::BinarySemaphore             semaphore;
+    aru::base::Flags<PipelineStageFlag> stage{PipelineStageFlag::AllCommands};
 };
 
-using QueueOwner = aru::base::Owner<Queue>;
+struct TimelineSemaphoreOp {
+    handle::TimelineSemaphore           semaphore;
+    uint64_t                            value{0u};
+    aru::base::Flags<PipelineStageFlag> stage{PipelineStageFlag::AllCommands};
+};
+```
+
+- `TimelineSemaphore::wait()` mengembalikan `true` saat counter mencapai `>= targetValue`, `false` bila timeout habis tanpa error, atau `Error` bila backend gagal.
+- `BinarySemaphore` dan `TimelineSemaphore` dibuat & dimiliki oleh `Device` (`createBinarySemaphore()`, `destroyBinarySemaphore()`, `createTimelineSemaphore(initialValue)`, `destroyTimelineSemaphore()`).
+
+---
+
+## 7. `aru.core:graphics.Swapchain` *(Phase 3B)*
+
+Sumber: [engine/modules/core/graphics/swapchain.cppm](../../engine/modules/core/graphics/swapchain.cppm) · Implementasi: [engine/sources/core/graphics/vulkan/swapchain_vulkan.cpp](../../engine/sources/core/graphics/vulkan/swapchain_vulkan.cpp) · Namespace: `aru::graphics` · Impor internal: `:base.Types`, `:base.Owner`, `:base.Error`, `:base.Flags`, `:graphics.Types`, `:graphics.Surface`, `:graphics.Sync`
+
+### Deklarasi Publik
+
+```cpp
+struct SwapchainDesc {
+    Extent2D                         desiredExtent{1280u, 720u};
+    Format                           preferredFormat{Format::B8G8R8A8Srgb};
+    PresentMode                      preferredPresentMode{PresentMode::Fifo};
+    uint32_t                         preferredImageCount{3u};
+    aru::base::Flags<ImageUsageFlag> imageUsage{ImageUsageFlag::ColorAttachment};
+    bool                             clipped{true};
+};
+
+struct AcquiredImage {
+    uint32_t        imageIndex{aru::base::invalidIndex};
+    SwapchainStatus status{SwapchainStatus::Ok};
+};
+
+using SwapchainOwner = aru::base::Owner<Swapchain>;
+
+namespace handle {
+    class Swapchain {
+        aru::graphics::Swapchain& baseSwapchain;
+
+        public:
+        explicit Swapchain(aru::graphics::Swapchain& target) noexcept;
+
+        Swapchain(const Swapchain&) noexcept = default;
+        Swapchain(Swapchain&&) noexcept      = default;
+
+        [[nodiscard]] uint32_t                           id() const noexcept;
+        [[nodiscard]] bool                               isValid() const noexcept;
+        [[nodiscard]] Extent2D                           extent() const noexcept;
+        [[nodiscard]] Format                             format() const noexcept;
+        [[nodiscard]] PresentMode                        presentMode() const noexcept;
+        [[nodiscard]] uint32_t                           imageCount() const noexcept;
+        [[nodiscard]] aru::base::Result<BinarySemaphore> renderFinishedSemaphore(uint32_t imageIndex) const;
+        [[nodiscard]] aru::base::Result<AcquiredImage>   acquireNextImage(const handle::BinarySemaphore& signalSemaphore, uint64_t timeoutNanoseconds = infiniteTimeout);
+        [[nodiscard]] aru::base::Result<void>            recreate(const SwapchainDesc& desc);
+    };
+}
+```
+
+### Kontrak Penting Swapchain
+- **Default `PresentMode::Fifo`:** Selalu didukung oleh seluruh driver dan hemat daya; `preferredPresentMode` lain (`Mailbox`/`Immediate`) otomatis fallback ke `Fifo` bila tidak tersedia.
+- **`renderFinishedSemaphore(imageIndex)` per-swapchain-image:** `Swapchain` memiliki satu `BinarySemaphoreOwner` untuk setiap image swapchain dan membuatnya ulang bersama swapchain saat `recreate()`. Gunakan `swapchain.renderFinishedSemaphore(acquired.imageIndex)` sebagai semaphore signal submit dan semaphore wait `present()` agar bebas dari validation error reuse semaphore WSI. Indeks di luar jangkauan mengembalikan `ErrorCode::OutOfRange`.
+- **`Suboptimal` vs `OutOfDate` pada `acquireNextImage()`:**
+  - `SwapchainStatus::OutOfDate`: tidak ada image yang di-acquire dan `signalSemaphore` tidak di-signal — lewati submit/present lalu panggil `recreate()`.
+  - `SwapchainStatus::Suboptimal`: image **tetap** di-acquire dan `signalSemaphore` **sudah** di-signal — selesaikan record, submit, dan present frame ini terlebih dahulu, baru tandai `recreate()` untuk frame berikutnya.
+- **Keamanan `recreate()` (`oldSwapchainRetired`):** `desiredExtent == {0, 0}` ditolak dengan `ErrorCode::InvalidArgument` tanpa merusak swapchain aktif. Bila pembuatan swapchain baru sudah berhasil (`oldSwapchainRetired = true`) namun pembuatan image view / semaphore gagal, resource baru dan state lama dibersihkan ke kondisi kosong yang aman sehingga pemanggilan `recreate()` berikutnya tetap dapat dicoba ulang.
+
+---
+
+## 8. `aru.core:graphics.Command` *(Phase 3B)*
+
+Sumber: [engine/modules/core/graphics/command.cppm](../../engine/modules/core/graphics/command.cppm) · Implementasi: [engine/sources/core/graphics/vulkan/command_vulkan.cpp](../../engine/sources/core/graphics/vulkan/command_vulkan.cpp) · Namespace: `aru::graphics` · Impor internal: `:base.Types`, `:base.Owner`, `:base.Error`, `:base.Flags`, `:graphics.Types`, `:graphics.Swapchain`
+
+### Deklarasi Publik
+
+```cpp
+enum class CommandPoolFlag : uint32_t {
+    None               = 0x00000000,
+    Transient          = 0x00000001,
+    ResetCommandBuffer = 0x00000002,
+    FlagMax            = 0xFFFFFFFF
+};
+
+using CommandPoolFlagBits = uint32_t;
+
+struct CommandPoolDesc {
+    uint32_t                          queueFamilyIndex{aru::base::invalidIndex};
+    aru::base::Flags<CommandPoolFlag> flags{CommandPoolFlag::ResetCommandBuffer};
+};
+
+enum class CommandBufferUsageFlag : uint32_t {
+    None          = 0x00000000,
+    OneTimeSubmit = 0x00000001,
+    FlagMax       = 0xFFFFFFFF
+};
+
+using CommandBufferUsageFlagBits = uint32_t;
+
+struct ColorAttachmentDesc {
+    LoadOp     loadOp{LoadOp::Clear};
+    StoreOp    storeOp{StoreOp::Store};
+    ClearColor clearColor{0.0f, 0.0f, 0.0f, 1.0f};
+};
+
+using CommandBufferOwner = aru::base::Owner<CommandBuffer>;
+using CommandPoolOwner   = aru::base::Owner<CommandPool>;
+
+namespace handle {
+    class CommandBuffer {
+        aru::graphics::CommandBuffer& baseBuffer;
+
+        public:
+        explicit CommandBuffer(aru::graphics::CommandBuffer& target) noexcept;
+
+        CommandBuffer(const CommandBuffer&) noexcept = default;
+        CommandBuffer(CommandBuffer&&) noexcept      = default;
+
+        [[nodiscard]] bool                    isValid() const noexcept;
+        [[nodiscard]] aru::base::Result<void> reset() const;
+        [[nodiscard]] aru::base::Result<void> begin(aru::base::Flags<CommandBufferUsageFlag> usage = CommandBufferUsageFlag::OneTimeSubmit) const;
+        [[nodiscard]] aru::base::Result<void> end() const;
+        [[nodiscard]] aru::base::Result<void> transitionSwapchainImage(const handle::Swapchain& swapchain, uint32_t imageIndex, ImageLayout oldLayout, ImageLayout newLayout) const;
+        [[nodiscard]] aru::base::Result<void> beginSwapchainRendering(const handle::Swapchain& swapchain, uint32_t imageIndex, const ColorAttachmentDesc& colorAttachment) const;
+        void                                  endRendering() const noexcept;
+    };
+
+    class CommandPool {
+        aru::graphics::CommandPool& basePool;
+
+        public:
+        explicit CommandPool(aru::graphics::CommandPool& target) noexcept;
+
+        CommandPool(const CommandPool&) noexcept = default;
+        CommandPool(CommandPool&&) noexcept      = default;
+
+        [[nodiscard]] uint32_t                         id() const noexcept;
+        [[nodiscard]] bool                             isValid() const noexcept;
+        [[nodiscard]] uint32_t                         queueFamilyIndex() const noexcept;
+        [[nodiscard]] aru::base::Result<void>          reset() const;
+        [[nodiscard]] aru::base::Result<CommandBuffer> allocateCommandBuffer();
+        [[nodiscard]] size_t                           commandBufferCount() const noexcept;
+    };
+}
+```
+
+- `transitionSwapchainImage()` menggunakan **Synchronization2** (`Undefined → ColorAttachment` & `ColorAttachment → PresentSrc` serta fallback aman untuk kombinasi lain).
+- `beginSwapchainRendering()` / `endRendering()` menggunakan **Dynamic Rendering** (tanpa objek `RenderPass` / `Framebuffer` legacy).
+- Ketika `CommandPoolDesc::queueFamilyIndex == aru::base::invalidIndex`, `createCommandPool()` memakai `adapterInfo.graphicsQueueFamily`; pada sistem multi-queue di mana `createDevice()` memilih family graphics berbeda untuk presentasi, teruskan `graphicsQueue.familyIndex()` secara eksplisit.
+
+---
+
+## 9. `aru.core:graphics.Queue`
+
+Sumber: [engine/modules/core/graphics/queue.cppm](../../engine/modules/core/graphics/queue.cppm) · Implementasi: [engine/sources/core/graphics/vulkan/queue_vulkan.cpp](../../engine/sources/core/graphics/vulkan/queue_vulkan.cpp) · Namespace: `aru::graphics` · Impor internal: `:base.Types`, `:base.Owner`, `:base.Error`, `:base.Flags`, `:graphics.Types`, `:graphics.Sync`, `:graphics.Swapchain`, `:graphics.Command`
+
+### Deklarasi Publik
+
+```cpp
+struct QueueSubmitDesc {
+    std::span<const handle::CommandBuffer> commandBuffers{};
+    std::span<const BinarySemaphoreOp>     waitBinarySemaphores{};
+    std::span<const TimelineSemaphoreOp>   waitTimelineSemaphores{};
+    std::span<const BinarySemaphoreOp>     signalBinarySemaphores{};
+    std::span<const TimelineSemaphoreOp>   signalTimelineSemaphores{};
+};
+
+struct QueuePresentDesc {
+    const handle::Swapchain*                 swapchain{};
+    uint32_t                                 imageIndex{aru::base::invalidIndex};
+    std::span<const handle::BinarySemaphore> waitSemaphores{};
+};
 
 namespace handle {
     class Queue {
@@ -581,11 +812,13 @@ namespace handle {
         Queue(const Queue&) noexcept = default;
         Queue(Queue&&) noexcept      = default;
 
-        [[nodiscard]] uint32_t                    familyIndex() const noexcept;
-        [[nodiscard]] uint32_t                    queueIndex() const noexcept;
-        [[nodiscard]] aru::base::Flags<QueueFlag> flags() const noexcept;
-        [[nodiscard]] bool                        isValid() const noexcept;
-        [[nodiscard]] aru::base::Result<void>     waitIdle() const;
+        [[nodiscard]] uint32_t                         familyIndex() const noexcept;
+        [[nodiscard]] uint32_t                         queueIndex() const noexcept;
+        [[nodiscard]] aru::base::Flags<QueueFlag>      flags() const noexcept;
+        [[nodiscard]] bool                             isValid() const noexcept;
+        [[nodiscard]] aru::base::Result<void>          submit(const QueueSubmitDesc& desc) const;
+        [[nodiscard]] aru::base::Result<SwapchainStatus> present(const QueuePresentDesc& desc) const;
+        [[nodiscard]] aru::base::Result<void>          waitIdle() const;
     };
 }
 ```
@@ -593,16 +826,16 @@ namespace handle {
 ### Kontrak & Error Code
 
 - `isValid()` mengembalikan `true` bila `nativeHandle != nullptr` dan `ownerDeviceState != nullptr`.
-- `waitIdle()`:
-  - `InvalidState` jika `!isValid()` atau entry dispatch `waitIdle` pada device bernilai null.
-  - `GraphicsFailure` (dengan `nativeCode`) jika sinkronisasi queue backend gagal.
-- `~Queue()` hanya mengosongkan pointer internal karena queue native dimiliki secara implisit oleh logical device induknya dan dihancurkan bersama device tersebut.
+- `submit(desc)` mengeksekusi submission **Synchronization2** (mendukung campuran wait/signal binary & timeline semaphore dalam satu panggilan; memvalidasi seluruh handle berasal dari `Device` yang sama).
+- `present(desc)` mengembalikan `SwapchainStatus::Ok`, `Suboptimal`, atau `OutOfDate` (memvalidasi `swapchain != nullptr`, kepemilikan device sama, dan `imageIndex < swapchain->imageCount()`).
+- `waitIdle()`: `InvalidState` jika `!isValid()` atau dispatch null; `GraphicsFailure` (dengan `nativeCode`) jika sinkronisasi queue backend gagal.
+- `~Queue()` hanya mengosongkan pointer internal karena queue native dimiliki secara implisit oleh logical device induknya.
 
 ---
 
-## 7. `aru.core:graphics.Device`
+## 10. `aru.core:graphics.Device`
 
-Sumber: [engine/modules/core/graphics/device.cppm](../../engine/modules/core/graphics/device.cppm) · Implementasi: [engine/sources/core/graphics/vulkan/device_vulkan.cpp](../../engine/sources/core/graphics/vulkan/device_vulkan.cpp) · Namespace: `aru::graphics` · Impor internal: `:base.Types`, `:base.Owner`, `:base.Error`, `:base.Flags`, `:graphics.Types`, `:graphics.Adapter`, `:graphics.Queue`
+Sumber: [engine/modules/core/graphics/device.cppm](../../engine/modules/core/graphics/device.cppm) · Implementasi: [engine/sources/core/graphics/vulkan/device_vulkan.cpp](../../engine/sources/core/graphics/vulkan/device_vulkan.cpp) · Namespace: `aru::graphics` · Impor internal: `:base.Types`, `:base.Owner`, `:base.Error`, `:base.Flags`, `:graphics.Types`, `:graphics.Surface`, `:graphics.Adapter`, `:graphics.Sync`, `:graphics.Swapchain`, `:graphics.Command`, `:graphics.Queue`
 
 ### Struct `DeviceDesc`
 
@@ -619,46 +852,6 @@ struct DeviceDesc {
 
 ```cpp
 namespace handle {
-    class Device;
-    class Instance;
-}
-
-class Instance;
-
-class Device {
-    uint32_t                      id{0u};
-    void*                         nativeState{};
-    AdapterInfo                   adapterInfo{};
-    ApiVersion                    activeApiVersion{};
-    aru::base::Flags<FeatureFlag> enabledFeatures{};
-    std::vector<QueueOwner>       queues{};
-    uint32_t                      graphicsQueueIndex{aru::base::invalidIndex};
-    uint32_t                      presentQueueIndex{aru::base::invalidIndex};
-    uint32_t                      computeQueueIndex{aru::base::invalidIndex};
-    uint32_t                      transferQueueIndex{aru::base::invalidIndex};
-
-    Device(uint32_t deviceId, void* state, AdapterInfo info, ApiVersion apiVersion, aru::base::Flags<FeatureFlag> features) noexcept;
-
-    [[nodiscard]] static QueueOwner createQueue(void* rawHandle, void* deviceState, uint32_t queueFamilyIndex, uint32_t indexInFamily, aru::base::Flags<QueueFlag> queueFlags);
-
-    friend struct DeviceInternal;
-    friend class handle::Device;
-    friend class handle::Instance;
-    friend class Instance;
-
-    public:
-    ~Device() noexcept;
-
-    Device(const Device&)            = delete;
-    Device& operator=(const Device&) = delete;
-
-    Device(Device&&) noexcept            = delete;
-    Device& operator=(Device&&) noexcept = delete;
-};
-
-using DeviceOwner = aru::base::Owner<Device>;
-
-namespace handle {
     class Device {
         aru::graphics::Device& baseDevice;
 
@@ -668,15 +861,25 @@ namespace handle {
         Device(const Device&) noexcept = default;
         Device(Device&&) noexcept      = default;
 
-        [[nodiscard]] uint32_t                      id() const noexcept;
-        [[nodiscard]] const AdapterInfo&            adapterInfo() const noexcept;
-        [[nodiscard]] ApiVersion                    activeApiVersion() const noexcept;
-        [[nodiscard]] aru::base::Flags<FeatureFlag> enabledFeatures() const noexcept;
-        [[nodiscard]] aru::base::Result<Queue>      graphicsQueue() const;
-        [[nodiscard]] aru::base::Result<Queue>      presentQueue() const;
-        [[nodiscard]] aru::base::Result<Queue>      computeQueue() const;
-        [[nodiscard]] aru::base::Result<Queue>      transferQueue() const;
-        [[nodiscard]] aru::base::Result<void>       waitIdle() const;
+        [[nodiscard]] uint32_t                               id() const noexcept;
+        [[nodiscard]] const AdapterInfo&                     adapterInfo() const noexcept;
+        [[nodiscard]] ApiVersion                             activeApiVersion() const noexcept;
+        [[nodiscard]] aru::base::Flags<FeatureFlag>          enabledFeatures() const noexcept;
+        [[nodiscard]] aru::base::Result<Queue>               graphicsQueue() const;
+        [[nodiscard]] aru::base::Result<Queue>               presentQueue() const;
+        [[nodiscard]] aru::base::Result<Queue>               computeQueue() const;
+        [[nodiscard]] aru::base::Result<Queue>               transferQueue() const;
+        [[nodiscard]] aru::base::Result<Swapchain>           createSwapchain(const handle::Surface& surface, const SwapchainDesc& desc = {});
+        [[nodiscard]] bool                                   destroySwapchain(uint32_t swapchainId) noexcept;
+        [[nodiscard]] aru::base::Result<CommandPool>         createCommandPool(const CommandPoolDesc& desc = {});
+        [[nodiscard]] bool                                   destroyCommandPool(uint32_t poolId) noexcept;
+        [[nodiscard]] aru::base::Result<BinarySemaphore>     createBinarySemaphore();
+        [[nodiscard]] bool                                   destroyBinarySemaphore(uint32_t semaphoreId) noexcept;
+        [[nodiscard]] aru::base::Result<TimelineSemaphore>   createTimelineSemaphore(uint64_t initialValue = 0u);
+        [[nodiscard]] bool                                   destroyTimelineSemaphore(uint32_t semaphoreId) noexcept;
+        [[nodiscard]] size_t                                 swapchainCount() const noexcept;
+        [[nodiscard]] size_t                                 commandPoolCount() const noexcept;
+        [[nodiscard]] aru::base::Result<void>                waitIdle() const;
     };
 }
 ```
@@ -698,7 +901,7 @@ namespace handle {
 
 ---
 
-## 8. `aru.core:graphics.Instance`
+## 11. `aru.core:graphics.Instance`
 
 Sumber: [engine/modules/core/graphics/instance.cppm](../../engine/modules/core/graphics/instance.cppm) · Implementasi: [engine/sources/core/graphics/vulkan/instance_vulkan.cpp](../../engine/sources/core/graphics/vulkan/instance_vulkan.cpp) · Namespace: `aru::graphics` · Impor internal: `:base.Types`, `:base.Owner`, `:base.Error`, `:base.Flags`, `:windowing.Window`, `:graphics.Types`, `:graphics.Loader`, `:graphics.Surface`, `:graphics.Adapter`, `:graphics.Device`
 
@@ -805,7 +1008,7 @@ Pada setiap jalur gagal setelah pembuatan state native, helper RAII internal (`I
 
 ---
 
-## 9. Kontrak Arsitektural Penting
+## 12. Kontrak Arsitektural Penting
 
 ### 9.1 Isolasi Vulkan C Header & Pemuatan Dinamis (Cara A)
 - Seluruh `#include <vulkan/vulkan.h>` hanya berada di header internal privat [vulkan_internal.hpp](../../engine/sources/core/graphics/vulkan/vulkan_internal.hpp), yang **hanya** di-include di Global Module Fragment unit implementasi `engine/sources/core/graphics/vulkan/*.cpp`.
@@ -835,16 +1038,21 @@ Pada setiap jalur gagal setelah pembuatan state native, helper RAII internal (`I
 - **`requireValidation`:** bila `false`, ketiadaan layer/ekstensi atau kegagalan membuat debug messenger hanya memicu `logWarn("Graphics", ...)` dan `isValidationActive()` bernilai `false`. Bila `true`, kegagalan tersebut mengembalikan `Error`.
 - **Debug Messenger & Penghitung Atomik:** Callback menangkap severity `WARNING` dan `ERROR` untuk tipe pesan `GENERAL`, `VALIDATION`, dan `PERFORMANCE`, lalu meneruskannya ke `aru::base::logMessage(..., "VulkanValidation", ...)`. `validationErrorCount()` dan `validationWarningCount()` membaca penghitung `std::atomic<uint64_t>` dengan `std::memory_order_relaxed` sehingga aman dipanggil lintas thread. Messenger juga dipasang selama fase pembuatan dan penghancuran instance.
 
-### 9.4 Hierarki Parent-Owned & Urutan Destruksi Deterministik
-Seluruh tipe Phase 3A adalah *pinned data class* (`aru::base::PinnedDataClass<T>` terverifikasi `static_assert` di [tests/core_graphics_tests.cpp](../../tests/core_graphics_tests.cpp)) dan non-polimorfik (`!std::is_polymorphic_v<T>`):
+### 12.4 Hierarki Parent-Owned & Urutan Destruksi Deterministik
+Seluruh tipe Phase 3A–3B adalah *pinned data class* (`aru::base::PinnedDataClass<T>` terverifikasi `static_assert` di [tests/core_graphics_tests.cpp](../../tests/core_graphics_tests.cpp)) dan non-polimorfik (`!std::is_polymorphic_v<T>`):
 
 - `Instance` memiliki `LoaderOwner`, `std::vector<AdapterOwner>`, `std::vector<SurfaceOwner>`, dan `std::vector<DeviceOwner>`.
-- `Device` memiliki `std::vector<QueueOwner>`.
+- `Device` memiliki `commandPools` (yang memiliki `commandBuffers`), `swapchains` (yang memiliki per-image `presentSemaphores`), `timelineSemaphores`, `binarySemaphores`, dan `queues`.
 - **Urutan destruksi `~Device()`:**
   1. `waitIdle()` pada device native (mengabaikan nilai balik secara aman karena `noexcept`).
-  2. `queues.pop_back()` satu per satu hingga kosong.
-  3. Menghancurkan device native.
-  4. Menghapus state native device (`delete`).
+  2. `commandPools.pop_back()` satu per satu hingga kosong (menghancurkan `commandBuffers` lalu pool native).
+  3. `swapchains.pop_back()` satu per satu hingga kosong (menghancurkan `presentSemaphores`, image views, lalu swapchain native).
+  4. `timelineSemaphores.pop_back()` satu per satu hingga kosong.
+  5. `binarySemaphores.pop_back()` satu per satu hingga kosong.
+  6. `queues.pop_back()` satu per satu hingga kosong.
+  7. Menghancurkan device native.
+  8. Menghapus state native device (`delete`).
+- **Catatan destruksi eksplisit:** `destroySwapchain()`, `destroyCommandPool()`, `destroyBinarySemaphore()`, dan `destroyTimelineSemaphore()` **tidak** memanggil `waitIdle()` internal — pemanggil wajib menunggu timeline atau memanggil `device.waitIdle()` terlebih dahulu sebelum menghancurkan resource yang masih *in-flight*.
 - **Urutan destruksi `~Instance()`:**
   1. `devices.pop_back()` satu per satu hingga kosong (menjalankan `~Device()`).
   2. `surfaces.pop_back()` satu per satu hingga kosong (menghancurkan surface native).
@@ -862,115 +1070,104 @@ Seluruh tipe Phase 3A adalah *pinned data class* (`aru::base::PinnedDataClass<T>
 
 ---
 
-## 10. Contoh Penggunaan C++23
+## 13. Contoh Loop *Clear Screen* (2 Frames-in-Flight)
 
-Contoh berikut mengikuti [docs/coding-style.md](../coding-style.md) dan pola alias pada [apps/sandbox/main.cpp](../../apps/sandbox/main.cpp):
+Contoh singkat ini memperlihatkan pola sinkronisasi Phase 3B (bebas exception, bebas `virtual`, bebas simbol backend). Implementasi lengkap interaktif & `--smoke` tersedia di [apps/sandbox/main.cpp](../../apps/sandbox/main.cpp) dan pengujian otomatis di [tests/core_graphics_tests.cpp](../../tests/core_graphics_tests.cpp):
 
 ```cpp
-#include <cstdint>
+// Di dalam blok scope setelah context, window, instance, surface, device,
+// graphicsQueue, presentQueue, swapchain, frameTimeline, acquireSemaphores[2],
+// commandPools[2], dan commandBuffers[2] selesai dibuat:
+constexpr uint32_t maxFramesInFlight = 2u;
+std::array<uint64_t, maxFramesInFlight> slotValues{0u, 0u};
+uint64_t nextValue = 1u;
+uint32_t slot      = 0u;
+bool     recreate  = false;
 
-import aru;
-
-int main() {
-    namespace base = aru::base;
-    namespace win  = aru::windowing;
-    namespace gfx  = aru::graphics;
-
-    auto contextResult = win::createContext();
-    if (!contextResult.has_value()) {
-        base::logError("Demo", "Failed to create context: {}", contextResult.error().format());
-        return 1;
+while (!window.shouldClose()) {
+    context.pollEvents();
+    const win::WindowExtent winExtent = window.extent();
+    if (window.isMinimized() || winExtent.width == 0u || winExtent.height == 0u) {
+        continue;
     }
 
-    win::handle::Context context{*contextResult.value()};
+    if (recreate || winExtent.width != swapchain.extent().width || winExtent.height != swapchain.extent().height) {
+        const gfx::SwapchainDesc nextDesc{.desiredExtent = gfx::Extent2D{winExtent.width, winExtent.height}};
+        if (const auto res = swapchain.recreate(nextDesc); !res.has_value()) {
+            break;
+        }
+        recreate = false;
+    }
 
-    const win::WindowDesc windowDesc{
-        .title  = "Arunimesta Phase 3A Demo",
-        .extent = win::WindowExtent{.width = 640u, .height = 360u},
-        .flags  = base::Flags<win::WindowFlag>{win::WindowFlag::Resizable}
+    if (slotValues[slot] > 0u) {
+        static_cast<void>(frameTimeline.wait(slotValues[slot]));
+    }
+
+    auto acquired = swapchain.acquireNextImage(acquireSemaphores[slot]);
+    if (!acquired.has_value()) {
+        break;
+    }
+    if (acquired.value().status == gfx::SwapchainStatus::OutOfDate) {
+        recreate = true;
+        continue;
+    }
+
+    const uint32_t imageIndex = acquired.value().imageIndex;
+    auto renderDone = swapchain.renderFinishedSemaphore(imageIndex);
+    if (!renderDone.has_value()) {
+        break;
+    }
+
+    static_cast<void>(commandPools[slot].reset());
+    static_cast<void>(commandBuffers[slot].begin());
+    static_cast<void>(commandBuffers[slot].transitionSwapchainImage(swapchain, imageIndex, gfx::ImageLayout::Undefined, gfx::ImageLayout::ColorAttachment));
+    static_cast<void>(commandBuffers[slot].beginSwapchainRendering(swapchain, imageIndex, gfx::ColorAttachmentDesc{.clearColor = gfx::ClearColor{0.1f, 0.2f, 0.35f, 1.0f}}));
+    commandBuffers[slot].endRendering();
+    static_cast<void>(commandBuffers[slot].transitionSwapchainImage(swapchain, imageIndex, gfx::ImageLayout::ColorAttachment, gfx::ImageLayout::PresentSrc));
+    static_cast<void>(commandBuffers[slot].end());
+
+    const gfx::handle::CommandBuffer   cmdList[] = {commandBuffers[slot]};
+    const gfx::BinarySemaphoreOp       waitBin[] = {{acquireSemaphores[slot], gfx::PipelineStageFlag::ColorAttachmentOutput}};
+    const gfx::BinarySemaphoreOp       sigBin[]  = {{renderDone.value(), gfx::PipelineStageFlag::AllCommands}};
+    const gfx::TimelineSemaphoreOp     sigTime[] = {{frameTimeline, nextValue, gfx::PipelineStageFlag::AllCommands}};
+
+    const gfx::QueueSubmitDesc submitDesc{
+        .commandBuffers           = cmdList,
+        .waitBinarySemaphores     = waitBin,
+        .signalBinarySemaphores   = sigBin,
+        .signalTimelineSemaphores = sigTime
     };
-
-    auto windowResult = context.createWindow(windowDesc);
-    if (!windowResult.has_value()) {
-        base::logError("Demo", "Failed to create window: {}", windowResult.error().format());
-        return 1;
+    if (const auto res = graphicsQueue.submit(submitDesc); !res.has_value()) {
+        break;
     }
 
-    win::handle::Window window = windowResult.value();
-
-    // Inner scope memastikan seluruh objek graphics dihancurkan sebelum Window dan Context.
-    {
-        const gfx::InstanceDesc instanceDesc{
-            .applicationName = "Arunimesta Phase 3A Demo",
-            .validation      = gfx::ValidationMode::Auto
-        };
-        auto instanceResult = gfx::createInstance(instanceDesc);
-        if (!instanceResult.has_value()) {
-            base::logError("Demo", "Failed to create instance: {}", instanceResult.error().format());
-            return 1;
-        }
-
-        gfx::handle::Instance instance{*instanceResult.value()};
-
-        auto surfaceResult = instance.createSurface(window.nativeSurfaceHandle());
-        if (!surfaceResult.has_value()) {
-            base::logError("Demo", "Failed to create surface: {}", surfaceResult.error().format());
-            return 1;
-        }
-
-        gfx::handle::Surface surface = surfaceResult.value();
-
-        auto adapterResult = instance.selectBestAdapter(gfx::AdapterPreference::HighPerformance, &surface);
-        if (!adapterResult.has_value()) {
-            base::logError("Demo", "Failed to select adapter: {}", adapterResult.error().format());
-            return 1;
-        }
-
-        const gfx::AdapterInfo& info = adapterResult.value().info();
-        base::logInfo("Demo", "Selected '{}' ({}, api={})", info.name, gfx::adapterTypeName(info.type), info.apiVersion.format());
-
-        const gfx::DeviceDesc deviceDesc{
-            .adapterIndex           = info.adapterIndex,
-            .enableApi14IfSupported = true
-        };
-        auto deviceResult = instance.createDevice(deviceDesc, &surface);
-        if (!deviceResult.has_value()) {
-            base::logError("Demo", "Failed to create device: {}", deviceResult.error().format());
-            return 1;
-        }
-
-        gfx::handle::Device device = deviceResult.value();
-
-        auto gfxQueue = device.graphicsQueue();
-        if (gfxQueue.has_value()) {
-            if (const auto waitResult = gfxQueue.value().waitIdle(); !waitResult.has_value()) {
-                base::logError("Demo", "Graphics queue waitIdle failed: {}", waitResult.error().format());
-                return 1;
-            }
-        }
-
-        if (const auto waitResult = device.waitIdle(); !waitResult.has_value()) {
-            base::logError("Demo", "Device waitIdle failed: {}", waitResult.error().format());
-            return 1;
-        }
-
-        if (instance.validationErrorCount() > 0u) {
-            base::logError("Demo", "Validation errors detected: {}", instance.validationErrorCount());
-            return 1;
-        }
+    const gfx::handle::BinarySemaphore presentWait[] = {renderDone.value()};
+    const gfx::QueuePresentDesc presentDesc{
+        .swapchain      = &swapchain,
+        .imageIndex     = imageIndex,
+        .waitSemaphores = presentWait
+    };
+    if (const auto res = presentQueue.present(presentDesc); !res.has_value()) {
+        break;
+    }
+    else if (res.value() == gfx::SwapchainStatus::OutOfDate || res.value() == gfx::SwapchainStatus::Suboptimal) {
+        recreate = true;
     }
 
-    const bool destroyed = context.destroyWindow(window.id());
-    base::logInfo("Demo", "Exited cleanly (windowDestroyed={})", destroyed);
-    return 0;
+    if (acquired.value().status == gfx::SwapchainStatus::Suboptimal) {
+        recreate = true;
+    }
+
+    slotValues[slot] = nextValue++;
+    slot             = (slot + 1u) % maxFramesInFlight;
 }
-```
 
-Contoh lengkap yang dikompilasi dan diuji pada repositori tersedia di [apps/sandbox/main.cpp](../../apps/sandbox/main.cpp) dan [tests/core_graphics_tests.cpp](../../tests/core_graphics_tests.cpp).
+static_cast<void>(device.waitIdle());
+```
 
 ---
 
-## 11. Referensi Terkait
+## 14. Referensi Terkait
 
 - [AGENTS.md](../../AGENTS.md) — Konvensi modul, *hybrid ownership*, Zero Exceptions / Zero Virtualism, & aturan kerja
 - [Referensi API Base](base.md) — Dokumentasi lengkap `aru.core:base.*` & facade `aru`

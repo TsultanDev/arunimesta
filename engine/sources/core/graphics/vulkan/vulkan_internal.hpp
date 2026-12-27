@@ -69,16 +69,42 @@ namespace aru::graphics::detail {
         PFN_vkGetPhysicalDeviceMemoryProperties    getPhysicalDeviceMemoryProperties{};
         PFN_vkGetPhysicalDeviceQueueFamilyProperties getPhysicalDeviceQueueFamilyProperties{};
         PFN_vkEnumerateDeviceExtensionProperties   getPhysicalDeviceExtensionProperties{};
-        PFN_vkGetPhysicalDeviceSurfaceSupportKHR   getPhysicalDeviceSurfaceSupportKhr{};
-        PFN_vkCreateDevice                         createDevice{};
+        PFN_vkGetPhysicalDeviceSurfaceSupportKHR      getPhysicalDeviceSurfaceSupportKhr{};
+        PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR getPhysicalDeviceSurfaceCapabilitiesKhr{};
+        PFN_vkGetPhysicalDeviceSurfaceFormatsKHR      getPhysicalDeviceSurfaceFormatsKhr{};
+        PFN_vkGetPhysicalDeviceSurfacePresentModesKHR getPhysicalDeviceSurfacePresentModesKhr{};
+        PFN_vkCreateDevice                            createDevice{};
         PFN_vkGetDeviceProcAddr                    getDeviceProcAddr{};
     };
 
     struct DeviceDispatch {
-        PFN_vkDestroyDevice  destroyDevice{};
-        PFN_vkGetDeviceQueue getDeviceQueue{};
-        PFN_vkDeviceWaitIdle deviceWaitIdle{};
-        PFN_vkQueueWaitIdle  queueWaitIdle{};
+        PFN_vkDestroyDevice            destroyDevice{};
+        PFN_vkGetDeviceQueue           getDeviceQueue{};
+        PFN_vkDeviceWaitIdle           deviceWaitIdle{};
+        PFN_vkQueueWaitIdle            queueWaitIdle{};
+        PFN_vkCreateSwapchainKHR       createSwapchainKhr{};
+        PFN_vkDestroySwapchainKHR      destroySwapchainKhr{};
+        PFN_vkGetSwapchainImagesKHR    getSwapchainImagesKhr{};
+        PFN_vkAcquireNextImageKHR      acquireNextImageKhr{};
+        PFN_vkQueuePresentKHR          queuePresentKhr{};
+        PFN_vkCreateImageView          createImageView{};
+        PFN_vkDestroyImageView         destroyImageView{};
+        PFN_vkCreateSemaphore          createSemaphore{};
+        PFN_vkDestroySemaphore         destroySemaphore{};
+        PFN_vkWaitSemaphores           waitSemaphores{};
+        PFN_vkSignalSemaphore          signalSemaphore{};
+        PFN_vkGetSemaphoreCounterValue getSemaphoreCounterValue{};
+        PFN_vkCreateCommandPool        createCommandPool{};
+        PFN_vkDestroyCommandPool       destroyCommandPool{};
+        PFN_vkResetCommandPool         resetCommandPool{};
+        PFN_vkAllocateCommandBuffers   allocateCommandBuffers{};
+        PFN_vkResetCommandBuffer       resetCommandBuffer{};
+        PFN_vkBeginCommandBuffer       beginCommandBuffer{};
+        PFN_vkEndCommandBuffer         endCommandBuffer{};
+        PFN_vkCmdPipelineBarrier2      cmdPipelineBarrier2{};
+        PFN_vkCmdBeginRendering        cmdBeginRendering{};
+        PFN_vkCmdEndRendering          cmdEndRendering{};
+        PFN_vkQueueSubmit2             queueSubmit2{};
     };
 
     struct LoaderNativeState {
@@ -95,9 +121,21 @@ namespace aru::graphics::detail {
     };
 
     struct DeviceNativeState {
-        VkDevice         device{VK_NULL_HANDLE};
-        VkPhysicalDevice physicalDevice{VK_NULL_HANDLE};
-        DeviceDispatch   dispatch{};
+        VkDevice             device{VK_NULL_HANDLE};
+        VkPhysicalDevice     physicalDevice{VK_NULL_HANDLE};
+        InstanceNativeState* ownerInstanceState{};
+        DeviceDispatch       dispatch{};
+    };
+
+    struct SwapchainNativeState {
+        VkSwapchainKHR           swapchain{VK_NULL_HANDLE};
+        VkSurfaceKHR             surface{VK_NULL_HANDLE};
+        VkFormat                 format{VK_FORMAT_UNDEFINED};
+        VkColorSpaceKHR          colorSpace{VK_COLOR_SPACE_SRGB_NONLINEAR_KHR};
+        VkPresentModeKHR         presentMode{VK_PRESENT_MODE_FIFO_KHR};
+        VkExtent2D               extent{};
+        std::vector<VkImage>     images{};
+        std::vector<VkImageView> imageViews{};
     };
 
     template <typename HandleT>
@@ -110,14 +148,174 @@ namespace aru::graphics::detail {
         }
     }
 
-    template <typename SurfaceHandleT = VkSurfaceKHR>
-    [[nodiscard]] inline SurfaceHandleT uint64ToSurface(uint64_t value) noexcept {
-        if constexpr (std::is_pointer_v<SurfaceHandleT>) {
-            return reinterpret_cast<SurfaceHandleT>(static_cast<uintptr_t>(value));
+    template <typename HandleT>
+    [[nodiscard]] inline HandleT uint64ToHandle(uint64_t value) noexcept {
+        if constexpr (std::is_pointer_v<HandleT>) {
+            return reinterpret_cast<HandleT>(static_cast<uintptr_t>(value));
         }
         else {
-            return static_cast<SurfaceHandleT>(value);
+            return static_cast<HandleT>(value);
         }
+    }
+
+    template <typename SurfaceHandleT = VkSurfaceKHR>
+    [[nodiscard]] inline SurfaceHandleT uint64ToSurface(uint64_t value) noexcept {
+        return uint64ToHandle<SurfaceHandleT>(value);
+    }
+
+    [[nodiscard]] constexpr VkFormat toVkFormat(uint32_t formatValue) noexcept {
+        switch (formatValue) {
+            case 1u:
+                return VK_FORMAT_R8G8B8A8_UNORM;
+            case 2u:
+                return VK_FORMAT_R8G8B8A8_SRGB;
+            case 3u:
+                return VK_FORMAT_B8G8R8A8_UNORM;
+            case 4u:
+                return VK_FORMAT_B8G8R8A8_SRGB;
+            case 5u:
+                return VK_FORMAT_D32_SFLOAT;
+            case 6u:
+                return VK_FORMAT_D24_UNORM_S8_UINT;
+            case 0u:
+            default:
+                return VK_FORMAT_UNDEFINED;
+        }
+    }
+
+    [[nodiscard]] constexpr uint32_t fromVkFormat(VkFormat format) noexcept {
+        switch (format) {
+            case VK_FORMAT_R8G8B8A8_UNORM:
+                return 1u;
+            case VK_FORMAT_R8G8B8A8_SRGB:
+                return 2u;
+            case VK_FORMAT_B8G8R8A8_UNORM:
+                return 3u;
+            case VK_FORMAT_B8G8R8A8_SRGB:
+                return 4u;
+            case VK_FORMAT_D32_SFLOAT:
+                return 5u;
+            case VK_FORMAT_D24_UNORM_S8_UINT:
+                return 6u;
+            case VK_FORMAT_UNDEFINED:
+            default:
+                return 0u;
+        }
+    }
+
+    [[nodiscard]] constexpr VkPresentModeKHR toVkPresentMode(uint32_t modeValue) noexcept {
+        switch (modeValue) {
+            case 0u:
+                return VK_PRESENT_MODE_IMMEDIATE_KHR;
+            case 1u:
+                return VK_PRESENT_MODE_MAILBOX_KHR;
+            case 3u:
+                return VK_PRESENT_MODE_FIFO_RELAXED_KHR;
+            case 2u:
+            default:
+                return VK_PRESENT_MODE_FIFO_KHR;
+        }
+    }
+
+    [[nodiscard]] constexpr uint32_t fromVkPresentMode(VkPresentModeKHR mode) noexcept {
+        switch (mode) {
+            case VK_PRESENT_MODE_IMMEDIATE_KHR:
+                return 0u;
+            case VK_PRESENT_MODE_MAILBOX_KHR:
+                return 1u;
+            case VK_PRESENT_MODE_FIFO_RELAXED_KHR:
+                return 3u;
+            case VK_PRESENT_MODE_FIFO_KHR:
+            default:
+                return 2u;
+        }
+    }
+
+    [[nodiscard]] constexpr VkImageUsageFlags toVkImageUsageFlags(uint32_t usageBits) noexcept {
+        VkImageUsageFlags vkFlags = 0u;
+        if ((usageBits & 0x00000001u) != 0u) {
+            vkFlags |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        }
+        if ((usageBits & 0x00000002u) != 0u) {
+            vkFlags |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        }
+        if ((usageBits & 0x00000004u) != 0u) {
+            vkFlags |= VK_IMAGE_USAGE_SAMPLED_BIT;
+        }
+        if ((usageBits & 0x00000008u) != 0u) {
+            vkFlags |= VK_IMAGE_USAGE_STORAGE_BIT;
+        }
+        if ((usageBits & 0x00000010u) != 0u) {
+            vkFlags |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        }
+        if ((usageBits & 0x00000020u) != 0u) {
+            vkFlags |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+        }
+        return vkFlags;
+    }
+
+    [[nodiscard]] constexpr VkImageLayout toVkImageLayout(uint32_t layoutValue) noexcept {
+        switch (layoutValue) {
+            case 1u:
+                return VK_IMAGE_LAYOUT_GENERAL;
+            case 2u:
+                return VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            case 3u:
+                return VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+            case 4u:
+                return VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            case 5u:
+                return VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+            case 6u:
+                return VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+            case 7u:
+                return VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+            case 0u:
+            default:
+                return VK_IMAGE_LAYOUT_UNDEFINED;
+        }
+    }
+
+    [[nodiscard]] constexpr VkAttachmentLoadOp toVkLoadOp(uint32_t loadOpValue) noexcept {
+        switch (loadOpValue) {
+            case 0u:
+                return VK_ATTACHMENT_LOAD_OP_LOAD;
+            case 1u:
+                return VK_ATTACHMENT_LOAD_OP_CLEAR;
+            case 2u:
+            default:
+                return VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        }
+    }
+
+    [[nodiscard]] constexpr VkAttachmentStoreOp toVkStoreOp(uint32_t storeOpValue) noexcept {
+        switch (storeOpValue) {
+            case 0u:
+                return VK_ATTACHMENT_STORE_OP_STORE;
+            case 1u:
+            default:
+                return VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        }
+    }
+
+    [[nodiscard]] constexpr VkPipelineStageFlags2 toVkPipelineStageFlags2(uint32_t stageBits) noexcept {
+        VkPipelineStageFlags2 vkStages = VK_PIPELINE_STAGE_2_NONE;
+        if ((stageBits & 0x00000001u) != 0u) {
+            vkStages |= VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT;
+        }
+        if ((stageBits & 0x00000002u) != 0u) {
+            vkStages |= VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+        }
+        if ((stageBits & 0x00000004u) != 0u) {
+            vkStages |= VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+        }
+        if ((stageBits & 0x00000008u) != 0u) {
+            vkStages |= VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT;
+        }
+        if ((stageBits & 0x00000010u) != 0u) {
+            vkStages |= VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        }
+        return vkStages;
     }
 
     [[nodiscard]] constexpr RawApiVersion decodeApiVersion(uint32_t rawVersion) noexcept {

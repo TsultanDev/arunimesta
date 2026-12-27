@@ -354,8 +354,11 @@ namespace aru::graphics {
         dispatch.getPhysicalDeviceMemoryProperties      = detail::loadInstanceProc<PFN_vkGetPhysicalDeviceMemoryProperties>(getProcAddr, vkInstance, "vkGetPhysicalDeviceMemoryProperties");
         dispatch.getPhysicalDeviceQueueFamilyProperties = detail::loadInstanceProc<PFN_vkGetPhysicalDeviceQueueFamilyProperties>(getProcAddr, vkInstance, "vkGetPhysicalDeviceQueueFamilyProperties");
         dispatch.getPhysicalDeviceExtensionProperties   = detail::loadInstanceProc<PFN_vkEnumerateDeviceExtensionProperties>(getProcAddr, vkInstance, "vkEnumerateDeviceExtensionProperties");
-        dispatch.getPhysicalDeviceSurfaceSupportKhr     = detail::loadInstanceProc<PFN_vkGetPhysicalDeviceSurfaceSupportKHR>(getProcAddr, vkInstance, "vkGetPhysicalDeviceSurfaceSupportKHR");
-        dispatch.createDevice                           = detail::loadInstanceProc<PFN_vkCreateDevice>(getProcAddr, vkInstance, "vkCreateDevice");
+        dispatch.getPhysicalDeviceSurfaceSupportKhr      = detail::loadInstanceProc<PFN_vkGetPhysicalDeviceSurfaceSupportKHR>(getProcAddr, vkInstance, "vkGetPhysicalDeviceSurfaceSupportKHR");
+        dispatch.getPhysicalDeviceSurfaceCapabilitiesKhr = detail::loadInstanceProc<PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR>(getProcAddr, vkInstance, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
+        dispatch.getPhysicalDeviceSurfaceFormatsKhr      = detail::loadInstanceProc<PFN_vkGetPhysicalDeviceSurfaceFormatsKHR>(getProcAddr, vkInstance, "vkGetPhysicalDeviceSurfaceFormatsKHR");
+        dispatch.getPhysicalDeviceSurfacePresentModesKhr = detail::loadInstanceProc<PFN_vkGetPhysicalDeviceSurfacePresentModesKHR>(getProcAddr, vkInstance, "vkGetPhysicalDeviceSurfacePresentModesKHR");
+        dispatch.createDevice                            = detail::loadInstanceProc<PFN_vkCreateDevice>(getProcAddr, vkInstance, "vkCreateDevice");
         dispatch.getDeviceProcAddr                      = detail::loadInstanceProc<PFN_vkGetDeviceProcAddr>(getProcAddr, vkInstance, "vkGetDeviceProcAddr");
 
         if (dispatch.destroyInstance == nullptr || dispatch.enumeratePhysicalDevices == nullptr || dispatch.getPhysicalDeviceProperties == nullptr || dispatch.getPhysicalDeviceMemoryProperties == nullptr || dispatch.getPhysicalDeviceQueueFamilyProperties == nullptr || dispatch.getPhysicalDeviceExtensionProperties == nullptr || dispatch.createDevice == nullptr || dispatch.getDeviceProcAddr == nullptr) {

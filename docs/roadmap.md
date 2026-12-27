@@ -12,8 +12,8 @@ Roadmap ini disusun dengan pendekatan **Graphics-first** untuk membangun **Aruni
 | **Phase 1** | Build system (`CMakeLists.txt`, cleanup referensi lama, `README.md`) & `base` | `aru.core:base.*`, `aru.core`, `aru` | Build C++23 modules hijau di GCC 16.2.0 + unit test `base` lulus | Selesai |
 | **Phase 2** | Platform & Windowing Abstraction (backend Win32 Unicode `...W`) | `aru.core:windowing.*` | `aru_sandbox.exe` buka window, respon resize/input, mode `--smoke`, & `aru_core_windowing_tests` lulus | Selesai |
 | **Phase 3A** | Vulkan 1.3/1.4 Bootstrap (dynamic loader, instance, surface, adapter, queue, device) | `aru.core:graphics.*` (`Types`, `Loader`, `Surface`, `Adapter`, `Queue`, `Device`, `Instance`) | `aru_core_graphics_tests` & `aru_sandbox.exe --smoke` lulus, 0 validation errors | Selesai |
-| **Phase 3B** | Swapchain, Command, Sync & Animated Clear Screen | `aru.core:graphics.*` (`Swapchain`, `Command`, `Sync`) | Clear-color animasi halus, tahan resize/minimize, 0 validation errors | Berikutnya |
-| **Phase 4** | Dynamic Rendering, Shader, Buffer & Pipeline (+ GPU Resource Pool) | `aru.core:graphics.*` (Buffer, Shader, Pipeline) | *First Triangle* & *Textured Quad* | Belum dimulai |
+| **Phase 3B** | Swapchain, Command, Sync & Animated Clear Screen | `aru.core:graphics.*` (`Sync`, `Swapchain`, `Command`) | `aru_core_graphics_tests` 8/8 & `--smoke` (7 frame + 1× recreate), 0 validation errors/warnings | Selesai |
+| **Phase 4** | Dynamic Rendering, Shader, Buffer & Pipeline (+ GPU Resource Pool) | `aru.core:graphics.*` (Buffer, Shader, Pipeline) | *First Triangle* & *Textured Quad* | Berikutnya |
 | **Phase 5** | Math Vulkan & **2D Renderer** | `aru.core:math.*`, `aru.renderer:render2d.*` | Render ribuan sprite 2D bertekstur + Camera2D | Belum dimulai |
 | **Phase 6** | **3D Renderer** & Frame Graph | `aru.renderer:graph.*`, `aru.renderer:render3d.*` | Scene 3D bertekstur + pencahayaan PBR dasar + Camera3D interaktif | Belum dimulai |
 | **Phase 7** | Engine Core & Ekspansi Lintas Platform | `aru.engine:*`, backend Linux | Demo game mini 2D/3D end-to-end | Belum dimulai |
@@ -84,20 +84,21 @@ Roadmap ini disusun dengan pendekatan **Graphics-first** untuk membangun **Aruni
 
 ---
 
-### Phase 3B — Swapchain, Command, Sync & Animated Clear Screen (`aru.core:graphics.*`) — Berikutnya
+### Phase 3B — Swapchain, Command, Sync & Animated Clear Screen (`aru.core:graphics.*`) — Selesai
 - **Partisi Modul:**
-  - `aru.core:graphics.Swapchain` — pembuatan, acquire/present, dan rekreasinya saat resize/out-of-date.
-  - `aru.core:graphics.Command` — `CommandPool` & `CommandBuffer` + wrapper Sync2 barrier & Dynamic Rendering clear.
-  - `aru.core:graphics.Sync` — timeline semaphore, binary semaphore, fence, dan *frames-in-flight*.
-- **Deliverable:** Loop render clear-color beranimasi halus di `aru_sandbox.exe` dengan sinkronisasi *frames-in-flight* (2 atau 3 frame).
+  - `aru.core:graphics.Sync` — `BinarySemaphore` dan `TimelineSemaphore` (counter 64-bit, `value()`, `wait()`, `signal()`, menggantikan kebutuhan `Fence`) serta `BinarySemaphoreOp` dan `TimelineSemaphoreOp`.
+  - `aru.core:graphics.Swapchain` — pembuatan, `acquireNextImage()`, `recreate()` dengan penanganan `oldSwapchainRetired`, `Suboptimal` vs `OutOfDate`, dan semaphore *render-finished* per-swapchain-image (`renderFinishedSemaphore(imageIndex)`).
+  - `aru.core:graphics.Command` — `CommandPool` & `CommandBuffer` + transisi layout Synchronization2 (`transitionSwapchainImage()`) dan *Dynamic Rendering* clear (`beginSwapchainRendering()` / `endRendering()`).
+  - Perluasan `:graphics.Types` (`infiniteTimeout`, `ImageLayout`, `LoadOp`, `StoreOp`, `PipelineStageFlag`, `SwapchainStatus`), `:graphics.Queue` (`QueueSubmitDesc`, `QueuePresentDesc`, `submit()`, `present()`), dan `:graphics.Device` (factory & counter untuk `Swapchain`, `CommandPool`, `BinarySemaphore`, `TimelineSemaphore`).
+- **Deliverable:** Loop *animated clear screen* 2 *frames-in-flight* di `aru_sandbox.exe` (mode interaktif `1280×720` tahan resize/minimize & mode `--smoke`), unit test `aru_core_graphics_tests`, dan pembaruan [docs/api/graphics.md](api/graphics.md).
 - **Verifikasi:**
-  - 0 Vulkan validation errors & 0 leak saat startup, resize berulang, minimize/restore, dan shutdown.
-  - Frame pacing halus dan tidak macet saat ukuran window `0×0` (minimized).
-- **Risiko Teknis:** Swapchain recreation pada Win32 ketika minimized (`width == 0 || height == 0`) dan penghancuran `Surface` sebelum `Window`; mitigasi dengan jeda present saat minimized dan urutan destruksi eksplisit di `docs/architecture.md`.
+  - Build Debug hijau; **`aru_core_graphics_tests` 8/8** lulus (termasuk `graphics.Sync`, `graphics.Command`, dan `graphics.Swapchain and Clear Screen loop`).
+  - `aru_sandbox.exe --smoke` lulus: **7 frame** (5 frame → `recreate()` eksplisit → 2 frame), **0 Vulkan validation errors** & **0 warnings**.
+  - Penanganan resize, window minimized (`0×0`), dan urutan destruksi deterministik `~Device()` terverifikasi.
 
 ---
 
-### Phase 4 — Dynamic Rendering, Shader, Buffer & Pipeline
+### Phase 4 — Dynamic Rendering, Shader, Buffer & Pipeline — Berikutnya
 - **Partisi Modul:**
   - `aru.core:graphics.Memory` — alokator memori GPU (evaluasi **VMA** vs alokator kustom atas persetujuan user).
   - `aru.core:graphics.Buffer` — `ResourcePool` + `GenerationalHandle<BufferTag>` (staging, vertex, index, uniform/storage, BDA).

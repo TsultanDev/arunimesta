@@ -2,6 +2,7 @@ module;
 #include <compare>
 #include <cstdint>
 #include <format>
+#include <limits>
 #include <string>
 #include <string_view>
 
@@ -112,6 +113,48 @@ export namespace aru::graphics {
     };
 
     using ImageUsageFlagBits = uint32_t;
+
+    inline constexpr uint64_t infiniteTimeout = std::numeric_limits<uint64_t>::max();
+
+    enum class ImageLayout : uint32_t {
+        Undefined              = 0,
+        General                = 1,
+        ColorAttachment        = 2,
+        DepthStencilAttachment = 3,
+        ShaderReadOnly         = 4,
+        TransferSrc            = 5,
+        TransferDst            = 6,
+        PresentSrc             = 7
+    };
+
+    enum class LoadOp : uint32_t {
+        Load     = 0,
+        Clear    = 1,
+        DontCare = 2
+    };
+
+    enum class StoreOp : uint32_t {
+        Store    = 0,
+        DontCare = 1
+    };
+
+    enum class PipelineStageFlag : uint32_t {
+        None                  = 0x00000000,
+        TopOfPipe             = 0x00000001,
+        ColorAttachmentOutput = 0x00000002,
+        Transfer              = 0x00000004,
+        BottomOfPipe          = 0x00000008,
+        AllCommands           = 0x00000010,
+        FlagMax               = 0xFFFFFFFF
+    };
+
+    using PipelineStageFlagBits = uint32_t;
+
+    enum class SwapchainStatus : uint32_t {
+        Ok         = 0,
+        Suboptimal = 1,
+        OutOfDate  = 2
+    };
 
     struct ClearColor {
         float r{0.0f};
