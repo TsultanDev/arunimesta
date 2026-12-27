@@ -1,6 +1,6 @@
 # Roadmap Pengembangan — Arunimesta Engine
 
-Roadmap ini disusun dengan pendekatan **Graphics-first** untuk membangun **Arunimesta Engine** (2D/3D Vulkan 1.3/1.4, C++23 Named Modules) secara bertahap dan terukur. Setiap perpindahan fase dan penambahan dependensi eksternal **wajib mendapat persetujuan pemilik proyek** sesuai [AGENTS.md](../AGENTS.md).
+Roadmap ini disusun untuk membangun **Arunimesta Engine** (2D/3D ringan/*stylized*, Vulkan 1.3/1.4 Modern, C++23 Named Modules) secara bertahap dan terukur — dimulai dari fondasi RHI *graphics-first* hingga **Phase 4B**, lalu memprioritaskan arsitektur tooling `aru.ui` & `aru.editor` sebelum memperluas renderer 2D/3D dan multi-target (lihat [vision.md](vision.md) dan [ui-editor-architecture.md](ui-editor-architecture.md)). Setiap perpindahan fase dan penambahan dependensi eksternal **wajib mendapat persetujuan pemilik proyek** sesuai [AGENTS.md](../AGENTS.md).
 
 ---
 
@@ -14,10 +14,12 @@ Roadmap ini disusun dengan pendekatan **Graphics-first** untuk membangun **Aruni
 | **Phase 3A** | Vulkan 1.3/1.4 Bootstrap (dynamic loader, instance, surface, adapter, queue, device) | `aru.core:graphics.*` (`Types`, `Loader`, `Surface`, `Adapter`, `Queue`, `Device`, `Instance`) | `aru_core_graphics_tests` & `aru_sandbox.exe --smoke` lulus, 0 validation errors | Selesai |
 | **Phase 3B** | Swapchain, Command, Sync & Animated Clear Screen | `aru.core:graphics.*` (`Sync`, `Swapchain`, `Command`) | `aru_core_graphics_tests` 8/8 & `--smoke` (7 frame + 1× recreate), 0 validation errors/warnings | Selesai |
 | **Phase 4A** | Memori GPU (VMA `v3.5.0`), `:graphics.Buffer`, Staging Upload & *Deferred Destruction* | `aru.core:graphics.Buffer` (+ perluasan `Types`, `Command`, `Device`) | `aru_core_graphics_tests` 11/11 lulus, 256B round-trip `mismatches=0`, `allocationCount=0`, 0 validation errors/warnings | Selesai |
-| **Phase 4B** | Slang (`slangc` → SPIR-V), `Shader`, Dynamic Rendering `Pipeline`, Push Constants & *First Triangle* | `aru.core:graphics.*` (`Shader`, `Pipeline`) (+ perluasan `Types`, `Command`, `Device`) | *First Triangle* RGB teranimasi, **28/28 unit tests PASS** (`graphics` 13/13), 0 validation errors/warnings | Selesai |
-| **Phase 5** | Math Vulkan & **2D Renderer** | `aru.core:math.*`, `aru.renderer:render2d.*` | Render ribuan sprite 2D bertekstur + Camera2D | Berikutnya |
-| **Phase 6** | **3D Renderer** & Frame Graph | `aru.renderer:graph.*`, `aru.renderer:render3d.*` | Scene 3D bertekstur + pencahayaan PBR dasar + Camera3D interaktif | Belum dimulai |
-| **Phase 7** | Engine Core & Ekspansi Lintas Platform | `aru.engine:*`, backend Linux | Demo game mini 2D/3D end-to-end | Belum dimulai |
+| **Phase 4B** | Slang (`slangc` → SPIR-V), `Shader`, Dynamic Rendering `Pipeline`, Push Constants & *First Triangle* *(checkpoint fondasi RHI Vulkan)* | `aru.core:graphics.*` (`Shader`, `Pipeline`) (+ perluasan `Types`, `Command`, `Device`) | *First Triangle* RGB teranimasi, **28/28 unit tests PASS** (`graphics` 13/13), 0 validation errors/warnings | Selesai |
+| **Phase 5A** | Blueprint Visi, Arsitektur `aru.ui`/`aru.editor` & Wireframe/Mockup UI/UX | — (dokumen `vision.md`, `ui-editor-architecture.md`, penyelarasan arsitektur & roadmap) | Blueprint & wireframe 3 mode lengkap, tautan valid, nol kebocoran backend | Selesai (Blueprint) |
+| **Phase 5B** | Fondasi `aru.core:math.*` & `aru.ui` Headless Core + *Command Bus* / Undo-Redo | `aru.core:math.*`, `aru.ui:*` (di luar facade `aru`) | Math 2D/3D, `UiContext`, layout datar, widget inti, `ThemeTokens`, `UiDrawList`, & Undo/Redo 100% lulus CTest *headless* tanpa GPU | Berikutnya |
+| **Phase 5C** | UI Vulkan Renderer & `apps/editor` Wireframe Shell | `aru.core:graphics.Image` (minimal), `aru.editor:*`, `apps/editor` (`aru_editor.exe`) | `aru_editor.exe` mode *Wireframe* (`Creator`/`Builder`/`Systems`, docking, viewport *First Triangle*) + `--smoke`, 0 validation errors, **0 byte** editor di `aru` | Belum dimulai |
+| **Phase 6** | Modular 2D/3D Renderer Non-AAA & *Graphics Inspector* via UI | `aru.renderer:render2d.*`, `aru.renderer:graph.*`, `aru.renderer:render3d.*` | Sprite 2D + scene 3D ringan/*stylized* & pembuktian *Progressive Disclosure* membuka/merombak pass grafis di *Systems Mode*, 0 validation errors | Belum dimulai |
+| **Phase 7** | `aru.engine` (*Step-Loop*, Scene, *Visual Behavior*, *In-Engine Micro-Editors*) & Multi-Target (Linux + Web/WebGPU Profile) | `aru.engine:*`, backend Linux, profil Web/WASM + WebGPU | Demo game mini end-to-end dengan *micro-editor*, *step-loop*, & kesiapan profil Linux / WebGPU | Belum dimulai |
 
 ---
 
@@ -115,6 +117,7 @@ Roadmap ini disusun dengan pendekatan **Graphics-first** untuk membangun **Aruni
 ---
 
 ### Phase 4B — Slang, Shader, Dynamic Rendering Pipeline, Push Constants & *First Triangle* — Selesai
+- **Catatan Checkpoint:** Phase 4B menjadi ***checkpoint* fondasi RHI Vulkan**. Setelah milestone ini lulus, ekspansi rendering 2D/3D di-*pause* sementara agar arsitektur tooling UI & Editor (`Phase 5A–5C`) dibangun di atas fondasi yang bersih terlebih dahulu.
 - **Partisi Modul & Perluasan:**
   - `aru.core:graphics.Shader` — `ShaderTag`, `ShaderHandle`, `ShaderDesc`, `ShaderStageDesc` (+ record internal `ShaderRecord`), validasi magic number SPIR-V `0x07230203u`, dan penghancuran aman segera setelah pipeline selesai dikompilasi.
   - `aru.core:graphics.Pipeline` — `PipelineTag`, `PipelineHandle`, `PrimitiveTopology`, `PolygonMode`, `CullMode`, `FrontFace`, `BlendMode`, `PushConstantRange`, `GraphicsPipelineDesc` (+ record internal `PipelineRecord`, `PendingPipelineDestroy`) berbasis Vulkan 1.3 Dynamic Rendering dengan dynamic viewport/scissor dan *vertex input state* kosong untuk **BDA vertex pulling**.
@@ -132,34 +135,54 @@ Roadmap ini disusun dengan pendekatan **Graphics-first** untuk membangun **Aruni
 
 ---
 
-### Phase 5 — Core Math & 2D Renderer (`aru.core:math.*`, `aru.renderer:render2d.*`) — Berikutnya
+### Phase 5A — Blueprint Visi, Arsitektur `aru.ui`/`aru.editor` & Wireframe/Mockup UI/UX — Selesai (Blueprint)
+- **Deliverable:**
+  - [docs/vision.md](vision.md) — model produk hybrid (library C++23 + `apps/editor`, 2D+3D non-AAA, tooling UI dulu), 4 pilar keunikan Arunimesta, perbandingan ringkas terhadap engine populer, serta strategi 1 codebase / 1 editor multi-target (*step-based main loop* & I/O siap sinkron/asinkron).
+  - [docs/ui-editor-architecture.md](ui-editor-architecture.md) — cetak biru Opsi A (*Custom Zero-Virtualism UI* `aru.ui` & *Modular Workspace Shell* `aru.editor` di luar facade `aru`), 4 lapisan internal `aru.ui`, alur *Wireframe → Mockup → Implementasi*, wireframe ASCII 3 mode (`Creator`, `Builder`, `Systems`), serta kontrak `ThemeTokens`.
+  - Penyelarasan [docs/architecture.md](architecture.md), [docs/roadmap.md](roadmap.md), dan [README.md](../README.md).
+- **Catatan Iterasi *Mockup*:** Blueprint dan wireframe arsitektur sudah selesai; iterasi *mockup* visual opsional (nilai final `ThemeTokens` bersama UI/UX designer atau eksplorasi visual) dapat dilakukan sebelum atau paralel dengan **Phase 5B** tanpa menghambat implementasi *headless core*.
+- **Verifikasi:** Audit tautan Markdown relatif, kepatuhan konvensi `AGENTS.md`, diagram Mermaid bebas tag HTML, dan nol kebocoran simbol backend/exception/`virtual` pada seluruh contoh kode.
+
+---
+
+### Phase 5B — Fondasi `aru.core:math.*` & `aru.ui` Headless Core — Berikutnya
 - **Partisi Modul:**
-  - `aru.core:math.*` — `Vec2/3/4`, `Mat3/4`, `Quat`, `Transform`, proyeksi orthographic & perspective standar Vulkan (Y-flip/depth `[0, 1]`).
-  - `aru.core:graphics.Image` — `Image`, `ImageView`, `Sampler` di dalam `ResourcePool` + upload staging.
+  - `aru.core:math.*` — value types matematika 2D/3D (`Vec2`, `Vec3`, `Vec4`, `Mat3`, `Mat4`, `Quat`, `Rect`, utilitas transformasi & proyeksi standar Vulkan depth `[0, 1]`).
+  - `aru.ui:*` *(opsional, di luar facade `aru`)* — 4 lapisan internal: *Core State & Input Routing* (`UiContext`, `WidgetId`, hover/active/focus, keyboard nav, shortcut/clipboard), *Data-Oriented Layout Engine* (flat array: Flex/Stack/Grid/Split/Docking), widget inti (`Panel`, `TabBar`, `DockSpace`, `Button`, `Toggle`, `Slider`, `InputField`, `TreeView`, `PropertyInspector`, *Viewport Slot*, *Node/Graph Canvas*), serta `ThemeTokens` (*wireframe neutral*) dan `UiDrawList` independen GPU.
+  - Fondasi *Command Bus* & *Transactional Undo/Redo* deterministik tanpa `virtual` / `std::function`.
+- **Verifikasi:** 100% lulus unit test CTest **headless** (tanpa window/GPU), build Debug & Release hijau, serta dipastikan `aru` runtime facade tidak mengekspor maupun menautkan `aru.ui`.
+- **Evaluasi Kecil:** Perluasan event teks Unicode pada `aru.core:windowing.Event` untuk kebutuhan `InputField` (dimintakan persetujuan sebelum implementasi bila mengubah tanda tangan API publik `windowing`).
+
+---
+
+### Phase 5C — UI Vulkan Renderer & `apps/editor` Wireframe Shell — Belum dimulai
+- **Partisi Modul & Target:**
+  - `aru.core:graphics.Image` minimal — `Image`, `ImageView`, `Sampler` di dalam `ResourcePool` + upload staging untuk font atlas MSDF dan *viewport render target*.
+  - Backend render `UiDrawList` berbasis Vulkan (**BDA + SDF** untuk primitif tajam + **MSDF** untuk teks multi-zoom).
+  - `aru.editor:*` *(di luar facade `aru`)* & target executable `apps/editor` (`aru_editor.exe`).
+- **Deliverable:** `aru_editor.exe` interaktif dalam mode visual *Wireframe* dengan *Layer Switcher* (`Creator` | `Builder` | `Systems`), *Target Profile Switcher*, docking dasar, dan *Viewport Slot* yang menampilkan *First Triangle* hasil render offscreen.
+- **Verifikasi:** Uji interaktif & mode `--smoke`, **0 Vulkan validation errors**, *zero-leak* (`allocationCount == 0`, seluruh pool kosong saat exit), serta verifikasi **0 byte** kode Editor di build runtime `aru`.
+- **Evaluasi Dependensi:** Font rasterizer / generator atlas MSDF (atau atlas font pra-bangun ringan) bila disetujui pemilik proyek.
+
+---
+
+### Phase 6 — Modular 2D/3D Renderer Non-AAA & *Graphics Inspector* via UI — Belum dimulai
+- **Partisi Modul:**
   - `aru.renderer:render2d.*` — `Texture2D`, `Camera2D`, `SpriteBatch`, descriptor indexing / bindless texture array.
-- **Deliverable:** Batch renderer 2D mampu menggambar sprite bertekstur dengan alpha blending, tint warna, rotasi, skala, dan *camera pan/zoom*.
-- **Verifikasi:** Demo stress test ribuan sprite 2D berjalan lancar dengan draw call ter-batch & 0 validation errors.
-- **Evaluasi Dependensi:** Loader gambar ringan (mis. `stb_image` atau parser PNG/BMP sendiri) jika disetujui user.
+  - `aru.renderer:graph.FrameGraph` — deklarasi pass, resource lifetime, & transisi barrier Sync2 otomatis.
+  - `aru.renderer:render3d.*` — `Camera3D`, mesh ringan, material & pencahayaan 3D *stylized*/indie (prioritas bukan 3D AAA).
+- **Deliverable:** Rendering sprite 2D bertekstur dan scene 3D ringan/*stylized* terintegrasi ke *Viewport Slot* Editor, ditambah **pembuktian *Progressive Disclosure***: membuka, menginspeksi, dan merombak pass grafis langsung dari **Systems Mode** (*Render Graph Inspector* + *memory budget*).
+- **Verifikasi:** Stress test sprite 2D & scene 3D ringan tanpa z-fighting, perubahan pass dari UI tervalidasi aman, 0 Vulkan validation errors.
+- **Evaluasi Dependensi:** Loader gambar ringan (mis. `stb_image`) dan loader model 3D (mis. `cgltf` / `fastgltf`) atas persetujuan user.
 
 ---
 
-### Phase 6 — 3D Renderer & Frame Graph (`aru.renderer:graph.*`, `aru.renderer:render3d.*`)
-- **Partisi Modul:**
-  - `aru.renderer:graph.FrameGraph` — deklarasi pass, resource lifetime & transisi barrier Sync2 otomatis.
-  - `aru.renderer:render3d.Camera` — `Camera3D` (perspective Vulkan, kontrol FPS/orbit).
-  - `aru.renderer:render3d.Mesh` — vertex/index mesh, normal, UV, tangent, frustum culling dasar.
-  - `aru.renderer:render3d.Material` — material PBR dasar (albedo, metallic/roughness, normal map) + lighting directional/point.
-- **Deliverable:** Scene 3D bertekstur dengan depth buffer, pencahayaan PBR dasar, dan kamera interaktif.
-- **Verifikasi:** Demo scene 3D tanpa z-fighting, barrier Sync2 terverifikasi 0 validation errors.
-- **Evaluasi Dependensi:** Loader model 3D (mis. `cgltf` / `fastgltf`) atas persetujuan user.
-
----
-
-### Phase 7 — Engine Core & Ekspansi Lintas Platform (`aru.engine:*`)
+### Phase 7 — `aru.engine`, *Visual Behavior*, *Micro-Editors* & Ekspansi Multi-Target — Belum dimulai
 - **Partisi Modul & Fitur:**
-  - `aru.engine:App` & fixed-timestep game loop (pemisahan update tetap & interpolasi render).
-  - `aru.engine:Scene` — entity/component storage (ECS sederhana), hierarchy transform.
-  - `aru.engine:Asset` — asset registry & hot-reload shader.
-  - Evaluasi modul tambahan: Audio, Physics, Debug UI (mis. ImGui docking), dan **backend Linux (Wayland/X11)** di `engine/sources/core/windowing/linux/`.
-- **Deliverable:** Demo game mini 2D/3D end-to-end berjalan stabil di Windows (dan fondasi Linux bila dijadwalkan).
-- **Verifikasi:** Uji main interaktif, stabilitas memori jangka panjang, dan build lintas preset (GCC/Clang/MSVC).
+  - `aru.engine:App` & ***Step-based Main Loop*** (`init`, `tick(dt)`, `render`, `shutdown`) + fixed-timestep simulation.
+  - `aru.engine:Scene` — entity/component storage sederhana, hierarchy transform, dan integrasi *Visual Behavior* (*zero-syntax entry*) di atas *Node/Graph Canvas*.
+  - `aru.engine:Asset` — kontrak `Asset/IO` siap sinkron & asinkron, registry, serta hot-reload shader Slang.
+  - *In-Engine Asset Micro-Editors* pasang-lepas (sprite/2D, 3D blockout/UV, material/shader, timeline animasi).
+  - **Ekspansi Multi-Target:** backend **Linux (Wayland/X11)** di `engine/sources/core/windowing/linux/` dan **profil Web (WASM + WebGPU)** terpisah lewat CMake *compile/link-time* + target shader Slang `WGSL` (dengan menjaga profil *Dedicated Vulkan* tetap penuh tanpa dipangkas).
+- **Deliverable:** Demo game mini 2D/3D *end-to-end* yang dibangun di dalam `aru_editor.exe` (termasuk *micro-editor* & *Visual Behavior*) serta pembuktian fondasi multi-target Linux dan WebGPU.
+- **Verifikasi:** Uji interaktif lintas mode (`Creator`/`Builder`/`Systems`), stabilitas memori jangka panjang, dan build lintas preset (GCC/Clang/MSVC + target baru saat dijadwalkan).

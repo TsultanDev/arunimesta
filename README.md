@@ -8,13 +8,13 @@
 <img src="https://img.shields.io/badge/CMake-3.28%2B-064F8C.svg" alt="CMake 3.28+">
 <img src="https://img.shields.io/badge/Vulkan-1.3%2F1.4-AC162C.svg" alt="Vulkan 1.3/1.4">
 <img src="https://img.shields.io/badge/Platform-Windows%20x64-lightgrey.svg" alt="Windows x64">
-<img src="https://img.shields.io/badge/Status-Phase%204B-orange.svg" alt="Phase 4B">
+<img src="https://img.shields.io/badge/Status-Phase%205A-orange.svg" alt="Phase 5A">
 
 </div>
 
-**Arunimesta** adalah game engine **2D/3D berbasis Vulkan 1.3/1.4 Modern** (prioritas *Graphics-first*) yang dibangun dari nol dengan **C++23 Named Modules (`.cppm`)**, CMake ≥ 3.28, dan Ninja.
+**Arunimesta** adalah game engine **modular 2D/3D ringan/*stylized*** dengan filosofi ***"Low Floor, No Ceiling"*** (model hybrid: library C++23 terlebih dahulu dengan GUI Editor `apps/editor` opsional yang terpisah tegas — **0 byte** di build rilis game) dan pendekatan ***Target-First Graphics*** berbasis **Vulkan 1.3/1.4 Modern**, dibangun dari nol menggunakan **C++23 Named Modules (`.cppm`)**, CMake ≥ 3.28, dan Ninja.
 
-Arsitektur inti memakai primary module `aru.core` (partisi `aru.core:<subnamespace>.<Type>` dengan namespace `aru::<subnamespace>` tanpa prefiks `core::`), facade publik `aru`, model kepemilikan hybrid (`Owner<T>` + `handle::T` untuk hierarki inti serta `ResourcePool` + `GenerationalHandle` untuk resource GPU dinamis), error handling berbasis `std::expected`, **Zero Exceptions** (`-fno-exceptions` / `/EHs-c-` + `_HAS_EXCEPTIONS=0`), dan **Zero Virtualism** (tanpa `virtual`, RTTI/`-fno-rtti`/`/GR-`, maupun `std::function`).
+Arsitektur runtime memakai primary module `aru.core` (partisi `aru.core:<subnamespace>.<Type>` dengan namespace `aru::<subnamespace>` tanpa prefiks `core::`), facade publik `aru`, model kepemilikan hybrid (`Owner<T>` + `handle::T` untuk hierarki inti serta `ResourcePool` + `GenerationalHandle` untuk resource GPU dinamis), error handling berbasis `std::expected`, **Zero Exceptions** (`-fno-exceptions` / `/EHs-c-` + `_HAS_EXCEPTIONS=0`), dan **Zero Virtualism** (tanpa `virtual`, RTTI/`-fno-rtti`/`/GR-`, maupun `std::function`). Tooling opsional (`aru.ui` & `aru.editor`) berada di luar facade runtime `aru`.
 
 ## Status Saat Ini
 
@@ -24,8 +24,9 @@ Arsitektur inti memakai primary module `aru.core` (partisi `aru.core:<subnamespa
 - **Phase 3A (Selesai):** Bootstrap Vulkan 1.3/1.4 `aru.core:graphics.*` (`Types`, `Loader`, `Surface`, `Adapter`, `Queue`, `Device`, `Instance`) dengan isolasi penuh header Vulkan (`vulkan_internal.hpp`, `VK_NO_PROTOTYPES`), dynamic loading `vulkan-1.dll` / `libvulkan.so.1` tanpa link `vulkan-1.lib`, validasi `ValidationMode`, deduplikasi queue family, bootstrap graphics di `aru_sandbox.exe`, dan unit test `aru_core_graphics_tests`.
 - **Phase 3B (Selesai):** `Sync` (`BinarySemaphore`, `TimelineSemaphore`), `Swapchain` (semaphore *render-finished* per-image & `recreate()` aman), `Command` (`CommandPool`, `CommandBuffer`, Sync2 barrier, Dynamic Rendering clear), perluasan `Types`/`Queue`/`Device`, *animated clear screen* 2 *frames-in-flight* di `aru_sandbox.exe` (tahan resize/minimize + mode `--smoke` 7 frame & 1× recreate), serta `aru_core_graphics_tests` (8/8 lulus, 0 validation errors/warnings).
 - **Phase 4A (Selesai):** Integrasi **VulkanMemoryAllocator `v3.5.0`** header-only (`FetchContent`, `SYSTEM PRIVATE`, tanpa link `vulkan-1.lib`), partisi `aru.core:graphics.Buffer` berbasis `ResourcePool` + `GenerationalHandle`, perluasan `Types`/`Command`/`Device` (`copyBuffer`, `bufferBarrier`, `uploadBufferData`, `deferDestroyBuffer`, `collectDeferredDestructions`, `memoryStats`), smoke buffer Phase 4A di `aru_sandbox.exe --smoke`, dan `aru_core_graphics_tests` (11/11 lulus, 256B round-trip `mismatches=0`, `allocationCount=0`, 0 validation errors/warnings).
-- **Phase 4B (Selesai):** Otomasi shader **Slang (`slangc` → SPIR-V 1.6)** via [shaders/CMakeLists.txt](shaders/CMakeLists.txt) (`aru_shaders`, `triangle.slang`), partisi `aru.core:graphics.Shader` & `aru.core:graphics.Pipeline` (*Dynamic Rendering*, *BDA vertex pulling*, *push constants*), perluasan `Types`/`Command`/`Device` (`setViewport`, `setScissor`, `bindGraphicsPipeline`, `pushConstants`, `bindIndexBuffer`, `draw`, `drawIndexed`, *deferred destruction* terpadu buffer & pipeline), **animated RGB *First Triangle*** di `aru_sandbox.exe` (`--smoke`: 7 frame segitiga + 1× recreate, *zero-leak*), serta **28/28 unit tests PASS** (`base` 8/8, `windowing` 7/7, `graphics` 13/13; Debug & Release 0 error / 0 warning / 0 validation errors & warnings).
-- **Phase 5 (Berikutnya):** Math Vulkan (`aru.core:math.*`), `Image`/`Sampler` (`aru.core:graphics.Image`), dan **2D Renderer** (`aru.renderer:render2d.*`).
+- **Phase 4B (Selesai):** Otomasi shader **Slang (`slangc` → SPIR-V 1.6)** via [shaders/CMakeLists.txt](shaders/CMakeLists.txt) (`aru_shaders`, `triangle.slang`), partisi `aru.core:graphics.Shader` & `aru.core:graphics.Pipeline` (*Dynamic Rendering*, *BDA vertex pulling*, *push constants*), perluasan `Types`/`Command`/`Device` (`setViewport`, `setScissor`, `bindGraphicsPipeline`, `pushConstants`, `bindIndexBuffer`, `draw`, `drawIndexed`, *deferred destruction* terpadu buffer & pipeline), **animated RGB *First Triangle*** di `aru_sandbox.exe` (`--smoke`: 7 frame segitiga + 1× recreate, *zero-leak*), serta **28/28 unit tests PASS** (`base` 8/8, `windowing` 7/7, `graphics` 13/13; Debug & Release 0 error / 0 warning / 0 validation errors & warnings) — *checkpoint fondasi RHI Vulkan*.
+- **Phase 5A (Selesai — Blueprint):** Penyusunan visi produk & 4 pilar keunikan ([docs/vision.md](docs/vision.md)), cetak biru arsitektur tooling `aru.ui` & `aru.editor` dengan alur *Wireframe → Mockup → Implementasi* dan kontrak `ThemeTokens` ([docs/ui-editor-architecture.md](docs/ui-editor-architecture.md)), serta penyelarasan [docs/architecture.md](docs/architecture.md) dan [docs/roadmap.md](docs/roadmap.md).
+- **Phase 5B (Berikutnya):** Fondasi `aru.core:math.*` (`Vec2/3/4`, `Mat3/4`, `Quat`, `Rect`), `aru.ui` *headless core* (4 lapisan + `ThemeTokens` + `UiDrawList`), serta *Command Bus* + *Undo/Redo* (100% teruji CTest tanpa GPU).
 
 ## Build, Test, dan Run
 
@@ -66,6 +67,8 @@ ctest --preset msvc-test-debug
 ## Dokumentasi
 
 - [AGENTS.md](AGENTS.md) — Protokol orkestrasi & aturan kerja
+- [Visi Produk](docs/vision.md) — 4 pilar keunikan Arunimesta, *Progressive Disclosure*, & strategi multi-target
+- [Arsitektur `aru.ui` & `aru.editor`](docs/ui-editor-architecture.md) — Cetak biru *Custom Zero-Virtualism UI*, wireframe 3 mode, & `ThemeTokens`
 - [Panduan Build](docs/building.md) — Prasyarat, preset CMake, target, & troubleshooting
 - [Referensi API Base](docs/api/base.md) — Dokumentasi lengkap `aru.core:base.*` & facade `aru`
 - [Referensi API Windowing](docs/api/windowing.md) — Dokumentasi lengkap `aru.core:windowing.*`

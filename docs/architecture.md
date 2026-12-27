@@ -1,39 +1,56 @@
 # Arsitektur Besar — Arunimesta Engine
 
-**Arunimesta** adalah game engine **2D/3D berbasis Vulkan 1.3/1.4 Modern** dengan prioritas pengembangan **Graphics-first**, dibangun dari nol menggunakan **C++23 Named Modules (`.cppm`)**, CMake ≥ 3.28, dan Ninja.
+**Arunimesta** adalah game engine **2D/3D ringan/*stylized* modular berbasis Vulkan 1.3/1.4 Modern** yang dibangun dari nol menggunakan **C++23 Named Modules (`.cppm`)**, CMake ≥ 3.28, dan Ninja. Fondasi RHI Vulkan dibangun *graphics-first* terlebih dahulu, lalu diperluas dengan lapisan tooling modular (`aru.ui` & `aru.editor`) yang terpisah tegas dari runtime game.
 
 ---
 
 ## 1. Visi & Prinsip Desain
 
-1. **Graphics-First, 2D & 3D:** Fokus awal diarahkan ke fondasi RHI Vulkan modern dan pipeline rendering 2D/3D yang kokoh sebelum sistem gameplay tingkat tinggi (ECS, audio, physics, editor).
+1. **Hybrid Modular & *Progressive Disclosure* ("Low Floor, No Ceiling"):** Engine dibangun sebagai library C++23 terlebih dahulu dengan GUI Editor (`apps/editor`) opsional di atasnya. Fitur diekspos bertingkat melalui mode **Creator** (ramah pemula / *zero-syntax*), **Builder** (komponen kustom, modul C++23, shader), dan **Systems** (akses penuh ke *Render Graph*, *pipeline*, dan *memory budget*). Lihat [vision.md](vision.md).
 2. **C++23 Named Modules Sejak Hari Pertama:** Mengeliminasi ketergantungan header klasik antar-modul internal, memperketat batas antarmuka publik, dan menjaga arah dependensi tetap asiklik.
-3. **Platform-Agnostic Public API:** Seluruh API publik engine tidak membocorkan tipe OS atau Vulkan. Backend Win32 Unicode (`...W`) diimplementasikan terlebih dahulu, dengan batas modul yang siap menerima backend Linux (Wayland/X11).
-4. **Hybrid Ownership, Zero Exceptions & Zero Virtualism:** Kepemilikan memori bersifat eksplisit dan deterministik (`Owner<T>` + `handle::T` untuk hierarki inti, `ResourcePool` + `GenerationalHandle` untuk resource GPU dinamis, value types untuk math/desc/flags). Penanganan error memakai `std::expected<T, Error>` tanpa C++ exceptions, serta seluruh desain menghindari `virtual`, vtable, RTTI, dan `std::function`.
-5. **Minimal & Terkendali:** Vulkan dimuat secara dinamis (`vulkan-1.dll`), sementara library pihak ketiga hanya ditambahkan jika memberikan nilai nyata dan telah disetujui pemilik proyek.
+3. **Platform-Agnostic Public API & *Step-based Main Loop*:** Seluruh API publik engine tidak membocorkan tipe OS atau Vulkan. Backend Win32 Unicode (`...W`) diimplementasikan terlebih dahulu, dengan batas modul siap Linux (Wayland/X11) serta kontrak siklus *step-based* (`init`, `tick(dt)`, `render`, `shutdown`) dan I/O siap sinkron/asinkron agar kompatibel dengan loop native maupun *requestAnimationFrame* Browser/WASM.
+4. ***Target-First Graphics* (Anti Rata-Bawah):** Memanfaatkan penuh Vulkan 1.3/1.4 Modern (*Dynamic Rendering*, *Synchronization2*, *Timeline Semaphores*, *BDA*, *Descriptor Indexing*) pada profil Desktop tanpa dikebiri, sambil menyediakan jalur profil Web (WASM + WebGPU) terpisah lewat CMake *compile/link-time* dan shader **Slang (`slangc`)** multi-target.
+5. **Hybrid Ownership, Zero Exceptions & Zero Virtualism:** Kepemilikan memori bersifat eksplisit dan deterministik (`Owner<T>` + `handle::T` untuk hierarki inti, `ResourcePool` + `GenerationalHandle` untuk resource GPU dinamis, value types untuk math/desc/flags). Penanganan error memakai `std::expected<T, Error>` tanpa C++ exceptions, serta seluruh desain menghindari `virtual`, vtable, RTTI, dan `std::function`.
+6. **Pemisahan Tegas Tooling dari Runtime:** Primary module opsional `aru.ui` (`namespace aru::ui`) dan `aru.editor` (`namespace aru::editor`) berada di luar facade `aru`, sehingga build rilis game membawa **0 byte** kode Editor maupun widget tooling. Lihat [ui-editor-architecture.md](ui-editor-architecture.md).
+7. **Minimal & Terkendali:** Vulkan dimuat secara dinamis (`vulkan-1.dll`), sementara library pihak ketiga hanya ditambahkan jika memberikan nilai nyata dan telah disetujui pemilik proyek.
 
 ---
 
-## 2. Arsitektur 5-Layer & Aturan Dependensi
+## 2. Arsitektur 5-Layer Runtime, Tooling Opsional & Aturan Dependensi
 
-Seluruh sistem disusun dalam 5 layer tegas. Layer lebih rendah **dilarang** meng-import layer lebih tinggi.
+Seluruh sistem runtime disusun dalam 5 layer tegas. Layer lebih rendah **dilarang** meng-import layer lebih tinggi. Di samping runtime, terdapat **Tooling Layer Opsional** (`aru.ui`, `aru.editor`, `apps/editor`) yang **tidak masuk** ke facade `aru` (**0 byte** editor pada build rilis game).
 
 ```mermaid
 flowchart TB
-    Sandbox["apps/sandbox<br/>(Executable — import aru;)"]
+    Sandbox["apps/sandbox (Executable — import aru;)"]
+    EditorApp["apps/editor (aru_editor.exe — Tooling Only)"]
 
-    subgraph Engine["Arunimesta Engine (Facade: export module aru;)"]
-        L5["Layer 5: Engine & Scene<br/>Primary: aru.engine<br/>Namespace: aru::engine<br/>(App, Loop, Scene/ECS, Camera, Asset)"]
-        L4["Layer 4: High-Level Renderer (2D & 3D)<br/>Primary: aru.renderer<br/>Namespaces: aru::renderer, aru::render2d, aru::render3d<br/>(Frame Graph, Sprite Batch, PBR 3D)"]
-        L3["Layer 3: Graphics / RHI — Vulkan 1.3/1.4<br/>Primary: aru.core (partisi :graphics.*)<br/>Namespace: aru::graphics<br/>(Loader, Instance, Surface, Adapter, Device, Queue, Swapchain, Sync, Pool, Pipeline)"]
-        L2["Layer 2: Platform / Windowing<br/>Primary: aru.core (partisi :windowing.*)<br/>Namespace: aru::windowing<br/>(Context, Window, Event, Input, DynLib — Win32 dulu, siap Linux)"]
-        L1["Layer 1: Foundation & Math<br/>Primary: aru.core (partisi :base.*, :math.*)<br/>Namespaces: aru::base, aru::math<br/>(Types, Owner, Error, Log, Flags, ResourcePool, GenHandle, Vec/Mat/Quat)"]
+    subgraph Tooling["Tooling Layer Opsional (DI LUAR facade aru — 0 byte di build game)"]
+        EdMod["aru.editor (namespace aru::editor)\nLayer Switcher, Command Bus, Undo/Redo, Tool Slots"]
+        UiMod["aru.ui (namespace aru::ui)\nCore State, Layout, Widgets, ThemeTokens, UiDrawList"]
+    end
+
+    subgraph Engine["Arunimesta Runtime (Facade: export module aru;)"]
+        L5["Layer 5: Engine & Scene\nPrimary: aru.engine | aru::engine\n(Step Loop, Scene/ECS, Camera, Asset, Visual Behavior)"]
+        L4["Layer 4: High-Level Renderer (2D & 3D Stylized)\nPrimary: aru.renderer | aru::renderer, render2d, render3d\n(Frame Graph, Sprite Batch, Stylized 3D)"]
+        L3["Layer 3: Graphics / RHI — Vulkan 1.3/1.4\nPrimary: aru.core (:graphics.*) | aru::graphics\n(Loader, Instance, Surface, Adapter, Device, Queue, Swapchain, Sync, Buffer, Shader, Pipeline)"]
+        L2["Layer 2: Platform / Windowing\nPrimary: aru.core (:windowing.*) | aru::windowing\n(Context, Window, Event, Input, DynLib — Win32 dulu, siap Linux)"]
+        L1["Layer 1: Foundation & Math\nPrimary: aru.core (:base.*, :math.*) | aru::base, aru::math\n(Types, Owner, Error, Log, Flags, ResourcePool, GenHandle, Vec/Mat/Quat)"]
     end
 
     Sandbox --> L5
     Sandbox --> L4
     Sandbox --> L3
     Sandbox --> L2
+    EditorApp --> EdMod
+    EditorApp --> UiMod
+    EditorApp --> L3
+    EdMod --> UiMod
+    EdMod --> L5
+    EdMod --> L4
+    EdMod --> L3
+    UiMod --> L2
+    UiMod --> L1
     L5 --> L4
     L5 --> L2
     L5 --> L1
@@ -49,12 +66,15 @@ flowchart TB
 | Layer / Subsistem | Boleh Meng-import | Dilarang Meng-import |
 | :--- | :--- | :--- |
 | `aru.core:base.*` | Standard Library C++23 | Semua partisi lain |
-| `aru.core:math.*` | `aru.core:base.*` | `windowing`, `graphics`, `renderer`, `engine` |
-| `aru.core:windowing.*` | `aru.core:base.*` | `graphics`, `renderer`, `engine` |
-| `aru.core:graphics.*` | `aru.core:base.*`, `aru.core:math.*`, `aru.core:windowing.*` | `renderer`, `engine` |
-| `aru.renderer:*` | `aru.core` (`base`, `math`, `graphics`) | `windowing` (kecuali lewat kontrak ukuran/surface), `engine` |
-| `aru.engine:*` | `aru.core`, `aru.renderer` | `apps/*` |
-| `apps/sandbox` | `aru` (atau primary module spesifik) | Detail internal privat engine |
+| `aru.core:math.*` | `aru.core:base.*` | `windowing`, `graphics`, `renderer`, `engine`, `ui`, `editor` |
+| `aru.core:windowing.*` | `aru.core:base.*` | `graphics`, `renderer`, `engine`, `ui`, `editor` |
+| `aru.core:graphics.*` | `aru.core:base.*`, `aru.core:math.*`, `aru.core:windowing.*` | `renderer`, `engine`, `ui`, `editor` |
+| `aru.renderer:*` | `aru.core` (`base`, `math`, `graphics`) | `windowing` (kecuali lewat kontrak ukuran/surface), `engine`, `ui`, `editor` |
+| `aru.engine:*` | `aru.core`, `aru.renderer` | `ui`, `editor`, `apps/*` |
+| `aru.ui:*` *(opsional)* | `aru.core` (`base`, `math`, `windowing` *events/input*) | `aru.core:graphics.*`, `renderer`, `engine`, `editor`, `apps/*` |
+| `aru.editor:*` *(opsional)* | `aru.core`, `aru.ui`, `aru.renderer`, `aru.engine` | `apps/*`, detail internal privat backend OS/GPU |
+| `apps/sandbox` | `aru` (atau primary module runtime spesifik) | `aru.ui`, `aru.editor`, detail internal privat engine |
+| `apps/editor` (`aru_editor.exe`) | `aru.core`, `aru.ui`, `aru.renderer`, `aru.engine`, `aru.editor` | Detail internal privat backend OS/GPU |
 
 ---
 
@@ -73,8 +93,10 @@ Kata **`core`** hanya dipakai untuk **folder** (`engine/modules/core/`, `engine/
 | `aru.renderer` | `aru.renderer:graph.FrameGraph` | `aru::renderer` | Frame graph & orkestrasi render pass |
 | `aru.renderer` | `aru.renderer:render2d.SpriteBatch` | `aru::render2d` | Renderer 2D (menghindari identifier angka `2d`) |
 | `aru.renderer` | `aru.renderer:render3d.MeshPass` | `aru::render3d` | Renderer 3D (menghindari identifier angka `3d`) |
-| `aru.engine` | `aru.engine:Scene` | `aru::engine` | App, fixed-timestep loop, ECS/scene, asset |
-| `aru` | `export module aru;` | — | Facade yang me-re-export `aru.core`, `aru.renderer`, `aru.engine` |
+| `aru.engine` | `aru.engine:Scene` | `aru::engine` | App (*step-based loop*), ECS/scene, asset, *Visual Behavior* |
+| `aru.ui` *(opsional)* | `aru.ui:Context` | `aru::ui` | Tooling UI *headless* (state, layout, widget, `ThemeTokens`, `UiDrawList`) — **di luar facade `aru`** |
+| `aru.editor` *(opsional)* | `aru.editor:Workspace` | `aru::editor` | *Modular Workspace Shell* (`Creator`/`Builder`/`Systems`, *Command Bus*, Undo/Redo) — **di luar facade `aru`** |
+| `aru` | `export module aru;` | — | Facade runtime yang hanya me-re-export `aru.core`, `aru.renderer`, `aru.engine` (**0 byte** `aru.ui`/`aru.editor`) |
 
 ### Alur Factory → Product Tanpa Siklus Impor
 
@@ -316,37 +338,46 @@ arunimesta/
 │   └── function/function
 ├── docs/
 │   ├── architecture.md             # Dokumen ini
+│   ├── vision.md                   # Visi produk, 4 pilar, & strategi multi-target
+│   ├── ui-editor-architecture.md   # Cetak biru aru.ui, aru.editor, wireframe, & ThemeTokens
 │   ├── roadmap.md                  # Roadmap bertahap Phase 0–7
 │   ├── coding-style.md             # Konvensi kode & anatomi file
 │   ├── building.md                 # Panduan build, preset CMake, & test
 │   └── api/
 │       ├── base.md                 # Referensi API aru.core:base.*
-│       └── windowing.md            # Referensi API aru.core:windowing.*
-├── engine/                         # (Langkah 2+) Library utama (`aru.core`, `aru.renderer`, `aru.engine`, `aru`)
+│       ├── windowing.md            # Referensi API aru.core:windowing.*
+│       └── graphics.md             # Referensi API aru.core:graphics.* (Phase 3A–4B)
+├── engine/                         # Library runtime (`aru.core`, `aru.renderer`, `aru.engine`, `aru`) + tooling opsional (`aru.ui`, `aru.editor`)
 │   ├── CMakeLists.txt
 │   ├── modules/
-│   │   ├── aru.cppm                # export module aru; (facade publik)
+│   │   ├── aru.cppm                # export module aru; (facade runtime publik — 0 byte tooling)
 │   │   ├── core/
 │   │   │   ├── lib.cppm            # export module aru.core;
 │   │   │   ├── base/               # aru.core:base.*
-│   │   │   ├── math/               # aru.core:math.*
+│   │   │   ├── math/               # (Phase 5B) aru.core:math.*
 │   │   │   ├── windowing/          # aru.core:windowing.*
 │   │   │   └── graphics/           # aru.core:graphics.*
-│   │   ├── renderer/               # (Phase 5+) aru.renderer:*
-│   │   └── engine/                 # (Phase 7) aru.engine:*
-│   └── sources/                    # Implementation units (.cpp, `module aru.core;`)
+│   │   ├── renderer/               # (Phase 6) aru.renderer:*
+│   │   ├── engine/                 # (Phase 7) aru.engine:*
+│   │   ├── ui/                     # (Phase 5B, opsional) aru.ui:* — di luar facade aru
+│   │   └── editor/                 # (Phase 5C+, opsional) aru.editor:* — di luar facade aru
+│   └── sources/                    # Implementation units (.cpp)
 │       ├── core/
 │       │   ├── base/
 │       │   ├── math/
 │       │   ├── windowing/
 │       │   │   └── win32/          # Backend Win32 Unicode (...W)
 │       │   └── graphics/
+│       │       └── vulkan/         # Backend Vulkan 1.3/1.4 & VMA
 │       ├── renderer/
-│       └── engine/
+│       ├── engine/
+│       ├── ui/                     # (Phase 5B, opsional) Implementasi aru.ui
+│       └── editor/                 # (Phase 5C+, opsional) Implementasi aru.editor
 ├── apps/
-│   └── sandbox/                    # (Langkah 2+) Executable demo & smoke test
-├── tests/                          # (Langkah 2+) Automated unit tests
-├── shaders/                        # (Phase 4+) Source shader (.slang / .glsl)
+│   ├── sandbox/                    # Executable demo & smoke test runtime
+│   └── editor/                     # (Phase 5C+) aru_editor.exe — host GUI Editor
+├── tests/                          # Automated unit tests
+├── shaders/                        # Source shader Slang (.slang -> SPIR-V / multi-target)
 └── assets/                         # Aset & logo proyek
 ```
 
@@ -355,8 +386,11 @@ arunimesta/
 ## 8. Referensi Terkait
 
 - [AGENTS.md](../AGENTS.md) — Aturan orkestrasi *human-in-the-loop* & Definition of Done
+- [vision.md](vision.md) — Visi produk, 4 pilar keunikan, & prinsip 1 codebase multi-target
+- [ui-editor-architecture.md](ui-editor-architecture.md) — Cetak biru `aru.ui` & `aru.editor`, wireframe 3 mode, & kontrak `ThemeTokens`
 - [roadmap.md](roadmap.md) — Urutan pengembangan Phase 0–7 & milestone verifikasi
 - [coding-style.md](coding-style.md) — Konvensi penamaan, formatting, dan anatomi `.cppm` / `.cpp`
 - [building.md](building.md) — Prasyarat toolchain, flag compiler, preset, & pengujian
 - [api/base.md](api/base.md) — Referensi API `aru.core:base.*`
 - [api/windowing.md](api/windowing.md) — Referensi API `aru.core:windowing.*`
+- [api/graphics.md](api/graphics.md) — Referensi API `aru.core:graphics.*` (Phase 3A–4B)
