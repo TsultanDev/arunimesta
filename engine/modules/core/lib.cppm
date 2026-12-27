@@ -17,6 +17,7 @@ export import :graphics.Surface;
 export import :graphics.Adapter;
 export import :graphics.Sync;
 export import :graphics.Swapchain;
+export import :graphics.Buffer;
 export import :graphics.Command;
 export import :graphics.Queue;
 export import :graphics.Device;

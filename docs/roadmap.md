@@ -13,7 +13,8 @@ Roadmap ini disusun dengan pendekatan **Graphics-first** untuk membangun **Aruni
 | **Phase 2** | Platform & Windowing Abstraction (backend Win32 Unicode `...W`) | `aru.core:windowing.*` | `aru_sandbox.exe` buka window, respon resize/input, mode `--smoke`, & `aru_core_windowing_tests` lulus | Selesai |
 | **Phase 3A** | Vulkan 1.3/1.4 Bootstrap (dynamic loader, instance, surface, adapter, queue, device) | `aru.core:graphics.*` (`Types`, `Loader`, `Surface`, `Adapter`, `Queue`, `Device`, `Instance`) | `aru_core_graphics_tests` & `aru_sandbox.exe --smoke` lulus, 0 validation errors | Selesai |
 | **Phase 3B** | Swapchain, Command, Sync & Animated Clear Screen | `aru.core:graphics.*` (`Sync`, `Swapchain`, `Command`) | `aru_core_graphics_tests` 8/8 & `--smoke` (7 frame + 1× recreate), 0 validation errors/warnings | Selesai |
-| **Phase 4** | Dynamic Rendering, Shader, Buffer & Pipeline (+ GPU Resource Pool) | `aru.core:graphics.*` (Buffer, Shader, Pipeline) | *First Triangle* & *Textured Quad* | Berikutnya |
+| **Phase 4A** | Memori GPU (VMA `v3.5.0`), `:graphics.Buffer`, Staging Upload & *Deferred Destruction* | `aru.core:graphics.Buffer` (+ perluasan `Types`, `Command`, `Device`) | `aru_core_graphics_tests` 11/11 lulus, 256B round-trip `mismatches=0`, `allocationCount=0`, 0 validation errors/warnings | Selesai |
+| **Phase 4B** | Slang (`slangc` → SPIR-V), `Shader`, Dynamic Rendering `Pipeline`, Push Constants & *First Triangle* | `aru.core:graphics.*` (`Shader`, `Pipeline`) | *First Triangle* & validasi rendering tanpa error | Berikutnya |
 | **Phase 5** | Math Vulkan & **2D Renderer** | `aru.core:math.*`, `aru.renderer:render2d.*` | Render ribuan sprite 2D bertekstur + Camera2D | Belum dimulai |
 | **Phase 6** | **3D Renderer** & Frame Graph | `aru.renderer:graph.*`, `aru.renderer:render3d.*` | Scene 3D bertekstur + pencahayaan PBR dasar + Camera3D interaktif | Belum dimulai |
 | **Phase 7** | Engine Core & Ekspansi Lintas Platform | `aru.engine:*`, backend Linux | Demo game mini 2D/3D end-to-end | Belum dimulai |
@@ -98,18 +99,29 @@ Roadmap ini disusun dengan pendekatan **Graphics-first** untuk membangun **Aruni
 
 ---
 
-### Phase 4 — Dynamic Rendering, Shader, Buffer & Pipeline — Berikutnya
+### Phase 4A — Memori GPU (VMA `v3.5.0`), Buffer, Staging Upload & *Deferred Destruction* — Selesai
+- **Partisi Modul & Perluasan:**
+  - `aru.core:graphics.Buffer` — `BufferTag`, `BufferHandle` (`aru::base::GenerationalHandle<BufferTag>`), `BufferDesc`, `BufferInfo`, `BufferCopyRegion`, serta record internal non-ekspor `BufferRecord` dan `PendingBufferDestroy` berbasis `aru::base::ResourcePool`.
+  - Perluasan `:graphics.Types` (`PipelineStageFlag::Host`, `MemoryUsage`, `BufferUsageFlag` / `BufferUsageFlagBits`, `MemoryStats`).
+  - Perluasan `:graphics.Command` (`copyBuffer()`, `bufferBarrier()` menggunakan Synchronization2 dengan validasi batas, flag `TransferSrc`/`TransferDst`, `size == 0`, dan overlap same-buffer).
+  - Perluasan `:graphics.Device` (`createBuffer()`, `isBufferAlive()`, `bufferInfo()`, `writeBuffer()`, `readBuffer()`, `destroyBuffer()`, `deferDestroyBuffer()`, `collectDeferredDestructions()`, `uploadBufferData()`, `bufferCount()`, `pendingDestructionCount()`, `memoryStats()`).
+- **Deliverable:**
+  - Integrasi **VulkanMemoryAllocator `v3.5.0`** header-only via CMake `FetchContent` (`GIT_SHALLOW TRUE`, `VMA_BUILD_DOCUMENTATION OFF`, include `SYSTEM PRIVATE` tanpa link `vulkan-1.lib`), `vma_internal.hpp`, `vma_impl.cpp` (warning suppression lokal `-w` / `/w`), `buffer_vulkan.cpp`, dan urutan destruksi `~Device()` terbaru (`vmaDestroyBuffer` pada antrean *deferred* & pool aktif → `vmaDestroyAllocator` sebelum `queues`/`destroyDevice`).
+  - Smoke buffer Phase 4A di `aru_sandbox.exe --smoke`, pemanggilan `device.collectDeferredDestructions()` di loop mode interaktif, pengujian baru pada `tests/core_graphics_tests.cpp`, dan pembaruan [docs/api/graphics.md](api/graphics.md) serta [docs/building.md](building.md).
+- **Verifikasi:**
+  - **`aru_core_graphics_tests` 11/11** lulus (termasuk `graphics.Memory and Buffer lifecycle`, `graphics.Buffer GPU staging upload and readback round-trip`, dan `graphics.Buffer deferred destruction via TimelineSemaphore`).
+  - Round-trip 256B GPU: **`mismatches=0`**, **`allocationCount=0`**, **0 Vulkan validation errors** & **0 warnings**.
+
+---
+
+### Phase 4B — Slang, Shader, Dynamic Rendering Pipeline, Push Constants & *First Triangle* — Berikutnya
 - **Partisi Modul:**
-  - `aru.core:graphics.Memory` — alokator memori GPU (evaluasi **VMA** vs alokator kustom atas persetujuan user).
-  - `aru.core:graphics.Buffer` — `ResourcePool` + `GenerationalHandle<BufferTag>` (staging, vertex, index, uniform/storage, BDA).
-  - `aru.core:graphics.Shader` — pemuat SPIR-V (evaluasi **Slang** / **shaderc** / compile offline `glslc`/`slangc` atas persetujuan user).
-  - `aru.core:graphics.Pipeline` — `ResourcePool` + `GenerationalHandle<PipelineTag>` dengan Vulkan 1.3 Dynamic Rendering.
-  - `aru.core:graphics.Descriptor` — descriptor layout/set awal (desain siap menuju Bindless).
-- **Deliverable:** *First Triangle* dan *Textured Quad* memakai Dynamic Rendering + Synchronization2 + GPU Resource Pool.
-- **Verifikasi:** Output visual benar, 0 validation errors, *deferred destruction* buffer/pipeline teruji saat rekreasinya di runtime.
-- **Evaluasi Dependensi (butuh persetujuan user sebelum Phase 4 dimulai):**
-  - Apakah memakai **Vulkan Memory Allocator (VMA)** atau menulis alokator sendiri.
-  - Toolchain shader: **Slang**, **shaderc**, atau kompilasi offline ke SPIR-V via Vulkan SDK (`glslc`/`slangc`).
+  - `aru.core:graphics.Shader` — kompilasi/pemuatan shader **Slang (`slangc` → SPIR-V)** ke modul shader backend terisolasi.
+  - `aru.core:graphics.Pipeline` — `ResourcePool` + `GenerationalHandle<PipelineTag>` berbasis Vulkan 1.3 Dynamic Rendering.
+  - Dukungan **Push Constants** (termasuk alamat buffer 64-bit / *Buffer Device Address* untuk *vertex pulling* bila dipilih).
+- **Deliverable:** *First Triangle* memakai Slang (`slangc` → SPIR-V) + Dynamic Rendering + Synchronization2 + Push Constants + `:graphics.Buffer`.
+- **Verifikasi:** Output visual benar, 0 validation errors/warnings, dan *deferred destruction* resource teruji tanpa leak.
+- **Evaluasi Dependensi (bila ada tambahan di luar Vulkan SDK / `slangc`):** setiap library eksternal tambahan wajib mendapat persetujuan pemilik proyek terlebih dahulu.
 
 ---
 

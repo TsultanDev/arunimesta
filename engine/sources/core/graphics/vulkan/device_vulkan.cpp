@@ -1,5 +1,5 @@
 module;
-#include "vulkan_internal.hpp"
+#include "vma_internal.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -19,6 +19,7 @@ import :graphics.Surface;
 import :graphics.Adapter;
 import :graphics.Sync;
 import :graphics.Swapchain;
+import :graphics.Buffer;
 import :graphics.Command;
 import :graphics.Queue;
 import :graphics.Device;
@@ -57,7 +58,8 @@ namespace aru::graphics {
 
     Device::~Device() noexcept {
         if (nativeState != nullptr) {
-            auto* state = static_cast<detail::DeviceNativeState*>(nativeState);
+            auto* state     = static_cast<detail::DeviceNativeState*>(nativeState);
+            auto  allocator = static_cast<VmaAllocator>(state->allocatorHandle);
             if (state->device != VK_NULL_HANDLE && state->dispatch.deviceWaitIdle != nullptr) {
                 static_cast<void>(state->dispatch.deviceWaitIdle(state->device));
             }
@@ -73,6 +75,39 @@ namespace aru::graphics {
             while (!binarySemaphores.empty()) {
                 binarySemaphores.pop_back();
             }
+            if (allocator != nullptr) {
+                for (const PendingBufferDestroy& pending : deferredBufferDestructions) {
+                    if (pending.nativeBuffer != 0u) {
+                        vmaDestroyBuffer(
+                            allocator,
+                            detail::uint64ToHandle<VkBuffer>(pending.nativeBuffer),
+                            static_cast<VmaAllocation>(pending.nativeAllocation)
+                        );
+                    }
+                }
+                deferredBufferDestructions.clear();
+
+                bufferPool.forEachAlive([allocator](BufferHandle, BufferRecord& record) noexcept {
+                    if (record.nativeBuffer != 0u) {
+                        vmaDestroyBuffer(
+                            allocator,
+                            detail::uint64ToHandle<VkBuffer>(record.nativeBuffer),
+                            static_cast<VmaAllocation>(record.nativeAllocation)
+                        );
+                        record.nativeBuffer     = 0u;
+                        record.nativeAllocation = nullptr;
+                        record.mappedPointer    = nullptr;
+                    }
+                });
+                bufferPool.clear();
+
+                vmaDestroyAllocator(allocator);
+                state->allocatorHandle = nullptr;
+            }
+            else {
+                deferredBufferDestructions.clear();
+                bufferPool.clear();
+            }
             while (!queues.empty()) {
                 queues.pop_back();
             }
@@ -80,6 +115,7 @@ namespace aru::graphics {
                 state->dispatch.destroyDevice(state->device, nullptr);
                 state->device = VK_NULL_HANDLE;
             }
+            state->ownerDevicePtr = nullptr;
             delete state;
             nativeState = nullptr;
         }
@@ -96,6 +132,8 @@ namespace aru::graphics {
             while (!binarySemaphores.empty()) {
                 binarySemaphores.pop_back();
             }
+            deferredBufferDestructions.clear();
+            bufferPool.clear();
             while (!queues.empty()) {
                 queues.pop_back();
             }
@@ -233,7 +271,7 @@ namespace aru::graphics {
         }
 
         auto* instanceState = static_cast<detail::InstanceNativeState*>(baseInstance.nativeState);
-        if (instanceState->dispatch.createDevice == nullptr || instanceState->dispatch.getDeviceProcAddr == nullptr || instanceState->dispatch.getPhysicalDeviceFeatures2 == nullptr) {
+        if (instanceState->dispatch.createDevice == nullptr || instanceState->dispatch.getDeviceProcAddr == nullptr || instanceState->dispatch.getPhysicalDeviceFeatures2 == nullptr || instanceState->dispatch.getPhysicalDeviceProperties2 == nullptr || instanceState->dispatch.getPhysicalDeviceMemoryProperties2 == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Instance dispatch table is missing required device functions");
         }
 
@@ -454,11 +492,33 @@ namespace aru::graphics {
         dispatch.beginCommandBuffer       = detail::loadDeviceProc<PFN_vkBeginCommandBuffer>(getDeviceProc, vkDevice, "vkBeginCommandBuffer");
         dispatch.endCommandBuffer         = detail::loadDeviceProc<PFN_vkEndCommandBuffer>(getDeviceProc, vkDevice, "vkEndCommandBuffer");
         dispatch.cmdPipelineBarrier2      = detail::loadDeviceProc<PFN_vkCmdPipelineBarrier2>(getDeviceProc, vkDevice, "vkCmdPipelineBarrier2");
-        dispatch.cmdBeginRendering        = detail::loadDeviceProc<PFN_vkCmdBeginRendering>(getDeviceProc, vkDevice, "vkCmdBeginRendering");
-        dispatch.cmdEndRendering          = detail::loadDeviceProc<PFN_vkCmdEndRendering>(getDeviceProc, vkDevice, "vkCmdEndRendering");
-        dispatch.queueSubmit2             = detail::loadDeviceProc<PFN_vkQueueSubmit2>(getDeviceProc, vkDevice, "vkQueueSubmit2");
+        dispatch.cmdBeginRendering               = detail::loadDeviceProc<PFN_vkCmdBeginRendering>(getDeviceProc, vkDevice, "vkCmdBeginRendering");
+        dispatch.cmdEndRendering                 = detail::loadDeviceProc<PFN_vkCmdEndRendering>(getDeviceProc, vkDevice, "vkCmdEndRendering");
+        dispatch.queueSubmit2                    = detail::loadDeviceProc<PFN_vkQueueSubmit2>(getDeviceProc, vkDevice, "vkQueueSubmit2");
+        dispatch.allocateMemory                  = detail::loadDeviceProc<PFN_vkAllocateMemory>(getDeviceProc, vkDevice, "vkAllocateMemory");
+        dispatch.freeMemory                      = detail::loadDeviceProc<PFN_vkFreeMemory>(getDeviceProc, vkDevice, "vkFreeMemory");
+        dispatch.mapMemory                       = detail::loadDeviceProc<PFN_vkMapMemory>(getDeviceProc, vkDevice, "vkMapMemory");
+        dispatch.unmapMemory                     = detail::loadDeviceProc<PFN_vkUnmapMemory>(getDeviceProc, vkDevice, "vkUnmapMemory");
+        dispatch.flushMappedMemoryRanges         = detail::loadDeviceProc<PFN_vkFlushMappedMemoryRanges>(getDeviceProc, vkDevice, "vkFlushMappedMemoryRanges");
+        dispatch.invalidateMappedMemoryRanges    = detail::loadDeviceProc<PFN_vkInvalidateMappedMemoryRanges>(getDeviceProc, vkDevice, "vkInvalidateMappedMemoryRanges");
+        dispatch.bindBufferMemory                = detail::loadDeviceProc<PFN_vkBindBufferMemory>(getDeviceProc, vkDevice, "vkBindBufferMemory");
+        dispatch.bindImageMemory                 = detail::loadDeviceProc<PFN_vkBindImageMemory>(getDeviceProc, vkDevice, "vkBindImageMemory");
+        dispatch.bindBufferMemory2               = detail::loadDeviceProc<PFN_vkBindBufferMemory2>(getDeviceProc, vkDevice, "vkBindBufferMemory2");
+        dispatch.bindImageMemory2                = detail::loadDeviceProc<PFN_vkBindImageMemory2>(getDeviceProc, vkDevice, "vkBindImageMemory2");
+        dispatch.getBufferMemoryRequirements     = detail::loadDeviceProc<PFN_vkGetBufferMemoryRequirements>(getDeviceProc, vkDevice, "vkGetBufferMemoryRequirements");
+        dispatch.getImageMemoryRequirements      = detail::loadDeviceProc<PFN_vkGetImageMemoryRequirements>(getDeviceProc, vkDevice, "vkGetImageMemoryRequirements");
+        dispatch.getBufferMemoryRequirements2    = detail::loadDeviceProc<PFN_vkGetBufferMemoryRequirements2>(getDeviceProc, vkDevice, "vkGetBufferMemoryRequirements2");
+        dispatch.getImageMemoryRequirements2     = detail::loadDeviceProc<PFN_vkGetImageMemoryRequirements2>(getDeviceProc, vkDevice, "vkGetImageMemoryRequirements2");
+        dispatch.getDeviceBufferMemoryRequirements = detail::loadDeviceProc<PFN_vkGetDeviceBufferMemoryRequirements>(getDeviceProc, vkDevice, "vkGetDeviceBufferMemoryRequirements");
+        dispatch.getDeviceImageMemoryRequirements  = detail::loadDeviceProc<PFN_vkGetDeviceImageMemoryRequirements>(getDeviceProc, vkDevice, "vkGetDeviceImageMemoryRequirements");
+        dispatch.createBuffer                    = detail::loadDeviceProc<PFN_vkCreateBuffer>(getDeviceProc, vkDevice, "vkCreateBuffer");
+        dispatch.destroyBuffer                   = detail::loadDeviceProc<PFN_vkDestroyBuffer>(getDeviceProc, vkDevice, "vkDestroyBuffer");
+        dispatch.createImage                     = detail::loadDeviceProc<PFN_vkCreateImage>(getDeviceProc, vkDevice, "vkCreateImage");
+        dispatch.destroyImage                    = detail::loadDeviceProc<PFN_vkDestroyImage>(getDeviceProc, vkDevice, "vkDestroyImage");
+        dispatch.cmdCopyBuffer                   = detail::loadDeviceProc<PFN_vkCmdCopyBuffer>(getDeviceProc, vkDevice, "vkCmdCopyBuffer");
+        dispatch.getBufferDeviceAddress          = detail::loadDeviceProc<PFN_vkGetBufferDeviceAddress>(getDeviceProc, vkDevice, "vkGetBufferDeviceAddress");
 
-        const bool dispatchComplete = (dispatch.destroyDevice != nullptr) && (dispatch.getDeviceQueue != nullptr) && (dispatch.deviceWaitIdle != nullptr) && (dispatch.queueWaitIdle != nullptr) && (dispatch.createSwapchainKhr != nullptr) && (dispatch.destroySwapchainKhr != nullptr) && (dispatch.getSwapchainImagesKhr != nullptr) && (dispatch.acquireNextImageKhr != nullptr) && (dispatch.queuePresentKhr != nullptr) && (dispatch.createImageView != nullptr) && (dispatch.destroyImageView != nullptr) && (dispatch.createSemaphore != nullptr) && (dispatch.destroySemaphore != nullptr) && (dispatch.waitSemaphores != nullptr) && (dispatch.signalSemaphore != nullptr) && (dispatch.getSemaphoreCounterValue != nullptr) && (dispatch.createCommandPool != nullptr) && (dispatch.destroyCommandPool != nullptr) && (dispatch.resetCommandPool != nullptr) && (dispatch.allocateCommandBuffers != nullptr) && (dispatch.resetCommandBuffer != nullptr) && (dispatch.beginCommandBuffer != nullptr) && (dispatch.endCommandBuffer != nullptr) && (dispatch.cmdPipelineBarrier2 != nullptr) && (dispatch.cmdBeginRendering != nullptr) && (dispatch.cmdEndRendering != nullptr) && (dispatch.queueSubmit2 != nullptr);
+        const bool dispatchComplete = (dispatch.destroyDevice != nullptr) && (dispatch.getDeviceQueue != nullptr) && (dispatch.deviceWaitIdle != nullptr) && (dispatch.queueWaitIdle != nullptr) && (dispatch.createSwapchainKhr != nullptr) && (dispatch.destroySwapchainKhr != nullptr) && (dispatch.getSwapchainImagesKhr != nullptr) && (dispatch.acquireNextImageKhr != nullptr) && (dispatch.queuePresentKhr != nullptr) && (dispatch.createImageView != nullptr) && (dispatch.destroyImageView != nullptr) && (dispatch.createSemaphore != nullptr) && (dispatch.destroySemaphore != nullptr) && (dispatch.waitSemaphores != nullptr) && (dispatch.signalSemaphore != nullptr) && (dispatch.getSemaphoreCounterValue != nullptr) && (dispatch.createCommandPool != nullptr) && (dispatch.destroyCommandPool != nullptr) && (dispatch.resetCommandPool != nullptr) && (dispatch.allocateCommandBuffers != nullptr) && (dispatch.resetCommandBuffer != nullptr) && (dispatch.beginCommandBuffer != nullptr) && (dispatch.endCommandBuffer != nullptr) && (dispatch.cmdPipelineBarrier2 != nullptr) && (dispatch.cmdBeginRendering != nullptr) && (dispatch.cmdEndRendering != nullptr) && (dispatch.queueSubmit2 != nullptr) && (dispatch.allocateMemory != nullptr) && (dispatch.freeMemory != nullptr) && (dispatch.mapMemory != nullptr) && (dispatch.unmapMemory != nullptr) && (dispatch.flushMappedMemoryRanges != nullptr) && (dispatch.invalidateMappedMemoryRanges != nullptr) && (dispatch.bindBufferMemory != nullptr) && (dispatch.bindImageMemory != nullptr) && (dispatch.bindBufferMemory2 != nullptr) && (dispatch.bindImageMemory2 != nullptr) && (dispatch.getBufferMemoryRequirements != nullptr) && (dispatch.getImageMemoryRequirements != nullptr) && (dispatch.getBufferMemoryRequirements2 != nullptr) && (dispatch.getImageMemoryRequirements2 != nullptr) && (dispatch.getDeviceBufferMemoryRequirements != nullptr) && (dispatch.getDeviceImageMemoryRequirements != nullptr) && (dispatch.createBuffer != nullptr) && (dispatch.destroyBuffer != nullptr) && (dispatch.createImage != nullptr) && (dispatch.destroyImage != nullptr) && (dispatch.cmdCopyBuffer != nullptr) && (dispatch.getBufferDeviceAddress != nullptr);
 
         if (!dispatchComplete) {
             if (dispatch.destroyDevice != nullptr) {
@@ -479,6 +539,56 @@ namespace aru::graphics {
             activeVersion = ApiVersion{.major = 1u, .minor = 3u, .patch = 0u};
         }
 
+        const uint32_t activeVulkanApiVersion = useApi14 ? detail::vulkanApiVersion14 : detail::vulkanApiVersion13;
+
+        VmaVulkanFunctions vmaFunctions{};
+        vmaFunctions.vkGetInstanceProcAddr                   = instanceState->dispatch.getInstanceProcAddr;
+        vmaFunctions.vkGetDeviceProcAddr                     = instanceState->dispatch.getDeviceProcAddr;
+        vmaFunctions.vkGetPhysicalDeviceProperties           = instanceState->dispatch.getPhysicalDeviceProperties;
+        vmaFunctions.vkGetPhysicalDeviceMemoryProperties     = instanceState->dispatch.getPhysicalDeviceMemoryProperties;
+        vmaFunctions.vkAllocateMemory                        = dispatch.allocateMemory;
+        vmaFunctions.vkFreeMemory                            = dispatch.freeMemory;
+        vmaFunctions.vkMapMemory                             = dispatch.mapMemory;
+        vmaFunctions.vkUnmapMemory                           = dispatch.unmapMemory;
+        vmaFunctions.vkFlushMappedMemoryRanges               = dispatch.flushMappedMemoryRanges;
+        vmaFunctions.vkInvalidateMappedMemoryRanges          = dispatch.invalidateMappedMemoryRanges;
+        vmaFunctions.vkBindBufferMemory                      = dispatch.bindBufferMemory;
+        vmaFunctions.vkBindImageMemory                       = dispatch.bindImageMemory;
+        vmaFunctions.vkGetBufferMemoryRequirements           = dispatch.getBufferMemoryRequirements;
+        vmaFunctions.vkGetImageMemoryRequirements            = dispatch.getImageMemoryRequirements;
+        vmaFunctions.vkCreateBuffer                          = dispatch.createBuffer;
+        vmaFunctions.vkDestroyBuffer                         = dispatch.destroyBuffer;
+        vmaFunctions.vkCreateImage                           = dispatch.createImage;
+        vmaFunctions.vkDestroyImage                          = dispatch.destroyImage;
+        vmaFunctions.vkCmdCopyBuffer                         = dispatch.cmdCopyBuffer;
+        vmaFunctions.vkGetBufferMemoryRequirements2KHR       = dispatch.getBufferMemoryRequirements2;
+        vmaFunctions.vkGetImageMemoryRequirements2KHR        = dispatch.getImageMemoryRequirements2;
+        vmaFunctions.vkBindBufferMemory2KHR                  = dispatch.bindBufferMemory2;
+        vmaFunctions.vkBindImageMemory2KHR                   = dispatch.bindImageMemory2;
+        vmaFunctions.vkGetPhysicalDeviceMemoryProperties2KHR = instanceState->dispatch.getPhysicalDeviceMemoryProperties2;
+        vmaFunctions.vkGetPhysicalDeviceProperties2KHR       = instanceState->dispatch.getPhysicalDeviceProperties2;
+        vmaFunctions.vkGetDeviceBufferMemoryRequirements     = dispatch.getDeviceBufferMemoryRequirements;
+        vmaFunctions.vkGetDeviceImageMemoryRequirements      = dispatch.getDeviceImageMemoryRequirements;
+
+        VmaAllocatorCreateInfo allocatorCreateInfo{};
+        allocatorCreateInfo.flags            = VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
+        allocatorCreateInfo.physicalDevice   = physicalDevice;
+        allocatorCreateInfo.device           = vkDevice;
+        allocatorCreateInfo.pVulkanFunctions = &vmaFunctions;
+        allocatorCreateInfo.instance         = instanceState->instance;
+        allocatorCreateInfo.vulkanApiVersion = activeVulkanApiVersion;
+
+        VmaAllocator   vmaAllocator  = nullptr;
+        const VkResult vmaResult     = vmaCreateAllocator(&allocatorCreateInfo, &vmaAllocator);
+        if (vmaResult != VK_SUCCESS || vmaAllocator == nullptr) {
+            dispatch.destroyDevice(vkDevice, nullptr);
+            return aru::base::makeUnexpected(
+                aru::base::ErrorCode::GraphicsFailure,
+                std::string{"vmaCreateAllocator failed: "} + std::string{detail::vkResultName(vmaResult)},
+                static_cast<int64_t>(vmaResult)
+            );
+        }
+
         aru::base::Flags<FeatureFlag> enabledFeatures{};
         enabledFeatures.set(FeatureFlag::DynamicRendering)
             .set(FeatureFlag::Synchronization2)
@@ -490,11 +600,13 @@ namespace aru::graphics {
             enabledFeatures.set(FeatureFlag::Api14);
         }
 
-        auto* deviceState               = new detail::DeviceNativeState{};
-        deviceState->device             = vkDevice;
-        deviceState->physicalDevice     = physicalDevice;
-        deviceState->ownerInstanceState = instanceState;
-        deviceState->dispatch           = dispatch;
+        auto* deviceState                   = new detail::DeviceNativeState{};
+        deviceState->device                 = vkDevice;
+        deviceState->physicalDevice         = physicalDevice;
+        deviceState->ownerInstanceState     = instanceState;
+        deviceState->allocatorHandle        = static_cast<void*>(vmaAllocator);
+        deviceState->activeVulkanApiVersion = activeVulkanApiVersion;
+        deviceState->dispatch               = dispatch;
 
         const uint32_t deviceId    = baseInstance.nextDeviceId;
         DeviceOwner    deviceOwner = aru::base::adoptOwner(new aru::graphics::Device(
@@ -504,6 +616,7 @@ namespace aru::graphics {
             activeVersion,
             enabledFeatures
         ));
+        deviceState->ownerDevicePtr = static_cast<void*>(deviceOwner.get());
 
         const auto registerFamilyQueue = [&](uint32_t familyIndex) -> uint32_t {
             if (familyIndex == aru::base::invalidIndex) {

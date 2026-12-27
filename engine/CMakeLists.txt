@@ -1,6 +1,21 @@
+include(FetchContent)
+
 find_package(Vulkan REQUIRED)
 
+set(VMA_BUILD_DOCUMENTATION OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(
+    VulkanMemoryAllocator
+    GIT_REPOSITORY https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator.git
+    GIT_TAG        v3.5.0
+    GIT_SHALLOW    TRUE
+)
+FetchContent_MakeAvailable(VulkanMemoryAllocator)
+
 add_library(aru_core STATIC)
+target_include_directories(aru_core
+    SYSTEM PRIVATE
+        "${vulkanmemoryallocator_SOURCE_DIR}/include"
+)
 target_link_libraries(aru_core
     PUBLIC
         arunimesta_compiler_options
@@ -31,6 +46,7 @@ target_sources(aru_core
             "modules/core/graphics/adapter.cppm"
             "modules/core/graphics/sync.cppm"
             "modules/core/graphics/swapchain.cppm"
+            "modules/core/graphics/buffer.cppm"
             "modules/core/graphics/command.cppm"
             "modules/core/graphics/queue.cppm"
             "modules/core/graphics/device.cppm"
@@ -44,11 +60,19 @@ target_sources(aru_core
         "sources/core/graphics/vulkan/adapter_vulkan.cpp"
         "sources/core/graphics/vulkan/sync_vulkan.cpp"
         "sources/core/graphics/vulkan/swapchain_vulkan.cpp"
+        "sources/core/graphics/vulkan/vma_impl.cpp"
+        "sources/core/graphics/vulkan/buffer_vulkan.cpp"
         "sources/core/graphics/vulkan/command_vulkan.cpp"
         "sources/core/graphics/vulkan/queue_vulkan.cpp"
         "sources/core/graphics/vulkan/device_vulkan.cpp"
         "sources/core/graphics/vulkan/instance_vulkan.cpp"
 )
+
+if(MSVC OR CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+    set_source_files_properties("sources/core/graphics/vulkan/vma_impl.cpp" PROPERTIES COMPILE_OPTIONS "/w")
+else()
+    set_source_files_properties("sources/core/graphics/vulkan/vma_impl.cpp" PROPERTIES COMPILE_OPTIONS "-w")
+endif()
 
 if(WIN32)
     target_sources(aru_core

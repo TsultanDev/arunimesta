@@ -145,10 +145,39 @@ export namespace aru::graphics {
         Transfer              = 0x00000004,
         BottomOfPipe          = 0x00000008,
         AllCommands           = 0x00000010,
+        Host                  = 0x00000020,
         FlagMax               = 0xFFFFFFFF
     };
 
     using PipelineStageFlagBits = uint32_t;
+
+    enum class MemoryUsage : uint32_t {
+        GpuOnly  = 0,
+        CpuToGpu = 1,
+        GpuToCpu = 2
+    };
+
+    enum class BufferUsageFlag : uint32_t {
+        None          = 0x00000000,
+        TransferSrc   = 0x00000001,
+        TransferDst   = 0x00000002,
+        Uniform       = 0x00000004,
+        Storage       = 0x00000008,
+        Index         = 0x00000010,
+        Vertex        = 0x00000020,
+        Indirect      = 0x00000040,
+        DeviceAddress = 0x00000080,
+        FlagMax       = 0xFFFFFFFF
+    };
+
+    using BufferUsageFlagBits = uint32_t;
+
+    struct MemoryStats {
+        uint64_t allocationCount{0u};
+        uint64_t allocatedBytes{0u};
+        uint64_t blockCount{0u};
+        uint64_t blockBytes{0u};
+    };
 
     enum class SwapchainStatus : uint32_t {
         Ok         = 0,

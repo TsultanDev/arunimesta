@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <print>
 #include <span>
 #include <string>
@@ -54,6 +55,13 @@ static_assert(!std::is_polymorphic_v<gfx::handle::CommandBuffer>);
 static_assert(!std::is_polymorphic_v<gfx::handle::CommandPool>);
 static_assert(!std::is_polymorphic_v<gfx::handle::Device>);
 static_assert(!std::is_polymorphic_v<gfx::handle::Instance>);
+
+static_assert(!std::is_polymorphic_v<gfx::BufferHandle>);
+static_assert(!std::is_polymorphic_v<gfx::BufferDesc>);
+static_assert(!std::is_polymorphic_v<gfx::BufferInfo>);
+static_assert(!std::is_polymorphic_v<gfx::BufferCopyRegion>);
+static_assert(!std::is_polymorphic_v<gfx::MemoryStats>);
+static_assert(!gfx::BufferHandle{}.isValid());
 
 static_assert(gfx::ApiVersion{1u, 3u, 0u} == gfx::ApiVersion{1u, 3u, 0u});
 static_assert(!(gfx::ApiVersion{1u, 3u, 0u} == gfx::ApiVersion{1u, 3u, 1u}));
@@ -1017,6 +1025,719 @@ ARU_TEST("graphics.Swapchain and Clear Screen loop") {
             nextTimelineValue - 1u,
             recreatedExtent.width,
             recreatedExtent.height,
+            inst.validationErrorCount(),
+            inst.validationWarningCount()
+        );
+        ARU_EXPECT_EQ(inst.validationErrorCount(), uint64_t{0u});
+        ARU_EXPECT_EQ(inst.validationWarningCount(), uint64_t{0u});
+    }
+}
+
+ARU_TEST("graphics.Memory and Buffer lifecycle") {
+    auto ctxResult = win::createContext();
+    ARU_EXPECT(ctxResult.has_value());
+    if (!ctxResult.has_value()) {
+        return;
+    }
+
+    win::ContextOwner    ctxOwner = std::move(ctxResult.value());
+    win::handle::Context ctx{*ctxOwner};
+
+    auto winResult = ctx.createWindow(win::WindowDesc{
+        .title  = "ArunimestaGraphicsBufferLifecycleHidden",
+        .extent = win::WindowExtent{640u, 360u},
+        .flags  = base::Flags<win::WindowFlag>{win::WindowFlag::Resizable}
+    });
+    ARU_EXPECT(winResult.has_value());
+    if (!winResult.has_value()) {
+        return;
+    }
+
+    win::handle::Window window = winResult.value();
+    ARU_EXPECT(!window.isVisible());
+    ARU_EXPECT(window.nativeSurfaceHandle().isValid());
+
+    // Inner scope guarantees InstanceOwner is destroyed BEFORE ContextOwner.
+    {
+        const gfx::InstanceDesc instDesc{
+            .applicationName         = "ArunimestaGraphicsBufferLifecycleTests",
+            .validation              = gfx::ValidationMode::Enabled,
+            .requireValidation       = false,
+            .enableSurfaceExtensions = true
+        };
+        auto instResult = gfx::createInstance(instDesc);
+        ARU_EXPECT(instResult.has_value());
+        if (!instResult.has_value()) {
+            return;
+        }
+
+        gfx::InstanceOwner    instOwner = std::move(instResult.value());
+        gfx::handle::Instance inst{*instOwner};
+
+        auto surfaceResult = inst.createSurface(window.nativeSurfaceHandle());
+        ARU_EXPECT(surfaceResult.has_value());
+        if (!surfaceResult.has_value()) {
+            return;
+        }
+        gfx::handle::Surface surface = surfaceResult.value();
+
+        const auto adapterResult = inst.selectBestAdapter(gfx::AdapterPreference::HighPerformance, &surface);
+        ARU_EXPECT(adapterResult.has_value());
+        if (!adapterResult.has_value()) {
+            return;
+        }
+
+        const gfx::DeviceDesc deviceDesc{
+            .adapterIndex                  = adapterResult.value().info().adapterIndex,
+            .enableApi14IfSupported        = true,
+            .requestDedicatedTransferQueue = true,
+            .requestDedicatedComputeQueue  = true
+        };
+        auto deviceResult = inst.createDevice(deviceDesc, &surface);
+        ARU_EXPECT(deviceResult.has_value());
+        if (!deviceResult.has_value()) {
+            return;
+        }
+        gfx::handle::Device device = deviceResult.value();
+
+        // Initial clean state
+        ARU_EXPECT_EQ(device.bufferCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.memoryStats().allocationCount, uint64_t{0u});
+
+        // Error paths: invalid createBuffer descriptors
+        const auto zeroSizeResult = device.createBuffer(gfx::BufferDesc{
+            .size        = 0u,
+            .usage       = gfx::BufferUsageFlag::TransferSrc,
+            .memoryUsage = gfx::MemoryUsage::CpuToGpu
+        });
+        ARU_EXPECT(!zeroSizeResult.has_value());
+        if (!zeroSizeResult.has_value()) {
+            ARU_EXPECT_EQ(zeroSizeResult.error().code, base::ErrorCode::InvalidArgument);
+        }
+
+        const auto emptyUsageResult = device.createBuffer(gfx::BufferDesc{
+            .size        = 64u,
+            .usage       = base::Flags<gfx::BufferUsageFlag>{},
+            .memoryUsage = gfx::MemoryUsage::GpuOnly
+        });
+        ARU_EXPECT(!emptyUsageResult.has_value());
+        if (!emptyUsageResult.has_value()) {
+            ARU_EXPECT_EQ(emptyUsageResult.error().code, base::ErrorCode::InvalidArgument);
+        }
+
+        const auto gpuMappedResult = device.createBuffer(gfx::BufferDesc{
+            .size               = 64u,
+            .usage              = gfx::BufferUsageFlag::Vertex,
+            .memoryUsage        = gfx::MemoryUsage::GpuOnly,
+            .persistentlyMapped = true
+        });
+        ARU_EXPECT(!gpuMappedResult.has_value());
+        if (!gpuMappedResult.has_value()) {
+            ARU_EXPECT_EQ(gpuMappedResult.error().code, base::ErrorCode::InvalidArgument);
+        }
+
+        // Invalid / out-of-bounds handle lookups
+        const gfx::BufferHandle invalidHandle{};
+        const gfx::BufferHandle oobHandle{.index = 9999u, .generation = 1u};
+        ARU_EXPECT(!device.isBufferAlive(invalidHandle));
+        ARU_EXPECT(!device.isBufferAlive(oobHandle));
+        ARU_EXPECT(!device.destroyBuffer(invalidHandle));
+        ARU_EXPECT(!device.destroyBuffer(oobHandle));
+
+        const auto invalidInfo = device.bufferInfo(invalidHandle);
+        ARU_EXPECT(!invalidInfo.has_value());
+        if (!invalidInfo.has_value()) {
+            ARU_EXPECT_EQ(invalidInfo.error().code, base::ErrorCode::InvalidHandle);
+        }
+
+        const auto oobInfo = device.bufferInfo(oobHandle);
+        ARU_EXPECT(!oobInfo.has_value());
+        if (!oobInfo.has_value()) {
+            ARU_EXPECT_EQ(oobInfo.error().code, base::ErrorCode::InvalidHandle);
+        }
+
+        // CpuToGpu buffer (64 bytes, TransferSrc)
+        auto cpuBufResult = device.createBuffer(gfx::BufferDesc{
+            .size        = 64u,
+            .usage       = gfx::BufferUsageFlag::TransferSrc,
+            .memoryUsage = gfx::MemoryUsage::CpuToGpu
+        });
+        ARU_EXPECT(cpuBufResult.has_value());
+        if (!cpuBufResult.has_value()) {
+            return;
+        }
+        const gfx::BufferHandle cpuBuf = cpuBufResult.value();
+        ARU_EXPECT(cpuBuf.isValid());
+        ARU_EXPECT(device.isBufferAlive(cpuBuf));
+        ARU_EXPECT_EQ(device.bufferCount(), static_cast<size_t>(1u));
+        ARU_EXPECT(device.memoryStats().allocationCount >= uint64_t{1u});
+
+        const auto cpuInfoResult = device.bufferInfo(cpuBuf);
+        ARU_EXPECT(cpuInfoResult.has_value());
+        if (cpuInfoResult.has_value()) {
+            ARU_EXPECT_EQ(cpuInfoResult.value().size, uint64_t{64u});
+            ARU_EXPECT(cpuInfoResult.value().usage == base::Flags<gfx::BufferUsageFlag>{gfx::BufferUsageFlag::TransferSrc});
+            ARU_EXPECT_EQ(cpuInfoResult.value().memoryUsage, gfx::MemoryUsage::CpuToGpu);
+            ARU_EXPECT(cpuInfoResult.value().hostVisible);
+        }
+
+        std::array<std::byte, 64> writeData{};
+        std::array<std::byte, 64> readData{};
+        for (size_t i = 0u; i < writeData.size(); ++i) {
+            writeData[i] = static_cast<std::byte>((i * 5u + 0x13u) & 0xFFu);
+        }
+
+        ARU_EXPECT(device.writeBuffer(cpuBuf, 0u, std::span<const std::byte>{writeData}).has_value());
+        ARU_EXPECT(device.readBuffer(cpuBuf, 0u, std::span<std::byte>{readData}).has_value());
+        ARU_EXPECT_EQ(readData, writeData);
+
+        // Empty span boundary & overflow checks on CpuToGpu
+        const std::span<const std::byte> emptyReadOnly{};
+        const std::span<std::byte>       emptyMutable{};
+        ARU_EXPECT(device.writeBuffer(cpuBuf, 64u, emptyReadOnly).has_value());
+        ARU_EXPECT(device.readBuffer(cpuBuf, 64u, emptyMutable).has_value());
+
+        const auto writePastEnd = device.writeBuffer(cpuBuf, 65u, emptyReadOnly);
+        ARU_EXPECT(!writePastEnd.has_value());
+        if (!writePastEnd.has_value()) {
+            ARU_EXPECT_EQ(writePastEnd.error().code, base::ErrorCode::OutOfRange);
+        }
+
+        const auto readPastEnd = device.readBuffer(cpuBuf, 65u, emptyMutable);
+        ARU_EXPECT(!readPastEnd.has_value());
+        if (!readPastEnd.has_value()) {
+            ARU_EXPECT_EQ(readPastEnd.error().code, base::ErrorCode::OutOfRange);
+        }
+
+        const uint64_t overflowOffset = std::numeric_limits<uint64_t>::max();
+        const auto     writeOverflow  = device.writeBuffer(cpuBuf, overflowOffset, std::span<const std::byte>{writeData}.first(1u));
+        ARU_EXPECT(!writeOverflow.has_value());
+        if (!writeOverflow.has_value()) {
+            ARU_EXPECT_EQ(writeOverflow.error().code, base::ErrorCode::OutOfRange);
+        }
+
+        const auto writeOverflowEmpty = device.writeBuffer(cpuBuf, overflowOffset, emptyReadOnly);
+        ARU_EXPECT(!writeOverflowEmpty.has_value());
+        if (!writeOverflowEmpty.has_value()) {
+            ARU_EXPECT_EQ(writeOverflowEmpty.error().code, base::ErrorCode::OutOfRange);
+        }
+
+        const auto readOverflow = device.readBuffer(cpuBuf, overflowOffset, std::span<std::byte>{readData}.first(1u));
+        ARU_EXPECT(!readOverflow.has_value());
+        if (!readOverflow.has_value()) {
+            ARU_EXPECT_EQ(readOverflow.error().code, base::ErrorCode::OutOfRange);
+        }
+
+        const auto readOverflowEmpty = device.readBuffer(cpuBuf, overflowOffset, emptyMutable);
+        ARU_EXPECT(!readOverflowEmpty.has_value());
+        if (!readOverflowEmpty.has_value()) {
+            ARU_EXPECT_EQ(readOverflowEmpty.error().code, base::ErrorCode::OutOfRange);
+        }
+
+        // GpuOnly buffer (256 bytes, Vertex | TransferDst | DeviceAddress)
+        const base::Flags<gfx::BufferUsageFlag> gpuUsage = gfx::BufferUsageFlag::Vertex | (gfx::BufferUsageFlag::TransferDst | base::Flags<gfx::BufferUsageFlag>{gfx::BufferUsageFlag::DeviceAddress});
+        auto                                    gpuBufResult = device.createBuffer(gfx::BufferDesc{
+            .size        = 256u,
+            .usage       = gpuUsage,
+            .memoryUsage = gfx::MemoryUsage::GpuOnly
+        });
+        ARU_EXPECT(gpuBufResult.has_value());
+        if (!gpuBufResult.has_value()) {
+            static_cast<void>(device.destroyBuffer(cpuBuf));
+            return;
+        }
+        const gfx::BufferHandle gpuBuf = gpuBufResult.value();
+        ARU_EXPECT(gpuBuf.isValid());
+        ARU_EXPECT(device.isBufferAlive(gpuBuf));
+        ARU_EXPECT_EQ(device.bufferCount(), static_cast<size_t>(2u));
+
+        const auto gpuInfoResult = device.bufferInfo(gpuBuf);
+        ARU_EXPECT(gpuInfoResult.has_value());
+        if (gpuInfoResult.has_value()) {
+            ARU_EXPECT_EQ(gpuInfoResult.value().size, uint64_t{256u});
+            ARU_EXPECT(gpuInfoResult.value().deviceAddress != uint64_t{0u});
+            ARU_EXPECT(!gpuInfoResult.value().hostVisible);
+        }
+
+        // writeBuffer / readBuffer on GpuOnly must return ErrorCode::NotSupported
+        const auto writeGpuResult = device.writeBuffer(gpuBuf, 0u, std::span<const std::byte>{writeData}.first(4u));
+        ARU_EXPECT(!writeGpuResult.has_value());
+        if (!writeGpuResult.has_value()) {
+            if (writeGpuResult.error().code != base::ErrorCode::NotSupported) {
+                std::println("  [mismatch] writeBuffer(GpuOnly) returned ErrorCode::{} (expected NotSupported)", base::errorCodeName(writeGpuResult.error().code));
+            }
+            ARU_EXPECT_EQ(writeGpuResult.error().code, base::ErrorCode::NotSupported);
+        }
+
+        const auto readGpuResult = device.readBuffer(gpuBuf, 0u, std::span<std::byte>{readData}.first(4u));
+        ARU_EXPECT(!readGpuResult.has_value());
+        if (!readGpuResult.has_value()) {
+            if (readGpuResult.error().code != base::ErrorCode::NotSupported) {
+                std::println("  [mismatch] readBuffer(GpuOnly) returned ErrorCode::{} (expected NotSupported)", base::errorCodeName(readGpuResult.error().code));
+            }
+            ARU_EXPECT_EQ(readGpuResult.error().code, base::ErrorCode::NotSupported);
+        }
+
+        // Destroy + double-destroy + ABA slot reuse protection
+        ARU_EXPECT(device.destroyBuffer(cpuBuf));
+        ARU_EXPECT(!device.destroyBuffer(cpuBuf));
+        ARU_EXPECT(!device.isBufferAlive(cpuBuf));
+
+        const auto destroyedInfo = device.bufferInfo(cpuBuf);
+        ARU_EXPECT(!destroyedInfo.has_value());
+        if (!destroyedInfo.has_value()) {
+            ARU_EXPECT_EQ(destroyedInfo.error().code, base::ErrorCode::InvalidHandle);
+        }
+
+        auto reusedBufResult = device.createBuffer(gfx::BufferDesc{
+            .size        = 32u,
+            .usage       = gfx::BufferUsageFlag::TransferSrc,
+            .memoryUsage = gfx::MemoryUsage::CpuToGpu
+        });
+        ARU_EXPECT(reusedBufResult.has_value());
+        if (reusedBufResult.has_value()) {
+            const gfx::BufferHandle reusedBuf = reusedBufResult.value();
+            ARU_EXPECT_EQ(reusedBuf.index, cpuBuf.index);
+            ARU_EXPECT(reusedBuf.generation != cpuBuf.generation);
+            ARU_EXPECT(!device.isBufferAlive(cpuBuf));
+            ARU_EXPECT(device.isBufferAlive(reusedBuf));
+            const auto staleInfo = device.bufferInfo(cpuBuf);
+            ARU_EXPECT(!staleInfo.has_value());
+            if (!staleInfo.has_value()) {
+                ARU_EXPECT_EQ(staleInfo.error().code, base::ErrorCode::InvalidHandle);
+            }
+            ARU_EXPECT(device.destroyBuffer(reusedBuf));
+        }
+
+        ARU_EXPECT(device.destroyBuffer(gpuBuf));
+        ARU_EXPECT(!device.destroyBuffer(gpuBuf));
+        ARU_EXPECT(!device.isBufferAlive(gpuBuf));
+
+        const auto waitIdleResult = device.waitIdle();
+        ARU_EXPECT(waitIdleResult.has_value());
+
+        const gfx::MemoryStats stats = device.memoryStats();
+        ARU_EXPECT_EQ(stats.allocationCount, uint64_t{0u});
+        ARU_EXPECT_EQ(device.bufferCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(0u));
+
+        std::println(
+            "  [info] buffer lifecycle allocationCount={} bufferCount={} validationErrors={} validationWarnings={}",
+            stats.allocationCount,
+            device.bufferCount(),
+            inst.validationErrorCount(),
+            inst.validationWarningCount()
+        );
+        ARU_EXPECT_EQ(inst.validationErrorCount(), uint64_t{0u});
+        ARU_EXPECT_EQ(inst.validationWarningCount(), uint64_t{0u});
+    }
+}
+
+ARU_TEST("graphics.Buffer GPU staging upload and readback round-trip") {
+    auto ctxResult = win::createContext();
+    ARU_EXPECT(ctxResult.has_value());
+    if (!ctxResult.has_value()) {
+        return;
+    }
+
+    win::ContextOwner    ctxOwner = std::move(ctxResult.value());
+    win::handle::Context ctx{*ctxOwner};
+
+    auto winResult = ctx.createWindow(win::WindowDesc{
+        .title  = "ArunimestaGraphicsBufferRoundTripHidden",
+        .extent = win::WindowExtent{640u, 360u},
+        .flags  = base::Flags<win::WindowFlag>{win::WindowFlag::Resizable}
+    });
+    ARU_EXPECT(winResult.has_value());
+    if (!winResult.has_value()) {
+        return;
+    }
+
+    win::handle::Window window = winResult.value();
+    ARU_EXPECT(!window.isVisible());
+    ARU_EXPECT(window.nativeSurfaceHandle().isValid());
+
+    // Inner scope guarantees InstanceOwner is destroyed BEFORE ContextOwner.
+    {
+        const gfx::InstanceDesc instDesc{
+            .applicationName         = "ArunimestaGraphicsBufferRoundTripTests",
+            .validation              = gfx::ValidationMode::Enabled,
+            .requireValidation       = false,
+            .enableSurfaceExtensions = true
+        };
+        auto instResult = gfx::createInstance(instDesc);
+        ARU_EXPECT(instResult.has_value());
+        if (!instResult.has_value()) {
+            return;
+        }
+
+        gfx::InstanceOwner    instOwner = std::move(instResult.value());
+        gfx::handle::Instance inst{*instOwner};
+
+        auto surfaceResult = inst.createSurface(window.nativeSurfaceHandle());
+        ARU_EXPECT(surfaceResult.has_value());
+        if (!surfaceResult.has_value()) {
+            return;
+        }
+        gfx::handle::Surface surface = surfaceResult.value();
+
+        const auto adapterResult = inst.selectBestAdapter(gfx::AdapterPreference::HighPerformance, &surface);
+        ARU_EXPECT(adapterResult.has_value());
+        if (!adapterResult.has_value()) {
+            return;
+        }
+
+        const gfx::DeviceDesc deviceDesc{
+            .adapterIndex                  = adapterResult.value().info().adapterIndex,
+            .enableApi14IfSupported        = true,
+            .requestDedicatedTransferQueue = true,
+            .requestDedicatedComputeQueue  = true
+        };
+        auto deviceResult = inst.createDevice(deviceDesc, &surface);
+        ARU_EXPECT(deviceResult.has_value());
+        if (!deviceResult.has_value()) {
+            return;
+        }
+        gfx::handle::Device device = deviceResult.value();
+
+        auto gfxQueueResult = device.graphicsQueue();
+        auto poolResult     = device.createCommandPool();
+        auto timelineResult = device.createTimelineSemaphore(0u);
+        ARU_EXPECT(gfxQueueResult.has_value());
+        ARU_EXPECT(poolResult.has_value());
+        ARU_EXPECT(timelineResult.has_value());
+        if (!gfxQueueResult.has_value() || !poolResult.has_value() || !timelineResult.has_value()) {
+            return;
+        }
+
+        gfx::handle::Queue             graphicsQueue = gfxQueueResult.value();
+        gfx::handle::CommandPool       commandPool   = poolResult.value();
+        gfx::handle::TimelineSemaphore timeline      = timelineResult.value();
+
+        auto cmdResult = commandPool.allocateCommandBuffer();
+        ARU_EXPECT(cmdResult.has_value());
+        if (!cmdResult.has_value()) {
+            return;
+        }
+        gfx::handle::CommandBuffer cmd = cmdResult.value();
+
+        std::array<std::byte, 256> pattern{};
+        for (size_t i = 0u; i < pattern.size(); ++i) {
+            pattern[i] = static_cast<std::byte>(i ^ 0x5Au);
+        }
+
+        const base::Flags<gfx::BufferUsageFlag> gpuBufUsage = base::Flags<gfx::BufferUsageFlag>{gfx::BufferUsageFlag::TransferDst} | gfx::BufferUsageFlag::TransferSrc;
+        auto                                    gpuBufResult = device.createBuffer(gfx::BufferDesc{
+            .size        = pattern.size(),
+            .usage       = gpuBufUsage,
+            .memoryUsage = gfx::MemoryUsage::GpuOnly
+        });
+        auto readbackBufResult = device.createBuffer(gfx::BufferDesc{
+            .size        = pattern.size(),
+            .usage       = gfx::BufferUsageFlag::TransferDst,
+            .memoryUsage = gfx::MemoryUsage::GpuToCpu
+        });
+        auto srcOnlyBufResult = device.createBuffer(gfx::BufferDesc{
+            .size        = 64u,
+            .usage       = gfx::BufferUsageFlag::TransferSrc,
+            .memoryUsage = gfx::MemoryUsage::GpuOnly
+        });
+        ARU_EXPECT(gpuBufResult.has_value());
+        ARU_EXPECT(readbackBufResult.has_value());
+        ARU_EXPECT(srcOnlyBufResult.has_value());
+        if (!gpuBufResult.has_value() || !readbackBufResult.has_value() || !srcOnlyBufResult.has_value()) {
+            return;
+        }
+
+        const gfx::BufferHandle gpuBuf      = gpuBufResult.value();
+        const gfx::BufferHandle readbackBuf = readbackBufResult.value();
+        const gfx::BufferHandle srcOnlyBuf  = srcOnlyBufResult.value();
+
+        // uploadBufferData error paths + valid upload
+        const auto uploadNoDst = device.uploadBufferData(srcOnlyBuf, 0u, std::span<const std::byte>{pattern}.first(16u));
+        ARU_EXPECT(!uploadNoDst.has_value());
+        if (!uploadNoDst.has_value()) {
+            ARU_EXPECT_EQ(uploadNoDst.error().code, base::ErrorCode::InvalidArgument);
+        }
+
+        const auto uploadOob = device.uploadBufferData(gpuBuf, 200u, std::span<const std::byte>{pattern}.first(100u));
+        ARU_EXPECT(!uploadOob.has_value());
+        if (!uploadOob.has_value()) {
+            ARU_EXPECT_EQ(uploadOob.error().code, base::ErrorCode::OutOfRange);
+        }
+
+        const auto uploadInvalid = device.uploadBufferData(gfx::BufferHandle{}, 0u, std::span<const std::byte>{pattern}.first(4u));
+        ARU_EXPECT(!uploadInvalid.has_value());
+        if (!uploadInvalid.has_value()) {
+            ARU_EXPECT_EQ(uploadInvalid.error().code, base::ErrorCode::InvalidHandle);
+        }
+
+        ARU_EXPECT(device.uploadBufferData(gpuBuf, pattern.size(), std::span<const std::byte>{}).has_value());
+        ARU_EXPECT(device.uploadBufferData(gpuBuf, 0u, std::span<const std::byte>{pattern}).has_value());
+
+        ARU_EXPECT(cmd.begin(gfx::CommandBufferUsageFlag::OneTimeSubmit).has_value());
+
+        // copyBuffer error paths (no Vulkan commands emitted on failure)
+        const auto zeroCopy = cmd.copyBuffer(gpuBuf, readbackBuf, gfx::BufferCopyRegion{.srcOffset = 0u, .dstOffset = 0u, .size = 0u});
+        ARU_EXPECT(zeroCopy.has_value());
+
+        const auto overlapCopy = cmd.copyBuffer(gpuBuf, gpuBuf, gfx::BufferCopyRegion{.srcOffset = 0u, .dstOffset = 64u, .size = 128u});
+        ARU_EXPECT(!overlapCopy.has_value());
+        if (!overlapCopy.has_value()) {
+            ARU_EXPECT_EQ(overlapCopy.error().code, base::ErrorCode::InvalidArgument);
+        }
+
+        const auto missingTransferSrc = cmd.copyBuffer(readbackBuf, gpuBuf, gfx::BufferCopyRegion{.srcOffset = 0u, .dstOffset = 0u, .size = 16u});
+        ARU_EXPECT(!missingTransferSrc.has_value());
+        if (!missingTransferSrc.has_value()) {
+            ARU_EXPECT_EQ(missingTransferSrc.error().code, base::ErrorCode::InvalidArgument);
+        }
+
+        const auto missingTransferDst = cmd.copyBuffer(gpuBuf, srcOnlyBuf, gfx::BufferCopyRegion{.srcOffset = 0u, .dstOffset = 0u, .size = 16u});
+        ARU_EXPECT(!missingTransferDst.has_value());
+        if (!missingTransferDst.has_value()) {
+            ARU_EXPECT_EQ(missingTransferDst.error().code, base::ErrorCode::InvalidArgument);
+        }
+
+        const auto srcOobCopy = cmd.copyBuffer(gpuBuf, readbackBuf, gfx::BufferCopyRegion{.srcOffset = 200u, .dstOffset = 0u, .size = 100u});
+        ARU_EXPECT(!srcOobCopy.has_value());
+        if (!srcOobCopy.has_value()) {
+            ARU_EXPECT_EQ(srcOobCopy.error().code, base::ErrorCode::OutOfRange);
+        }
+
+        const auto dstOobCopy = cmd.copyBuffer(gpuBuf, readbackBuf, gfx::BufferCopyRegion{.srcOffset = 0u, .dstOffset = 200u, .size = 100u});
+        ARU_EXPECT(!dstOobCopy.has_value());
+        if (!dstOobCopy.has_value()) {
+            ARU_EXPECT_EQ(dstOobCopy.error().code, base::ErrorCode::OutOfRange);
+        }
+
+        const auto overflowCopy = cmd.copyBuffer(gpuBuf, readbackBuf, gfx::BufferCopyRegion{.srcOffset = std::numeric_limits<uint64_t>::max(), .dstOffset = 0u, .size = 1u});
+        ARU_EXPECT(!overflowCopy.has_value());
+        if (!overflowCopy.has_value()) {
+            ARU_EXPECT_EQ(overflowCopy.error().code, base::ErrorCode::OutOfRange);
+        }
+
+        const auto invalidHandleCopy = cmd.copyBuffer(gfx::BufferHandle{}, readbackBuf, gfx::BufferCopyRegion{.srcOffset = 0u, .dstOffset = 0u, .size = 16u});
+        ARU_EXPECT(!invalidHandleCopy.has_value());
+        if (!invalidHandleCopy.has_value()) {
+            ARU_EXPECT_EQ(invalidHandleCopy.error().code, base::ErrorCode::InvalidHandle);
+        }
+
+        const auto invalidBarrier = cmd.bufferBarrier(gfx::BufferHandle{}, gfx::PipelineStageFlag::Transfer, gfx::PipelineStageFlag::Transfer);
+        ARU_EXPECT(!invalidBarrier.has_value());
+        if (!invalidBarrier.has_value()) {
+            ARU_EXPECT_EQ(invalidBarrier.error().code, base::ErrorCode::InvalidHandle);
+        }
+
+        // Valid barrier -> copy -> barrier round-trip
+        ARU_EXPECT(cmd.bufferBarrier(gpuBuf, gfx::PipelineStageFlag::Transfer, gfx::PipelineStageFlag::Transfer).has_value());
+        ARU_EXPECT(cmd.copyBuffer(gpuBuf, readbackBuf, gfx::BufferCopyRegion{.srcOffset = 0u, .dstOffset = 0u, .size = pattern.size()}).has_value());
+        ARU_EXPECT(cmd.bufferBarrier(readbackBuf, gfx::PipelineStageFlag::Transfer, gfx::PipelineStageFlag::Host).has_value());
+        ARU_EXPECT(cmd.end().has_value());
+
+        const std::array<gfx::handle::CommandBuffer, 1> cmdSpan{cmd};
+        const std::array<gfx::TimelineSemaphoreOp, 1>   signalTimeline{
+            gfx::TimelineSemaphoreOp{
+                .semaphore = timeline,
+                .value     = 1u,
+                .stage     = gfx::PipelineStageFlag::AllCommands
+            }
+        };
+        const auto submitResult = graphicsQueue.submit(gfx::QueueSubmitDesc{
+            .commandBuffers           = std::span{cmdSpan},
+            .signalTimelineSemaphores = std::span{signalTimeline}
+        });
+        ARU_EXPECT(submitResult.has_value());
+
+        const auto waitResult = timeline.wait(1u);
+        ARU_EXPECT(waitResult.has_value());
+        if (waitResult.has_value()) {
+            ARU_EXPECT(waitResult.value());
+        }
+
+        std::array<std::byte, 256> readback{};
+        ARU_EXPECT(device.readBuffer(readbackBuf, 0u, std::span<std::byte>{readback}).has_value());
+
+        size_t mismatchCount = 0u;
+        for (size_t i = 0u; i < pattern.size(); ++i) {
+            if (readback[i] != pattern[i]) {
+                ++mismatchCount;
+            }
+        }
+        ARU_EXPECT_EQ(mismatchCount, static_cast<size_t>(0u));
+
+        ARU_EXPECT(device.destroyBuffer(srcOnlyBuf));
+        ARU_EXPECT(device.destroyBuffer(readbackBuf));
+        ARU_EXPECT(device.destroyBuffer(gpuBuf));
+
+        const auto waitIdleResult = device.waitIdle();
+        ARU_EXPECT(waitIdleResult.has_value());
+
+        const gfx::MemoryStats stats = device.memoryStats();
+        ARU_EXPECT_EQ(stats.allocationCount, uint64_t{0u});
+        ARU_EXPECT_EQ(device.bufferCount(), static_cast<size_t>(0u));
+
+        std::println(
+            "  [info] buffer round-trip bytes={} mismatches={} allocationCount={} validationErrors={} validationWarnings={}",
+            pattern.size(),
+            mismatchCount,
+            stats.allocationCount,
+            inst.validationErrorCount(),
+            inst.validationWarningCount()
+        );
+        ARU_EXPECT_EQ(inst.validationErrorCount(), uint64_t{0u});
+        ARU_EXPECT_EQ(inst.validationWarningCount(), uint64_t{0u});
+    }
+}
+
+ARU_TEST("graphics.Buffer deferred destruction via TimelineSemaphore") {
+    auto ctxResult = win::createContext();
+    ARU_EXPECT(ctxResult.has_value());
+    if (!ctxResult.has_value()) {
+        return;
+    }
+
+    win::ContextOwner    ctxOwner = std::move(ctxResult.value());
+    win::handle::Context ctx{*ctxOwner};
+
+    auto winResult = ctx.createWindow(win::WindowDesc{
+        .title  = "ArunimestaGraphicsBufferDeferredHidden",
+        .extent = win::WindowExtent{640u, 360u},
+        .flags  = base::Flags<win::WindowFlag>{win::WindowFlag::Resizable}
+    });
+    ARU_EXPECT(winResult.has_value());
+    if (!winResult.has_value()) {
+        return;
+    }
+
+    win::handle::Window window = winResult.value();
+    ARU_EXPECT(!window.isVisible());
+    ARU_EXPECT(window.nativeSurfaceHandle().isValid());
+
+    // Inner scope guarantees InstanceOwner is destroyed BEFORE ContextOwner.
+    {
+        const gfx::InstanceDesc instDesc{
+            .applicationName         = "ArunimestaGraphicsBufferDeferredTests",
+            .validation              = gfx::ValidationMode::Enabled,
+            .requireValidation       = false,
+            .enableSurfaceExtensions = true
+        };
+        auto instResult = gfx::createInstance(instDesc);
+        ARU_EXPECT(instResult.has_value());
+        if (!instResult.has_value()) {
+            return;
+        }
+
+        gfx::InstanceOwner    instOwner = std::move(instResult.value());
+        gfx::handle::Instance inst{*instOwner};
+
+        auto surfaceResult = inst.createSurface(window.nativeSurfaceHandle());
+        ARU_EXPECT(surfaceResult.has_value());
+        if (!surfaceResult.has_value()) {
+            return;
+        }
+        gfx::handle::Surface surface = surfaceResult.value();
+
+        const auto adapterResult = inst.selectBestAdapter(gfx::AdapterPreference::HighPerformance, &surface);
+        ARU_EXPECT(adapterResult.has_value());
+        if (!adapterResult.has_value()) {
+            return;
+        }
+
+        const gfx::DeviceDesc deviceDesc{
+            .adapterIndex                  = adapterResult.value().info().adapterIndex,
+            .enableApi14IfSupported        = true,
+            .requestDedicatedTransferQueue = true,
+            .requestDedicatedComputeQueue  = true
+        };
+        auto deviceResult = inst.createDevice(deviceDesc, &surface);
+        ARU_EXPECT(deviceResult.has_value());
+        if (!deviceResult.has_value()) {
+            return;
+        }
+        gfx::handle::Device device = deviceResult.value();
+
+        auto timelineResult = device.createTimelineSemaphore(0u);
+        ARU_EXPECT(timelineResult.has_value());
+        if (!timelineResult.has_value()) {
+            return;
+        }
+        gfx::handle::TimelineSemaphore timeline = timelineResult.value();
+
+        const base::Flags<gfx::BufferUsageFlag> vertexDstUsage = base::Flags<gfx::BufferUsageFlag>{gfx::BufferUsageFlag::Vertex} | gfx::BufferUsageFlag::TransferDst;
+        auto                                    bufResult = device.createBuffer(gfx::BufferDesc{
+            .size        = 128u,
+            .usage       = vertexDstUsage,
+            .memoryUsage = gfx::MemoryUsage::GpuOnly
+        });
+        ARU_EXPECT(bufResult.has_value());
+        if (!bufResult.has_value()) {
+            return;
+        }
+        const gfx::BufferHandle h = bufResult.value();
+
+        // Error path: invalid handle
+        const auto invalidDefer = device.deferDestroyBuffer(gfx::BufferHandle{}, timeline, 1u);
+        ARU_EXPECT(!invalidDefer.has_value());
+        if (!invalidDefer.has_value()) {
+            ARU_EXPECT_EQ(invalidDefer.error().code, base::ErrorCode::InvalidHandle);
+        }
+
+        // Defer destruction until timeline reaches 5
+        ARU_EXPECT(device.deferDestroyBuffer(h, timeline, 5u).has_value());
+        ARU_EXPECT(!device.isBufferAlive(h));
+        ARU_EXPECT_EQ(device.bufferCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(1u));
+        ARU_EXPECT_EQ(device.memoryStats().allocationCount, uint64_t{1u});
+        ARU_EXPECT(!device.destroyBuffer(h));
+
+        const auto doubleDefer = device.deferDestroyBuffer(h, timeline, 6u);
+        ARU_EXPECT(!doubleDefer.has_value());
+        if (!doubleDefer.has_value()) {
+            ARU_EXPECT_EQ(doubleDefer.error().code, base::ErrorCode::InvalidHandle);
+        }
+
+        // Signal 3 -> still pending
+        ARU_EXPECT(timeline.signal(3u).has_value());
+        ARU_EXPECT_EQ(device.collectDeferredDestructions(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(1u));
+        ARU_EXPECT_EQ(device.memoryStats().allocationCount, uint64_t{1u});
+
+        // Signal 5 -> retired and freed
+        ARU_EXPECT(timeline.signal(5u).has_value());
+        ARU_EXPECT_EQ(device.collectDeferredDestructions(), static_cast<size_t>(1u));
+        ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.memoryStats().allocationCount, uint64_t{0u});
+
+        // Edge case: timeline destroyed before collectDeferredDestructions()
+        auto ephemeralTimelineResult = device.createTimelineSemaphore(0u);
+        auto buf2Result              = device.createBuffer(gfx::BufferDesc{
+            .size        = 64u,
+            .usage       = vertexDstUsage,
+            .memoryUsage = gfx::MemoryUsage::GpuOnly
+        });
+        ARU_EXPECT(ephemeralTimelineResult.has_value());
+        ARU_EXPECT(buf2Result.has_value());
+        if (ephemeralTimelineResult.has_value() && buf2Result.has_value()) {
+            const uint32_t          ephemeralId = ephemeralTimelineResult.value().id();
+            const gfx::BufferHandle h2          = buf2Result.value();
+            ARU_EXPECT(device.deferDestroyBuffer(h2, ephemeralTimelineResult.value(), 99u).has_value());
+            ARU_EXPECT(device.destroyTimelineSemaphore(ephemeralId));
+            ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(1u));
+            ARU_EXPECT_EQ(device.memoryStats().allocationCount, uint64_t{1u});
+            ARU_EXPECT_EQ(device.collectDeferredDestructions(), static_cast<size_t>(1u));
+            ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(0u));
+            ARU_EXPECT_EQ(device.memoryStats().allocationCount, uint64_t{0u});
+        }
+
+        const auto waitIdleResult = device.waitIdle();
+        ARU_EXPECT(waitIdleResult.has_value());
+
+        std::println(
+            "  [info] buffer deferred pending={} allocationCount={} validationErrors={} validationWarnings={}",
+            device.pendingDestructionCount(),
+            device.memoryStats().allocationCount,
             inst.validationErrorCount(),
             inst.validationWarningCount()
         );

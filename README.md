@@ -8,7 +8,7 @@
 <img src="https://img.shields.io/badge/CMake-3.28%2B-064F8C.svg" alt="CMake 3.28+">
 <img src="https://img.shields.io/badge/Vulkan-1.3%2F1.4-AC162C.svg" alt="Vulkan 1.3/1.4">
 <img src="https://img.shields.io/badge/Platform-Windows%20x64-lightgrey.svg" alt="Windows x64">
-<img src="https://img.shields.io/badge/Status-Phase%203B-orange.svg" alt="Phase 3B">
+<img src="https://img.shields.io/badge/Status-Phase%204A-orange.svg" alt="Phase 4A">
 
 </div>
 
@@ -23,11 +23,12 @@ Arsitektur inti memakai primary module `aru.core` (partisi `aru.core:<subnamespa
 - **Phase 2 (Selesai):** Platform & windowing abstraction `aru.core:windowing.*` (`Event`, `Input`, `DynLib`, `Window`, `Context`) dengan backend Win32 Unicode (`...W`), penegakan compile-time Zero Exceptions & Zero Virtualism, unit test `aru_core_windowing_tests`, serta `aru_sandbox.exe` (mode interaktif & `--smoke`).
 - **Phase 3A (Selesai):** Bootstrap Vulkan 1.3/1.4 `aru.core:graphics.*` (`Types`, `Loader`, `Surface`, `Adapter`, `Queue`, `Device`, `Instance`) dengan isolasi penuh header Vulkan (`vulkan_internal.hpp`, `VK_NO_PROTOTYPES`), dynamic loading `vulkan-1.dll` / `libvulkan.so.1` tanpa link `vulkan-1.lib`, validasi `ValidationMode`, deduplikasi queue family, bootstrap graphics di `aru_sandbox.exe`, dan unit test `aru_core_graphics_tests`.
 - **Phase 3B (Selesai):** `Sync` (`BinarySemaphore`, `TimelineSemaphore`), `Swapchain` (semaphore *render-finished* per-image & `recreate()` aman), `Command` (`CommandPool`, `CommandBuffer`, Sync2 barrier, Dynamic Rendering clear), perluasan `Types`/`Queue`/`Device`, *animated clear screen* 2 *frames-in-flight* di `aru_sandbox.exe` (tahan resize/minimize + mode `--smoke` 7 frame & 1× recreate), serta `aru_core_graphics_tests` (8/8 lulus, 0 validation errors/warnings).
-- **Phase 4 (Berikutnya):** Dynamic Rendering penuh, Shader, Buffer, Pipeline, dan GPU Resource Pool (*First Triangle* & *Textured Quad*).
+- **Phase 4A (Selesai):** Integrasi **VulkanMemoryAllocator `v3.5.0`** header-only (`FetchContent`, `SYSTEM PRIVATE`, tanpa link `vulkan-1.lib`), partisi `aru.core:graphics.Buffer` berbasis `ResourcePool` + `GenerationalHandle`, perluasan `Types`/`Command`/`Device` (`copyBuffer`, `bufferBarrier`, `uploadBufferData`, `deferDestroyBuffer`, `collectDeferredDestructions`, `memoryStats`), smoke buffer Phase 4A di `aru_sandbox.exe --smoke`, dan `aru_core_graphics_tests` (11/11 lulus, 256B round-trip `mismatches=0`, `allocationCount=0`, 0 validation errors/warnings).
+- **Phase 4B (Berikutnya):** Slang (`slangc` → SPIR-V), `Shader`, Dynamic Rendering `Pipeline`, Push Constants, dan *First Triangle*.
 
 ## Build, Test, dan Run
 
-Prasyarat: **CMake ≥ 3.28**, **Ninja**, compiler **C++23 dengan dukungan Named Modules** (GCC 16+, Clang, atau MSVC), serta **Vulkan SDK** yang kini diperlukan saat *configure* (`find_package(Vulkan REQUIRED)` — header-only `Vulkan::Headers`; `vulkan-1.dll` dimuat dinamis saat runtime tanpa menautkan `vulkan-1.lib`). Lihat [Panduan Build](docs/building.md) untuk daftar preset, opsi CMake, dan troubleshooting lengkap.
+Prasyarat: **CMake ≥ 3.28**, **Ninja**, compiler **C++23 dengan dukungan Named Modules** (GCC 16+, Clang, atau MSVC), **Vulkan SDK** (`find_package(Vulkan REQUIRED)` — header-only `Vulkan::Headers`; `vulkan-1.dll` dimuat dinamis saat runtime tanpa menautkan `vulkan-1.lib`), serta **akses jaringan (Git + HTTPS)** saat *configure* pertama kali untuk mengunduh **VulkanMemoryAllocator `v3.5.0`** header-only via `FetchContent`. Lihat [Panduan Build](docs/building.md) untuk daftar preset, opsi CMake, dan troubleshooting lengkap.
 
 ### GCC (MinGW UCRT64) — Debug
 
@@ -67,7 +68,7 @@ ctest --preset msvc-test-debug
 - [Panduan Build](docs/building.md) — Prasyarat, preset CMake, target, & troubleshooting
 - [Referensi API Base](docs/api/base.md) — Dokumentasi lengkap `aru.core:base.*` & facade `aru`
 - [Referensi API Windowing](docs/api/windowing.md) — Dokumentasi lengkap `aru.core:windowing.*`
-- [Referensi API Graphics](docs/api/graphics.md) — Dokumentasi lengkap `aru.core:graphics.*` (Phase 3A–3B)
+- [Referensi API Graphics](docs/api/graphics.md) — Dokumentasi lengkap `aru.core:graphics.*` (Phase 3A–4A)
 - [Arsitektur Besar](docs/architecture.md)
 - [Roadmap Phase 0–7](docs/roadmap.md)
 - [Coding Style](docs/coding-style.md)

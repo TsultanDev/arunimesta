@@ -14,6 +14,7 @@ import :base.Error;
 import :base.Flags;
 import :graphics.Types;
 import :graphics.Swapchain;
+import :graphics.Buffer;
 import :graphics.Command;
 import :graphics.Device;
 
@@ -44,6 +45,39 @@ namespace aru::graphics {
                 vkFlags |= VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
             }
             return vkFlags;
+        }
+
+        [[nodiscard]] constexpr bool isRangeWithin(uint64_t totalSize, uint64_t offset, uint64_t length) noexcept {
+            return (offset <= totalSize) && (length <= (totalSize - offset));
+        }
+
+        [[nodiscard]] constexpr VkAccessFlags2 accessMaskForStages(aru::base::Flags<PipelineStageFlag> stages, bool isDestination) noexcept {
+            VkAccessFlags2 access = VK_ACCESS_2_NONE;
+            if (stages.has(PipelineStageFlag::AllCommands)) {
+                access |= VK_ACCESS_2_MEMORY_WRITE_BIT;
+                if (isDestination) {
+                    access |= VK_ACCESS_2_MEMORY_READ_BIT;
+                }
+            }
+            if (stages.has(PipelineStageFlag::Transfer)) {
+                access |= VK_ACCESS_2_TRANSFER_WRITE_BIT;
+                if (isDestination) {
+                    access |= VK_ACCESS_2_TRANSFER_READ_BIT;
+                }
+            }
+            if (stages.has(PipelineStageFlag::Host)) {
+                access |= VK_ACCESS_2_HOST_WRITE_BIT;
+                if (isDestination) {
+                    access |= VK_ACCESS_2_HOST_READ_BIT;
+                }
+            }
+            if (stages.has(PipelineStageFlag::ColorAttachmentOutput)) {
+                access |= VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+                if (isDestination) {
+                    access |= VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT;
+                }
+            }
+            return access;
         }
     }
 
@@ -215,6 +249,101 @@ namespace aru::graphics {
         dependencyInfo.sType                   = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
         dependencyInfo.imageMemoryBarrierCount = 1u;
         dependencyInfo.pImageMemoryBarriers    = &barrier;
+
+        deviceState->dispatch.cmdPipelineBarrier2(static_cast<VkCommandBuffer>(baseBuffer.nativeHandle), &dependencyInfo);
+        return {};
+    }
+
+    aru::base::Result<void> handle::CommandBuffer::copyBuffer(BufferHandle srcBuffer, BufferHandle dstBuffer, const BufferCopyRegion& region) const {
+        if (!isValid()) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandBuffer handle is not valid");
+        }
+
+        auto* deviceState = static_cast<detail::DeviceNativeState*>(baseBuffer.ownerDeviceState);
+        if (deviceState->ownerDevicePtr == nullptr || deviceState->dispatch.cmdCopyBuffer == nullptr) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Device pointer or vkCmdCopyBuffer is not initialized");
+        }
+
+        auto*               ownerDevice = static_cast<aru::graphics::Device*>(deviceState->ownerDevicePtr);
+        const BufferRecord* srcRecord   = ownerDevice->bufferPool.get(srcBuffer);
+        if (srcRecord == nullptr) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Source buffer handle is invalid or expired");
+        }
+        const BufferRecord* dstRecord = ownerDevice->bufferPool.get(dstBuffer);
+        if (dstRecord == nullptr) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Destination buffer handle is invalid or expired");
+        }
+        if (!srcRecord->info.usage.has(BufferUsageFlag::TransferSrc)) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Source buffer must be created with BufferUsageFlag::TransferSrc");
+        }
+        if (!dstRecord->info.usage.has(BufferUsageFlag::TransferDst)) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Destination buffer must be created with BufferUsageFlag::TransferDst");
+        }
+        if (!isRangeWithin(srcRecord->info.size, region.srcOffset, region.size)) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "copyBuffer region exceeds source buffer bounds");
+        }
+        if (!isRangeWithin(dstRecord->info.size, region.dstOffset, region.size)) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "copyBuffer region exceeds destination buffer bounds");
+        }
+        if (region.size == 0u) {
+            return {};
+        }
+        if (srcBuffer == dstBuffer) {
+            const uint64_t srcEnd = region.srcOffset + region.size;
+            const uint64_t dstEnd = region.dstOffset + region.size;
+            if (region.srcOffset < dstEnd && region.dstOffset < srcEnd) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "copyBuffer regions must not overlap when source and destination are the same buffer");
+            }
+        }
+
+        const VkBufferCopy vkRegion{
+            .srcOffset = static_cast<VkDeviceSize>(region.srcOffset),
+            .dstOffset = static_cast<VkDeviceSize>(region.dstOffset),
+            .size      = static_cast<VkDeviceSize>(region.size)
+        };
+
+        deviceState->dispatch.cmdCopyBuffer(
+            static_cast<VkCommandBuffer>(baseBuffer.nativeHandle),
+            detail::uint64ToHandle<VkBuffer>(srcRecord->nativeBuffer),
+            detail::uint64ToHandle<VkBuffer>(dstRecord->nativeBuffer),
+            1u,
+            &vkRegion
+        );
+        return {};
+    }
+
+    aru::base::Result<void> handle::CommandBuffer::bufferBarrier(BufferHandle buffer, aru::base::Flags<PipelineStageFlag> srcStage, aru::base::Flags<PipelineStageFlag> dstStage) const {
+        if (!isValid()) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandBuffer handle is not valid");
+        }
+
+        auto* deviceState = static_cast<detail::DeviceNativeState*>(baseBuffer.ownerDeviceState);
+        if (deviceState->ownerDevicePtr == nullptr || deviceState->dispatch.cmdPipelineBarrier2 == nullptr) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Device pointer or vkCmdPipelineBarrier2 is not initialized");
+        }
+
+        auto*               ownerDevice = static_cast<aru::graphics::Device*>(deviceState->ownerDevicePtr);
+        const BufferRecord* record      = ownerDevice->bufferPool.get(buffer);
+        if (record == nullptr) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Buffer handle is invalid or expired");
+        }
+
+        VkBufferMemoryBarrier2 barrier{};
+        barrier.sType               = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2;
+        barrier.srcStageMask        = detail::toVkPipelineStageFlags2(srcStage.bits());
+        barrier.srcAccessMask       = accessMaskForStages(srcStage, false);
+        barrier.dstStageMask        = detail::toVkPipelineStageFlags2(dstStage.bits());
+        barrier.dstAccessMask       = accessMaskForStages(dstStage, true);
+        barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.buffer              = detail::uint64ToHandle<VkBuffer>(record->nativeBuffer);
+        barrier.offset              = 0u;
+        barrier.size                = VK_WHOLE_SIZE;
+
+        VkDependencyInfo dependencyInfo{};
+        dependencyInfo.sType                    = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+        dependencyInfo.bufferMemoryBarrierCount = 1u;
+        dependencyInfo.pBufferMemoryBarriers    = &barrier;
 
         deviceState->dispatch.cmdPipelineBarrier2(static_cast<VkCommandBuffer>(baseBuffer.nativeHandle), &dependencyInfo);
         return {};

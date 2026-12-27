@@ -1,6 +1,7 @@
 module;
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 export module aru.core:graphics.Device;
@@ -9,11 +10,13 @@ import :base.Types;
 import :base.Owner;
 import :base.Error;
 import :base.Flags;
+import :base.Pool;
 import :graphics.Types;
 import :graphics.Surface;
 import :graphics.Adapter;
 import :graphics.Sync;
 import :graphics.Swapchain;
+import :graphics.Buffer;
 import :graphics.Command;
 import :graphics.Queue;
 
@@ -52,8 +55,10 @@ export namespace aru::graphics {
         uint32_t                            nextSemaphoreId{1u};
         std::vector<BinarySemaphoreOwner>   binarySemaphores{};
         std::vector<TimelineSemaphoreOwner> timelineSemaphores{};
-        std::vector<SwapchainOwner>         swapchains{};
-        std::vector<CommandPoolOwner>       commandPools{};
+        std::vector<SwapchainOwner>                  swapchains{};
+        std::vector<CommandPoolOwner>                commandPools{};
+        aru::base::ResourcePool<BufferRecord, BufferTag> bufferPool{};
+        std::vector<PendingBufferDestroy>                deferredBufferDestructions{};
 
         Device(uint32_t deviceId, void* state, AdapterInfo info, ApiVersion apiVersion, aru::base::Flags<FeatureFlag> features) noexcept;
 
@@ -61,6 +66,7 @@ export namespace aru::graphics {
 
         friend struct DeviceInternal;
         friend class handle::Device;
+        friend class handle::CommandBuffer;
         friend class handle::Instance;
         friend class Instance;
 
@@ -102,8 +108,20 @@ export namespace aru::graphics {
             [[nodiscard]] bool                                 destroyBinarySemaphore(uint32_t semaphoreId) noexcept;
             [[nodiscard]] aru::base::Result<TimelineSemaphore> createTimelineSemaphore(uint64_t initialValue = 0u);
             [[nodiscard]] bool                                 destroyTimelineSemaphore(uint32_t semaphoreId) noexcept;
+            [[nodiscard]] aru::base::Result<BufferHandle>      createBuffer(const BufferDesc& desc);
+            [[nodiscard]] bool                                 isBufferAlive(BufferHandle buffer) const noexcept;
+            [[nodiscard]] aru::base::Result<BufferInfo>        bufferInfo(BufferHandle buffer) const;
+            [[nodiscard]] aru::base::Result<void>              writeBuffer(BufferHandle buffer, uint64_t offset, std::span<const std::byte> data) const;
+            [[nodiscard]] aru::base::Result<void>              readBuffer(BufferHandle buffer, uint64_t offset, std::span<std::byte> outData) const;
+            [[nodiscard]] bool                                 destroyBuffer(BufferHandle buffer) noexcept;
+            [[nodiscard]] aru::base::Result<void>              deferDestroyBuffer(BufferHandle buffer, const handle::TimelineSemaphore& timeline, uint64_t retireValue);
+            size_t                                             collectDeferredDestructions() noexcept;
+            [[nodiscard]] aru::base::Result<void>              uploadBufferData(BufferHandle dstBuffer, uint64_t dstOffset, std::span<const std::byte> data) const;
             [[nodiscard]] size_t                               swapchainCount() const noexcept;
             [[nodiscard]] size_t                               commandPoolCount() const noexcept;
+            [[nodiscard]] size_t                               bufferCount() const noexcept;
+            [[nodiscard]] size_t                               pendingDestructionCount() const noexcept;
+            [[nodiscard]] MemoryStats                          memoryStats() const noexcept;
             [[nodiscard]] aru::base::Result<void>              waitIdle() const;
         };
     }

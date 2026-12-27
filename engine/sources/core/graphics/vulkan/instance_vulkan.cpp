@@ -340,28 +340,30 @@ namespace aru::graphics {
         detail::InstanceDispatch& dispatch    = stateGuard.state->dispatch;
         const auto                getProcAddr = loaderState->dispatch.getInstanceProcAddr;
 
-        dispatch.destroyInstance                        = detail::loadInstanceProc<PFN_vkDestroyInstance>(getProcAddr, vkInstance, "vkDestroyInstance");
-        dispatch.createDebugUtilsMessengerExt           = detail::loadInstanceProc<PFN_vkCreateDebugUtilsMessengerEXT>(getProcAddr, vkInstance, "vkCreateDebugUtilsMessengerEXT");
-        dispatch.destroyDebugUtilsMessengerExt          = detail::loadInstanceProc<PFN_vkDestroyDebugUtilsMessengerEXT>(getProcAddr, vkInstance, "vkDestroyDebugUtilsMessengerEXT");
-        dispatch.destroySurfaceKhr                      = detail::loadInstanceProc<PFN_vkDestroySurfaceKHR>(getProcAddr, vkInstance, "vkDestroySurfaceKHR");
+        dispatch.getInstanceProcAddr                     = getProcAddr;
+        dispatch.destroyInstance                         = detail::loadInstanceProc<PFN_vkDestroyInstance>(getProcAddr, vkInstance, "vkDestroyInstance");
+        dispatch.createDebugUtilsMessengerExt            = detail::loadInstanceProc<PFN_vkCreateDebugUtilsMessengerEXT>(getProcAddr, vkInstance, "vkCreateDebugUtilsMessengerEXT");
+        dispatch.destroyDebugUtilsMessengerExt           = detail::loadInstanceProc<PFN_vkDestroyDebugUtilsMessengerEXT>(getProcAddr, vkInstance, "vkDestroyDebugUtilsMessengerEXT");
+        dispatch.destroySurfaceKhr                       = detail::loadInstanceProc<PFN_vkDestroySurfaceKHR>(getProcAddr, vkInstance, "vkDestroySurfaceKHR");
 #if defined(_WIN32)
-        dispatch.createWin32SurfaceKhr                  = detail::loadInstanceProc<PFN_vkCreateWin32SurfaceKHR>(getProcAddr, vkInstance, "vkCreateWin32SurfaceKHR");
+        dispatch.createWin32SurfaceKhr                   = detail::loadInstanceProc<PFN_vkCreateWin32SurfaceKHR>(getProcAddr, vkInstance, "vkCreateWin32SurfaceKHR");
 #endif
-        dispatch.enumeratePhysicalDevices               = detail::loadInstanceProc<PFN_vkEnumeratePhysicalDevices>(getProcAddr, vkInstance, "vkEnumeratePhysicalDevices");
-        dispatch.getPhysicalDeviceProperties            = detail::loadInstanceProc<PFN_vkGetPhysicalDeviceProperties>(getProcAddr, vkInstance, "vkGetPhysicalDeviceProperties");
-        dispatch.getPhysicalDeviceProperties2           = detail::loadInstanceProc<PFN_vkGetPhysicalDeviceProperties2>(getProcAddr, vkInstance, "vkGetPhysicalDeviceProperties2");
-        dispatch.getPhysicalDeviceFeatures2             = detail::loadInstanceProc<PFN_vkGetPhysicalDeviceFeatures2>(getProcAddr, vkInstance, "vkGetPhysicalDeviceFeatures2");
-        dispatch.getPhysicalDeviceMemoryProperties      = detail::loadInstanceProc<PFN_vkGetPhysicalDeviceMemoryProperties>(getProcAddr, vkInstance, "vkGetPhysicalDeviceMemoryProperties");
-        dispatch.getPhysicalDeviceQueueFamilyProperties = detail::loadInstanceProc<PFN_vkGetPhysicalDeviceQueueFamilyProperties>(getProcAddr, vkInstance, "vkGetPhysicalDeviceQueueFamilyProperties");
-        dispatch.getPhysicalDeviceExtensionProperties   = detail::loadInstanceProc<PFN_vkEnumerateDeviceExtensionProperties>(getProcAddr, vkInstance, "vkEnumerateDeviceExtensionProperties");
+        dispatch.enumeratePhysicalDevices                = detail::loadInstanceProc<PFN_vkEnumeratePhysicalDevices>(getProcAddr, vkInstance, "vkEnumeratePhysicalDevices");
+        dispatch.getPhysicalDeviceProperties             = detail::loadInstanceProc<PFN_vkGetPhysicalDeviceProperties>(getProcAddr, vkInstance, "vkGetPhysicalDeviceProperties");
+        dispatch.getPhysicalDeviceProperties2            = detail::loadInstanceProc<PFN_vkGetPhysicalDeviceProperties2>(getProcAddr, vkInstance, "vkGetPhysicalDeviceProperties2");
+        dispatch.getPhysicalDeviceFeatures2              = detail::loadInstanceProc<PFN_vkGetPhysicalDeviceFeatures2>(getProcAddr, vkInstance, "vkGetPhysicalDeviceFeatures2");
+        dispatch.getPhysicalDeviceMemoryProperties       = detail::loadInstanceProc<PFN_vkGetPhysicalDeviceMemoryProperties>(getProcAddr, vkInstance, "vkGetPhysicalDeviceMemoryProperties");
+        dispatch.getPhysicalDeviceMemoryProperties2      = detail::loadInstanceProc<PFN_vkGetPhysicalDeviceMemoryProperties2>(getProcAddr, vkInstance, "vkGetPhysicalDeviceMemoryProperties2");
+        dispatch.getPhysicalDeviceQueueFamilyProperties  = detail::loadInstanceProc<PFN_vkGetPhysicalDeviceQueueFamilyProperties>(getProcAddr, vkInstance, "vkGetPhysicalDeviceQueueFamilyProperties");
+        dispatch.getPhysicalDeviceExtensionProperties    = detail::loadInstanceProc<PFN_vkEnumerateDeviceExtensionProperties>(getProcAddr, vkInstance, "vkEnumerateDeviceExtensionProperties");
         dispatch.getPhysicalDeviceSurfaceSupportKhr      = detail::loadInstanceProc<PFN_vkGetPhysicalDeviceSurfaceSupportKHR>(getProcAddr, vkInstance, "vkGetPhysicalDeviceSurfaceSupportKHR");
         dispatch.getPhysicalDeviceSurfaceCapabilitiesKhr = detail::loadInstanceProc<PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR>(getProcAddr, vkInstance, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
         dispatch.getPhysicalDeviceSurfaceFormatsKhr      = detail::loadInstanceProc<PFN_vkGetPhysicalDeviceSurfaceFormatsKHR>(getProcAddr, vkInstance, "vkGetPhysicalDeviceSurfaceFormatsKHR");
         dispatch.getPhysicalDeviceSurfacePresentModesKhr = detail::loadInstanceProc<PFN_vkGetPhysicalDeviceSurfacePresentModesKHR>(getProcAddr, vkInstance, "vkGetPhysicalDeviceSurfacePresentModesKHR");
         dispatch.createDevice                            = detail::loadInstanceProc<PFN_vkCreateDevice>(getProcAddr, vkInstance, "vkCreateDevice");
-        dispatch.getDeviceProcAddr                      = detail::loadInstanceProc<PFN_vkGetDeviceProcAddr>(getProcAddr, vkInstance, "vkGetDeviceProcAddr");
+        dispatch.getDeviceProcAddr                       = detail::loadInstanceProc<PFN_vkGetDeviceProcAddr>(getProcAddr, vkInstance, "vkGetDeviceProcAddr");
 
-        if (dispatch.destroyInstance == nullptr || dispatch.enumeratePhysicalDevices == nullptr || dispatch.getPhysicalDeviceProperties == nullptr || dispatch.getPhysicalDeviceMemoryProperties == nullptr || dispatch.getPhysicalDeviceQueueFamilyProperties == nullptr || dispatch.getPhysicalDeviceExtensionProperties == nullptr || dispatch.createDevice == nullptr || dispatch.getDeviceProcAddr == nullptr) {
+        if (dispatch.getInstanceProcAddr == nullptr || dispatch.destroyInstance == nullptr || dispatch.enumeratePhysicalDevices == nullptr || dispatch.getPhysicalDeviceProperties == nullptr || dispatch.getPhysicalDeviceMemoryProperties == nullptr || dispatch.getPhysicalDeviceMemoryProperties2 == nullptr || dispatch.getPhysicalDeviceQueueFamilyProperties == nullptr || dispatch.getPhysicalDeviceExtensionProperties == nullptr || dispatch.createDevice == nullptr || dispatch.getDeviceProcAddr == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::GraphicsFailure, "Failed to resolve required Vulkan instance dispatch functions");
         }
 

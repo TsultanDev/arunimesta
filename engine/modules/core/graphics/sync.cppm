@@ -109,7 +109,9 @@ export namespace aru::graphics {
             aru::graphics::TimelineSemaphore& baseSemaphore;
 
             friend struct aru::graphics::SyncInternal;
+            friend class aru::graphics::Device;
             friend class aru::graphics::Queue;
+            friend class Device;
             friend class Queue;
 
             public:

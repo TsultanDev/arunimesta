@@ -1,6 +1,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <string_view>
@@ -423,12 +424,63 @@ namespace {
                 return 1;
             }
 
+            const gfx::BufferDesc vertexBufferDesc{
+                .size        = 256u,
+                .usage       = gfx::BufferUsageFlag::Vertex | (gfx::BufferUsageFlag::TransferDst | base::Flags<gfx::BufferUsageFlag>{gfx::BufferUsageFlag::DeviceAddress}),
+                .memoryUsage = gfx::MemoryUsage::GpuOnly
+            };
+            const auto bufferResult = device.createBuffer(vertexBufferDesc);
+            if (!bufferResult.has_value()) {
+                base::logError("Sandbox", "Failed to create smoke GPU buffer: {}", bufferResult.error().format());
+                return 1;
+            }
+            const gfx::BufferHandle vertexBuffer = bufferResult.value();
+
+            std::array<uint32_t, 64> uploadWords{};
+            for (size_t i = 0u; i < uploadWords.size(); ++i) {
+                uploadWords[i] = static_cast<uint32_t>(i * 3u + 7u);
+            }
+            if (const auto uploadResult = device.uploadBufferData(vertexBuffer, 0u, std::as_bytes(std::span{uploadWords})); !uploadResult.has_value()) {
+                base::logError("Sandbox", "Failed to upload smoke buffer data: {}", uploadResult.error().format());
+                return 1;
+            }
+
+            const auto infoResult = device.bufferInfo(vertexBuffer);
+            if (!infoResult.has_value()) {
+                base::logError("Sandbox", "Failed to query smoke buffer info: {}", infoResult.error().format());
+                return 1;
+            }
+            const uint64_t deviceAddress = infoResult.value().deviceAddress;
+            if (deviceAddress == 0u) {
+                base::logError("Sandbox", "Smoke GPU buffer returned deviceAddress == 0");
+                return 1;
+            }
+
+            if (!device.destroyBuffer(vertexBuffer)) {
+                base::logError("Sandbox", "Failed to destroy smoke GPU buffer");
+                return 1;
+            }
+
+            const gfx::MemoryStats stats = device.memoryStats();
+            if (stats.allocationCount != 0u) {
+                base::logError("Sandbox", "Smoke buffer leak detected: allocationCount={}", stats.allocationCount);
+                return 1;
+            }
+
             const uint64_t valErrors   = instance.validationErrorCount();
             const uint64_t valWarnings = instance.validationWarningCount();
             if (valErrors > 0u || valWarnings > 0u) {
                 base::logError("Sandbox", "Smoke failed with {} Vulkan validation error(s) and {} warning(s)", valErrors, valWarnings);
                 return 1;
             }
+
+            base::logInfo(
+                "Sandbox",
+                "Buffer Phase 4A smoke ok (deviceAddress=0x{:X}, allocationCount={}, blockCount={})",
+                deviceAddress,
+                stats.allocationCount,
+                stats.blockCount
+            );
 
             base::logInfo(
                 "Sandbox",
@@ -582,6 +634,7 @@ namespace {
 
             while (!window.shouldClose()) {
                 context.pollEvents();
+                device.collectDeferredDestructions();
 
                 for (const win::Event& event : context.events()) {
                     switch (event.type) {

@@ -55,56 +55,80 @@ namespace aru::graphics::detail {
     };
 
     struct InstanceDispatch {
-        PFN_vkDestroyInstance                      destroyInstance{};
-        PFN_vkCreateDebugUtilsMessengerEXT         createDebugUtilsMessengerExt{};
-        PFN_vkDestroyDebugUtilsMessengerEXT        destroyDebugUtilsMessengerExt{};
-        PFN_vkDestroySurfaceKHR                    destroySurfaceKhr{};
+        PFN_vkGetInstanceProcAddr                    getInstanceProcAddr{};
+        PFN_vkDestroyInstance                        destroyInstance{};
+        PFN_vkCreateDebugUtilsMessengerEXT           createDebugUtilsMessengerExt{};
+        PFN_vkDestroyDebugUtilsMessengerEXT          destroyDebugUtilsMessengerExt{};
+        PFN_vkDestroySurfaceKHR                      destroySurfaceKhr{};
 #if defined(_WIN32)
-        PFN_vkCreateWin32SurfaceKHR                createWin32SurfaceKhr{};
+        PFN_vkCreateWin32SurfaceKHR                  createWin32SurfaceKhr{};
 #endif
-        PFN_vkEnumeratePhysicalDevices             enumeratePhysicalDevices{};
-        PFN_vkGetPhysicalDeviceProperties          getPhysicalDeviceProperties{};
-        PFN_vkGetPhysicalDeviceProperties2         getPhysicalDeviceProperties2{};
-        PFN_vkGetPhysicalDeviceFeatures2           getPhysicalDeviceFeatures2{};
-        PFN_vkGetPhysicalDeviceMemoryProperties    getPhysicalDeviceMemoryProperties{};
+        PFN_vkEnumeratePhysicalDevices               enumeratePhysicalDevices{};
+        PFN_vkGetPhysicalDeviceProperties            getPhysicalDeviceProperties{};
+        PFN_vkGetPhysicalDeviceProperties2           getPhysicalDeviceProperties2{};
+        PFN_vkGetPhysicalDeviceFeatures2             getPhysicalDeviceFeatures2{};
+        PFN_vkGetPhysicalDeviceMemoryProperties      getPhysicalDeviceMemoryProperties{};
+        PFN_vkGetPhysicalDeviceMemoryProperties2     getPhysicalDeviceMemoryProperties2{};
         PFN_vkGetPhysicalDeviceQueueFamilyProperties getPhysicalDeviceQueueFamilyProperties{};
-        PFN_vkEnumerateDeviceExtensionProperties   getPhysicalDeviceExtensionProperties{};
+        PFN_vkEnumerateDeviceExtensionProperties     getPhysicalDeviceExtensionProperties{};
         PFN_vkGetPhysicalDeviceSurfaceSupportKHR      getPhysicalDeviceSurfaceSupportKhr{};
         PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR getPhysicalDeviceSurfaceCapabilitiesKhr{};
         PFN_vkGetPhysicalDeviceSurfaceFormatsKHR      getPhysicalDeviceSurfaceFormatsKhr{};
         PFN_vkGetPhysicalDeviceSurfacePresentModesKHR getPhysicalDeviceSurfacePresentModesKhr{};
         PFN_vkCreateDevice                            createDevice{};
-        PFN_vkGetDeviceProcAddr                    getDeviceProcAddr{};
+        PFN_vkGetDeviceProcAddr                       getDeviceProcAddr{};
     };
 
     struct DeviceDispatch {
-        PFN_vkDestroyDevice            destroyDevice{};
-        PFN_vkGetDeviceQueue           getDeviceQueue{};
-        PFN_vkDeviceWaitIdle           deviceWaitIdle{};
-        PFN_vkQueueWaitIdle            queueWaitIdle{};
-        PFN_vkCreateSwapchainKHR       createSwapchainKhr{};
-        PFN_vkDestroySwapchainKHR      destroySwapchainKhr{};
-        PFN_vkGetSwapchainImagesKHR    getSwapchainImagesKhr{};
-        PFN_vkAcquireNextImageKHR      acquireNextImageKhr{};
-        PFN_vkQueuePresentKHR          queuePresentKhr{};
-        PFN_vkCreateImageView          createImageView{};
-        PFN_vkDestroyImageView         destroyImageView{};
-        PFN_vkCreateSemaphore          createSemaphore{};
-        PFN_vkDestroySemaphore         destroySemaphore{};
-        PFN_vkWaitSemaphores           waitSemaphores{};
-        PFN_vkSignalSemaphore          signalSemaphore{};
-        PFN_vkGetSemaphoreCounterValue getSemaphoreCounterValue{};
-        PFN_vkCreateCommandPool        createCommandPool{};
-        PFN_vkDestroyCommandPool       destroyCommandPool{};
-        PFN_vkResetCommandPool         resetCommandPool{};
-        PFN_vkAllocateCommandBuffers   allocateCommandBuffers{};
-        PFN_vkResetCommandBuffer       resetCommandBuffer{};
-        PFN_vkBeginCommandBuffer       beginCommandBuffer{};
-        PFN_vkEndCommandBuffer         endCommandBuffer{};
-        PFN_vkCmdPipelineBarrier2      cmdPipelineBarrier2{};
-        PFN_vkCmdBeginRendering        cmdBeginRendering{};
-        PFN_vkCmdEndRendering          cmdEndRendering{};
-        PFN_vkQueueSubmit2             queueSubmit2{};
+        PFN_vkDestroyDevice                   destroyDevice{};
+        PFN_vkGetDeviceQueue                  getDeviceQueue{};
+        PFN_vkDeviceWaitIdle                  deviceWaitIdle{};
+        PFN_vkQueueWaitIdle                   queueWaitIdle{};
+        PFN_vkCreateSwapchainKHR              createSwapchainKhr{};
+        PFN_vkDestroySwapchainKHR             destroySwapchainKhr{};
+        PFN_vkGetSwapchainImagesKHR           getSwapchainImagesKhr{};
+        PFN_vkAcquireNextImageKHR             acquireNextImageKhr{};
+        PFN_vkQueuePresentKHR                 queuePresentKhr{};
+        PFN_vkCreateImageView                 createImageView{};
+        PFN_vkDestroyImageView                destroyImageView{};
+        PFN_vkCreateSemaphore                 createSemaphore{};
+        PFN_vkDestroySemaphore                destroySemaphore{};
+        PFN_vkWaitSemaphores                  waitSemaphores{};
+        PFN_vkSignalSemaphore                 signalSemaphore{};
+        PFN_vkGetSemaphoreCounterValue        getSemaphoreCounterValue{};
+        PFN_vkCreateCommandPool               createCommandPool{};
+        PFN_vkDestroyCommandPool              destroyCommandPool{};
+        PFN_vkResetCommandPool                resetCommandPool{};
+        PFN_vkAllocateCommandBuffers          allocateCommandBuffers{};
+        PFN_vkResetCommandBuffer              resetCommandBuffer{};
+        PFN_vkBeginCommandBuffer              beginCommandBuffer{};
+        PFN_vkEndCommandBuffer                endCommandBuffer{};
+        PFN_vkCmdPipelineBarrier2             cmdPipelineBarrier2{};
+        PFN_vkCmdBeginRendering               cmdBeginRendering{};
+        PFN_vkCmdEndRendering                 cmdEndRendering{};
+        PFN_vkQueueSubmit2                    queueSubmit2{};
+        PFN_vkAllocateMemory                  allocateMemory{};
+        PFN_vkFreeMemory                      freeMemory{};
+        PFN_vkMapMemory                       mapMemory{};
+        PFN_vkUnmapMemory                     unmapMemory{};
+        PFN_vkFlushMappedMemoryRanges         flushMappedMemoryRanges{};
+        PFN_vkInvalidateMappedMemoryRanges    invalidateMappedMemoryRanges{};
+        PFN_vkBindBufferMemory                bindBufferMemory{};
+        PFN_vkBindImageMemory                 bindImageMemory{};
+        PFN_vkBindBufferMemory2               bindBufferMemory2{};
+        PFN_vkBindImageMemory2                bindImageMemory2{};
+        PFN_vkGetBufferMemoryRequirements     getBufferMemoryRequirements{};
+        PFN_vkGetImageMemoryRequirements      getImageMemoryRequirements{};
+        PFN_vkGetBufferMemoryRequirements2    getBufferMemoryRequirements2{};
+        PFN_vkGetImageMemoryRequirements2     getImageMemoryRequirements2{};
+        PFN_vkGetDeviceBufferMemoryRequirements getDeviceBufferMemoryRequirements{};
+        PFN_vkGetDeviceImageMemoryRequirements  getDeviceImageMemoryRequirements{};
+        PFN_vkCreateBuffer                    createBuffer{};
+        PFN_vkDestroyBuffer                   destroyBuffer{};
+        PFN_vkCreateImage                     createImage{};
+        PFN_vkDestroyImage                    destroyImage{};
+        PFN_vkCmdCopyBuffer                   cmdCopyBuffer{};
+        PFN_vkGetBufferDeviceAddress          getBufferDeviceAddress{};
     };
 
     struct LoaderNativeState {
@@ -124,6 +148,9 @@ namespace aru::graphics::detail {
         VkDevice             device{VK_NULL_HANDLE};
         VkPhysicalDevice     physicalDevice{VK_NULL_HANDLE};
         InstanceNativeState* ownerInstanceState{};
+        void*                allocatorHandle{};
+        void*                ownerDevicePtr{};
+        uint32_t             activeVulkanApiVersion{vulkanApiVersion13};
         DeviceDispatch       dispatch{};
     };
 
@@ -315,7 +342,39 @@ namespace aru::graphics::detail {
         if ((stageBits & 0x00000010u) != 0u) {
             vkStages |= VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
         }
+        if ((stageBits & 0x00000020u) != 0u) {
+            vkStages |= VK_PIPELINE_STAGE_2_HOST_BIT;
+        }
         return vkStages;
+    }
+
+    [[nodiscard]] constexpr VkBufferUsageFlags toVkBufferUsageFlags(uint32_t usageBits) noexcept {
+        VkBufferUsageFlags vkFlags = 0u;
+        if ((usageBits & 0x00000001u) != 0u) {
+            vkFlags |= VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+        }
+        if ((usageBits & 0x00000002u) != 0u) {
+            vkFlags |= VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        }
+        if ((usageBits & 0x00000004u) != 0u) {
+            vkFlags |= VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
+        }
+        if ((usageBits & 0x00000008u) != 0u) {
+            vkFlags |= VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+        }
+        if ((usageBits & 0x00000010u) != 0u) {
+            vkFlags |= VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
+        }
+        if ((usageBits & 0x00000020u) != 0u) {
+            vkFlags |= VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
+        }
+        if ((usageBits & 0x00000040u) != 0u) {
+            vkFlags |= VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
+        }
+        if ((usageBits & 0x00000080u) != 0u) {
+            vkFlags |= VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+        }
+        return vkFlags;
     }
 
     [[nodiscard]] constexpr RawApiVersion decodeApiVersion(uint32_t rawVersion) noexcept {
