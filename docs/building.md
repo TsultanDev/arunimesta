@@ -12,6 +12,7 @@ Dokumen ini menjelaskan prasyarat toolchain, opsi dan target CMake, seluruh pres
 | **Build Tool** | **Ninja** (untuk preset GCC & Clang) atau **Visual Studio 18 2026** (untuk preset MSVC) |
 | **Compiler C++23** | Mendukung **C++23 Named Modules (`.cppm`)** dan `<print>` / `<expected>` / `<format>` (GCC, Clang, atau MSVC) |
 | **Vulkan SDK** | **Aktif / Wajib sejak Phase 3A** — dikonfigurasi lewat `find_package(Vulkan REQUIRED)` (tanpa `COMPONENTS Headers`) dan menautkan **`PRIVATE Vulkan::Headers`** (header-only, **tanpa** `vulkan-1.lib`); runtime `vulkan-1.dll` / `libvulkan.so.1` dimuat secara dinamis |
+| **Slang Compiler (`slangc`)** | **Wajib sejak Phase 4B** — disediakan oleh Vulkan SDK; ditemukan via `find_program(ARU_SLANGC_EXECUTABLE NAMES slangc HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin" REQUIRED)` di [shaders/CMakeLists.txt](../shaders/CMakeLists.txt) |
 | **VulkanMemoryAllocator (VMA)** | **Wajib sejak Phase 4A (`v3.5.0`)** — diunduh otomatis secara header-only via CMake `FetchContent` (`GIT_SHALLOW TRUE`, `VMA_BUILD_DOCUMENTATION OFF`); membutuhkan **akses jaringan (Git + HTTPS)** saat *configure* pertama kali sebelum cache build terisi |
 
 ### Lingkungan Lokal Terverifikasi
@@ -26,7 +27,7 @@ Sebagaimana tercatat di [AGENTS.md](../AGENTS.md):
 
 ## 2. Opsi, Konfigurasi & Target CMake
 
-Seluruh konfigurasi berikut mengacu pada [CMakeLists.txt](../CMakeLists.txt), [engine/CMakeLists.txt](../engine/CMakeLists.txt), [apps/sandbox/CMakeLists.txt](../apps/sandbox/CMakeLists.txt), dan [tests/CMakeLists.txt](../tests/CMakeLists.txt).
+Seluruh konfigurasi berikut mengacu pada [CMakeLists.txt](../CMakeLists.txt), [engine/CMakeLists.txt](../engine/CMakeLists.txt), [shaders/CMakeLists.txt](../shaders/CMakeLists.txt), [apps/sandbox/CMakeLists.txt](../apps/sandbox/CMakeLists.txt), dan [tests/CMakeLists.txt](../tests/CMakeLists.txt).
 
 ### Pengaturan Standar Bahasa Global
 
@@ -44,10 +45,11 @@ Seluruh konfigurasi berikut mengacu pada [CMakeLists.txt](../CMakeLists.txt), [e
 
 ### Definisi Preprocessor
 
-| Definisi | Kondisi | Dampak Saat Ini (Phase 3A–4A) |
+| Definisi | Kondisi | Dampak Saat Ini (Phase 3A–4B) |
 | :--- | :--- | :--- |
 | `ARU_DEBUG=1` | Konfigurasi `Debug` | Default `LogLevel` adalah `LogLevel::Trace`; `ValidationMode::Auto` mengaktifkan Vulkan validation layer |
 | `ARU_DEBUG=0` | Selain `Debug` (mis. `Release`) | Default `LogLevel` adalah `LogLevel::Info`; `ValidationMode::Auto` menonaktifkan Vulkan validation layer |
+| `ARU_SHADERS_DIR` | Privat pada `aru_sandbox` & `aru_core_graphics_tests` | Diarahkan ke `"${CMAKE_BINARY_DIR}/shaders"` agar runtime menemukan `triangle.spv` hasil kompilasi `aru_shaders` |
 
 ### Flag & Link per Toolchain (`arunimesta_compiler_options`)
 
@@ -64,12 +66,26 @@ Seluruh toolchain menegakkan **Zero Exceptions** dan **Zero Virtualism / RTTI** 
 | Target | Tipe | Sumber Utama | Dependensi / Keterangan |
 | :--- | :--- | :--- | :--- |
 | `arunimesta_compiler_options` | `INTERFACE` | [CMakeLists.txt](../CMakeLists.txt) | Fitur `c_std_23`, `cxx_std_23`, `ARU_DEBUG`, flag compiler (termasuk Zero Exceptions/RTTI), & opsi link MinGW |
-| `aru_core` | `STATIC` | [engine/CMakeLists.txt](../engine/CMakeLists.txt) | `FILE_SET CXX_MODULES`: `modules/core/lib.cppm`, `base/{types,owner,error,flags,log,pool}.cppm`, `windowing/{event,input,dynlib,window,context}.cppm`, `graphics/{types,loader,surface,adapter,sync,swapchain,buffer,command,queue,device,instance}.cppm`. `PRIVATE`: `sources/core/base/{error,log}.cpp`, `sources/core/windowing/input.cpp`, `sources/core/graphics/vulkan/{loader,surface,adapter,sync,swapchain,buffer,command,queue,device,instance}_vulkan.cpp` dan `vma_impl.cpp` (dengan header internal GMF `vulkan_internal.hpp` & `vma_internal.hpp`), serta di bawah `if(WIN32)`: `sources/core/windowing/win32/{dynlib,window,context}_win32.cpp`. Include `SYSTEM PRIVATE` untuk header VMA `v3.5.0`, link `PUBLIC arunimesta_compiler_options`, `PRIVATE Vulkan::Headers` (header-only tanpa `vulkan-1.lib`); pada `WIN32`: link `PRIVATE user32`. |
+| `aru_core` | `STATIC` | [engine/CMakeLists.txt](../engine/CMakeLists.txt) | `FILE_SET CXX_MODULES`: `modules/core/lib.cppm`, `base/{types,owner,error,flags,log,pool}.cppm`, `windowing/{event,input,dynlib,window,context}.cppm`, `graphics/{types,loader,surface,adapter,sync,swapchain,buffer,shader,pipeline,command,queue,device,instance}.cppm`. `PRIVATE`: `sources/core/base/{error,log}.cpp`, `sources/core/windowing/input.cpp`, `sources/core/graphics/vulkan/{loader,surface,adapter,sync,swapchain,buffer,shader,pipeline,command,queue,device,instance}_vulkan.cpp` dan `vma_impl.cpp` (dengan header internal GMF `vulkan_internal.hpp` & `vma_internal.hpp`), serta di bawah `if(WIN32)`: `sources/core/windowing/win32/{dynlib,window,context}_win32.cpp`. Include `SYSTEM PRIVATE` untuk header VMA `v3.5.0`, link `PUBLIC arunimesta_compiler_options`, `PRIVATE Vulkan::Headers` (header-only tanpa `vulkan-1.lib`); pada `WIN32`: link `PRIVATE user32`. |
 | `aru` | `STATIC` | [engine/CMakeLists.txt](../engine/CMakeLists.txt) | `FILE_SET CXX_MODULES`: `modules/aru.cppm`. Link `PUBLIC aru_core`. |
-| `aru_sandbox` | Executable | [apps/sandbox/CMakeLists.txt](../apps/sandbox/CMakeLists.txt) | `main.cpp`. Link `PRIVATE aru`. Dibangun bila `ARU_BUILD_SANDBOX=ON`. Mendukung mode interaktif dan `--smoke`. |
+| `aru_shaders` | Custom Target (`ALL`) | [shaders/CMakeLists.txt](../shaders/CMakeLists.txt) | Mengompilasi `shaders/triangle.slang` menjadi `${CMAKE_BINARY_DIR}/shaders/triangle.spv` menggunakan `ARU_SLANGC_EXECUTABLE` (`slangc`). |
+| `aru_sandbox` | Executable | [apps/sandbox/CMakeLists.txt](../apps/sandbox/CMakeLists.txt) | `main.cpp`. Bergantung pada `aru_shaders` (`ARU_SHADERS_DIR="${CMAKE_BINARY_DIR}/shaders"`). Link `PRIVATE aru`. Dibangun bila `ARU_BUILD_SANDBOX=ON`. Mendukung mode interaktif (Phase 4B animated RGB *First Triangle*) dan `--smoke`. |
 | `aru_core_base_tests` | Executable + CTest | [tests/CMakeLists.txt](../tests/CMakeLists.txt) | `core_base_tests.cpp`. Link `PRIVATE aru`. Didaftarkan via `add_test(NAME aru_core_base_tests COMMAND aru_core_base_tests)`. Dibangun bila `ARU_BUILD_TESTS=ON`. |
 | `aru_core_windowing_tests` | Executable + CTest | [tests/CMakeLists.txt](../tests/CMakeLists.txt) | `core_windowing_tests.cpp`. Link `PRIVATE aru`. Didaftarkan via `add_test(NAME aru_core_windowing_tests COMMAND aru_core_windowing_tests)`. Dibangun bila `ARU_BUILD_TESTS=ON`. |
-| `aru_core_graphics_tests` | Executable + CTest | [tests/CMakeLists.txt](../tests/CMakeLists.txt) | `core_graphics_tests.cpp`. Link `PRIVATE aru`. Didaftarkan via `add_test(NAME aru_core_graphics_tests COMMAND aru_core_graphics_tests)`. Dibangun bila `ARU_BUILD_TESTS=ON`. |
+| `aru_core_graphics_tests` | Executable + CTest | [tests/CMakeLists.txt](../tests/CMakeLists.txt) | `core_graphics_tests.cpp`. Bergantung pada `aru_shaders` (`ARU_SHADERS_DIR="${CMAKE_BINARY_DIR}/shaders"`). Link `PRIVATE aru`. Didaftarkan via `add_test(NAME aru_core_graphics_tests COMMAND aru_core_graphics_tests)`. Dibangun bila `ARU_BUILD_TESTS=ON`. |
+
+### Kompilasi Shader Slang (`slangc` → SPIR-V)
+
+Sejak **Phase 4B**, [shaders/CMakeLists.txt](../shaders/CMakeLists.txt) mengotomatisasi kompilasi shader **Slang** ke **SPIR-V** melalui target `aru_shaders`:
+
+- **Pencarian Compiler:** `find_program(ARU_SLANGC_EXECUTABLE NAMES slangc HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin" REQUIRED)` — pastikan variabel lingkungan `VULKAN_SDK` menunjuk ke instalasi Vulkan SDK yang menyertakan `slangc` (atau pastikan `slangc` tersedia di `PATH`).
+- **Flag Kompilasi:**
+  ```text
+  -target spirv -profile spirv_1_6 -emit-spirv-directly -fvk-use-entrypoint-name
+  ```
+- **Input & Output:** Mengompilasi [shaders/triangle.slang](../shaders/triangle.slang) ke `${CMAKE_BINARY_DIR}/shaders/triangle.spv` (direktori dibuat otomatis sebelum kompilasi; hanya dikompilasi ulang bila `triangle.slang` berubah).
+- **Integrasi Target:** Target `aru_sandbox` dan `aru_core_graphics_tests` mendeklarasikan `add_dependencies(<target> aru_shaders)` serta `target_compile_definitions(<target> PRIVATE ARU_SHADERS_DIR="${CMAKE_BINARY_DIR}/shaders")`.
+- **Modul & Implementasi Phase 4B:** Interface publik bebas backend berada di `engine/modules/core/graphics/shader.cppm` dan `pipeline.cppm`, sementara implementasi Vulkan berada di `engine/sources/core/graphics/vulkan/shader_vulkan.cpp` dan `pipeline_vulkan.cpp`.
 
 ### Integrasi VulkanMemoryAllocator (`v3.5.0`)
 
@@ -231,10 +247,18 @@ Berdasarkan [apps/sandbox/main.cpp](../apps/sandbox/main.cpp):
 
 | Mode / Argumen | Perilaku |
 | :--- | :--- |
-| `aru_sandbox.exe` *(tanpa argumen)* | **Mode Interaktif:** membuka window terlihat (`1280×720`, resizable, centered, High-DPI, judul `"Arunimesta Sandbox — Phase 3B"`), mem-bootstrap graphics Vulkan (`createInstance` → `createSurface` → `selectBestAdapter` → `createDevice` → `createSwapchain` → `createTimelineSemaphore` → 2 slot `CommandPool`/`CommandBuffer`/`BinarySemaphore`), memanggil `device.collectDeferredDestructions()` setiap iterasi loop, menjalankan loop *animated clear screen* 2 *frames-in-flight* yang tahan resize dan menjeda rendering saat window minimized (`0×0`), mencatat event window/keyboard/mouse/scroll ke log, menjalankan `device.waitIdle()` serta memverifikasi `validationErrorCount() == 0`, menghancurkan objek graphics sebelum `Window`/`Context`, dan keluar bersih saat tombol close atau `Escape` ditekan. |
-| `aru_sandbox.exe --smoke` | **Mode Smoke (Headless/CI):** membuat window tersembunyi `640×360`, menjalankan 3× `pollEvents()`, menguji `setTitle()`, memvalidasi `nativeSurfaceHandle()`, memuat `kernel32.dll` via `loadDynLib()` dan memanggil `GetCurrentProcessId`, menjalankan *clear screen* 2 *frames-in-flight* di dalam *inner scope* (5 frame → `swapchain.recreate()` eksplisit → 2 frame → `device.waitIdle()`), menguji smoke buffer Phase 4A (`GpuOnly` 256 byte dengan `Vertex|TransferDst|DeviceAddress`, `uploadBufferData()`, cek `deviceAddress != 0`, `destroyBuffer()`, cek `memoryStats().allocationCount == 0`), memverifikasi `validationErrorCount() == 0` dan `validationWarningCount() == 0`, menguji `requestClose()`/`shouldClose()`, menghancurkan window, mencetak log `"Buffer Phase 4A smoke ok ..."`, `"Graphics Phase 3B smoke ok ..."`, dan `"Smoke passed ..."`, lalu keluar dengan exit code `0`. |
+| `aru_sandbox.exe` *(tanpa argumen)* | **Mode Interaktif:** membuka window terlihat (`1280×720`, resizable, centered, High-DPI, judul `"Arunimesta Sandbox — Phase 4B"`), mem-bootstrap graphics Vulkan (`createInstance` → `createSurface` → `selectBestAdapter` → `createDevice` → `createSwapchain` → `createTimelineSemaphore` → 2 slot `CommandPool`/`CommandBuffer`/`BinarySemaphore` → vertex buffer `GpuOnly` + `deviceAddress` → shader `triangle.spv` & graphics pipeline *Dynamic Rendering*), memanggil `device.collectDeferredDestructions()` setiap iterasi loop, merender **animated RGB *First Triangle*** via *BDA vertex pulling* & *push constants* (`time`, `aspectRatio`, `vertexBufferAddress`) dengan 2 *frames-in-flight* yang tahan resize (termasuk recreasi pipeline bila format swapchain berubah) dan menjeda rendering saat window minimized (`0×0`), mencatat event window/keyboard/mouse/scroll ke log, menjalankan `device.waitIdle()`, menghancurkan resource triangle serta memeriksa `validationErrorCount() == 0`, menghancurkan objek graphics sebelum `Window`/`Context`, dan keluar bersih saat tombol close atau `Escape` ditekan. |
+| `aru_sandbox.exe --smoke` | **Mode Smoke (Headless/CI):** membuat window tersembunyi `640×360`, menjalankan 3× `pollEvents()`, menguji `setTitle()`, memvalidasi `nativeSurfaceHandle()`, memuat `kernel32.dll` via `loadDynLib()` dan memanggil `GetCurrentProcessId`, merender **7 frame *First Triangle*** 2 *frames-in-flight* di dalam *inner scope* (5 frame → `swapchain.recreate()` eksplisit + penyesuaian format pipeline → 2 frame → `device.waitIdle()`), menghancurkan resource triangle, melakukan pengecekan *zero-leak* (`pipelineCount() == 0`, `shaderCount() == 0`, `bufferCount() == 0`, `memoryStats().allocationCount == 0`), memverifikasi `validationErrorCount() == 0` dan `validationWarningCount() == 0`, menguji `requestClose()`/`shouldClose()`, menghancurkan window, mencetak log `"Phase 4B Triangle smoke ok ..."` dan `"Smoke passed ..."`, lalu keluar dengan exit code `0`. |
 
-### 4.6 Menonaktifkan Sandbox atau Unit Tests
+### 4.6 Hasil Verifikasi Terbaru (Phase 4B)
+
+| Pemeriksaan | Hasil |
+| :--- | :--- |
+| **Build Debug & Release** | **0 error, 0 warning** |
+| **CTest Suites (3/3 lulus)** | **28/28 unit tests PASS** (`aru_core_base_tests` **8/8**, `aru_core_windowing_tests` **7/7**, `aru_core_graphics_tests` **13/13**) |
+| **Vulkan Validation & Leak Check (`--smoke`)** | **7 frame *First Triangle* + 1× swapchain recreate**, **0 Vulkan validation errors**, **0 warnings**, `pipelineCount=0`, `shaderCount=0`, `bufferCount=0`, `allocationCount=0` |
+
+### 4.7 Menonaktifkan Sandbox atau Unit Tests
 
 ```powershell
 cmake --preset gcc-x64-debug -DARU_BUILD_SANDBOX=OFF -DARU_BUILD_TESTS=OFF
@@ -289,7 +313,7 @@ cmake --build --preset build-debug
 - [AGENTS.md](../AGENTS.md) — Protokol orkestrasi, toolchain lokal, & Definition of Done
 - [Referensi API Base](api/base.md) — Dokumentasi lengkap `aru.core:base.*` & facade `aru`
 - [Referensi API Windowing](api/windowing.md) — Dokumentasi lengkap `aru.core:windowing.*`
-- [Referensi API Graphics](api/graphics.md) — Dokumentasi lengkap `aru.core:graphics.*` (Phase 3A–4A)
+- [Referensi API Graphics](api/graphics.md) — Dokumentasi lengkap `aru.core:graphics.*` (Phase 3A–4B)
 - [Arsitektur Besar](architecture.md) — Desain 5-layer & model modul C++23
 - [Coding Style](coding-style.md) — Konvensi penamaan, formatting, & anatomi file `.cppm`/`.cpp`
 - [Roadmap Phase 0–7](roadmap.md) — Tahapan pengembangan & kebutuhan dependensi per fase

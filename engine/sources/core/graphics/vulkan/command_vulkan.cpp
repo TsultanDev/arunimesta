@@ -3,6 +3,7 @@ module;
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <utility>
 
@@ -15,6 +16,7 @@ import :base.Flags;
 import :graphics.Types;
 import :graphics.Swapchain;
 import :graphics.Buffer;
+import :graphics.Pipeline;
 import :graphics.Command;
 import :graphics.Device;
 
@@ -35,6 +37,11 @@ namespace aru::graphics {
 
         static_assert(detail::toVkStoreOp(static_cast<uint32_t>(StoreOp::Store)) == VK_ATTACHMENT_STORE_OP_STORE);
         static_assert(detail::toVkStoreOp(static_cast<uint32_t>(StoreOp::DontCare)) == VK_ATTACHMENT_STORE_OP_DONT_CARE);
+
+        static_assert(detail::toVkPipelineStageFlags2(static_cast<uint32_t>(PipelineStageFlag::VertexShader)) == VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT);
+        static_assert(detail::toVkPipelineStageFlags2(static_cast<uint32_t>(PipelineStageFlag::FragmentShader)) == VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
+
+        inline constexpr uint32_t validShaderStageMask = 0x00000007u;
 
         [[nodiscard]] VkCommandPoolCreateFlags toVkCommandPoolFlags(aru::base::Flags<CommandPoolFlag> flags) noexcept {
             VkCommandPoolCreateFlags vkFlags = 0u;
@@ -76,6 +83,9 @@ namespace aru::graphics {
                 if (isDestination) {
                     access |= VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT;
                 }
+            }
+            if (isDestination && (stages.has(PipelineStageFlag::VertexShader) || stages.has(PipelineStageFlag::FragmentShader))) {
+                access |= VK_ACCESS_2_SHADER_READ_BIT;
             }
             return access;
         }
@@ -402,6 +412,185 @@ namespace aru::graphics {
         auto* state = static_cast<detail::DeviceNativeState*>(baseBuffer.ownerDeviceState);
         if (state->dispatch.cmdEndRendering != nullptr) {
             state->dispatch.cmdEndRendering(static_cast<VkCommandBuffer>(baseBuffer.nativeHandle));
+        }
+    }
+
+    void handle::CommandBuffer::setViewport(const Viewport& viewport) const noexcept {
+        if (!isValid()) {
+            return;
+        }
+        auto* state = static_cast<detail::DeviceNativeState*>(baseBuffer.ownerDeviceState);
+        if (state->dispatch.cmdSetViewport == nullptr) {
+            return;
+        }
+
+        const VkViewport vkViewport{
+            .x        = viewport.x,
+            .y        = viewport.y,
+            .width    = viewport.width,
+            .height   = viewport.height,
+            .minDepth = viewport.minDepth,
+            .maxDepth = viewport.maxDepth
+        };
+        state->dispatch.cmdSetViewport(static_cast<VkCommandBuffer>(baseBuffer.nativeHandle), 0u, 1u, &vkViewport);
+    }
+
+    void handle::CommandBuffer::setScissor(const Rect2D& scissor) const noexcept {
+        if (!isValid()) {
+            return;
+        }
+        auto* state = static_cast<detail::DeviceNativeState*>(baseBuffer.ownerDeviceState);
+        if (state->dispatch.cmdSetScissor == nullptr) {
+            return;
+        }
+
+        const VkRect2D vkScissor{
+            .offset = VkOffset2D{scissor.x, scissor.y},
+            .extent = VkExtent2D{scissor.width, scissor.height}
+        };
+        state->dispatch.cmdSetScissor(static_cast<VkCommandBuffer>(baseBuffer.nativeHandle), 0u, 1u, &vkScissor);
+    }
+
+    aru::base::Result<void> handle::CommandBuffer::bindGraphicsPipeline(PipelineHandle pipeline) const {
+        if (!isValid()) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandBuffer handle is not valid");
+        }
+
+        auto* deviceState = static_cast<detail::DeviceNativeState*>(baseBuffer.ownerDeviceState);
+        if (deviceState->ownerDevicePtr == nullptr || deviceState->dispatch.cmdBindPipeline == nullptr) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Device pointer or vkCmdBindPipeline is not initialized");
+        }
+
+        auto*                 ownerDevice = static_cast<aru::graphics::Device*>(deviceState->ownerDevicePtr);
+        const PipelineRecord* record      = ownerDevice->pipelinePool.get(pipeline);
+        if (record == nullptr || record->nativePipeline == 0u) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Pipeline handle is invalid or expired");
+        }
+
+        deviceState->dispatch.cmdBindPipeline(
+            static_cast<VkCommandBuffer>(baseBuffer.nativeHandle),
+            VK_PIPELINE_BIND_POINT_GRAPHICS,
+            detail::uint64ToHandle<VkPipeline>(record->nativePipeline)
+        );
+        return {};
+    }
+
+    aru::base::Result<void> handle::CommandBuffer::pushConstants(PipelineHandle pipeline, aru::base::Flags<ShaderStageFlag> stages, uint32_t offset, std::span<const std::byte> data) const {
+        if (!isValid()) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandBuffer handle is not valid");
+        }
+
+        auto* deviceState = static_cast<detail::DeviceNativeState*>(baseBuffer.ownerDeviceState);
+        if (deviceState->ownerDevicePtr == nullptr || deviceState->dispatch.cmdPushConstants == nullptr) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Device pointer or vkCmdPushConstants is not initialized");
+        }
+
+        auto*                 ownerDevice = static_cast<aru::graphics::Device*>(deviceState->ownerDevicePtr);
+        const PipelineRecord* record      = ownerDevice->pipelinePool.get(pipeline);
+        if (record == nullptr || record->nativeLayout == 0u) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Pipeline handle is invalid or expired");
+        }
+
+        if (stages.empty() || (stages.bits() & ~validShaderStageMask) != 0u) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Push constant stages must be valid and non-empty");
+        }
+        if (data.empty() || (data.size() % 4u) != 0u || (offset % 4u) != 0u) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Push constant data must be non-empty and offset/size must be 4-byte aligned");
+        }
+        if (offset > record->maxPushConstantSize || data.size() > static_cast<size_t>(record->maxPushConstantSize - offset)) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Push constant range exceeds pipeline push constant size");
+        }
+        if ((stages.bits() & ~record->pushConstantStageMask) != 0u) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Push constant stages are not declared on the pipeline layout");
+        }
+
+        deviceState->dispatch.cmdPushConstants(
+            static_cast<VkCommandBuffer>(baseBuffer.nativeHandle),
+            detail::uint64ToHandle<VkPipelineLayout>(record->nativeLayout),
+            detail::toVkShaderStageFlags(stages.bits()),
+            offset,
+            static_cast<uint32_t>(data.size()),
+            data.data()
+        );
+        return {};
+    }
+
+    aru::base::Result<void> handle::CommandBuffer::bindIndexBuffer(BufferHandle buffer, uint64_t offset, IndexType indexType) const {
+        if (!isValid()) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandBuffer handle is not valid");
+        }
+
+        auto* deviceState = static_cast<detail::DeviceNativeState*>(baseBuffer.ownerDeviceState);
+        if (deviceState->ownerDevicePtr == nullptr || deviceState->dispatch.cmdBindIndexBuffer == nullptr) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Device pointer or vkCmdBindIndexBuffer is not initialized");
+        }
+
+        auto*               ownerDevice = static_cast<aru::graphics::Device*>(deviceState->ownerDevicePtr);
+        const BufferRecord* record      = ownerDevice->bufferPool.get(buffer);
+        if (record == nullptr || record->nativeBuffer == 0u) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Index buffer handle is invalid or expired");
+        }
+        if (!record->info.usage.has(BufferUsageFlag::Index)) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Buffer must be created with BufferUsageFlag::Index");
+        }
+
+        uint64_t alignment = 0u;
+        if (indexType == IndexType::Uint16) {
+            alignment = 2u;
+        }
+        else if (indexType == IndexType::Uint32) {
+            alignment = 4u;
+        }
+        else {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Unsupported index type");
+        }
+
+        if ((offset % alignment) != 0u) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Index buffer offset is not aligned to the index element size");
+        }
+        if (offset >= record->info.size) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Index buffer offset exceeds buffer bounds");
+        }
+
+        deviceState->dispatch.cmdBindIndexBuffer(
+            static_cast<VkCommandBuffer>(baseBuffer.nativeHandle),
+            detail::uint64ToHandle<VkBuffer>(record->nativeBuffer),
+            static_cast<VkDeviceSize>(offset),
+            detail::toVkIndexType(static_cast<uint32_t>(indexType))
+        );
+        return {};
+    }
+
+    void handle::CommandBuffer::draw(uint32_t vertexCount, uint32_t instanceCount, uint32_t firstVertex, uint32_t firstInstance) const noexcept {
+        if (!isValid()) {
+            return;
+        }
+        auto* state = static_cast<detail::DeviceNativeState*>(baseBuffer.ownerDeviceState);
+        if (state->dispatch.cmdDraw != nullptr) {
+            state->dispatch.cmdDraw(
+                static_cast<VkCommandBuffer>(baseBuffer.nativeHandle),
+                vertexCount,
+                instanceCount,
+                firstVertex,
+                firstInstance
+            );
+        }
+    }
+
+    void handle::CommandBuffer::drawIndexed(uint32_t indexCount, uint32_t instanceCount, uint32_t firstIndex, int32_t vertexOffset, uint32_t firstInstance) const noexcept {
+        if (!isValid()) {
+            return;
+        }
+        auto* state = static_cast<detail::DeviceNativeState*>(baseBuffer.ownerDeviceState);
+        if (state->dispatch.cmdDrawIndexed != nullptr) {
+            state->dispatch.cmdDrawIndexed(
+                static_cast<VkCommandBuffer>(baseBuffer.nativeHandle),
+                indexCount,
+                instanceCount,
+                firstIndex,
+                vertexOffset,
+                firstInstance
+            );
         }
     }
 

@@ -14,8 +14,8 @@ Roadmap ini disusun dengan pendekatan **Graphics-first** untuk membangun **Aruni
 | **Phase 3A** | Vulkan 1.3/1.4 Bootstrap (dynamic loader, instance, surface, adapter, queue, device) | `aru.core:graphics.*` (`Types`, `Loader`, `Surface`, `Adapter`, `Queue`, `Device`, `Instance`) | `aru_core_graphics_tests` & `aru_sandbox.exe --smoke` lulus, 0 validation errors | Selesai |
 | **Phase 3B** | Swapchain, Command, Sync & Animated Clear Screen | `aru.core:graphics.*` (`Sync`, `Swapchain`, `Command`) | `aru_core_graphics_tests` 8/8 & `--smoke` (7 frame + 1× recreate), 0 validation errors/warnings | Selesai |
 | **Phase 4A** | Memori GPU (VMA `v3.5.0`), `:graphics.Buffer`, Staging Upload & *Deferred Destruction* | `aru.core:graphics.Buffer` (+ perluasan `Types`, `Command`, `Device`) | `aru_core_graphics_tests` 11/11 lulus, 256B round-trip `mismatches=0`, `allocationCount=0`, 0 validation errors/warnings | Selesai |
-| **Phase 4B** | Slang (`slangc` → SPIR-V), `Shader`, Dynamic Rendering `Pipeline`, Push Constants & *First Triangle* | `aru.core:graphics.*` (`Shader`, `Pipeline`) | *First Triangle* & validasi rendering tanpa error | Berikutnya |
-| **Phase 5** | Math Vulkan & **2D Renderer** | `aru.core:math.*`, `aru.renderer:render2d.*` | Render ribuan sprite 2D bertekstur + Camera2D | Belum dimulai |
+| **Phase 4B** | Slang (`slangc` → SPIR-V), `Shader`, Dynamic Rendering `Pipeline`, Push Constants & *First Triangle* | `aru.core:graphics.*` (`Shader`, `Pipeline`) (+ perluasan `Types`, `Command`, `Device`) | *First Triangle* RGB teranimasi, **28/28 unit tests PASS** (`graphics` 13/13), 0 validation errors/warnings | Selesai |
+| **Phase 5** | Math Vulkan & **2D Renderer** | `aru.core:math.*`, `aru.renderer:render2d.*` | Render ribuan sprite 2D bertekstur + Camera2D | Berikutnya |
 | **Phase 6** | **3D Renderer** & Frame Graph | `aru.renderer:graph.*`, `aru.renderer:render3d.*` | Scene 3D bertekstur + pencahayaan PBR dasar + Camera3D interaktif | Belum dimulai |
 | **Phase 7** | Engine Core & Ekspansi Lintas Platform | `aru.engine:*`, backend Linux | Demo game mini 2D/3D end-to-end | Belum dimulai |
 
@@ -114,18 +114,25 @@ Roadmap ini disusun dengan pendekatan **Graphics-first** untuk membangun **Aruni
 
 ---
 
-### Phase 4B — Slang, Shader, Dynamic Rendering Pipeline, Push Constants & *First Triangle* — Berikutnya
-- **Partisi Modul:**
-  - `aru.core:graphics.Shader` — kompilasi/pemuatan shader **Slang (`slangc` → SPIR-V)** ke modul shader backend terisolasi.
-  - `aru.core:graphics.Pipeline` — `ResourcePool` + `GenerationalHandle<PipelineTag>` berbasis Vulkan 1.3 Dynamic Rendering.
-  - Dukungan **Push Constants** (termasuk alamat buffer 64-bit / *Buffer Device Address* untuk *vertex pulling* bila dipilih).
-- **Deliverable:** *First Triangle* memakai Slang (`slangc` → SPIR-V) + Dynamic Rendering + Synchronization2 + Push Constants + `:graphics.Buffer`.
-- **Verifikasi:** Output visual benar, 0 validation errors/warnings, dan *deferred destruction* resource teruji tanpa leak.
-- **Evaluasi Dependensi (bila ada tambahan di luar Vulkan SDK / `slangc`):** setiap library eksternal tambahan wajib mendapat persetujuan pemilik proyek terlebih dahulu.
+### Phase 4B — Slang, Shader, Dynamic Rendering Pipeline, Push Constants & *First Triangle* — Selesai
+- **Partisi Modul & Perluasan:**
+  - `aru.core:graphics.Shader` — `ShaderTag`, `ShaderHandle`, `ShaderDesc`, `ShaderStageDesc` (+ record internal `ShaderRecord`), validasi magic number SPIR-V `0x07230203u`, dan penghancuran aman segera setelah pipeline selesai dikompilasi.
+  - `aru.core:graphics.Pipeline` — `PipelineTag`, `PipelineHandle`, `PrimitiveTopology`, `PolygonMode`, `CullMode`, `FrontFace`, `BlendMode`, `PushConstantRange`, `GraphicsPipelineDesc` (+ record internal `PipelineRecord`, `PendingPipelineDestroy`) berbasis Vulkan 1.3 Dynamic Rendering dengan dynamic viewport/scissor dan *vertex input state* kosong untuk **BDA vertex pulling**.
+  - Perluasan `:graphics.Types` (`PipelineStageFlag::VertexShader` / `FragmentShader`, `ShaderStageFlag` / `ShaderStageFlagBits`, `IndexType`, `Viewport`, `Rect2D`).
+  - Perluasan `:graphics.Command` (`setViewport()`, `setScissor()`, `bindGraphicsPipeline()`, `pushConstants()`, `bindIndexBuffer()`, `draw()`, `drawIndexed()`, dan access mask shader read pada `bufferBarrier()`).
+  - Perluasan `:graphics.Device` (`createShader()`, `isShaderAlive()`, `destroyShader()`, `shaderCount()`, `createGraphicsPipeline()`, `isPipelineAlive()`, `destroyPipeline()`, `deferDestroyPipeline()`, `pipelineCount()`, serta `collectDeferredDestructions()` / `pendingDestructionCount()` terpadu untuk buffer & pipeline; fitur kondisional `shaderDrawParameters` dan `fillModeNonSolid`).
+- **Deliverable:**
+  - Otomasi kompilasi shader **Slang (`slangc` → SPIR-V 1.6)** lewat [shaders/CMakeLists.txt](../shaders/CMakeLists.txt) (`aru_shaders`, `ARU_SHADERS_DIR`) dan [shaders/triangle.slang](../shaders/triangle.slang).
+  - Implementasi `shader_vulkan.cpp`, `pipeline_vulkan.cpp`, serta *animated RGB First Triangle* di [apps/sandbox/main.cpp](../apps/sandbox/main.cpp) (judul `"Arunimesta Sandbox — Phase 4B"`, BDA vertex pulling & push constants, mode `--smoke` 7 frame segitiga + 1× recreate).
+  - Pembaruan [docs/api/graphics.md](api/graphics.md), [docs/api/base.md](api/base.md), dan [docs/building.md](building.md).
+- **Verifikasi:**
+  - Build Debug & Release hijau (**0 error, 0 warning**).
+  - **3/3 CTest suites, 28/28 unit tests PASS** (`base` 8/8, `windowing` 7/7, `graphics` 13/13 termasuk `graphics.Shader and Pipeline lifecycle` dan `graphics.First Triangle draw and indexed draw`).
+  - `aru_sandbox.exe --smoke` lulus: 7 frame segitiga + 1× swapchain recreate, `pipelineCount=0`, `shaderCount=0`, `bufferCount=0`, `allocationCount=0`, **0 Vulkan validation errors** & **0 warnings**.
 
 ---
 
-### Phase 5 — Core Math & 2D Renderer (`aru.core:math.*`, `aru.renderer:render2d.*`)
+### Phase 5 — Core Math & 2D Renderer (`aru.core:math.*`, `aru.renderer:render2d.*`) — Berikutnya
 - **Partisi Modul:**
   - `aru.core:math.*` — `Vec2/3/4`, `Mat3/4`, `Quat`, `Transform`, proyeksi orthographic & perspective standar Vulkan (Y-flip/depth `[0, 1]`).
   - `aru.core:graphics.Image` — `Image`, `ImageView`, `Sampler` di dalam `ResourcePool` + upload staging.

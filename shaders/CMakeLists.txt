@@ -1,0 +1,29 @@
+find_program(ARU_SLANGC_EXECUTABLE
+    NAMES slangc
+    HINTS
+        "$ENV{VULKAN_SDK}/Bin"
+        "$ENV{VULKAN_SDK}/bin"
+    REQUIRED
+)
+
+set(ARU_SHADERS_OUTPUT_DIR "${CMAKE_BINARY_DIR}/shaders")
+set(ARU_TRIANGLE_SPV "${ARU_SHADERS_OUTPUT_DIR}/triangle.spv")
+
+add_custom_command(
+    OUTPUT "${ARU_TRIANGLE_SPV}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${ARU_SHADERS_OUTPUT_DIR}"
+    COMMAND "${ARU_SLANGC_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/triangle.slang"
+        -target spirv
+        -profile spirv_1_6
+        -emit-spirv-directly
+        -fvk-use-entrypoint-name
+        -o "${ARU_TRIANGLE_SPV}"
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/triangle.slang"
+    COMMENT "Compiling Slang shader triangle.slang -> triangle.spv"
+    VERBATIM
+)
+
+add_custom_target(aru_shaders ALL
+    DEPENDS "${ARU_TRIANGLE_SPV}"
+)

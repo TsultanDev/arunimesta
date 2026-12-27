@@ -8,7 +8,7 @@
 <img src="https://img.shields.io/badge/CMake-3.28%2B-064F8C.svg" alt="CMake 3.28+">
 <img src="https://img.shields.io/badge/Vulkan-1.3%2F1.4-AC162C.svg" alt="Vulkan 1.3/1.4">
 <img src="https://img.shields.io/badge/Platform-Windows%20x64-lightgrey.svg" alt="Windows x64">
-<img src="https://img.shields.io/badge/Status-Phase%204A-orange.svg" alt="Phase 4A">
+<img src="https://img.shields.io/badge/Status-Phase%204B-orange.svg" alt="Phase 4B">
 
 </div>
 
@@ -24,11 +24,12 @@ Arsitektur inti memakai primary module `aru.core` (partisi `aru.core:<subnamespa
 - **Phase 3A (Selesai):** Bootstrap Vulkan 1.3/1.4 `aru.core:graphics.*` (`Types`, `Loader`, `Surface`, `Adapter`, `Queue`, `Device`, `Instance`) dengan isolasi penuh header Vulkan (`vulkan_internal.hpp`, `VK_NO_PROTOTYPES`), dynamic loading `vulkan-1.dll` / `libvulkan.so.1` tanpa link `vulkan-1.lib`, validasi `ValidationMode`, deduplikasi queue family, bootstrap graphics di `aru_sandbox.exe`, dan unit test `aru_core_graphics_tests`.
 - **Phase 3B (Selesai):** `Sync` (`BinarySemaphore`, `TimelineSemaphore`), `Swapchain` (semaphore *render-finished* per-image & `recreate()` aman), `Command` (`CommandPool`, `CommandBuffer`, Sync2 barrier, Dynamic Rendering clear), perluasan `Types`/`Queue`/`Device`, *animated clear screen* 2 *frames-in-flight* di `aru_sandbox.exe` (tahan resize/minimize + mode `--smoke` 7 frame & 1× recreate), serta `aru_core_graphics_tests` (8/8 lulus, 0 validation errors/warnings).
 - **Phase 4A (Selesai):** Integrasi **VulkanMemoryAllocator `v3.5.0`** header-only (`FetchContent`, `SYSTEM PRIVATE`, tanpa link `vulkan-1.lib`), partisi `aru.core:graphics.Buffer` berbasis `ResourcePool` + `GenerationalHandle`, perluasan `Types`/`Command`/`Device` (`copyBuffer`, `bufferBarrier`, `uploadBufferData`, `deferDestroyBuffer`, `collectDeferredDestructions`, `memoryStats`), smoke buffer Phase 4A di `aru_sandbox.exe --smoke`, dan `aru_core_graphics_tests` (11/11 lulus, 256B round-trip `mismatches=0`, `allocationCount=0`, 0 validation errors/warnings).
-- **Phase 4B (Berikutnya):** Slang (`slangc` → SPIR-V), `Shader`, Dynamic Rendering `Pipeline`, Push Constants, dan *First Triangle*.
+- **Phase 4B (Selesai):** Otomasi shader **Slang (`slangc` → SPIR-V 1.6)** via [shaders/CMakeLists.txt](shaders/CMakeLists.txt) (`aru_shaders`, `triangle.slang`), partisi `aru.core:graphics.Shader` & `aru.core:graphics.Pipeline` (*Dynamic Rendering*, *BDA vertex pulling*, *push constants*), perluasan `Types`/`Command`/`Device` (`setViewport`, `setScissor`, `bindGraphicsPipeline`, `pushConstants`, `bindIndexBuffer`, `draw`, `drawIndexed`, *deferred destruction* terpadu buffer & pipeline), **animated RGB *First Triangle*** di `aru_sandbox.exe` (`--smoke`: 7 frame segitiga + 1× recreate, *zero-leak*), serta **28/28 unit tests PASS** (`base` 8/8, `windowing` 7/7, `graphics` 13/13; Debug & Release 0 error / 0 warning / 0 validation errors & warnings).
+- **Phase 5 (Berikutnya):** Math Vulkan (`aru.core:math.*`), `Image`/`Sampler` (`aru.core:graphics.Image`), dan **2D Renderer** (`aru.renderer:render2d.*`).
 
 ## Build, Test, dan Run
 
-Prasyarat: **CMake ≥ 3.28**, **Ninja**, compiler **C++23 dengan dukungan Named Modules** (GCC 16+, Clang, atau MSVC), **Vulkan SDK** (`find_package(Vulkan REQUIRED)` — header-only `Vulkan::Headers`; `vulkan-1.dll` dimuat dinamis saat runtime tanpa menautkan `vulkan-1.lib`), serta **akses jaringan (Git + HTTPS)** saat *configure* pertama kali untuk mengunduh **VulkanMemoryAllocator `v3.5.0`** header-only via `FetchContent`. Lihat [Panduan Build](docs/building.md) untuk daftar preset, opsi CMake, dan troubleshooting lengkap.
+Prasyarat: **CMake ≥ 3.28**, **Ninja**, compiler **C++23 dengan dukungan Named Modules** (GCC 16+, Clang, atau MSVC), **Vulkan SDK** (`find_package(Vulkan REQUIRED)` — header-only `Vulkan::Headers` serta **`slangc`** untuk target `aru_shaders`; `vulkan-1.dll` dimuat dinamis saat runtime tanpa menautkan `vulkan-1.lib`), serta **akses jaringan (Git + HTTPS)** saat *configure* pertama kali untuk mengunduh **VulkanMemoryAllocator `v3.5.0`** header-only via `FetchContent`. Lihat [Panduan Build](docs/building.md) untuk daftar preset, opsi CMake, dan troubleshooting lengkap.
 
 ### GCC (MinGW UCRT64) — Debug
 
@@ -68,7 +69,7 @@ ctest --preset msvc-test-debug
 - [Panduan Build](docs/building.md) — Prasyarat, preset CMake, target, & troubleshooting
 - [Referensi API Base](docs/api/base.md) — Dokumentasi lengkap `aru.core:base.*` & facade `aru`
 - [Referensi API Windowing](docs/api/windowing.md) — Dokumentasi lengkap `aru.core:windowing.*`
-- [Referensi API Graphics](docs/api/graphics.md) — Dokumentasi lengkap `aru.core:graphics.*` (Phase 3A–4A)
+- [Referensi API Graphics](docs/api/graphics.md) — Dokumentasi lengkap `aru.core:graphics.*` (Phase 3A–4B)
 - [Arsitektur Besar](docs/architecture.md)
 - [Roadmap Phase 0–7](docs/roadmap.md)
 - [Coding Style](docs/coding-style.md)

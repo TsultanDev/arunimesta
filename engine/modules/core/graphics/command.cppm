@@ -1,6 +1,7 @@
 module;
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 export module aru.core:graphics.Command;
@@ -12,6 +13,7 @@ import :base.Flags;
 import :graphics.Types;
 import :graphics.Swapchain;
 import :graphics.Buffer;
+import :graphics.Pipeline;
 
 namespace aru::graphics {
     struct CommandInternal;
@@ -137,6 +139,13 @@ export namespace aru::graphics {
             [[nodiscard]] aru::base::Result<void> bufferBarrier(BufferHandle buffer, aru::base::Flags<PipelineStageFlag> srcStage, aru::base::Flags<PipelineStageFlag> dstStage) const;
             [[nodiscard]] aru::base::Result<void> beginSwapchainRendering(const handle::Swapchain& swapchain, uint32_t imageIndex, const ColorAttachmentDesc& colorAttachment) const;
             void                                  endRendering() const noexcept;
+            void                                  setViewport(const Viewport& viewport) const noexcept;
+            void                                  setScissor(const Rect2D& scissor) const noexcept;
+            [[nodiscard]] aru::base::Result<void> bindGraphicsPipeline(PipelineHandle pipeline) const;
+            [[nodiscard]] aru::base::Result<void> pushConstants(PipelineHandle pipeline, aru::base::Flags<ShaderStageFlag> stages, uint32_t offset, std::span<const std::byte> data) const;
+            [[nodiscard]] aru::base::Result<void> bindIndexBuffer(BufferHandle buffer, uint64_t offset = 0u, IndexType indexType = IndexType::Uint32) const;
+            void                                  draw(uint32_t vertexCount, uint32_t instanceCount = 1u, uint32_t firstVertex = 0u, uint32_t firstInstance = 0u) const noexcept;
+            void                                  drawIndexed(uint32_t indexCount, uint32_t instanceCount = 1u, uint32_t firstIndex = 0u, int32_t vertexOffset = 0, uint32_t firstInstance = 0u) const noexcept;
         };
 
         class CommandPool {

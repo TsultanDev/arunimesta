@@ -345,63 +345,6 @@ namespace aru::graphics {
         return {};
     }
 
-    size_t handle::Device::collectDeferredDestructions() noexcept {
-        if (baseDevice.nativeState == nullptr || baseDevice.deferredBufferDestructions.empty()) {
-            return 0u;
-        }
-
-        auto* state     = static_cast<detail::DeviceNativeState*>(baseDevice.nativeState);
-        auto  allocator = static_cast<VmaAllocator>(state->allocatorHandle);
-        if (state->device == VK_NULL_HANDLE || allocator == nullptr) {
-            return 0u;
-        }
-
-        size_t destroyedCount = 0u;
-        size_t writeIndex     = 0u;
-        for (size_t readIndex = 0u; readIndex < baseDevice.deferredBufferDestructions.size(); ++readIndex) {
-            const PendingBufferDestroy& pending   = baseDevice.deferredBufferDestructions[readIndex];
-            VkSemaphore                 semaphore = VK_NULL_HANDLE;
-            for (const TimelineSemaphoreOwner& owner : baseDevice.timelineSemaphores) {
-                if (owner->id == pending.timelineId) {
-                    semaphore = detail::uint64ToHandle<VkSemaphore>(owner->nativeHandle);
-                    break;
-                }
-            }
-
-            bool retired = false;
-            if (semaphore == VK_NULL_HANDLE) {
-                retired = true;
-            }
-            else if (state->dispatch.getSemaphoreCounterValue != nullptr) {
-                uint64_t       currentValue = 0u;
-                const VkResult queryResult  = state->dispatch.getSemaphoreCounterValue(state->device, semaphore, &currentValue);
-                if (queryResult == VK_SUCCESS && currentValue >= pending.retireValue) {
-                    retired = true;
-                }
-            }
-
-            if (retired) {
-                if (pending.nativeBuffer != 0u) {
-                    vmaDestroyBuffer(
-                        allocator,
-                        detail::uint64ToHandle<VkBuffer>(pending.nativeBuffer),
-                        static_cast<VmaAllocation>(pending.nativeAllocation)
-                    );
-                }
-                ++destroyedCount;
-            }
-            else {
-                if (writeIndex != readIndex) {
-                    baseDevice.deferredBufferDestructions[writeIndex] = pending;
-                }
-                ++writeIndex;
-            }
-        }
-
-        baseDevice.deferredBufferDestructions.resize(writeIndex);
-        return destroyedCount;
-    }
-
     aru::base::Result<void> handle::Device::uploadBufferData(BufferHandle dstBuffer, uint64_t dstOffset, std::span<const std::byte> data) const {
         if (baseDevice.nativeState == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Device is not initialized");
@@ -600,10 +543,6 @@ namespace aru::graphics {
 
     size_t handle::Device::bufferCount() const noexcept {
         return baseDevice.bufferPool.size();
-    }
-
-    size_t handle::Device::pendingDestructionCount() const noexcept {
-        return baseDevice.deferredBufferDestructions.size();
     }
 
     MemoryStats handle::Device::memoryStats() const noexcept {

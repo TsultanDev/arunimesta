@@ -146,10 +146,48 @@ export namespace aru::graphics {
         BottomOfPipe          = 0x00000008,
         AllCommands           = 0x00000010,
         Host                  = 0x00000020,
+        VertexShader          = 0x00000040,
+        FragmentShader        = 0x00000080,
         FlagMax               = 0xFFFFFFFF
     };
 
     using PipelineStageFlagBits = uint32_t;
+
+    enum class ShaderStageFlag : uint32_t {
+        None        = 0x00000000,
+        Vertex      = 0x00000001,
+        Fragment    = 0x00000002,
+        Compute     = 0x00000004,
+        AllGraphics = 0x00000003,
+        FlagMax     = 0xFFFFFFFF
+    };
+
+    using ShaderStageFlagBits = uint32_t;
+
+    enum class IndexType : uint32_t {
+        Uint16 = 0,
+        Uint32 = 1
+    };
+
+    struct Viewport {
+        float x{0.0f};
+        float y{0.0f};
+        float width{0.0f};
+        float height{0.0f};
+        float minDepth{0.0f};
+        float maxDepth{1.0f};
+
+        [[nodiscard]] constexpr bool operator==(const Viewport&) const noexcept = default;
+    };
+
+    struct Rect2D {
+        int32_t  x{0};
+        int32_t  y{0};
+        uint32_t width{0u};
+        uint32_t height{0u};
+
+        [[nodiscard]] constexpr bool operator==(const Rect2D&) const noexcept = default;
+    };
 
     enum class MemoryUsage : uint32_t {
         GpuOnly  = 0,

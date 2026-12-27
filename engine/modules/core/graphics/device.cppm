@@ -17,6 +17,8 @@ import :graphics.Adapter;
 import :graphics.Sync;
 import :graphics.Swapchain;
 import :graphics.Buffer;
+import :graphics.Shader;
+import :graphics.Pipeline;
 import :graphics.Command;
 import :graphics.Queue;
 
@@ -57,8 +59,11 @@ export namespace aru::graphics {
         std::vector<TimelineSemaphoreOwner> timelineSemaphores{};
         std::vector<SwapchainOwner>                  swapchains{};
         std::vector<CommandPoolOwner>                commandPools{};
-        aru::base::ResourcePool<BufferRecord, BufferTag> bufferPool{};
-        std::vector<PendingBufferDestroy>                deferredBufferDestructions{};
+        aru::base::ResourcePool<BufferRecord, BufferTag>     bufferPool{};
+        std::vector<PendingBufferDestroy>                    deferredBufferDestructions{};
+        aru::base::ResourcePool<ShaderRecord, ShaderTag>     shaderPool{};
+        aru::base::ResourcePool<PipelineRecord, PipelineTag> pipelinePool{};
+        std::vector<PendingPipelineDestroy>                  deferredPipelineDestructions{};
 
         Device(uint32_t deviceId, void* state, AdapterInfo info, ApiVersion apiVersion, aru::base::Flags<FeatureFlag> features) noexcept;
 
@@ -117,9 +122,18 @@ export namespace aru::graphics {
             [[nodiscard]] aru::base::Result<void>              deferDestroyBuffer(BufferHandle buffer, const handle::TimelineSemaphore& timeline, uint64_t retireValue);
             size_t                                             collectDeferredDestructions() noexcept;
             [[nodiscard]] aru::base::Result<void>              uploadBufferData(BufferHandle dstBuffer, uint64_t dstOffset, std::span<const std::byte> data) const;
+            [[nodiscard]] aru::base::Result<ShaderHandle>      createShader(const ShaderDesc& desc);
+            [[nodiscard]] bool                                 isShaderAlive(ShaderHandle shader) const noexcept;
+            [[nodiscard]] bool                                 destroyShader(ShaderHandle shader) noexcept;
+            [[nodiscard]] aru::base::Result<PipelineHandle>    createGraphicsPipeline(const GraphicsPipelineDesc& desc);
+            [[nodiscard]] bool                                 isPipelineAlive(PipelineHandle pipeline) const noexcept;
+            [[nodiscard]] bool                                 destroyPipeline(PipelineHandle pipeline) noexcept;
+            [[nodiscard]] aru::base::Result<void>              deferDestroyPipeline(PipelineHandle pipeline, const handle::TimelineSemaphore& timeline, uint64_t retireValue);
             [[nodiscard]] size_t                               swapchainCount() const noexcept;
             [[nodiscard]] size_t                               commandPoolCount() const noexcept;
             [[nodiscard]] size_t                               bufferCount() const noexcept;
+            [[nodiscard]] size_t                               shaderCount() const noexcept;
+            [[nodiscard]] size_t                               pipelineCount() const noexcept;
             [[nodiscard]] size_t                               pendingDestructionCount() const noexcept;
             [[nodiscard]] MemoryStats                          memoryStats() const noexcept;
             [[nodiscard]] aru::base::Result<void>              waitIdle() const;

@@ -64,6 +64,7 @@ elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
 endif()
 
 add_subdirectory("engine")
+add_subdirectory("shaders")
 
 if(ARU_BUILD_SANDBOX)
     add_subdirectory("apps/sandbox")

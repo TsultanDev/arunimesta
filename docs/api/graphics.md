@@ -1,6 +1,6 @@
-# Referensi API Graphics — `aru.core:graphics.*` (Phase 3A–4A)
+# Referensi API Graphics — `aru.core:graphics.*` (Phase 3A–4B)
 
-Dokumen ini adalah referensi API resmi untuk seluruh partisi Layer 3 (*Vulkan 1.3/1.4 Bootstrap, Presentation, Memory & Buffer*) tahap **Phase 3A–4A** pada primary module **`aru.core`** (partisi `:graphics.*`). Seluruh deklarasi, tipe, konstanta, enum, struct, nilai default, dan signature di bawah mengacu langsung pada implementasi aktual Phase 3A–4A.
+Dokumen ini adalah referensi API resmi untuk seluruh partisi Layer 3 (*Vulkan 1.3/1.4 Bootstrap, Presentation, Memory/Buffer, Shader & Dynamic Rendering Pipeline*) tahap **Phase 3A–4B** pada primary module **`aru.core`** (partisi `:graphics.*`). Seluruh deklarasi, tipe, konstanta, enum, struct, nilai default, dan signature di bawah mengacu langsung pada implementasi aktual Phase 3A–4B.
 
 > **Konvensi Utama:**
 > - Primary module inti adalah **`aru.core`**, dengan partisi `aru.core:graphics.<Name>`.
@@ -9,7 +9,7 @@ Dokumen ini adalah referensi API resmi untuk seluruh partisi Layer 3 (*Vulkan 1.
 > - **Zero Exceptions & Zero Virtualism:** Tidak ada `throw`/`try`/`catch`, `virtual`, vtable, RTTI (`dynamic_cast`), maupun `std::function`. Kegagalan yang dapat dipulihkan dikembalikan lewat `aru::base::Result<T>` (`std::expected<T, Error>`).
 > - **Isolasi Backend Penuh:** Seluruh file `.cppm` bebas dari header, tipe, maupun penamaan simbol OS/Vulkan/alokator (`<vulkan/vulkan.h>`, `<windows.h>`, header alokator, prefiks tipe/fungsi backend, maupun handle OS). Handle native disimpan secara opaque sebagai `void*` (atau `uint64_t` untuk handle *non-dispatchable* agar aman pada arsitektur 32/64-bit).
 
-> **Cakupan Phase 3A–4A:** Dokumen ini mencakup kesebelas partisi Layer 3: tujuh partisi bootstrap Phase 3A (`Types`, `Loader`, `Surface`, `Adapter`, `Queue`, `Device`, `Instance`), tiga partisi presentasi & command recording Phase 3B (`Sync`, `Swapchain`, `Command`), serta partisi memori/buffer GPU Phase 4A (`Buffer` berbasis VulkanMemoryAllocator `v3.5.0`, staging upload, dan *deferred destruction* berbasis timeline semaphore). Shader (`slangc` → SPIR-V), pipeline Dynamic Rendering, push constants, dan *First Triangle* dijadwalkan pada **Phase 4B** (lihat [Roadmap](../roadmap.md)).
+> **Cakupan Phase 3A–4B:** Dokumen ini mencakup ketiga belas partisi Layer 3: tujuh partisi bootstrap Phase 3A (`Types`, `Loader`, `Surface`, `Adapter`, `Queue`, `Device`, `Instance`), tiga partisi presentasi & command recording Phase 3B (`Sync`, `Swapchain`, `Command`), partisi memori/buffer GPU Phase 4A (`Buffer` berbasis VulkanMemoryAllocator `v3.5.0`, staging upload, dan *deferred destruction* berbasis timeline semaphore), serta dua partisi shader & pipeline Phase 4B (`Shader` dari SPIR-V hasil `slangc` dan `Pipeline` *Dynamic Rendering* dengan *push constants*, *BDA vertex pulling*, `draw()`, dan `drawIndexed()`). Math Vulkan dan 2D Renderer dijadwalkan pada **Phase 5** (lihat [Roadmap](../roadmap.md)).
 
 ---
 
@@ -17,30 +17,32 @@ Dokumen ini adalah referensi API resmi untuk seluruh partisi Layer 3 (*Vulkan 1.
 
 ### Partisi `aru.core:graphics.*`
 
-Seluruh sebelas partisi di bawah diekspor ulang oleh [engine/modules/core/lib.cppm](../../engine/modules/core/lib.cppm) (`export module aru.core;`), yang pada gilirannya diekspor ulang oleh facade publik [engine/modules/aru.cppm](../../engine/modules/aru.cppm) (`export module aru;`).
+Seluruh tiga belas partisi di bawah diekspor ulang oleh [engine/modules/core/lib.cppm](../../engine/modules/core/lib.cppm) (`export module aru.core;`), yang pada gilirannya diekspor ulang oleh facade publik [engine/modules/aru.cppm](../../engine/modules/aru.cppm) (`export module aru;`).
 
 | Partisi | Namespace | File Interface (`.cppm`) | File Implementasi (`.cpp`) | Isi Utama |
 | :--- | :--- | :--- | :--- | :--- |
-| `aru.core:graphics.Types` | `aru::graphics` | [types.cppm](../../engine/modules/core/graphics/types.cppm) | — (*interface-only*) | `ApiVersion`, `AdapterType`, `adapterTypeName()`, `AdapterPreference`, `QueueFlag`, `FeatureFlag`, `Format`, `PresentMode`, `ImageUsageFlag`, `infiniteTimeout`, `ImageLayout`, `LoadOp`, `StoreOp`, `PipelineStageFlag` (`Host`), `MemoryUsage`, `BufferUsageFlag`, `MemoryStats`, `SwapchainStatus`, `ClearColor`, `Extent2D`, `QueueFamilyInfo` |
+| `aru.core:graphics.Types` | `aru::graphics` | [types.cppm](../../engine/modules/core/graphics/types.cppm) | — (*interface-only*) | `ApiVersion`, `AdapterType`, `adapterTypeName()`, `AdapterPreference`, `QueueFlag`, `FeatureFlag`, `Format`, `PresentMode`, `ImageUsageFlag`, `infiniteTimeout`, `ImageLayout`, `LoadOp`, `StoreOp`, `PipelineStageFlag` (`Host`, `VertexShader`, `FragmentShader`), `ShaderStageFlag`, `IndexType`, `Viewport`, `Rect2D`, `MemoryUsage`, `BufferUsageFlag`, `MemoryStats`, `SwapchainStatus`, `ClearColor`, `Extent2D`, `QueueFamilyInfo` |
 | `aru.core:graphics.Loader` | `aru::graphics` | [loader.cppm](../../engine/modules/core/graphics/loader.cppm) | [loader_vulkan.cpp](../../engine/sources/core/graphics/vulkan/loader_vulkan.cpp) | `Loader`, `LoaderOwner`, `createLoader()`, `handle::Loader` |
 | `aru.core:graphics.Surface` | `aru::graphics` | [surface.cppm](../../engine/modules/core/graphics/surface.cppm) | [surface_vulkan.cpp](../../engine/sources/core/graphics/vulkan/surface_vulkan.cpp) | `Surface`, `SurfaceOwner`, `handle::Surface`, serta `createSurface()`, `destroySurface()`, `surfaceCount()` pada `handle::Instance` |
 | `aru.core:graphics.Adapter` | `aru::graphics` | [adapter.cppm](../../engine/modules/core/graphics/adapter.cppm) | [adapter_vulkan.cpp](../../engine/sources/core/graphics/vulkan/adapter_vulkan.cpp) | `AdapterInfo`, `Adapter`, `AdapterOwner`, `handle::Adapter`, serta `adapterCount()`, `adapter()`, `selectBestAdapter()` pada `handle::Instance` |
 | `aru.core:graphics.Sync` | `aru::graphics` | [sync.cppm](../../engine/modules/core/graphics/sync.cppm) | [sync_vulkan.cpp](../../engine/sources/core/graphics/vulkan/sync_vulkan.cpp) | `BinarySemaphore`, `TimelineSemaphore`, `handle::BinarySemaphore`, `handle::TimelineSemaphore`, `BinarySemaphoreOp`, `TimelineSemaphoreOp` |
 | `aru.core:graphics.Swapchain` | `aru::graphics` | [swapchain.cppm](../../engine/modules/core/graphics/swapchain.cppm) | [swapchain_vulkan.cpp](../../engine/sources/core/graphics/vulkan/swapchain_vulkan.cpp) | `SwapchainDesc`, `AcquiredImage`, `Swapchain`, `SwapchainOwner`, `handle::Swapchain`, serta `createSwapchain()`, `destroySwapchain()`, `swapchainCount()` pada `handle::Device` |
 | `aru.core:graphics.Buffer` | `aru::graphics` | [buffer.cppm](../../engine/modules/core/graphics/buffer.cppm) | [buffer_vulkan.cpp](../../engine/sources/core/graphics/vulkan/buffer_vulkan.cpp), [vma_impl.cpp](../../engine/sources/core/graphics/vulkan/vma_impl.cpp) | `BufferTag`, `BufferHandle`, `BufferDesc`, `BufferInfo`, `BufferCopyRegion`, serta internal non-ekspor `BufferRecord`, `PendingBufferDestroy`; operasi buffer, staging upload, *deferred destruction*, dan `memoryStats()` berada pada `handle::Device` |
-| `aru.core:graphics.Command` | `aru::graphics` | [command.cppm](../../engine/modules/core/graphics/command.cppm) | [command_vulkan.cpp](../../engine/sources/core/graphics/vulkan/command_vulkan.cpp) | `CommandPoolFlag`, `CommandPoolDesc`, `CommandBufferUsageFlag`, `ColorAttachmentDesc`, `CommandBuffer` (`copyBuffer()`, `bufferBarrier()`), `CommandPool`, `handle::*`, serta `createCommandPool()`, `destroyCommandPool()`, `commandPoolCount()` pada `handle::Device` |
+| `aru.core:graphics.Shader` | `aru::graphics` | [shader.cppm](../../engine/modules/core/graphics/shader.cppm) | [shader_vulkan.cpp](../../engine/sources/core/graphics/vulkan/shader_vulkan.cpp) | `ShaderTag`, `ShaderHandle`, `ShaderDesc`, `ShaderStageDesc`, serta internal non-ekspor `ShaderRecord`; operasi shader (`createShader()`, `isShaderAlive()`, `destroyShader()`, `shaderCount()`) berada pada `handle::Device` |
+| `aru.core:graphics.Pipeline` | `aru::graphics` | [pipeline.cppm](../../engine/modules/core/graphics/pipeline.cppm) | [pipeline_vulkan.cpp](../../engine/sources/core/graphics/vulkan/pipeline_vulkan.cpp) | `PipelineTag`, `PipelineHandle`, `PrimitiveTopology`, `PolygonMode`, `CullMode`, `FrontFace`, `BlendMode`, `PushConstantRange`, `GraphicsPipelineDesc`, serta internal non-ekspor `PipelineRecord`, `PendingPipelineDestroy`; operasi pipeline & *deferred destruction* berada pada `handle::Device` |
+| `aru.core:graphics.Command` | `aru::graphics` | [command.cppm](../../engine/modules/core/graphics/command.cppm) | [command_vulkan.cpp](../../engine/sources/core/graphics/vulkan/command_vulkan.cpp) | `CommandPoolFlag`, `CommandPoolDesc`, `CommandBufferUsageFlag`, `ColorAttachmentDesc`, `CommandBuffer` (`copyBuffer()`, `bufferBarrier()`, `setViewport()`, `setScissor()`, `bindGraphicsPipeline()`, `pushConstants()`, `bindIndexBuffer()`, `draw()`, `drawIndexed()`), `CommandPool`, `handle::*`, serta `createCommandPool()`, `destroyCommandPool()`, `commandPoolCount()` pada `handle::Device` |
 | `aru.core:graphics.Queue` | `aru::graphics` | [queue.cppm](../../engine/modules/core/graphics/queue.cppm) | [queue_vulkan.cpp](../../engine/sources/core/graphics/vulkan/queue_vulkan.cpp) | `Queue`, `QueueOwner`, `QueueSubmitDesc`, `QueuePresentDesc`, `handle::Queue` (`submit()`, `present()`, `waitIdle()`) |
-| `aru.core:graphics.Device` | `aru::graphics` | [device.cppm](../../engine/modules/core/graphics/device.cppm) | [device_vulkan.cpp](../../engine/sources/core/graphics/vulkan/device_vulkan.cpp) | `DeviceDesc`, `Device`, `DeviceOwner`, `handle::Device` (queue, swapchain, command pool, binary & timeline semaphore, buffer pool, staging upload, *deferred destruction*, `memoryStats()`) |
+| `aru.core:graphics.Device` | `aru::graphics` | [device.cppm](../../engine/modules/core/graphics/device.cppm) | [device_vulkan.cpp](../../engine/sources/core/graphics/vulkan/device_vulkan.cpp) | `DeviceDesc`, `Device`, `DeviceOwner`, `handle::Device` (queue, swapchain, command pool, binary & timeline semaphore, buffer/shader/pipeline pool, staging upload, *deferred destruction* terpadu buffer & pipeline, `memoryStats()`) |
 | `aru.core:graphics.Instance` | `aru::graphics` | [instance.cppm](../../engine/modules/core/graphics/instance.cppm) | [instance_vulkan.cpp](../../engine/sources/core/graphics/vulkan/instance_vulkan.cpp) | `ValidationMode`, `InstanceDesc`, `Instance`, `InstanceOwner`, `createInstance()`, `handle::Instance` |
 
 Header internal privat khusus backend Vulkan & alokator (hanya di-`#include` pada Global Module Fragment di `vulkan/*.cpp` atau unit implementasi privat `vma_impl.cpp`, **tidak** diekspor ke modul mana pun):
-- [engine/sources/core/graphics/vulkan/vulkan_internal.hpp](../../engine/sources/core/graphics/vulkan/vulkan_internal.hpp) — mendefinisikan `VK_NO_PROTOTYPES` (serta `WIN32_LEAN_AND_MEAN`, `NOMINMAX`, `<windows.h>`, dan `VK_USE_PLATFORM_WIN32_KHR` di Windows), meng-`#include <vulkan/vulkan.h>`, mendeklarasikan tabel dispatch internal (`GlobalDispatch`, `InstanceDispatch`, `DeviceDispatch` termasuk fungsi alokasi memori, bind, requirements, buffer/image, `cmdCopyBuffer`, dan `getBufferDeviceAddress`), state native opaque (`LoaderNativeState`, `InstanceNativeState`, `DeviceNativeState` dengan `allocatorHandle` dan `ownerDevicePtr`, `SwapchainNativeState`), helper pemuat simbol (`loadGlobalProc`, `loadInstanceProc`, `loadDeviceProc`), konversi handle 64-bit (`handleToUint64`, `uint64ToHandle`, `uint64ToSurface`), konversi enum `uint32_t`-based (diverifikasi `static_assert` pada file `.cpp` terkait), decoding versi API, dan pemetaan nama status error backend.
+- [engine/sources/core/graphics/vulkan/vulkan_internal.hpp](../../engine/sources/core/graphics/vulkan/vulkan_internal.hpp) — mendefinisikan `VK_NO_PROTOTYPES` (serta `WIN32_LEAN_AND_MEAN`, `NOMINMAX`, `<windows.h>`, dan `VK_USE_PLATFORM_WIN32_KHR` di Windows), meng-`#include <vulkan/vulkan.h>`, mendeklarasikan tabel dispatch internal (`GlobalDispatch`, `InstanceDispatch`, `DeviceDispatch` termasuk fungsi alokasi memori, bind, requirements, buffer/image, `cmdCopyBuffer`, `getBufferDeviceAddress`, `createShaderModule`/`destroyShaderModule`, `createPipelineLayout`/`destroyPipelineLayout`, `createGraphicsPipelines`/`destroyPipeline`, `cmdSetViewport`, `cmdSetScissor`, `cmdBindPipeline`, `cmdPushConstants`, `cmdBindIndexBuffer`, `cmdDraw`, dan `cmdDrawIndexed`), state native opaque (`LoaderNativeState`, `InstanceNativeState`, `DeviceNativeState` dengan `allocatorHandle`, `ownerDevicePtr`, `maxPushConstantsSize`, dan `fillModeNonSolid`, `SwapchainNativeState`), helper pemuat simbol (`loadGlobalProc`, `loadInstanceProc`, `loadDeviceProc`), konversi handle 64-bit (`handleToUint64`, `uint64ToHandle`, `uint64ToSurface`), konversi enum `uint32_t`-based (diverifikasi `static_assert` pada file `.cpp` terkait), decoding versi API, dan pemetaan nama status error backend.
 - [engine/sources/core/graphics/vulkan/vma_internal.hpp](../../engine/sources/core/graphics/vulkan/vma_internal.hpp) — meng-`#include "vulkan_internal.hpp"`, mengonfigurasi `VMA_STATIC_VULKAN_FUNCTIONS 0`, `VMA_DYNAMIC_VULKAN_FUNCTIONS 0`, dan `VMA_VULKAN_VERSION 1004000`, lalu meng-`#include <vk_mem_alloc.h>`.
 - [engine/sources/core/graphics/vulkan/vma_impl.cpp](../../engine/sources/core/graphics/vulkan/vma_impl.cpp) — mendefinisikan `VMA_IMPLEMENTATION` dan meng-`#include "vma_internal.hpp"` sebagai unit kompilasi terpisah dengan warning suppression lokal (`-w` / `/w`).
 
 ### Grafik Impor Internal
 
-Seluruh grafik impor antar-interface `.cppm` bersifat asiklik (DAG murni): `Types → Buffer → Command → Queue → Device → Instance` (berdampingan dengan `Types → Sync → Swapchain → Command`).
+Seluruh grafik impor antar-interface `.cppm` bersifat asiklik (DAG murni): `Types → Buffer → Command → Queue → Device → Instance` dan `Types → Shader → Pipeline → Command → Queue → Device → Instance` (berdampingan dengan `Types → Sync → Swapchain → Command`).
 
 ```mermaid
 flowchart LR
@@ -59,6 +61,8 @@ flowchart LR
     GfxSync[":graphics.Sync"]
     GfxSwapchain[":graphics.Swapchain"]
     GfxBuffer[":graphics.Buffer"]
+    GfxShader[":graphics.Shader"]
+    GfxPipeline[":graphics.Pipeline"]
     GfxCommand[":graphics.Command"]
     GfxQueue[":graphics.Queue"]
     GfxDevice[":graphics.Device"]
@@ -90,9 +94,20 @@ flowchart LR
     GfxBuffer --> BasePool
     GfxBuffer --> GfxTypes
 
+    GfxShader --> BaseTypes
+    GfxShader --> BasePool
+    GfxShader --> GfxTypes
+
+    GfxPipeline --> BaseTypes
+    GfxPipeline --> BaseFlags
+    GfxPipeline --> BasePool
+    GfxPipeline --> GfxTypes
+    GfxPipeline --> GfxShader
+
     GfxCommand --> GfxTypes
     GfxCommand --> GfxSwapchain
     GfxCommand --> GfxBuffer
+    GfxCommand --> GfxPipeline
 
     GfxQueue --> GfxTypes
     GfxQueue --> GfxSync
@@ -105,6 +120,8 @@ flowchart LR
     GfxDevice --> GfxSync
     GfxDevice --> GfxSwapchain
     GfxDevice --> GfxBuffer
+    GfxDevice --> GfxShader
+    GfxDevice --> GfxPipeline
     GfxDevice --> GfxCommand
     GfxDevice --> GfxQueue
 
@@ -122,9 +139,11 @@ Unit implementasi `.cpp` memakai `module aru.core;` (kecuali `vma_impl.cpp` yang
 - `sync_vulkan.cpp` → `:base.Owner`, `:base.Error`, `:graphics.Types`, `:graphics.Sync`
 - `swapchain_vulkan.cpp` → `:base.Types`, `:base.Owner`, `:base.Error`, `:base.Flags`, `:graphics.Types`, `:graphics.Surface`, `:graphics.Sync`, `:graphics.Swapchain`, `:graphics.Device`
 - `buffer_vulkan.cpp` → `:base.Types`, `:base.Error`, `:base.Flags`, `:base.Pool`, `:graphics.Types`, `:graphics.Sync`, `:graphics.Buffer`, `:graphics.Queue`, `:graphics.Device`
-- `command_vulkan.cpp` → `:base.Types`, `:base.Owner`, `:base.Error`, `:base.Flags`, `:graphics.Types`, `:graphics.Swapchain`, `:graphics.Buffer`, `:graphics.Command`, `:graphics.Device`
+- `shader_vulkan.cpp` → `:base.Types`, `:base.Error`, `:base.Pool`, `:graphics.Types`, `:graphics.Shader`, `:graphics.Device`
+- `pipeline_vulkan.cpp` → `:base.Types`, `:base.Error`, `:base.Flags`, `:base.Pool`, `:graphics.Types`, `:graphics.Sync`, `:graphics.Shader`, `:graphics.Pipeline`, `:graphics.Device`
+- `command_vulkan.cpp` → `:base.Types`, `:base.Owner`, `:base.Error`, `:base.Flags`, `:graphics.Types`, `:graphics.Swapchain`, `:graphics.Buffer`, `:graphics.Pipeline`, `:graphics.Command`, `:graphics.Device`
 - `queue_vulkan.cpp` → `:base.Types`, `:base.Error`, `:base.Flags`, `:graphics.Types`, `:graphics.Sync`, `:graphics.Swapchain`, `:graphics.Command`, `:graphics.Queue`
-- `device_vulkan.cpp` → `:base.Types`, `:base.Owner`, `:base.Error`, `:base.Flags`, `:graphics.Types`, `:graphics.Surface`, `:graphics.Adapter`, `:graphics.Sync`, `:graphics.Swapchain`, `:graphics.Buffer`, `:graphics.Command`, `:graphics.Queue`, `:graphics.Device`, `:graphics.Instance`
+- `device_vulkan.cpp` → `:base.Types`, `:base.Owner`, `:base.Error`, `:base.Flags`, `:graphics.Types`, `:graphics.Surface`, `:graphics.Adapter`, `:graphics.Sync`, `:graphics.Swapchain`, `:graphics.Buffer`, `:graphics.Shader`, `:graphics.Pipeline`, `:graphics.Command`, `:graphics.Queue`, `:graphics.Device`, `:graphics.Instance`
 - `instance_vulkan.cpp` → `:base.Types`, `:base.Owner`, `:base.Error`, `:base.Flags`, `:base.Log`, `:graphics.Types`, `:graphics.Loader`, `:graphics.Adapter`, `:graphics.Instance`
 
 ### Cara Mengimpor
@@ -229,7 +248,7 @@ enum class FeatureFlag : uint32_t {
 using FeatureFlagBits = uint32_t;
 ```
 
-### Enum & Value Types (Presentasi, Sinkronisasi, Rendering & Buffer — Phase 3B–4A)
+### Enum & Value Types (Presentasi, Sinkronisasi, Rendering, Buffer, Shader & Pipeline — Phase 3B–4B)
 
 ```cpp
 enum class Format : uint32_t {
@@ -294,10 +313,48 @@ enum class PipelineStageFlag : uint32_t {
     BottomOfPipe          = 0x00000008,
     AllCommands           = 0x00000010,
     Host                  = 0x00000020,
+    VertexShader          = 0x00000040,
+    FragmentShader        = 0x00000080,
     FlagMax               = 0xFFFFFFFF
 };
 
 using PipelineStageFlagBits = uint32_t;
+
+enum class ShaderStageFlag : uint32_t {
+    None        = 0x00000000,
+    Vertex      = 0x00000001,
+    Fragment    = 0x00000002,
+    Compute     = 0x00000004,
+    AllGraphics = 0x00000003,
+    FlagMax     = 0xFFFFFFFF
+};
+
+using ShaderStageFlagBits = uint32_t;
+
+enum class IndexType : uint32_t {
+    Uint16 = 0,
+    Uint32 = 1
+};
+
+struct Viewport {
+    float x{0.0f};
+    float y{0.0f};
+    float width{0.0f};
+    float height{0.0f};
+    float minDepth{0.0f};
+    float maxDepth{1.0f};
+
+    [[nodiscard]] constexpr bool operator==(const Viewport&) const noexcept = default;
+};
+
+struct Rect2D {
+    int32_t  x{0};
+    int32_t  y{0};
+    uint32_t width{0u};
+    uint32_t height{0u};
+
+    [[nodiscard]] constexpr bool operator==(const Rect2D&) const noexcept = default;
+};
 
 enum class MemoryUsage : uint32_t {
     GpuOnly  = 0,
@@ -802,9 +859,123 @@ struct BufferCopyRegion {
 
 ---
 
-## 9. `aru.core:graphics.Command` *(Phase 3B–4A)*
+## 9. `aru.core:graphics.Shader` *(Phase 4B)*
 
-Sumber: [engine/modules/core/graphics/command.cppm](../../engine/modules/core/graphics/command.cppm) · Implementasi: [engine/sources/core/graphics/vulkan/command_vulkan.cpp](../../engine/sources/core/graphics/vulkan/command_vulkan.cpp) · Namespace: `aru::graphics` · Impor internal: `:base.Types`, `:base.Owner`, `:base.Error`, `:base.Flags`, `:graphics.Types`, `:graphics.Swapchain`, `:graphics.Buffer`
+Sumber: [engine/modules/core/graphics/shader.cppm](../../engine/modules/core/graphics/shader.cppm) · Implementasi: [engine/sources/core/graphics/vulkan/shader_vulkan.cpp](../../engine/sources/core/graphics/vulkan/shader_vulkan.cpp) · Namespace: `aru::graphics` · Impor internal: `:base.Types`, `:base.Pool`, `:graphics.Types`
+
+Partisi ini juga menerapkan kategori **Resource GPU Dinamis**: shader module disimpan di `aru::base::ResourcePool<ShaderRecord, ShaderTag>` milik `Device` dan diakses melalui **`ShaderHandle`**.
+
+### Deklarasi Publik
+
+```cpp
+struct ShaderTag {};
+
+using ShaderHandle = aru::base::GenerationalHandle<ShaderTag>;
+
+struct ShaderDesc {
+    std::span<const uint32_t> spirvWords{};
+};
+
+struct ShaderStageDesc {
+    ShaderHandle     shader{};
+    ShaderStageFlag  stage{ShaderStageFlag::Vertex};
+    std::string_view entryPoint{"main"};
+};
+```
+
+> **Tipe Internal Non-Ekspor:** Di dalam `shader.cppm` (namespace `aru::graphics` tanpa `export`), dideklarasikan record internal `ShaderRecord` (`nativeModule`, `codeSizeBytes`) sehingga tipe backend tidak bocor ke interface modul.
+
+### Kontrak & Validasi Shader
+
+- `createShader(const ShaderDesc& desc)` memvalidasi bahwa device/dispatch siap (`InvalidState`), `desc.spirvWords` tidak kosong (`InvalidArgument`), serta word pertama cocok dengan magic number SPIR-V `0x07230203u` (`InvalidArgument`). Kegagalan pembuatan shader module native mengembalikan `GraphicsFailure` beserta `nativeCode`.
+- Satu `ShaderHandle` (misalnya hasil kompilasi `shaders/triangle.slang` yang berisi entry point `vsMain` dan `fsMain`) dapat dirujuk sekaligus oleh `vertexStage` dan `fragmentStage` pada `GraphicsPipelineDesc`.
+- Setelah `createGraphicsPipeline()` selesai mengompilasi pipeline, shader module **dapat langsung dihancurkan** dengan `device.destroyShader(shader)` tanpa memengaruhi pipeline yang sudah terbentuk.
+- `isShaderAlive()`, `destroyShader()`, dan `shaderCount()` mengikuti kontrak proteksi ABA `ResourcePool` yang sama dengan buffer.
+
+---
+
+## 10. `aru.core:graphics.Pipeline` *(Phase 4B)*
+
+Sumber: [engine/modules/core/graphics/pipeline.cppm](../../engine/modules/core/graphics/pipeline.cppm) · Implementasi: [engine/sources/core/graphics/vulkan/pipeline_vulkan.cpp](../../engine/sources/core/graphics/vulkan/pipeline_vulkan.cpp) · Namespace: `aru::graphics` · Impor internal: `:base.Types`, `:base.Flags`, `:base.Pool`, `:graphics.Types`, `:graphics.Shader`
+
+Partisi ini menerapkan kategori **Resource GPU Dinamis** berbasis **Vulkan 1.3 Dynamic Rendering** (tanpa objek `RenderPass` / `Framebuffer` legacy): pipeline disimpan di `aru::base::ResourcePool<PipelineRecord, PipelineTag>` milik `Device` dan diakses melalui **`PipelineHandle`**.
+
+### Deklarasi Publik
+
+```cpp
+struct PipelineTag {};
+
+using PipelineHandle = aru::base::GenerationalHandle<PipelineTag>;
+
+enum class PrimitiveTopology : uint32_t {
+    TriangleList  = 0,
+    TriangleStrip = 1,
+    LineList      = 2,
+    PointList     = 3
+};
+
+enum class PolygonMode : uint32_t {
+    Fill = 0,
+    Line = 1
+};
+
+enum class CullMode : uint32_t {
+    None  = 0,
+    Front = 1,
+    Back  = 2
+};
+
+enum class FrontFace : uint32_t {
+    CounterClockwise = 0,
+    Clockwise        = 1
+};
+
+enum class BlendMode : uint32_t {
+    Opaque     = 0,
+    AlphaBlend = 1
+};
+
+struct PushConstantRange {
+    aru::base::Flags<ShaderStageFlag> stages{ShaderStageFlag::AllGraphics};
+    uint32_t                          offset{0u};
+    uint32_t                          size{0u};
+};
+
+struct GraphicsPipelineDesc {
+    ShaderStageDesc                    vertexStage{.shader = {}, .stage = ShaderStageFlag::Vertex, .entryPoint = "vsMain"};
+    ShaderStageDesc                    fragmentStage{.shader = {}, .stage = ShaderStageFlag::Fragment, .entryPoint = "fsMain"};
+    std::span<const Format>            colorAttachmentFormats{};
+    Format                             depthAttachmentFormat{Format::Unknown};
+    std::span<const PushConstantRange> pushConstantRanges{};
+    PrimitiveTopology                  topology{PrimitiveTopology::TriangleList};
+    PolygonMode                        polygonMode{PolygonMode::Fill};
+    CullMode                           cullMode{CullMode::None};
+    FrontFace                          frontFace{FrontFace::CounterClockwise};
+    BlendMode                          blendMode{BlendMode::Opaque};
+};
+```
+
+> **Tipe Internal Non-Ekspor:** Di dalam `pipeline.cppm` (namespace `aru::graphics` tanpa `export`), dideklarasikan `PipelineRecord` (`nativePipeline`, `nativeLayout`, `maxPushConstantSize`, `pushConstantStageMask`) dan `PendingPipelineDestroy` (`nativePipeline`, `nativeLayout`, `timelineId`, `retireValue`).
+
+### Kontrak & Validasi Graphics Pipeline
+
+- **Vertex Input Kosong (*BDA Vertex Pulling*):** Pipeline grafis Phase 4B menggunakan *vertex input state* kosong; vertex ditarik langsung oleh shader menggunakan alamat 64-bit buffer (*Buffer Device Address*) yang dikirim lewat push constant dan diindeks dengan `SV_VertexID` (atau indeks dari `bindIndexBuffer()` / `drawIndexed()`).
+- **Dynamic Viewport & Scissor:** Setiap pipeline selalu mengaktifkan state dinamis *viewport* dan *scissor*; pemanggil wajib memanggil `cmd.setViewport()` dan `cmd.setScissor()` sebelum `draw()` / `drawIndexed()`.
+- **Validasi `createGraphicsPipeline()`:**
+  - `vertexStage.shader` dan `fragmentStage.shader` harus hidup di `shaderPool` (`InvalidHandle`).
+  - `vertexStage.stage == ShaderStageFlag::Vertex`, `fragmentStage.stage == ShaderStageFlag::Fragment`, serta kedua `entryPoint` tidak kosong (`InvalidArgument`).
+  - `colorAttachmentFormats` tidak kosong dan hanya berisi format warna valid (`R8G8B8A8Unorm`, `R8G8B8A8Srgb`, `B8G8R8A8Unorm`, `B8G8R8A8Srgb`); `depthAttachmentFormat` hanya menerima `Unknown`, `D32Sfloat`, atau `D24UnormS8Uint` (`InvalidArgument`). Untuk `D24UnormS8Uint`, format stencil attachment ikut diset ke format yang sama.
+  - `topology`, `polygonMode`, `cullMode`, `frontFace`, dan `blendMode` harus bernilai enum yang didukung (`InvalidArgument`).
+  - `PolygonMode::Line` memerlukan fitur device **`fillModeNonSolid`**; bila adapter tidak mendukungnya, dikembalikan **`ErrorCode::NotSupported`**.
+  - Setiap `PushConstantRange`: `stages` tidak kosong & hanya memakai bit valid (`Vertex`, `Fragment`, `Compute`), `size > 0`, serta `offset` dan `size` kelipatan **4 byte** (`InvalidArgument`); rentang `offset + size` tidak boleh melampaui `maxPushConstantsSize` milik device (`OutOfRange`).
+  - Jika pembuatan pipeline gagal setelah pipeline layout terbentuk, pipeline layout langsung dihancurkan sebelum mengembalikan `GraphicsFailure` beserta `nativeCode`.
+- **Blend & Multisample:** `BlendMode::Opaque` menonaktifkan blending; `BlendMode::AlphaBlend` mengaktifkan blending alfa standar (`SrcAlpha` / `OneMinusSrcAlpha` untuk RGB, `One` / `OneMinusSrcAlpha` untuk A). Multisampling diset tetap `1` sample per pixel, depth test & write aktif otomatis bila `depthAttachmentFormat != Format::Unknown` (`LessOrEqual`).
+
+---
+
+## 11. `aru.core:graphics.Command` *(Phase 3B–4B)*
+
+Sumber: [engine/modules/core/graphics/command.cppm](../../engine/modules/core/graphics/command.cppm) · Implementasi: [engine/sources/core/graphics/vulkan/command_vulkan.cpp](../../engine/sources/core/graphics/vulkan/command_vulkan.cpp) · Namespace: `aru::graphics` · Impor internal: `:base.Types`, `:base.Owner`, `:base.Error`, `:base.Flags`, `:graphics.Types`, `:graphics.Swapchain`, `:graphics.Buffer`, `:graphics.Pipeline`
 
 ### Deklarasi Publik
 
@@ -859,6 +1030,13 @@ namespace handle {
         [[nodiscard]] aru::base::Result<void> bufferBarrier(BufferHandle buffer, aru::base::Flags<PipelineStageFlag> srcStage, aru::base::Flags<PipelineStageFlag> dstStage) const;
         [[nodiscard]] aru::base::Result<void> beginSwapchainRendering(const handle::Swapchain& swapchain, uint32_t imageIndex, const ColorAttachmentDesc& colorAttachment) const;
         void                                  endRendering() const noexcept;
+        void                                  setViewport(const Viewport& viewport) const noexcept;
+        void                                  setScissor(const Rect2D& scissor) const noexcept;
+        [[nodiscard]] aru::base::Result<void> bindGraphicsPipeline(PipelineHandle pipeline) const;
+        [[nodiscard]] aru::base::Result<void> pushConstants(PipelineHandle pipeline, aru::base::Flags<ShaderStageFlag> stages, uint32_t offset, std::span<const std::byte> data) const;
+        [[nodiscard]] aru::base::Result<void> bindIndexBuffer(BufferHandle buffer, uint64_t offset = 0u, IndexType indexType = IndexType::Uint32) const;
+        void                                  draw(uint32_t vertexCount, uint32_t instanceCount = 1u, uint32_t firstVertex = 0u, uint32_t firstInstance = 0u) const noexcept;
+        void                                  drawIndexed(uint32_t indexCount, uint32_t instanceCount = 1u, uint32_t firstIndex = 0u, int32_t vertexOffset = 0, uint32_t firstInstance = 0u) const noexcept;
     };
 
     class CommandPool {
@@ -890,13 +1068,18 @@ namespace handle {
 - **`bufferBarrier(buffer, srcStage, dstStage)`:**
   - Memvalidasi command buffer (`InvalidState`) dan handle `buffer` (`InvalidHandle`).
   - Merekam *buffer memory barrier* **Synchronization2** atas seluruh rentang buffer (`offset = 0`, whole size, tanpa transfer ownership antar-queue family).
-  - Access mask diturunkan dari `srcStage` (bit write untuk `AllCommands`, `Transfer`, `Host`, `ColorAttachmentOutput`) dan `dstStage` (bit read + write untuk stage yang sama).
+  - Access mask diturunkan dari `srcStage` (bit write untuk `AllCommands`, `Transfer`, `Host`, `ColorAttachmentOutput`) dan `dstStage` (bit read + write untuk stage yang sama, ditambah akses *shader read* untuk `PipelineStageFlag::VertexShader` dan `PipelineStageFlag::FragmentShader`).
 - `beginSwapchainRendering()` / `endRendering()` menggunakan **Dynamic Rendering** (tanpa objek `RenderPass` / `Framebuffer` legacy).
+- **`setViewport(viewport)` & `setScissor(scissor)`:** Merekam state dinamis *viewport* / *scissor* tunggal pada index `0` (mengabaikan panggilan secara aman bila command buffer tidak valid atau dispatch null).
+- **`bindGraphicsPipeline(pipeline)`:** Memvalidasi command buffer (`InvalidState`) dan keberadaan `pipeline` di `pipelinePool` device induk (`InvalidHandle`), lalu mengikat pipeline grafis.
+- **`pushConstants(pipeline, stages, offset, data)`:** Memvalidasi command buffer (`InvalidState`), handle `pipeline` (`InvalidHandle`), `stages` non-empty & valid (`InvalidArgument`), `data` tidak kosong serta `offset` & `data.size()` kelipatan **4 byte** (`InvalidArgument`), `offset + data.size() <= pipeline.maxPushConstantSize` (`OutOfRange`), dan seluruh bit `stages` sudah dideklarasikan pada `pushConstantRanges` pipeline (`InvalidArgument`).
+- **`bindIndexBuffer(buffer, offset, indexType)`:** Memvalidasi command buffer (`InvalidState`), handle `buffer` (`InvalidHandle`), flag `BufferUsageFlag::Index` (`InvalidArgument`), tipe indeks `Uint16` (alignment 2 byte) atau `Uint32` (alignment 4 byte) (`InvalidArgument`), alignment `offset` (`InvalidArgument`), serta `offset < buffer.size` (`OutOfRange`).
+- **`draw(vertexCount, instanceCount, firstVertex, firstInstance)` & `drawIndexed(indexCount, instanceCount, firstIndex, vertexOffset, firstInstance)`:** Merekam perintah draw non-indexed atau indexed (aman *no-op* bila command buffer tidak valid atau dispatch null).
 - Ketika `CommandPoolDesc::queueFamilyIndex == aru::base::invalidIndex`, `createCommandPool()` memakai `adapterInfo.graphicsQueueFamily`; pada sistem multi-queue di mana `createDevice()` memilih family graphics berbeda untuk presentasi, teruskan `graphicsQueue.familyIndex()` secara eksplisit.
 
 ---
 
-## 10. `aru.core:graphics.Queue`
+## 12. `aru.core:graphics.Queue`
 
 Sumber: [engine/modules/core/graphics/queue.cppm](../../engine/modules/core/graphics/queue.cppm) · Implementasi: [engine/sources/core/graphics/vulkan/queue_vulkan.cpp](../../engine/sources/core/graphics/vulkan/queue_vulkan.cpp) · Namespace: `aru::graphics` · Impor internal: `:base.Types`, `:base.Owner`, `:base.Error`, `:base.Flags`, `:graphics.Types`, `:graphics.Sync`, `:graphics.Swapchain`, `:graphics.Command`
 
@@ -948,9 +1131,9 @@ namespace handle {
 
 ---
 
-## 11. `aru.core:graphics.Device`
+## 13. `aru.core:graphics.Device`
 
-Sumber: [engine/modules/core/graphics/device.cppm](../../engine/modules/core/graphics/device.cppm) · Implementasi: [engine/sources/core/graphics/vulkan/device_vulkan.cpp](../../engine/sources/core/graphics/vulkan/device_vulkan.cpp), [engine/sources/core/graphics/vulkan/buffer_vulkan.cpp](../../engine/sources/core/graphics/vulkan/buffer_vulkan.cpp) · Namespace: `aru::graphics` · Impor internal: `:base.Types`, `:base.Owner`, `:base.Error`, `:base.Flags`, `:base.Pool`, `:graphics.Types`, `:graphics.Surface`, `:graphics.Adapter`, `:graphics.Sync`, `:graphics.Swapchain`, `:graphics.Buffer`, `:graphics.Command`, `:graphics.Queue`
+Sumber: [engine/modules/core/graphics/device.cppm](../../engine/modules/core/graphics/device.cppm) · Implementasi: [engine/sources/core/graphics/vulkan/device_vulkan.cpp](../../engine/sources/core/graphics/vulkan/device_vulkan.cpp), [engine/sources/core/graphics/vulkan/buffer_vulkan.cpp](../../engine/sources/core/graphics/vulkan/buffer_vulkan.cpp), [engine/sources/core/graphics/vulkan/shader_vulkan.cpp](../../engine/sources/core/graphics/vulkan/shader_vulkan.cpp), [engine/sources/core/graphics/vulkan/pipeline_vulkan.cpp](../../engine/sources/core/graphics/vulkan/pipeline_vulkan.cpp) · Namespace: `aru::graphics` · Impor internal: `:base.Types`, `:base.Owner`, `:base.Error`, `:base.Flags`, `:base.Pool`, `:graphics.Types`, `:graphics.Surface`, `:graphics.Adapter`, `:graphics.Sync`, `:graphics.Swapchain`, `:graphics.Buffer`, `:graphics.Shader`, `:graphics.Pipeline`, `:graphics.Command`, `:graphics.Queue`
 
 ### Struct `DeviceDesc`
 
@@ -1001,9 +1184,18 @@ namespace handle {
         [[nodiscard]] aru::base::Result<void>              deferDestroyBuffer(BufferHandle buffer, const handle::TimelineSemaphore& timeline, uint64_t retireValue);
         size_t                                             collectDeferredDestructions() noexcept;
         [[nodiscard]] aru::base::Result<void>              uploadBufferData(BufferHandle dstBuffer, uint64_t dstOffset, std::span<const std::byte> data) const;
+        [[nodiscard]] aru::base::Result<ShaderHandle>      createShader(const ShaderDesc& desc);
+        [[nodiscard]] bool                                 isShaderAlive(ShaderHandle shader) const noexcept;
+        [[nodiscard]] bool                                 destroyShader(ShaderHandle shader) noexcept;
+        [[nodiscard]] aru::base::Result<PipelineHandle>    createGraphicsPipeline(const GraphicsPipelineDesc& desc);
+        [[nodiscard]] bool                                 isPipelineAlive(PipelineHandle pipeline) const noexcept;
+        [[nodiscard]] bool                                 destroyPipeline(PipelineHandle pipeline) noexcept;
+        [[nodiscard]] aru::base::Result<void>              deferDestroyPipeline(PipelineHandle pipeline, const handle::TimelineSemaphore& timeline, uint64_t retireValue);
         [[nodiscard]] size_t                               swapchainCount() const noexcept;
         [[nodiscard]] size_t                               commandPoolCount() const noexcept;
         [[nodiscard]] size_t                               bufferCount() const noexcept;
+        [[nodiscard]] size_t                               shaderCount() const noexcept;
+        [[nodiscard]] size_t                               pipelineCount() const noexcept;
         [[nodiscard]] size_t                               pendingDestructionCount() const noexcept;
         [[nodiscard]] MemoryStats                          memoryStats() const noexcept;
         [[nodiscard]] aru::base::Result<void>              waitIdle() const;
@@ -1011,7 +1203,7 @@ namespace handle {
 }
 ```
 
-### Kontrak Buffer, Staging Upload, & Deferred Destruction
+### Kontrak Buffer, Shader, Pipeline, Staging Upload, & Deferred Destruction
 
 | Method pada `handle::Device` | Kode Error / Hasil | Keterangan |
 | :--- | :--- | :--- |
@@ -1022,13 +1214,22 @@ namespace handle {
 | `readBuffer(BufferHandle buffer, uint64_t offset, std::span<std::byte> outData) const` | `InvalidState`, `InvalidHandle`, `NotSupported`, `OutOfRange`, `GraphicsFailure` | Mengembalikan **`NotSupported`** untuk buffer `GpuOnly` (tidak host-visible); `outData.empty()` kembali `{}` setelah validasi; melakukan invalidate alokasi + salin memori |
 | `destroyBuffer(BufferHandle buffer) noexcept` | `bool` | Menghancurkan buffer & alokasi VMA secara langsung (pemanggil wajib memastikan tidak *in-flight* di GPU) lalu menaikkan generasi slot; `false` bila handle tidak aktif |
 | `deferDestroyBuffer(BufferHandle buffer, const handle::TimelineSemaphore& timeline, uint64_t retireValue)` | `InvalidState`, `InvalidHandle`, `InvalidArgument` | Memvalidasi `timeline` valid dan berasal dari `Device` ini, memindahkan handle native/alokasi ke antrean `deferredBufferDestructions`, lalu **langsung** menonaktifkan `BufferHandle` (`isBufferAlive() == false`, `bufferCount()` berkurang, `pendingDestructionCount()` bertambah) |
-| `collectDeferredDestructions() noexcept` | `size_t` | Meng-query counter setiap `TimelineSemaphore` tertunda; buffer dihancurkan bila `currentValue >= retireValue` (mengembalikan jumlah buffer yang benar-benar dihancurkan). Jika semaphore terkait sudah dihancurkan lebih dulu (`destroyTimelineSemaphore()`), entri dianggap *retired* dan langsung dihancurkan |
+| `createShader(const ShaderDesc& desc)` | `InvalidState`, `InvalidArgument`, `GraphicsFailure` | Memvalidasi `spirvWords` tidak kosong dan magic number SPIR-V `0x07230203u`, lalu menyimpan modul ke `shaderPool` |
+| `isShaderAlive(ShaderHandle shader) const noexcept` | `bool` | `true` hanya bila slot aktif dan generasi cocok |
+| `destroyShader(ShaderHandle shader) noexcept` | `bool` | Menghancurkan shader module native lalu menaikkan generasi slot; aman dipanggil segera setelah `createGraphicsPipeline()` selesai |
+| `createGraphicsPipeline(const GraphicsPipelineDesc& desc)` | `InvalidState`, `InvalidHandle`, `InvalidArgument`, `NotSupported`, `OutOfRange`, `GraphicsFailure` | Membangun pipeline layout + *Dynamic Rendering* graphics pipeline (dynamic viewport/scissor, validasi `fillModeNonSolid` untuk `PolygonMode::Line`, validasi `PushConstantRange` 4-byte aligned & `maxPushConstantsSize`) lalu menyimpannya ke `pipelinePool` |
+| `isPipelineAlive(PipelineHandle pipeline) const noexcept` | `bool` | `true` hanya bila slot aktif dan generasi cocok |
+| `destroyPipeline(PipelineHandle pipeline) noexcept` | `bool` | Menghancurkan pipeline & pipeline layout native secara langsung (pemanggil wajib memastikan tidak *in-flight* di GPU) lalu menaikkan generasi slot |
+| `deferDestroyPipeline(PipelineHandle pipeline, const handle::TimelineSemaphore& timeline, uint64_t retireValue)` | `InvalidState`, `InvalidHandle`, `InvalidArgument` | Memvalidasi `timeline` valid dan berasal dari `Device` ini, memindahkan handle pipeline & layout ke `deferredPipelineDestructions`, lalu **langsung** menonaktifkan `PipelineHandle` (`isPipelineAlive() == false`, `pipelineCount()` berkurang, `pendingDestructionCount()` bertambah) |
+| `collectDeferredDestructions() noexcept` | `size_t` | **Terpadu** untuk **pipeline** dan **buffer**: meng-query counter setiap `TimelineSemaphore` tertunda; pipeline/layout dan buffer yang `currentValue >= retireValue` dihancurkan lalu mengembalikan total jumlah resource yang dihancurkan. Jika semaphore terkait sudah dihancurkan lebih dulu (`destroyTimelineSemaphore()`), entri dianggap *retired* dan langsung dihancurkan |
 | `uploadBufferData(BufferHandle dstBuffer, uint64_t dstOffset, std::span<const std::byte> data) const` | `InvalidState`, `InvalidHandle`, `InvalidArgument`, `OutOfRange`, `NotFound`, `OutOfMemory`, `GraphicsFailure` | Perhatikan urutan parameter: **`(dstBuffer, dstOffset, data)`**. Mensyaratkan `BufferUsageFlag::TransferDst` pada `dstBuffer`; `data.empty()` kembali `{}` lebih awal; mengalokasikan staging buffer sementara `CpuToGpu` (`TransferSrc`), menyalin + flush, membuat command pool transient + command buffer *one-time-submit* + timeline semaphore sementara pada `graphicsQueue`, menjalankan `cmdCopyBuffer` dari offset staging `0` ke `dstOffset`, submit + wait `infiniteTimeout`, lalu membersihkan seluruh resource sementara lewat guard RAII (termasuk `deviceWaitIdle` bila gagal setelah submit) |
 | `bufferCount() const noexcept` | `size_t` | Jumlah buffer hidup di dalam `bufferPool` (tidak termasuk entri di antrean *deferred destruction*) |
-| `pendingDestructionCount() const noexcept` | `size_t` | Jumlah entri buffer di dalam `deferredBufferDestructions` |
+| `shaderCount() const noexcept` | `size_t` | Jumlah shader module hidup di dalam `shaderPool` |
+| `pipelineCount() const noexcept` | `size_t` | Jumlah pipeline hidup di dalam `pipelinePool` (tidak termasuk entri di antrean *deferred destruction*) |
+| `pendingDestructionCount() const noexcept` | `size_t` | Total entri tertunda gabungan: `deferredBufferDestructions.size() + deferredPipelineDestructions.size()` |
 | `memoryStats() const noexcept` | `MemoryStats` | Mengagregasi statistik total alokator (`allocationCount`, `allocatedBytes`, `blockCount`, `blockBytes`); bernilai nol bila device/allocator belum siap |
 
-> **Catatan `deferDestroyBuffer()`:** Pertahankan `TimelineSemaphore` tetap hidup sampai `collectDeferredDestructions()` selesai memensiunkan entri yang menunggunya (atau panggil `device.waitIdle()` terlebih dahulu). Memanggil `destroyTimelineSemaphore()` terlalu dini menyebabkan `collectDeferredDestructions()` menganggap buffer tersebut sudah *retired* dan langsung menghancurkannya.
+> **Catatan `deferDestroyBuffer()` / `deferDestroyPipeline()`:** Pertahankan `TimelineSemaphore` tetap hidup sampai `collectDeferredDestructions()` selesai memensiunkan entri yang menunggunya (atau panggil `device.waitIdle()` terlebih dahulu). Memanggil `destroyTimelineSemaphore()` terlalu dini menyebabkan `collectDeferredDestructions()` menganggap resource tersebut sudah *retired* dan langsung menghancurkannya.
 
 ### Pembuatan & Penghancuran (pada `handle::Instance`)
 
@@ -1047,7 +1248,7 @@ namespace handle {
 
 ---
 
-## 12. `aru.core:graphics.Instance`
+## 14. `aru.core:graphics.Instance`
 
 Sumber: [engine/modules/core/graphics/instance.cppm](../../engine/modules/core/graphics/instance.cppm) · Implementasi: [engine/sources/core/graphics/vulkan/instance_vulkan.cpp](../../engine/sources/core/graphics/vulkan/instance_vulkan.cpp) · Namespace: `aru::graphics` · Impor internal: `:base.Types`, `:base.Owner`, `:base.Error`, `:base.Flags`, `:windowing.Window`, `:graphics.Types`, `:graphics.Loader`, `:graphics.Surface`, `:graphics.Adapter`, `:graphics.Device`
 
@@ -1154,16 +1355,16 @@ Pada setiap jalur gagal setelah pembuatan state native, helper RAII internal (`I
 
 ---
 
-## 13. Kontrak Arsitektural Penting
+## 15. Kontrak Arsitektural Penting
 
-### 13.1 Isolasi Vulkan C Header & Pemuatan Dinamis (Cara A)
+### 15.1 Isolasi Vulkan C Header & Pemuatan Dinamis (Cara A)
 - Seluruh `#include <vulkan/vulkan.h>` hanya berada di header internal privat [vulkan_internal.hpp](../../engine/sources/core/graphics/vulkan/vulkan_internal.hpp), sedangkan `<vk_mem_alloc.h>` hanya di-`#include` di [vma_internal.hpp](../../engine/sources/core/graphics/vulkan/vma_internal.hpp) (diimplementasikan di [vma_impl.cpp](../../engine/sources/core/graphics/vulkan/vma_impl.cpp)). Keduanya hanya digunakan di Global Module Fragment unit implementasi `engine/sources/core/graphics/vulkan/*.cpp`.
 - `#define VK_NO_PROTOTYPES`, `VMA_STATIC_VULKAN_FUNCTIONS 0`, dan `VMA_DYNAMIC_VULKAN_FUNCTIONS 0` selalu aktif sehingga tidak ada prototipe fungsi global statis maupun penautan ke `vulkan-1.lib`.
 - Pada [engine/CMakeLists.txt](../../engine/CMakeLists.txt), target `aru_core` menautkan **`PRIVATE Vulkan::Headers`** (header-only) dari `find_package(Vulkan REQUIRED)` dan menyertakan direktori include VMA `v3.5.0` sebagai **`SYSTEM PRIVATE`**.
 - Seluruh fungsi Vulkan global, instance, dan device dimuat secara dinamis saat runtime melalui `aru::windowing::DynLib` (`vulkan-1.dll` di Windows atau `libvulkan.so.1` di Linux), disimpan di tabel dispatch privat (`GlobalDispatch`, `InstanceDispatch`, `DeviceDispatch`), lalu fungsi-fungsi yang diperlukan diteruskan secara eksplisit ke `vmaCreateAllocator()` lewat `pVulkanFunctions`.
-- Seluruh file `.cppm` bebas 100% dari simbol, header, dan tipe backend; `Instance`, `Device`, `Adapter`, `Queue`, dan `Loader` memakai `void*` opaque, `Surface` memakai `uint64_t`, dan `BufferRecord`/`PendingBufferDestroy` menyimpan `nativeBuffer` sebagai `uint64_t` serta `nativeAllocation`/`mappedPointer` sebagai `void*`.
+- Seluruh file `.cppm` bebas 100% dari simbol, header, dan tipe backend; `Instance`, `Device`, `Adapter`, `Queue`, dan `Loader` memakai `void*` opaque, `Surface` memakai `uint64_t`, `BufferRecord`/`PendingBufferDestroy` menyimpan `nativeBuffer` sebagai `uint64_t` serta `nativeAllocation`/`mappedPointer` sebagai `void*`, dan `ShaderRecord`/`PipelineRecord`/`PendingPipelineDestroy` menyimpan handle native shader/pipeline/layout sebagai `uint64_t`.
 
-### 13.2 Baseline Vulkan 1.3 & Opt-in Vulkan 1.4
+### 15.2 Baseline Vulkan 1.3 & Opt-in Vulkan 1.4
 - **Negosiasi Versi Instance:** Jika runtime mendukung `1.4+`, `createInstance()` meminta API `1.4.0` dan `handle::Instance::apiVersion()` melaporkan `1.4.0`; bila hanya `1.3.x`, meminta dan melaporkan `1.3.0`. Runtime di bawah `1.3.0` ditolak (`NotSupported`).
 - **Fitur Baseline Wajib (diverifikasi pada `AdapterInfo::meetsMinimumRequirements()` dan diaktifkan pada `createDevice()`):**
   - `DynamicRendering`
@@ -1172,38 +1373,34 @@ Pada setiap jalur gagal setelah pembuatan state native, helper RAII internal (`I
   - `BufferDeviceAddress` (juga diaktifkan pada alokator VMA)
   - `DescriptorIndexing` (beserta aktivasi kondisional untuk sub-fitur yang dilaporkan didukung perangkat: *runtime descriptor array*, *partially bound*, *sampled image update after bind*, *non-uniform indexing*, dan *variable descriptor count*)
   - `Swapchain` (ekstensi device `VK_KHR_swapchain`)
+- **Fitur Kondisional Tambahan (diaktifkan otomatis bila didukung adapter):**
+  - **`shaderDrawParameters`** (fitur inti Vulkan 1.1) — diaktifkan secara kondisional apabila adapter melaporkannya didukung.
+  - **`fillModeNonSolid`** (fitur inti Vulkan 1.0) — diaktifkan secara kondisional apabila adapter melaporkannya didukung; statusnya disimpan pada state internal device dan diperiksa oleh `createGraphicsPipeline()` saat pemanggil meminta `PolygonMode::Line` (`ErrorCode::NotSupported` jika tidak tersedia).
 - **Opt-in Vulkan 1.4 pada Device:**
   - Aktif hanya jika `DeviceDesc::enableApi14IfSupported == true`, `adapter.apiVersion.isAtLeast(1u, 4u)`, **dan** `instance.negotiatedApiVersion.isAtLeast(1u, 4u)`.
   - Bila aktif, `FeatureFlag::Api14` diset pada `enabledFeatures()` dan `activeApiVersion()` menjadi `1.4.<adapterPatch>`. Bila tidak (mis. `enableApi14IfSupported == false`), `FeatureFlag::Api14` tidak diset dan `activeApiVersion()` berada pada `1.3.x` (atau `1.3.0` jika adapter `1.4+`).
-  - Phase 3A–4A **tidak** melakukan aktivasi spekulatif struct fitur Vulkan 1.4 (`Vulkan14Features`); rantai fitur device berhenti pada struct fitur Vulkan 1.3.
+  - Phase 3A–4B **tidak** melakukan aktivasi spekulatif struct fitur Vulkan 1.4 (`Vulkan14Features`); rantai fitur device berhenti pada struct fitur Vulkan 1.3.
 
-### 13.3 Kebijakan `ValidationMode` & Penghitung Atomik
+### 15.3 Kebijakan `ValidationMode` & Penghitung Atomik
 - **`ValidationMode::Auto`** *(default)*: aktif jika `ARU_DEBUG == 1` (konfigurasi `Debug`), nonaktif jika `ARU_DEBUG == 0` (konfigurasi `Release`).
 - **`ValidationMode::Enabled`**: selalu mencoba mengaktifkan `VK_LAYER_KHRONOS_validation` dan `VK_EXT_debug_utils`.
 - **`ValidationMode::Disabled`**: tidak pernah mengaktifkan validation layer.
 - **`requireValidation`:** bila `false`, ketiadaan layer/ekstensi atau kegagalan membuat debug messenger hanya memicu `logWarn("Graphics", ...)` dan `isValidationActive()` bernilai `false`. Bila `true`, kegagalan tersebut mengembalikan `Error`.
 - **Debug Messenger & Penghitung Atomik:** Callback menangkap severity `WARNING` dan `ERROR` untuk tipe pesan `GENERAL`, `VALIDATION`, dan `PERFORMANCE`, lalu meneruskannya ke `aru::base::logMessage(..., "VulkanValidation", ...)`. `validationErrorCount()` dan `validationWarningCount()` membaca penghitung `std::atomic<uint64_t>` dengan `std::memory_order_relaxed` sehingga aman dipanggil lintas thread. Messenger juga dipasang selama fase pembuatan dan penghancuran instance.
 
-### 13.4 Hierarki Parent-Owned & Urutan Destruksi Deterministik
-Seluruh tipe hierarki inti Phase 3A–4A adalah *pinned data class* (`aru::base::PinnedDataClass<T>` terverifikasi `static_assert` di [tests/core_graphics_tests.cpp](../../tests/core_graphics_tests.cpp)) dan non-polimorfik (`!std::is_polymorphic_v<T>`):
+### 15.4 Hierarki Parent-Owned & Urutan Destruksi Deterministik
+Seluruh tipe hierarki inti Phase 3A–4B adalah *pinned data class* (`aru::base::PinnedDataClass<T>` terverifikasi `static_assert` di [tests/core_graphics_tests.cpp](../../tests/core_graphics_tests.cpp)) dan non-polimorfik (`!std::is_polymorphic_v<T>`):
 
 - `Instance` memiliki `LoaderOwner`, `std::vector<AdapterOwner>`, `std::vector<SurfaceOwner>`, dan `std::vector<DeviceOwner>`.
-- `Device` memiliki `commandPools` (yang memiliki `commandBuffers`), `swapchains` (yang memiliki per-image `presentSemaphores`), `timelineSemaphores`, `binarySemaphores`, `deferredBufferDestructions`, `bufferPool` (`aru::base::ResourcePool<BufferRecord, BufferTag>`), dan `queues`.
+- `Device` memiliki `commandPools` (yang memiliki `commandBuffers`), `swapchains` (yang memiliki per-image `presentSemaphores`), `timelineSemaphores`, `binarySemaphores`, `deferredPipelineDestructions`, `pipelinePool` (`aru::base::ResourcePool<PipelineRecord, PipelineTag>`), `shaderPool` (`aru::base::ResourcePool<ShaderRecord, ShaderTag>`), `deferredBufferDestructions`, `bufferPool` (`aru::base::ResourcePool<BufferRecord, BufferTag>`), dan `queues`.
 - **Urutan destruksi `~Device()`:**
   1. `deviceWaitIdle` pada device native (mengabaikan nilai balik secara aman karena `noexcept`).
-  2. `commandPools.pop_back()` satu per satu hingga kosong (menghancurkan `commandBuffers` lalu pool native).
-  3. `swapchains.pop_back()` satu per satu hingga kosong (menghancurkan `presentSemaphores`, image views, lalu swapchain native).
-  4. `timelineSemaphores.pop_back()` satu per satu hingga kosong.
-  5. `binarySemaphores.pop_back()` satu per satu hingga kosong.
-  6. Jika alokator aktif:
-     - Memanggil `vmaDestroyBuffer` untuk setiap entri di `deferredBufferDestructions`, lalu `deferredBufferDestructions.clear()`.
-     - Memanggil `vmaDestroyBuffer` lewat `bufferPool.forEachAlive(...)` untuk seluruh buffer yang masih hidup, lalu `bufferPool.clear()`.
-     - Memanggil `vmaDestroyAllocator` dan mengosongkan `state->allocatorHandle`.
-     (Jika alokator null, `deferredBufferDestructions.clear()` dan `bufferPool.clear()` tetap dipanggil.)
-  7. `queues.pop_back()` satu per satu hingga kosong.
-  8. Menghancurkan device native (`destroyDevice`).
-  9. Mengosongkan `state->ownerDevicePtr`, lalu `delete state` dan `nativeState = nullptr`.
-- **Catatan destruksi eksplisit:** `destroySwapchain()`, `destroyCommandPool()`, `destroyBinarySemaphore()`, `destroyTimelineSemaphore()`, dan `destroyBuffer()` **tidak** memanggil `waitIdle()` internal — pemanggil wajib menunggu timeline atau memanggil `device.waitIdle()` terlebih dahulu sebelum menghancurkan resource yang masih *in-flight* (atau gunakan `deferDestroyBuffer()` + `collectDeferredDestructions()` untuk buffer).
+  2. `commandPools.pop_back()`, `swapchains.pop_back()`, `timelineSemaphores.pop_back()`, dan `binarySemaphores.pop_back()` secara berurutan hingga masing-masing kosong.
+  3. Menghancurkan secara paksa `deferredPipelineDestructions`, `pipelinePool`, lalu `shaderPool` (pipeline & layout dihancurkan sebelum shader module; jika device native null, antrean/pool tetap di-`clear()`).
+  4. Menghancurkan secara paksa `deferredBufferDestructions` dan `bufferPool` (memanggil `vmaDestroyBuffer` bila alokator aktif; jika alokator null, antrean/pool tetap di-`clear()`).
+  5. Memanggil `vmaDestroyAllocator` dan mengosongkan `state->allocatorHandle` (bila alokator aktif).
+  6. `queues.pop_back()` hingga kosong, menghancurkan device native (`destroyDevice`), mengosongkan `state->ownerDevicePtr`, lalu `delete state` dan `nativeState = nullptr`.
+- **Catatan destruksi eksplisit:** `destroySwapchain()`, `destroyCommandPool()`, `destroyBinarySemaphore()`, `destroyTimelineSemaphore()`, `destroyBuffer()`, dan `destroyPipeline()` **tidak** memanggil `waitIdle()` internal — pemanggil wajib menunggu timeline atau memanggil `device.waitIdle()` terlebih dahulu sebelum menghancurkan resource yang masih *in-flight* (atau gunakan `deferDestroyBuffer()` / `deferDestroyPipeline()` + `collectDeferredDestructions()`).
 - **Urutan destruksi `~Instance()`:**
   1. `devices.pop_back()` satu per satu hingga kosong (menjalankan `~Device()`).
   2. `surfaces.pop_back()` satu per satu hingga kosong (menghancurkan surface native).
@@ -1214,16 +1411,16 @@ Seluruh tipe hierarki inti Phase 3A–4A adalah *pinned data class* (`aru::base:
   7. `loader.reset()` (menghapus state native loader lalu melepas `vulkan-1.dll` / `libvulkan.so.1`).
 - **Urutan lintas layer (WAJIB):** `InstanceOwner` harus dihancurkan **sebelum** `Window` / `ContextOwner` (misalnya dengan meletakkan objek graphics di dalam blok scope `{ ... }` atau memanggil `instanceOwner.reset()` sebelum `contextOwner.reset()`).
 
-### 13.5 Deduplikasi Queue Family & Berbagi `QueueOwner`
+### 15.5 Deduplikasi Queue Family & Berbagi `QueueOwner`
 - Saat `createDevice()` dijalankan, engine menentukan empat kandidat family: `graphics`, `present` (hanya bila `presentSurface != nullptr`), `compute`, dan `transfer`.
 - Daftar family dideduplikasi dengan `addUniqueFamily()` sehingga satu queue family hanya diminta satu kali (`queueCount = 1u`, prioritas `1.0f`) ke driver Vulkan.
 - `registerFamilyQueue()` memastikan setiap family unik hanya memiliki satu `QueueOwner` di `Device::queues`. Jika `graphicsFamily == presentFamily` (atau family lain jatuh ke indeks yang sama), `graphicsQueue()` dan `presentQueue()` mengembalikan `handle::Queue` yang merujuk ke **`QueueOwner` yang sama**, dengan flag `QueueFlag::Present` ikut diset pada `Queue` tersebut.
 
 ---
 
-## 14. Contoh Ringkas Penggunaan
+## 16. Contoh Ringkas Penggunaan
 
-### 14.1 Loop *Clear Screen* (2 Frames-in-Flight)
+### 16.1 Loop *Clear Screen* (2 Frames-in-Flight)
 
 Contoh singkat ini memperlihatkan pola sinkronisasi Phase 3B (bebas exception, bebas `virtual`, bebas simbol backend). Implementasi lengkap interaktif & `--smoke` tersedia di [apps/sandbox/main.cpp](../../apps/sandbox/main.cpp) dan pengujian otomatis di [tests/core_graphics_tests.cpp](../../tests/core_graphics_tests.cpp):
 
@@ -1318,7 +1515,7 @@ while (!window.shouldClose()) {
 static_cast<void>(device.waitIdle());
 ```
 
-### 14.2 Buffer GPU, Staging Upload, & *Deferred Destruction* (Phase 4A)
+### 16.2 Buffer GPU, Staging Upload, & *Deferred Destruction* (Phase 4A)
 
 Contoh ringkas ini memperlihatkan pembuatan buffer `GpuOnly` dengan alamat device, staging upload, validasi read-only error, dan *deferred destruction* via `TimelineSemaphore` (bebas exception, bebas `virtual`, bebas simbol backend):
 
@@ -1364,14 +1561,97 @@ if (const auto deferred = device.deferDestroyBuffer(gpuBuffer, frameTimeline, re
 
 Contoh lengkap *staging upload*, *copyBuffer*, *bufferBarrier*, *readback round-trip*, dan *deferred destruction* tersedia di [apps/sandbox/main.cpp](../../apps/sandbox/main.cpp) dan [tests/core_graphics_tests.cpp](../../tests/core_graphics_tests.cpp).
 
+### 16.3 *First Triangle* (Phase 4B)
+
+Contoh ringkas berikut memperlihatkan alur Phase 4B (bebas exception, bebas `virtual`, bebas simbol backend): membuat shader dari SPIR-V, membangun graphics pipeline, langsung menghancurkan shader module, lalu merekam `setViewport()`, `setScissor()`, `bindGraphicsPipeline()`, `pushConstants()`, dan `draw(3u)`.
+
+```cpp
+namespace base = aru::base;
+namespace gfx  = aru::graphics;
+
+struct PushData {
+    uint64_t vertexBufferAddress{0u};
+    float    time{0.0f};
+    float    aspectRatio{1.0f};
+};
+
+// Setelah spirvWords (hasil kompilasi triangle.slang) dan vertexBufferAddress tersedia:
+const auto shaderResult = device.createShader(gfx::ShaderDesc{.spirvWords = std::span{spirvWords}});
+if (!shaderResult.has_value()) {
+    return;
+}
+const gfx::ShaderHandle shader = shaderResult.value();
+
+const std::array<gfx::Format, 1>            colorFormats{swapchain.format()};
+const std::array<gfx::PushConstantRange, 1> pushRanges{
+    gfx::PushConstantRange{
+        .stages = gfx::ShaderStageFlag::Vertex,
+        .offset = 0u,
+        .size   = static_cast<uint32_t>(sizeof(PushData))
+    }
+};
+
+const gfx::GraphicsPipelineDesc pipelineDesc{
+    .vertexStage            = gfx::ShaderStageDesc{.shader = shader, .stage = gfx::ShaderStageFlag::Vertex, .entryPoint = "vsMain"},
+    .fragmentStage          = gfx::ShaderStageDesc{.shader = shader, .stage = gfx::ShaderStageFlag::Fragment, .entryPoint = "fsMain"},
+    .colorAttachmentFormats = std::span{colorFormats},
+    .depthAttachmentFormat  = gfx::Format::Unknown,
+    .pushConstantRanges     = std::span{pushRanges},
+    .topology               = gfx::PrimitiveTopology::TriangleList,
+    .polygonMode            = gfx::PolygonMode::Fill,
+    .cullMode               = gfx::CullMode::None,
+    .frontFace              = gfx::FrontFace::CounterClockwise,
+    .blendMode              = gfx::BlendMode::Opaque
+};
+
+const auto pipelineResult = device.createGraphicsPipeline(pipelineDesc);
+// Shader module dapat langsung dihancurkan setelah pipeline berhasil dikompilasi.
+static_cast<void>(device.destroyShader(shader));
+if (!pipelineResult.has_value()) {
+    return;
+}
+const gfx::PipelineHandle pipeline = pipelineResult.value();
+
+// Di dalam blok Dynamic Rendering (beginSwapchainRendering ... endRendering):
+const gfx::Extent2D extent = swapchain.extent();
+const float         aspect = (extent.height > 0u) ? (static_cast<float>(extent.width) / static_cast<float>(extent.height)) : 1.0f;
+
+cmd.setViewport(gfx::Viewport{
+    .x        = 0.0f,
+    .y        = 0.0f,
+    .width    = static_cast<float>(extent.width),
+    .height   = static_cast<float>(extent.height),
+    .minDepth = 0.0f,
+    .maxDepth = 1.0f
+});
+cmd.setScissor(gfx::Rect2D{.x = 0, .y = 0, .width = extent.width, .height = extent.height});
+
+if (cmd.bindGraphicsPipeline(pipeline).has_value()) {
+    const PushData pushData{
+        .vertexBufferAddress = vertexBufferAddress,
+        .time                = elapsedSeconds,
+        .aspectRatio         = aspect
+    };
+    if (cmd.pushConstants(pipeline, gfx::ShaderStageFlag::Vertex, 0u, std::as_bytes(std::span{&pushData, 1u})).has_value()) {
+        cmd.draw(3u);
+    }
+}
+cmd.endRendering();
+```
+
+### 16.4 Status Verifikasi Phase 4B
+
+- **CTest `aru_core_graphics_tests`:** **13/13 lulus** (termasuk `graphics.Shader and Pipeline lifecycle` dan `graphics.First Triangle draw and indexed draw` pada [tests/core_graphics_tests.cpp](../../tests/core_graphics_tests.cpp)).
+- **Sandbox `--smoke`:** Menjalankan **7 frame segitiga teranimasi** (5 frame → `swapchain.recreate()` eksplisit + pembaruan format pipeline → 2 frame → `device.waitIdle()`), memverifikasi `pipelineCount() == 0`, `shaderCount() == 0`, `bufferCount() == 0`, `memoryStats().allocationCount == 0`, serta **0 Vulkan validation errors** dan **0 warnings** (lihat [apps/sandbox/main.cpp](../../apps/sandbox/main.cpp)).
+
 ---
 
-## 15. Referensi Terkait
+## 17. Referensi Terkait
 
 - [AGENTS.md](../../AGENTS.md) — Konvensi modul, *hybrid ownership*, Zero Exceptions / Zero Virtualism, & aturan kerja
 - [Referensi API Base](base.md) — Dokumentasi lengkap `aru.core:base.*` & facade `aru`
 - [Referensi API Windowing](windowing.md) — Dokumentasi lengkap `aru.core:windowing.*` & `NativeSurfaceHandle`
-- [Panduan Build](../building.md) — Prasyarat Vulkan SDK (`Vulkan::Headers`), integrasi VMA `v3.5.0`, target `aru_core_graphics_tests`, & mode `aru_sandbox.exe --smoke`
+- [Panduan Build](../building.md) — Prasyarat Vulkan SDK (`Vulkan::Headers`), `slangc`, integrasi VMA `v3.5.0`, target `aru_core_graphics_tests`, & mode `aru_sandbox.exe --smoke`
 - [Arsitektur Besar](../architecture.md) — Desain 5-layer & pemetaan Vulkan 1.3/1.4
 - [Coding Style](../coding-style.md) — Aturan penamaan, formatting, isolasi `.cppm`, & anatomi file
-- [Roadmap Phase 0–7](../roadmap.md) — Status Phase 3A–4A & rencana Phase 4B
+- [Roadmap Phase 0–7](../roadmap.md) — Status Phase 3A–4B & rencana Phase 5

@@ -129,6 +129,19 @@ namespace aru::graphics::detail {
         PFN_vkDestroyImage                    destroyImage{};
         PFN_vkCmdCopyBuffer                   cmdCopyBuffer{};
         PFN_vkGetBufferDeviceAddress          getBufferDeviceAddress{};
+        PFN_vkCreateShaderModule              createShaderModule{};
+        PFN_vkDestroyShaderModule             destroyShaderModule{};
+        PFN_vkCreatePipelineLayout            createPipelineLayout{};
+        PFN_vkDestroyPipelineLayout           destroyPipelineLayout{};
+        PFN_vkCreateGraphicsPipelines         createGraphicsPipelines{};
+        PFN_vkDestroyPipeline                 destroyPipeline{};
+        PFN_vkCmdSetViewport                  cmdSetViewport{};
+        PFN_vkCmdSetScissor                   cmdSetScissor{};
+        PFN_vkCmdBindPipeline                 cmdBindPipeline{};
+        PFN_vkCmdPushConstants                cmdPushConstants{};
+        PFN_vkCmdBindIndexBuffer              cmdBindIndexBuffer{};
+        PFN_vkCmdDraw                         cmdDraw{};
+        PFN_vkCmdDrawIndexed                  cmdDrawIndexed{};
     };
 
     struct LoaderNativeState {
@@ -151,6 +164,8 @@ namespace aru::graphics::detail {
         void*                allocatorHandle{};
         void*                ownerDevicePtr{};
         uint32_t             activeVulkanApiVersion{vulkanApiVersion13};
+        uint32_t             maxPushConstantsSize{128u};
+        bool                 fillModeNonSolid{false};
         DeviceDispatch       dispatch{};
     };
 
@@ -345,7 +360,83 @@ namespace aru::graphics::detail {
         if ((stageBits & 0x00000020u) != 0u) {
             vkStages |= VK_PIPELINE_STAGE_2_HOST_BIT;
         }
+        if ((stageBits & 0x00000040u) != 0u) {
+            vkStages |= VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT;
+        }
+        if ((stageBits & 0x00000080u) != 0u) {
+            vkStages |= VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+        }
         return vkStages;
+    }
+
+    [[nodiscard]] constexpr VkShaderStageFlags toVkShaderStageFlags(uint32_t stageBits) noexcept {
+        VkShaderStageFlags vkFlags = 0u;
+        if ((stageBits & 0x00000001u) != 0u) {
+            vkFlags |= VK_SHADER_STAGE_VERTEX_BIT;
+        }
+        if ((stageBits & 0x00000002u) != 0u) {
+            vkFlags |= VK_SHADER_STAGE_FRAGMENT_BIT;
+        }
+        if ((stageBits & 0x00000004u) != 0u) {
+            vkFlags |= VK_SHADER_STAGE_COMPUTE_BIT;
+        }
+        return vkFlags;
+    }
+
+    [[nodiscard]] constexpr VkPrimitiveTopology toVkPrimitiveTopology(uint32_t topologyValue) noexcept {
+        switch (topologyValue) {
+            case 1u:
+                return VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
+            case 2u:
+                return VK_PRIMITIVE_TOPOLOGY_LINE_LIST;
+            case 3u:
+                return VK_PRIMITIVE_TOPOLOGY_POINT_LIST;
+            case 0u:
+            default:
+                return VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+        }
+    }
+
+    [[nodiscard]] constexpr VkPolygonMode toVkPolygonMode(uint32_t modeValue) noexcept {
+        switch (modeValue) {
+            case 1u:
+                return VK_POLYGON_MODE_LINE;
+            case 0u:
+            default:
+                return VK_POLYGON_MODE_FILL;
+        }
+    }
+
+    [[nodiscard]] constexpr VkCullModeFlags toVkCullModeFlags(uint32_t modeValue) noexcept {
+        switch (modeValue) {
+            case 1u:
+                return VK_CULL_MODE_FRONT_BIT;
+            case 2u:
+                return VK_CULL_MODE_BACK_BIT;
+            case 0u:
+            default:
+                return VK_CULL_MODE_NONE;
+        }
+    }
+
+    [[nodiscard]] constexpr VkFrontFace toVkFrontFace(uint32_t faceValue) noexcept {
+        switch (faceValue) {
+            case 1u:
+                return VK_FRONT_FACE_CLOCKWISE;
+            case 0u:
+            default:
+                return VK_FRONT_FACE_COUNTER_CLOCKWISE;
+        }
+    }
+
+    [[nodiscard]] constexpr VkIndexType toVkIndexType(uint32_t indexTypeValue) noexcept {
+        switch (indexTypeValue) {
+            case 0u:
+                return VK_INDEX_TYPE_UINT16;
+            case 1u:
+            default:
+                return VK_INDEX_TYPE_UINT32;
+        }
     }
 
     [[nodiscard]] constexpr VkBufferUsageFlags toVkBufferUsageFlags(uint32_t usageBits) noexcept {

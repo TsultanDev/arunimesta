@@ -3,7 +3,10 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
+#include <fstream>
 #include <span>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <vector>
@@ -70,14 +73,218 @@ namespace {
         return true;
     }
 
+    struct alignas(16) TriangleVertex {
+        float position[4];
+        float color[4];
+    };
+    static_assert(sizeof(TriangleVertex) == 32u);
+
+    struct TrianglePushConstants {
+        uint64_t vertexBufferAddress{0u};
+        float    time{0.0f};
+        float    aspectRatio{1.0f};
+    };
+    static_assert(sizeof(TrianglePushConstants) == 16u);
+
+    struct TriangleResources {
+        aru::graphics::BufferHandle   vertexBuffer{};
+        uint64_t                      vertexBufferAddress{0u};
+        aru::graphics::PipelineHandle pipeline{};
+        aru::graphics::Format         pipelineFormat{aru::graphics::Format::Unknown};
+    };
+
+    [[nodiscard]] std::vector<uint32_t> readSpirvFile(std::string_view path) {
+        std::ifstream file{std::string{path}, std::ios::binary | std::ios::ate};
+        if (!file.is_open()) {
+            return {};
+        }
+
+        const std::streampos endPos = file.tellg();
+        if (endPos <= 0) {
+            return {};
+        }
+
+        const auto fileSize = static_cast<size_t>(endPos);
+        if ((fileSize % sizeof(uint32_t)) != 0u) {
+            return {};
+        }
+
+        std::vector<uint32_t> words(fileSize / sizeof(uint32_t));
+        file.seekg(0, std::ios::beg);
+        if (!file.read(reinterpret_cast<char*>(words.data()), static_cast<std::streamsize>(fileSize))) {
+            return {};
+        }
+
+        return words;
+    }
+
+    [[nodiscard]] std::vector<uint32_t> loadTriangleSpirv() {
+#if defined(ARU_SHADERS_DIR)
+        std::vector<uint32_t> words = readSpirvFile(ARU_SHADERS_DIR "/triangle.spv");
+        if (!words.empty()) {
+            return words;
+        }
+#endif
+        return readSpirvFile("shaders/triangle.spv");
+    }
+
+    [[nodiscard]] aru::base::Result<aru::graphics::PipelineHandle> createTrianglePipeline(
+        aru::graphics::handle::Device& device,
+        aru::graphics::Format          colorFormat
+    ) {
+        namespace base = aru::base;
+        namespace gfx  = aru::graphics;
+
+        const std::vector<uint32_t> spirvWords = loadTriangleSpirv();
+        if (spirvWords.empty()) {
+            return base::makeUnexpected(base::ErrorCode::IoFailure, "Failed to load compiled triangle.spv shader");
+        }
+
+        const auto shaderResult = device.createShader(gfx::ShaderDesc{.spirvWords = std::span{spirvWords}});
+        if (!shaderResult.has_value()) {
+            return std::unexpected(shaderResult.error());
+        }
+        const gfx::ShaderHandle shader = shaderResult.value();
+
+        const std::array<gfx::Format, 1>            colorFormats{colorFormat};
+        const std::array<gfx::PushConstantRange, 1> pushConstants{
+            gfx::PushConstantRange{
+                .stages = gfx::ShaderStageFlag::Vertex,
+                .offset = 0u,
+                .size   = static_cast<uint32_t>(sizeof(TrianglePushConstants))
+            }
+        };
+
+        const gfx::GraphicsPipelineDesc pipelineDesc{
+            .vertexStage            = gfx::ShaderStageDesc{.shader = shader, .stage = gfx::ShaderStageFlag::Vertex, .entryPoint = "vsMain"},
+            .fragmentStage          = gfx::ShaderStageDesc{.shader = shader, .stage = gfx::ShaderStageFlag::Fragment, .entryPoint = "fsMain"},
+            .colorAttachmentFormats = std::span{colorFormats},
+            .depthAttachmentFormat  = gfx::Format::Unknown,
+            .pushConstantRanges     = std::span{pushConstants},
+            .topology               = gfx::PrimitiveTopology::TriangleList,
+            .polygonMode            = gfx::PolygonMode::Fill,
+            .cullMode               = gfx::CullMode::None,
+            .frontFace              = gfx::FrontFace::CounterClockwise,
+            .blendMode              = gfx::BlendMode::Opaque
+        };
+
+        const auto pipelineResult = device.createGraphicsPipeline(pipelineDesc);
+        // Shader module is no longer needed once the graphics pipeline has been compiled.
+        static_cast<void>(device.destroyShader(shader));
+        return pipelineResult;
+    }
+
+    [[nodiscard]] bool initTriangleResources(
+        aru::graphics::handle::Device& device,
+        aru::graphics::Format          colorFormat,
+        TriangleResources&             outResources
+    ) {
+        namespace base = aru::base;
+        namespace gfx  = aru::graphics;
+
+        // Vulkan NDC is Y-down: top (red), bottom-right (green), bottom-left (blue).
+        constexpr std::array<TriangleVertex, 3> vertices{
+            TriangleVertex{.position = {0.0f, -0.58f, 0.0f, 1.0f}, .color = {1.0f, 0.0f, 0.0f, 1.0f}},
+            TriangleVertex{.position = {0.58f, 0.48f, 0.0f, 1.0f}, .color = {0.0f, 1.0f, 0.0f, 1.0f}},
+            TriangleVertex{.position = {-0.58f, 0.48f, 0.0f, 1.0f}, .color = {0.0f, 0.0f, 1.0f, 1.0f}}
+        };
+
+        const base::Flags<gfx::BufferUsageFlag> usage = base::Flags<gfx::BufferUsageFlag>{gfx::BufferUsageFlag::Vertex} | gfx::BufferUsageFlag::TransferDst | gfx::BufferUsageFlag::DeviceAddress;
+        const gfx::BufferDesc                   vbDesc{
+            .size        = sizeof(vertices),
+            .usage       = usage,
+            .memoryUsage = gfx::MemoryUsage::GpuOnly
+        };
+
+        const auto vbResult = device.createBuffer(vbDesc);
+        if (!vbResult.has_value()) {
+            base::logError("Sandbox", "Failed to create triangle vertex buffer: {}", vbResult.error().format());
+            return false;
+        }
+        outResources.vertexBuffer = vbResult.value();
+
+        const auto uploadResult = device.uploadBufferData(outResources.vertexBuffer, 0u, std::as_bytes(std::span{vertices}));
+        if (!uploadResult.has_value()) {
+            base::logError("Sandbox", "Failed to upload triangle vertex buffer: {}", uploadResult.error().format());
+            static_cast<void>(device.destroyBuffer(outResources.vertexBuffer));
+            outResources.vertexBuffer = {};
+            return false;
+        }
+
+        const auto infoResult = device.bufferInfo(outResources.vertexBuffer);
+        if (!infoResult.has_value() || infoResult.value().deviceAddress == 0u) {
+            base::logError("Sandbox", "Failed to query valid device address for triangle vertex buffer");
+            static_cast<void>(device.destroyBuffer(outResources.vertexBuffer));
+            outResources.vertexBuffer = {};
+            return false;
+        }
+        outResources.vertexBufferAddress = infoResult.value().deviceAddress;
+
+        const auto pipelineResult = createTrianglePipeline(device, colorFormat);
+        if (!pipelineResult.has_value()) {
+            base::logError("Sandbox", "Failed to create triangle graphics pipeline: {}", pipelineResult.error().format());
+            static_cast<void>(device.destroyBuffer(outResources.vertexBuffer));
+            outResources.vertexBuffer        = {};
+            outResources.vertexBufferAddress = 0u;
+            return false;
+        }
+
+        outResources.pipeline       = pipelineResult.value();
+        outResources.pipelineFormat = colorFormat;
+        return true;
+    }
+
+    [[nodiscard]] bool ensureTrianglePipelineFormat(
+        aru::graphics::handle::Device& device,
+        aru::graphics::Format          newFormat,
+        TriangleResources&             resources
+    ) {
+        if (resources.pipelineFormat == newFormat) {
+            return true;
+        }
+
+        if (const auto waitResult = device.waitIdle(); !waitResult.has_value()) {
+            aru::base::logError("Sandbox", "device.waitIdle failed before pipeline recreation: {}", waitResult.error().format());
+            return false;
+        }
+
+        static_cast<void>(device.destroyPipeline(resources.pipeline));
+        resources.pipeline = {};
+
+        const auto pipelineResult = createTrianglePipeline(device, newFormat);
+        if (!pipelineResult.has_value()) {
+            aru::base::logError("Sandbox", "Failed to recreate triangle pipeline for new swapchain format: {}", pipelineResult.error().format());
+            return false;
+        }
+
+        resources.pipeline       = pipelineResult.value();
+        resources.pipelineFormat = newFormat;
+        return true;
+    }
+
+    void destroyTriangleResources(aru::graphics::handle::Device& device, TriangleResources& resources) noexcept {
+        if (resources.pipeline.isValid()) {
+            static_cast<void>(device.destroyPipeline(resources.pipeline));
+            resources.pipeline = {};
+        }
+        if (resources.vertexBuffer.isValid()) {
+            static_cast<void>(device.destroyBuffer(resources.vertexBuffer));
+            resources.vertexBuffer        = {};
+            resources.vertexBufferAddress = 0u;
+        }
+        resources.pipelineFormat = aru::graphics::Format::Unknown;
+    }
+
     [[nodiscard]] FrameOutcome renderFrame(
-        aru::graphics::handle::Swapchain&         swapchain,
-        const aru::graphics::handle::Queue&       graphicsQueue,
-        const aru::graphics::handle::Queue&       presentQueue,
+        aru::graphics::handle::Swapchain&               swapchain,
+        const aru::graphics::handle::Queue&             graphicsQueue,
+        const aru::graphics::handle::Queue&             presentQueue,
         const aru::graphics::handle::TimelineSemaphore& frameTimeline,
-        FrameSyncState&                           frameState,
-        const aru::graphics::ClearColor&          clearColor,
-        bool&                                     needsRecreate
+        FrameSyncState&                                 frameState,
+        const TriangleResources&                        triangle,
+        float                                           elapsedSeconds,
+        const aru::graphics::ClearColor&                clearColor,
+        bool&                                           needsRecreate
     ) {
         namespace base = aru::base;
         namespace gfx  = aru::graphics;
@@ -138,6 +345,43 @@ namespace {
             base::logError("Sandbox", "beginSwapchainRendering failed: {}", renderResult.error().format());
             return FrameOutcome::Failed;
         }
+
+        const gfx::Extent2D extent      = swapchain.extent();
+        const float         aspectRatio = (extent.height > 0u) ? (static_cast<float>(extent.width) / static_cast<float>(extent.height)) : 1.0f;
+
+        cmd.setViewport(gfx::Viewport{
+            .x        = 0.0f,
+            .y        = 0.0f,
+            .width    = static_cast<float>(extent.width),
+            .height   = static_cast<float>(extent.height),
+            .minDepth = 0.0f,
+            .maxDepth = 1.0f
+        });
+        cmd.setScissor(gfx::Rect2D{
+            .x      = 0,
+            .y      = 0,
+            .width  = extent.width,
+            .height = extent.height
+        });
+
+        if (const auto bindResult = cmd.bindGraphicsPipeline(triangle.pipeline); !bindResult.has_value()) {
+            base::logError("Sandbox", "bindGraphicsPipeline failed: {}", bindResult.error().format());
+            cmd.endRendering();
+            return FrameOutcome::Failed;
+        }
+
+        const TrianglePushConstants pc{
+            .vertexBufferAddress = triangle.vertexBufferAddress,
+            .time                = elapsedSeconds,
+            .aspectRatio         = aspectRatio
+        };
+        if (const auto pushResult = cmd.pushConstants(triangle.pipeline, gfx::ShaderStageFlag::Vertex, 0u, std::as_bytes(std::span{&pc, 1u})); !pushResult.has_value()) {
+            base::logError("Sandbox", "pushConstants failed: {}", pushResult.error().format());
+            cmd.endRendering();
+            return FrameOutcome::Failed;
+        }
+
+        cmd.draw(3u);
         cmd.endRendering();
 
         if (const auto barrierResult = cmd.transitionSwapchainImage(swapchain, acquired.imageIndex, gfx::ImageLayout::ColorAttachment, gfx::ImageLayout::PresentSrc); !barrierResult.has_value()) {
@@ -363,6 +607,11 @@ namespace {
                 return 1;
             }
 
+            TriangleResources triangle{};
+            if (!initTriangleResources(device, swapchain.format(), triangle)) {
+                return 1;
+            }
+
             const auto startTime       = std::chrono::steady_clock::now();
             bool       needsRecreate   = false;
             uint32_t   framesCompleted = 0u;
@@ -383,11 +632,15 @@ namespace {
                             base::logError("Sandbox", "Swapchain recreate failed in smoke mode: {}", recResult.error().format());
                             return false;
                         }
+                        if (!ensureTrianglePipelineFormat(device, swapchain.format(), triangle)) {
+                            return false;
+                        }
                         ++recreateCount;
                         needsRecreate = false;
                     }
 
-                    const FrameOutcome outcome = renderFrame(swapchain, graphicsQueue, presentQueue, frameTimeline, frameState, computeClearColor(startTime), needsRecreate);
+                    const float        elapsed = std::chrono::duration<float>(std::chrono::steady_clock::now() - startTime).count();
+                    const FrameOutcome outcome = renderFrame(swapchain, graphicsQueue, presentQueue, frameTimeline, frameState, triangle, elapsed, computeClearColor(startTime), needsRecreate);
                     if (outcome == FrameOutcome::Failed) {
                         return false;
                     }
@@ -404,60 +657,47 @@ namespace {
             };
 
             if (!runFrameBatch(5u)) {
+                destroyTriangleResources(device, triangle);
                 return 1;
             }
 
             swapchainDesc.desiredExtent = gfx::Extent2D{.width = window.extent().width, .height = window.extent().height};
             if (const auto recResult = swapchain.recreate(swapchainDesc); !recResult.has_value()) {
                 base::logError("Sandbox", "Explicit smoke swapchain recreate failed: {}", recResult.error().format());
+                destroyTriangleResources(device, triangle);
+                return 1;
+            }
+            if (!ensureTrianglePipelineFormat(device, swapchain.format(), triangle)) {
+                destroyTriangleResources(device, triangle);
                 return 1;
             }
             ++recreateCount;
             needsRecreate = false;
 
             if (!runFrameBatch(2u)) {
+                destroyTriangleResources(device, triangle);
                 return 1;
             }
 
             if (const auto waitResult = device.waitIdle(); !waitResult.has_value()) {
                 base::logError("Sandbox", "Device waitIdle failed: {}", waitResult.error().format());
+                destroyTriangleResources(device, triangle);
                 return 1;
             }
 
-            const gfx::BufferDesc vertexBufferDesc{
-                .size        = 256u,
-                .usage       = gfx::BufferUsageFlag::Vertex | (gfx::BufferUsageFlag::TransferDst | base::Flags<gfx::BufferUsageFlag>{gfx::BufferUsageFlag::DeviceAddress}),
-                .memoryUsage = gfx::MemoryUsage::GpuOnly
-            };
-            const auto bufferResult = device.createBuffer(vertexBufferDesc);
-            if (!bufferResult.has_value()) {
-                base::logError("Sandbox", "Failed to create smoke GPU buffer: {}", bufferResult.error().format());
-                return 1;
-            }
-            const gfx::BufferHandle vertexBuffer = bufferResult.value();
+            const uint64_t vertexBufferAddress = triangle.vertexBufferAddress;
+            destroyTriangleResources(device, triangle);
 
-            std::array<uint32_t, 64> uploadWords{};
-            for (size_t i = 0u; i < uploadWords.size(); ++i) {
-                uploadWords[i] = static_cast<uint32_t>(i * 3u + 7u);
-            }
-            if (const auto uploadResult = device.uploadBufferData(vertexBuffer, 0u, std::as_bytes(std::span{uploadWords})); !uploadResult.has_value()) {
-                base::logError("Sandbox", "Failed to upload smoke buffer data: {}", uploadResult.error().format());
+            if (device.pipelineCount() != 0u) {
+                base::logError("Sandbox", "Smoke pipeline leak detected: pipelineCount={}", device.pipelineCount());
                 return 1;
             }
-
-            const auto infoResult = device.bufferInfo(vertexBuffer);
-            if (!infoResult.has_value()) {
-                base::logError("Sandbox", "Failed to query smoke buffer info: {}", infoResult.error().format());
+            if (device.shaderCount() != 0u) {
+                base::logError("Sandbox", "Smoke shader leak detected: shaderCount={}", device.shaderCount());
                 return 1;
             }
-            const uint64_t deviceAddress = infoResult.value().deviceAddress;
-            if (deviceAddress == 0u) {
-                base::logError("Sandbox", "Smoke GPU buffer returned deviceAddress == 0");
-                return 1;
-            }
-
-            if (!device.destroyBuffer(vertexBuffer)) {
-                base::logError("Sandbox", "Failed to destroy smoke GPU buffer");
+            if (device.bufferCount() != 0u) {
+                base::logError("Sandbox", "Smoke buffer leak detected: bufferCount={}", device.bufferCount());
                 return 1;
             }
 
@@ -476,22 +716,12 @@ namespace {
 
             base::logInfo(
                 "Sandbox",
-                "Buffer Phase 4A smoke ok (deviceAddress=0x{:X}, allocationCount={}, blockCount={})",
-                deviceAddress,
+                "Phase 4B Triangle smoke ok (vertexBufferAddress=0x{:X}, pipelines={}, shaders={}, buffers={}, allocations={}, frames={}, recreates={}, validationErrors={}, validationWarnings={})",
+                vertexBufferAddress,
+                device.pipelineCount(),
+                device.shaderCount(),
+                device.bufferCount(),
                 stats.allocationCount,
-                stats.blockCount
-            );
-
-            base::logInfo(
-                "Sandbox",
-                "Graphics Phase 3B smoke ok (instanceApi={}, deviceApi={}, gfxFamily={}, presentFamily={}, swapchain={}x{}, images={}, frames={}, recreates={}, validationErrors={}, validationWarnings={})",
-                instance.apiVersion().format(),
-                device.activeApiVersion().format(),
-                graphicsQueue.familyIndex(),
-                presentQueue.familyIndex(),
-                swapchain.extent().width,
-                swapchain.extent().height,
-                swapchain.imageCount(),
                 framesCompleted,
                 recreateCount,
                 valErrors,
@@ -531,7 +761,7 @@ namespace {
 
         const base::Flags<win::WindowFlag> windowFlags = win::WindowFlag::Resizable | (win::WindowFlag::Visible | (win::WindowFlag::Centered | base::Flags<win::WindowFlag>{win::WindowFlag::HighDpi}));
         const win::WindowDesc              desc{
-            .title  = "Arunimesta Sandbox — Phase 3B",
+            .title  = "Arunimesta Sandbox — Phase 4B",
             .extent = win::WindowExtent{.width = 1280u, .height = 720u},
             .flags  = windowFlags
         };
@@ -629,6 +859,11 @@ namespace {
                 return 1;
             }
 
+            TriangleResources triangle{};
+            if (!initTriangleResources(device, swapchain.format(), triangle)) {
+                return 1;
+            }
+
             const auto startTime     = std::chrono::steady_clock::now();
             bool       needsRecreate = false;
 
@@ -712,10 +947,15 @@ namespace {
                         exitCode = 1;
                         break;
                     }
+                    if (!ensureTrianglePipelineFormat(device, swapchain.format(), triangle)) {
+                        exitCode = 1;
+                        break;
+                    }
                     needsRecreate = false;
                 }
 
-                const FrameOutcome outcome = renderFrame(swapchain, graphicsQueue, presentQueue, frameTimeline, frameState, computeClearColor(startTime), needsRecreate);
+                const float        elapsed = std::chrono::duration<float>(std::chrono::steady_clock::now() - startTime).count();
+                const FrameOutcome outcome = renderFrame(swapchain, graphicsQueue, presentQueue, frameTimeline, frameState, triangle, elapsed, computeClearColor(startTime), needsRecreate);
                 if (outcome == FrameOutcome::Failed) {
                     exitCode = 1;
                     break;
@@ -726,6 +966,8 @@ namespace {
                 base::logError("Sandbox", "Device waitIdle failed on exit: {}", waitResult.error().format());
                 exitCode = 1;
             }
+
+            destroyTriangleResources(device, triangle);
 
             if (instance.validationErrorCount() > 0u) {
                 base::logError("Sandbox", "Exiting with {} Vulkan validation error(s)", instance.validationErrorCount());
