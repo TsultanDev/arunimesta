@@ -16,8 +16,8 @@ Roadmap ini disusun untuk membangun **Arunimesta Engine** (2D/3D ringan/*stylize
 | **Phase 4A** | Memori GPU (VMA `v3.5.0`), `:graphics.Buffer`, Staging Upload & *Deferred Destruction* | `aru.core:graphics.Buffer` (+ perluasan `Types`, `Command`, `Device`) | `aru_core_graphics_tests` 11/11 lulus, 256B round-trip `mismatches=0`, `allocationCount=0`, 0 validation errors/warnings | Selesai |
 | **Phase 4B** | Slang (`slangc` → SPIR-V), `Shader`, Dynamic Rendering `Pipeline`, Push Constants & *First Triangle* *(checkpoint fondasi RHI Vulkan)* | `aru.core:graphics.*` (`Shader`, `Pipeline`) (+ perluasan `Types`, `Command`, `Device`) | *First Triangle* RGB teranimasi, **28/28 unit tests PASS** (`graphics` 13/13), 0 validation errors/warnings | Selesai |
 | **Phase 5A** | Blueprint Visi, Arsitektur `aru.ui`/`aru.editor` & Wireframe/Mockup UI/UX | — (dokumen `vision.md`, `ui-editor-architecture.md`, penyelarasan arsitektur & roadmap) | Blueprint & wireframe 3 mode lengkap, tautan valid, nol kebocoran backend | Selesai (Blueprint) |
-| **Phase 5B** | Fondasi `aru.core:math.*` & `aru.ui` Headless Core + *Command Bus* / Undo-Redo | `aru.core:math.*`, `aru.ui:*` (di luar facade `aru`) | Math 2D/3D, `UiContext`, layout datar, widget inti, `ThemeTokens`, `UiDrawList`, & Undo/Redo 100% lulus CTest *headless* tanpa GPU | Berikutnya |
-| **Phase 5C** | UI Vulkan Renderer & `apps/editor` Wireframe Shell | `aru.core:graphics.Image` (minimal), `aru.editor:*`, `apps/editor` (`aru_editor.exe`) | `aru_editor.exe` mode *Wireframe* (`Creator`/`Builder`/`Systems`, docking, viewport *First Triangle*) + `--smoke`, 0 validation errors, **0 byte** editor di `aru` | Belum dimulai |
+| **Phase 5B** | Fondasi `aru.core:math.*` & `aru.ui` Headless Core + *Command Bus* / Undo-Redo | `aru.core:math.*`, `aru.ui:*` (di luar facade `aru`) | Build Debug/Release 0 error/0 warning, **40/40 unit tests PASS** (`math` 5/5, `ui` 7/7 100% *headless* tanpa GPU) | Selesai |
+| **Phase 5C** | UI Vulkan Renderer & `apps/editor` Wireframe Shell | `aru.core:graphics.Image` (minimal), `aru.editor:*`, `apps/editor` (`aru_editor.exe`) | `aru_editor.exe` mode *Wireframe* (`Creator`/`Builder`/`Systems`, docking, viewport *First Triangle*) + `--smoke`, 0 validation errors, **0 byte** editor di `aru` | Berikutnya |
 | **Phase 6** | Modular 2D/3D Renderer Non-AAA & *Graphics Inspector* via UI | `aru.renderer:render2d.*`, `aru.renderer:graph.*`, `aru.renderer:render3d.*` | Sprite 2D + scene 3D ringan/*stylized* & pembuktian *Progressive Disclosure* membuka/merombak pass grafis di *Systems Mode*, 0 validation errors | Belum dimulai |
 | **Phase 7** | `aru.engine` (*Step-Loop*, Scene, *Visual Behavior*, *In-Engine Micro-Editors*) & Multi-Target (Linux + Web/WebGPU Profile) | `aru.engine:*`, backend Linux, profil Web/WASM + WebGPU | Demo game mini end-to-end dengan *micro-editor*, *step-loop*, & kesiapan profil Linux / WebGPU | Belum dimulai |
 
@@ -145,17 +145,22 @@ Roadmap ini disusun untuk membangun **Arunimesta Engine** (2D/3D ringan/*stylize
 
 ---
 
-### Phase 5B — Fondasi `aru.core:math.*` & `aru.ui` Headless Core — Berikutnya
+### Phase 5B — Fondasi `aru.core:math.*` & `aru.ui` Headless Core — Selesai
 - **Partisi Modul:**
-  - `aru.core:math.*` — value types matematika 2D/3D (`Vec2`, `Vec3`, `Vec4`, `Mat3`, `Mat4`, `Quat`, `Rect`, utilitas transformasi & proyeksi standar Vulkan depth `[0, 1]`).
-  - `aru.ui:*` *(opsional, di luar facade `aru`)* — 4 lapisan internal: *Core State & Input Routing* (`UiContext`, `WidgetId`, hover/active/focus, keyboard nav, shortcut/clipboard), *Data-Oriented Layout Engine* (flat array: Flex/Stack/Grid/Split/Docking), widget inti (`Panel`, `TabBar`, `DockSpace`, `Button`, `Toggle`, `Slider`, `InputField`, `TreeView`, `PropertyInspector`, *Viewport Slot*, *Node/Graph Canvas*), serta `ThemeTokens` (*wireframe neutral*) dan `UiDrawList` independen GPU.
-  - Fondasi *Command Bus* & *Transactional Undo/Redo* deterministik tanpa `virtual` / `std::function`.
-- **Verifikasi:** 100% lulus unit test CTest **headless** (tanpa window/GPU), build Debug & Release hijau, serta dipastikan `aru` runtime facade tidak mengekspor maupun menautkan `aru.ui`.
-- **Evaluasi Kecil:** Perluasan event teks Unicode pada `aru.core:windowing.Event` untuk kebutuhan `InputField` (dimintakan persetujuan sebelum implementasi bila mengubah tanda tangan API publik `windowing`).
+  - `aru.core:math.*` — 5 partisi value types matematika 2D/3D (`Types`, `Vec`, `Rect`, `Mat` *column-major* Vulkan NDC depth `[0, 1]` dengan `perspective(..., flipY = true)`/`ortho()`, `Quat` urutan Euler `Y * X * Z` + *shortest-path* `slerp()`), diekspor ulang lewat `aru.core` dan facade `aru`.
+  - `aru.ui` *(target terpisah `aru_ui`, **0 byte** di `aru` / build game, nol referensi `aru::graphics`)* — 6 partisi: `:Types` (`WidgetId`, `Color`, `DrawPrimitiveKind`, `UiDrawCommand`, `UiRefreshMode`, `FrameRefreshHint`, `TextMetrics`), `:Theme` (`ThemeTokens` 6 kategori, `wireframeNeutralTheme()`, `darkDefaultTheme()`), `:Layout` (`LayoutTree` *2-pass solver* & *water-fill*), `:Command` (`CommandPayload`, `CommandHandler`, `CommandHistory` *zero-virtualism* Undo/Redo), `:Context` (Opsi A Hybrid *retained state* + *declarative 2-pass*, guard `hasCursorPosition`, dirty flag `setRefreshMode()`), dan `:Widgets` (`beginPanel`/`endPanel`, `label`, `button`, `toggle`, `sliderFloat`, `splitter`, `tabBar`, `viewportSlot`, `beginGraphCanvas`/`graphNode`/`graphEdge`/`endGraphCanvas`).
+- **Deliverable:**
+  - Referensi API [docs/api/math.md](api/math.md) dan [docs/api/ui.md](api/ui.md), serta pembaruan [docs/api/base.md](api/base.md) dan [docs/building.md](building.md).
+  - Unit test [tests/core_math_tests.cpp](../tests/core_math_tests.cpp) (`aru_core_math_tests`) dan [tests/ui_tests.cpp](../tests/ui_tests.cpp) (`aru_ui_tests`).
+- **Verifikasi:**
+  - Build Debug & Release hijau (**0 error, 0 warning**).
+  - **5/5 CTest suites, 40/40 unit tests PASS** (`base` 8/8, `windowing` 7/7, `graphics` 13/13, `math` 5/5, `ui` 7/7 — 100% *headless* tanpa window/GPU).
+  - `aru` runtime facade tidak mengekspor maupun menautkan `aru_ui`.
 
 ---
 
-### Phase 5C — UI Vulkan Renderer & `apps/editor` Wireframe Shell — Belum dimulai
+### Phase 5C — UI Vulkan Renderer & `apps/editor` Wireframe Shell — Berikutnya
+- **Evaluasi Kecil (bila diperlukan di Phase 5C):** Perluasan event teks Unicode pada `aru.core:windowing.Event` untuk kebutuhan `InputField` (dimintakan persetujuan sebelum implementasi bila mengubah tanda tangan API publik `windowing`).
 - **Partisi Modul & Target:**
   - `aru.core:graphics.Image` minimal — `Image`, `ImageView`, `Sampler` di dalam `ResourcePool` + upload staging untuk font atlas MSDF dan *viewport render target*.
   - Backend render `UiDrawList` berbasis Vulkan (**BDA + SDF** untuk primitif tajam + **MSDF** untuk teks multi-zoom).

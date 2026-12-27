@@ -1,0 +1,315 @@
+module;
+#include <cstdint>
+#include <new>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+
+module aru.ui;
+
+import aru.core;
+import :Types;
+import :Theme;
+import :Layout;
+import :Context;
+
+namespace aru::ui {
+    UiContext::UiContext(const ThemeTokens& theme) noexcept
+        : activeTheme(theme) {
+    }
+
+    UiContext::~UiContext() noexcept = default;
+
+    aru::base::Result<UiContextOwner> createUiContext(const ThemeTokens& theme) {
+        UiContext* raw = new (std::nothrow) UiContext(theme);
+        if (raw == nullptr) {
+            return aru::base::makeUnexpected(
+                aru::base::ErrorCode::OutOfMemory,
+                "Failed to allocate UiContext."
+            );
+        }
+        return aru::base::adoptOwner(raw);
+    }
+
+    namespace handle {
+        UiContext::UiContext(aru::ui::UiContext& target) noexcept
+            : ctx(target) {
+        }
+
+        void UiContext::setTheme(const ThemeTokens& newTheme) noexcept {
+            ctx.activeTheme           = newTheme;
+            ctx.themeChangedThisFrame = true;
+        }
+
+        const ThemeTokens& UiContext::theme() const noexcept {
+            return ctx.activeTheme;
+        }
+
+        void UiContext::setRefreshMode(UiRefreshMode mode) noexcept {
+            if (ctx.currentRefreshMode != mode) {
+                ctx.currentRefreshMode            = mode;
+                ctx.refreshModeChangedThisFrame = true;
+            }
+        }
+
+        UiRefreshMode UiContext::refreshMode() const noexcept {
+            return ctx.currentRefreshMode;
+        }
+
+        FrameRefreshHint UiContext::refreshHint() const noexcept {
+            return ctx.lastRefreshHint;
+        }
+
+        void UiContext::requestContinuousRefresh() noexcept {
+            ctx.continuousRequestedThisFrame = true;
+        }
+
+        void UiContext::feedEvents(std::span<const aru::windowing::Event> events) noexcept {
+            if (!events.empty()) {
+                ctx.hadEventsThisFrame = true;
+            }
+            for (const aru::windowing::Event& event : events) {
+                if (event.type == aru::windowing::EventType::MouseMoved ||
+                    event.type == aru::windowing::EventType::MouseButtonDown ||
+                    event.type == aru::windowing::EventType::MouseButtonUp) {
+                    ctx.hasCursorPosition = true;
+                }
+                if (event.type == aru::windowing::EventType::KeyDown && event.key == aru::windowing::KeyCode::Tab) {
+                    const uint32_t shiftFlag  = static_cast<uint32_t>(aru::windowing::KeyModifier::Shift);
+                    const bool     shiftDown  = ((event.modifiers & shiftFlag) != 0u) ||
+                                                ctx.inputState.isKeyDown(aru::windowing::KeyCode::LeftShift) ||
+                                                ctx.inputState.isKeyDown(aru::windowing::KeyCode::RightShift);
+                    ctx.pendingTabSteps += shiftDown ? -1 : 1;
+                }
+                ctx.inputState.applyEvent(event);
+            }
+        }
+
+        const aru::windowing::InputState& UiContext::input() const noexcept {
+            return ctx.inputState;
+        }
+
+        void UiContext::beginFrame(aru::math::Rect viewport, float deltaSeconds) noexcept {
+            ++ctx.currentFrameCount;
+            ctx.lastDeltaSeconds         = deltaSeconds;
+            ctx.viewportChangedThisFrame = (viewport != ctx.currentViewport);
+            ctx.currentViewport          = viewport;
+            ctx.prevHoveredId            = ctx.currentHoveredId;
+            ctx.currentHoveredId         = {};
+            ctx.prevFocusedId            = ctx.currentFocusedId;
+            ctx.continuousRequestedThisFrame = false;
+
+            ctx.layoutTree.clear();
+            ctx.deferredDraws.clear();
+            ctx.frameDrawCommands.clear();
+            ctx.frameTextBuffer.clear();
+            ctx.scopeStack.clear();
+            ctx.focusablesThisFrame.clear();
+            ctx.extraFrameRects.clear();
+            ctx.activeGraphCanvases.clear();
+
+            LayoutNodeDesc rootDesc{};
+            rootDesc.id            = makeWidgetId("__aru_ui_root");
+            rootDesc.direction     = LayoutDirection::Column;
+            rootDesc.width         = SizeSpec::fill();
+            rootDesc.height        = SizeSpec::fill();
+            rootDesc.clipsChildren = true;
+            ctx.layoutTree.beginNode(rootDesc);
+        }
+
+        void UiContext::endFrame() noexcept {
+            while (ctx.layoutTree.endNode()) {
+            }
+            ctx.activeGraphCanvases.clear();
+
+            ctx.layoutTree.solve(ctx.currentViewport);
+
+            ctx.prevFrameRects.clear();
+            const uint32_t count = ctx.layoutTree.nodeCount();
+            for (uint32_t i = 0u; i < count; ++i) {
+                const LayoutNode* node = ctx.layoutTree.node(i);
+                if (node != nullptr && node->desc.id.isValid()) {
+                    ctx.prevFrameRects.push_back({node->desc.id, node->computedRect, node->clipRect});
+                }
+            }
+            for (const CachedWidgetRect& extra : ctx.extraFrameRects) {
+                if (extra.id.isValid()) {
+                    ctx.prevFrameRects.push_back(extra);
+                }
+            }
+
+            // Resolve deferred draw items into final draw commands using solved rects and clips.
+            for (const DeferredDrawItem& item : ctx.deferredDraws) {
+                aru::math::Rect bounds{};
+                if (item.useExplicitBounds) {
+                    bounds = item.explicitBounds;
+                }
+                else {
+                    const LayoutNode* node = ctx.layoutTree.node(item.layoutNodeIndex);
+                    if (node == nullptr) {
+                        continue;
+                    }
+                    bounds = node->computedRect;
+                }
+                bounds = bounds.inset(item.boundsInset);
+                if (item.useFractionWidth) {
+                    bounds.width *= aru::math::clamp(item.fractionWidth, 0.0f, 1.0f);
+                }
+
+                aru::math::Rect clipRect = ctx.currentViewport;
+                const uint32_t  clipIdx  = (item.clipNodeIndex != aru::base::invalidIndex) ? item.clipNodeIndex : item.layoutNodeIndex;
+                if (clipIdx != aru::base::invalidIndex) {
+                    const LayoutNode* clipNode = ctx.layoutTree.node(clipIdx);
+                    if (clipNode != nullptr) {
+                        clipRect = clipNode->clipRect;
+                    }
+                }
+
+                UiDrawCommand cmd{};
+                cmd.kind             = item.kind;
+                cmd.bounds           = bounds;
+                cmd.clipRect         = clipRect;
+                cmd.color            = item.color;
+                cmd.cornerRadius     = item.cornerRadius;
+                cmd.thickness        = item.thickness;
+                cmd.p0               = item.p0;
+                cmd.p1               = item.p1;
+                cmd.p2               = item.p2;
+                cmd.p3               = item.p3;
+                cmd.resourceHandleId = item.resourceHandleId;
+                cmd.textOffset       = item.textOffset;
+                cmd.textLength       = item.textLength;
+                ctx.frameDrawCommands.push_back(cmd);
+            }
+
+            // Handle keyboard Tab / Shift+Tab focus traversal.
+            if (ctx.pendingTabSteps != 0 && !ctx.focusablesThisFrame.empty()) {
+                const int64_t focusCount = static_cast<int64_t>(ctx.focusablesThisFrame.size());
+                int64_t       currentIdx = -1;
+                for (int64_t i = 0; i < focusCount; ++i) {
+                    if (ctx.focusablesThisFrame[static_cast<size_t>(i)] == ctx.currentFocusedId) {
+                        currentIdx = i;
+                        break;
+                    }
+                }
+
+                int64_t targetIdx = 0;
+                if (currentIdx < 0) {
+                    if (ctx.pendingTabSteps > 0) {
+                        targetIdx = (ctx.pendingTabSteps - 1) % focusCount;
+                    }
+                    else {
+                        targetIdx = ((focusCount + (ctx.pendingTabSteps % focusCount)) % focusCount);
+                    }
+                }
+                else {
+                    targetIdx = ((currentIdx + ctx.pendingTabSteps) % focusCount + focusCount) % focusCount;
+                }
+                ctx.currentFocusedId = ctx.focusablesThisFrame[static_cast<size_t>(targetIdx)];
+            }
+            ctx.pendingTabSteps = 0;
+
+            // Release dangling active widget when all mouse buttons are up.
+            if (!ctx.inputState.isMouseButtonDown(aru::windowing::MouseButton::Left) &&
+                !ctx.inputState.isMouseButtonDown(aru::windowing::MouseButton::Middle) &&
+                !ctx.inputState.isMouseButtonDown(aru::windowing::MouseButton::Right)) {
+                ctx.currentActiveId = {};
+            }
+
+            const bool hoverChanged = (ctx.currentHoveredId != ctx.prevHoveredId);
+            const bool focusChanged = (ctx.currentFocusedId != ctx.prevFocusedId);
+
+            if (ctx.currentRefreshMode == UiRefreshMode::Uncapped ||
+                ctx.continuousRequestedThisFrame ||
+                ctx.currentActiveId.isValid()) {
+                ctx.lastRefreshHint = FrameRefreshHint::Continuous;
+            }
+            else if (ctx.currentFrameCount == 1u ||
+                     ctx.hadEventsThisFrame ||
+                     ctx.themeChangedThisFrame ||
+                     ctx.viewportChangedThisFrame ||
+                     ctx.refreshModeChangedThisFrame ||
+                     hoverChanged ||
+                     focusChanged) {
+                ctx.lastRefreshHint = FrameRefreshHint::RedrawOnce;
+            }
+            else {
+                ctx.lastRefreshHint = FrameRefreshHint::Idle;
+            }
+
+            ctx.hadEventsThisFrame          = false;
+            ctx.themeChangedThisFrame       = false;
+            ctx.viewportChangedThisFrame    = false;
+            ctx.refreshModeChangedThisFrame = false;
+            ctx.inputState.beginFrame();
+        }
+
+        void UiContext::pushId(std::string_view scope) noexcept {
+            const WidgetId parent = currentScopeId();
+            ctx.scopeStack.push_back(makeWidgetId(scope, parent));
+        }
+
+        void UiContext::popId() noexcept {
+            if (!ctx.scopeStack.empty()) {
+                ctx.scopeStack.pop_back();
+            }
+        }
+
+        WidgetId UiContext::currentScopeId() const noexcept {
+            return ctx.scopeStack.empty() ? WidgetId{} : ctx.scopeStack.back();
+        }
+
+        WidgetId UiContext::hoveredId() const noexcept {
+            return ctx.currentHoveredId;
+        }
+
+        WidgetId UiContext::activeId() const noexcept {
+            return ctx.currentActiveId;
+        }
+
+        WidgetId UiContext::focusedId() const noexcept {
+            return ctx.currentFocusedId;
+        }
+
+        void UiContext::setFocusedId(WidgetId id) noexcept {
+            if (ctx.currentFocusedId != id) {
+                ctx.currentFocusedId = id;
+                ctx.hadEventsThisFrame = true;
+            }
+        }
+
+        std::optional<aru::math::Rect> UiContext::findWidgetRect(WidgetId id) const noexcept {
+            if (!id.isValid()) {
+                return std::nullopt;
+            }
+            for (const CachedWidgetRect& cached : ctx.prevFrameRects) {
+                if (cached.id == id) {
+                    return cached.rect;
+                }
+            }
+            return std::nullopt;
+        }
+
+        std::span<const UiDrawCommand> UiContext::drawCommands() const noexcept {
+            return ctx.frameDrawCommands;
+        }
+
+        std::string_view UiContext::commandText(const UiDrawCommand& command) const noexcept {
+            if (command.textLength == 0u || command.textOffset >= ctx.frameTextBuffer.size()) {
+                return {};
+            }
+            const size_t available = ctx.frameTextBuffer.size() - static_cast<size_t>(command.textOffset);
+            const size_t length    = (static_cast<size_t>(command.textLength) < available) ? static_cast<size_t>(command.textLength) : available;
+            return std::string_view{ctx.frameTextBuffer.data() + command.textOffset, length};
+        }
+
+        uint64_t UiContext::frameCount() const noexcept {
+            return ctx.currentFrameCount;
+        }
+
+        uint32_t UiContext::layoutNodeCount() const noexcept {
+            return ctx.layoutTree.nodeCount();
+        }
+    }
+}

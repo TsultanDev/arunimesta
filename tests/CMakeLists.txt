@@ -23,3 +23,19 @@ target_compile_definitions(aru_core_graphics_tests PRIVATE ARU_SHADERS_DIR="${CM
 target_link_libraries(aru_core_graphics_tests PRIVATE aru)
 
 add_test(NAME aru_core_graphics_tests COMMAND aru_core_graphics_tests)
+
+add_executable(aru_core_math_tests
+    "core_math_tests.cpp"
+)
+
+target_link_libraries(aru_core_math_tests PRIVATE aru)
+
+add_test(NAME aru_core_math_tests COMMAND aru_core_math_tests)
+
+add_executable(aru_ui_tests
+    "ui_tests.cpp"
+)
+
+target_link_libraries(aru_ui_tests PRIVATE aru_ui)
+
+add_test(NAME aru_ui_tests COMMAND aru_ui_tests)
