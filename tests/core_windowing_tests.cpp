@@ -1,10 +1,12 @@
 #include "test_harness.hpp"
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <vector>
 
 import aru;
 
@@ -409,6 +411,115 @@ ARU_TEST("windowing.waitEvents and TextInput event") {
         std::chrono::steady_clock::now() - startShort
     );
     ARU_EXPECT(elapsedShort.count() < 1000);
+}
+
+ARU_TEST("windowing.KeyCode Delete enum value and InputState round-trip") {
+    static_assert(static_cast<uint32_t>(KeyCode::Delete) == 64u);
+    static_assert(static_cast<uint32_t>(KeyCode::Count) == 65u);
+    ARU_EXPECT_EQ(static_cast<uint32_t>(KeyCode::Delete), 64u);
+
+    InputState input{};
+    input.beginFrame();
+    ARU_EXPECT(!input.isKeyDown(KeyCode::Delete));
+    ARU_EXPECT(!input.isKeyPressed(KeyCode::Delete));
+    ARU_EXPECT(!input.isKeyReleased(KeyCode::Delete));
+
+    input.applyEvent(Event{.type = EventType::KeyDown, .key = KeyCode::Delete, .repeated = false});
+    ARU_EXPECT(input.isKeyDown(KeyCode::Delete));
+    ARU_EXPECT(input.isKeyPressed(KeyCode::Delete));
+    ARU_EXPECT(!input.isKeyReleased(KeyCode::Delete));
+
+    input.beginFrame();
+    ARU_EXPECT(input.isKeyDown(KeyCode::Delete));
+    ARU_EXPECT(!input.isKeyPressed(KeyCode::Delete));
+    ARU_EXPECT(!input.isKeyReleased(KeyCode::Delete));
+
+    input.applyEvent(Event{.type = EventType::KeyDown, .key = KeyCode::Delete, .repeated = true});
+    ARU_EXPECT(input.isKeyDown(KeyCode::Delete));
+    ARU_EXPECT(!input.isKeyPressed(KeyCode::Delete));
+
+    input.applyEvent(Event{.type = EventType::KeyUp, .key = KeyCode::Delete});
+    ARU_EXPECT(!input.isKeyDown(KeyCode::Delete));
+    ARU_EXPECT(!input.isKeyPressed(KeyCode::Delete));
+    ARU_EXPECT(input.isKeyReleased(KeyCode::Delete));
+
+    input.beginFrame();
+    ARU_EXPECT(!input.isKeyDown(KeyCode::Delete));
+    ARU_EXPECT(!input.isKeyPressed(KeyCode::Delete));
+    ARU_EXPECT(!input.isKeyReleased(KeyCode::Delete));
+}
+
+ARU_TEST("windowing.Window setIconRgba8 validation and downsampling") {
+    auto ctxResult = createContext();
+    ARU_EXPECT(ctxResult.has_value());
+    if (!ctxResult.has_value()) {
+        return;
+    }
+
+    ContextOwner    ctxOwner = std::move(ctxResult.value());
+    handle::Context ctx{*ctxOwner};
+
+    auto winResult = ctx.createWindow(WindowDesc{
+        .title  = "IconHiddenTest",
+        .extent = WindowExtent{320u, 240u},
+        .flags  = Flags<WindowFlag>{WindowFlag::Resizable}
+    });
+    ARU_EXPECT(winResult.has_value());
+    if (!winResult.has_value()) {
+        return;
+    }
+    handle::Window win = winResult.value();
+
+    const std::vector<std::byte> emptyBytes{};
+    const auto zeroW = win.setIconRgba8(0u, 16u, emptyBytes);
+    ARU_EXPECT(!zeroW.has_value());
+    if (!zeroW.has_value()) {
+        ARU_EXPECT_EQ(zeroW.error().code, ErrorCode::InvalidArgument);
+    }
+
+    const auto zeroH = win.setIconRgba8(16u, 0u, emptyBytes);
+    ARU_EXPECT(!zeroH.has_value());
+    if (!zeroH.has_value()) {
+        ARU_EXPECT_EQ(zeroH.error().code, ErrorCode::InvalidArgument);
+    }
+
+    const std::vector<std::byte> shortBytes(16u * 16u * 4u - 1u, std::byte{0xFF});
+    const auto badSizeShort = win.setIconRgba8(16u, 16u, shortBytes);
+    ARU_EXPECT(!badSizeShort.has_value());
+    if (!badSizeShort.has_value()) {
+        ARU_EXPECT_EQ(badSizeShort.error().code, ErrorCode::InvalidArgument);
+    }
+
+    const std::vector<std::byte> longBytes(16u * 16u * 4u + 4u, std::byte{0xFF});
+    const auto badSizeLong = win.setIconRgba8(16u, 16u, longBytes);
+    ARU_EXPECT(!badSizeLong.has_value());
+    if (!badSizeLong.has_value()) {
+        ARU_EXPECT_EQ(badSizeLong.error().code, ErrorCode::InvalidArgument);
+    }
+
+    auto makePattern = [](uint32_t w, uint32_t h, uint8_t seed) -> std::vector<std::byte> {
+        std::vector<std::byte> buf(static_cast<size_t>(w) * static_cast<size_t>(h) * 4u);
+        for (uint32_t y = 0u; y < h; ++y) {
+            for (uint32_t x = 0u; x < w; ++x) {
+                const size_t idx = (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 4u;
+                buf[idx + 0u]    = static_cast<std::byte>((x * 7u + seed) & 0xFFu);
+                buf[idx + 1u]    = static_cast<std::byte>((y * 11u + seed) & 0xFFu);
+                buf[idx + 2u]    = static_cast<std::byte>(((x + y) * 5u + seed) & 0xFFu);
+                buf[idx + 3u]    = std::byte{0xFF};
+            }
+        }
+        return buf;
+    };
+
+    const std::vector<std::byte> icon16   = makePattern(16u, 16u, 1u);
+    const std::vector<std::byte> icon96x48 = makePattern(96u, 48u, 42u);
+    const std::vector<std::byte> icon16b  = makePattern(16u, 16u, 99u);
+
+    ARU_EXPECT(win.setIconRgba8(16u, 16u, icon16).has_value());
+    // Exercises proportional downsampling (>64 on width -> max 64x64).
+    ARU_EXPECT(win.setIconRgba8(96u, 48u, icon96x48).has_value());
+    // Re-applying icon replaces previous native icon cleanly without leak.
+    ARU_EXPECT(win.setIconRgba8(16u, 16u, icon16b).has_value());
 }
 
 int main() {

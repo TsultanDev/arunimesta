@@ -84,6 +84,20 @@ export namespace aru::editor {
         }
     }
 
+    enum class ControlPlacement : uint32_t {
+        SettingsPopover = 0,
+        TopBar          = 1,
+        Both            = 2
+    };
+
+    struct EditorLayoutConfig {
+        ControlPlacement refreshModePlacement{ControlPlacement::SettingsPopover};
+        ControlPlacement themePlacement{ControlPlacement::SettingsPopover};
+        ControlPlacement profilePlacement{ControlPlacement::TopBar};
+        bool             showStatusBar{true};
+        bool             showViewportHeader{true};
+    };
+
     struct EditorFrameStats {
         float                     fps{0.0f};
         uint32_t                  drawCommands{0u};
@@ -259,5 +273,8 @@ export namespace aru::editor {
         std::vector<EditorGraphNode>            renderGraphNodes{};
         aru::ui::CommandHistory                 commandHistory{128u};
         std::vector<std::string>                consoleLogs{};
+        EditorLayoutConfig                      layoutConfig{};
+        bool                                    settingsPopoverOpen{false};
+        aru::math::Rect                         settingsButtonRect{};
     };
 }

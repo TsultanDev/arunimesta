@@ -17,6 +17,7 @@ namespace aru::ui {
     void LayoutTree::clear() noexcept {
         nodes.clear();
         openStack.clear();
+        rootClipBounds = {};
     }
 
     uint32_t LayoutTree::beginNode(const LayoutNodeDesc& desc, aru::math::Vec2 intrinsicSize) {
@@ -67,16 +68,18 @@ namespace aru::ui {
 
         while (childIdx != aru::base::invalidIndex) {
             measureNode(childIdx);
-            const aru::math::Vec2 childSize = nodes[childIdx].measuredSize;
-            if (isRow) {
-                mainSum += childSize.x;
-                crossMax = maxFloat(crossMax, childSize.y);
+            if (!nodes[childIdx].desc.isFloating) {
+                const aru::math::Vec2 childSize = nodes[childIdx].measuredSize;
+                if (isRow) {
+                    mainSum += childSize.x;
+                    crossMax = maxFloat(crossMax, childSize.y);
+                }
+                else {
+                    mainSum += childSize.y;
+                    crossMax = maxFloat(crossMax, childSize.x);
+                }
+                ++childCnt;
             }
-            else {
-                mainSum += childSize.y;
-                crossMax = maxFloat(crossMax, childSize.x);
-            }
-            ++childCnt;
             childIdx = nodes[childIdx].nextSibling;
         }
 
@@ -89,7 +92,8 @@ namespace aru::ui {
         const float contentW = (isRow ? mainSum : crossMax) + padX;
         const float contentH = (isRow ? crossMax : mainSum) + padY;
 
-        LayoutNode& current = nodes[index];
+        LayoutNode& current     = nodes[index];
+        current.contentMainSize = mainSum + (isRow ? padX : padY);
         if (desc.width.mode == SizeMode::Fixed) {
             current.measuredSize.x = aru::math::clamp(desc.width.value, desc.width.minSize, desc.width.maxSize);
         }
@@ -100,6 +104,9 @@ namespace aru::ui {
 
         if (desc.height.mode == SizeMode::Fixed) {
             current.measuredSize.y = aru::math::clamp(desc.height.value, desc.height.minSize, desc.height.maxSize);
+        }
+        else if (desc.scrollableY && !isRow) {
+            current.measuredSize.y = aru::math::clamp(maxFloat(current.intrinsicSize.y, desc.height.minSize), desc.height.minSize, desc.height.maxSize);
         }
         else {
             const float rawH       = maxFloat(current.intrinsicSize.y, contentH);
@@ -125,7 +132,9 @@ namespace aru::ui {
 
         uint32_t childCount = 0u;
         for (uint32_t c = firstChild; c != aru::base::invalidIndex; c = nodes[c].nextSibling) {
-            ++childCount;
+            if (!nodes[c].desc.isFloating) {
+                ++childCount;
+            }
         }
 
         const float totalGap   = (childCount > 1u) ? (desc.gap * static_cast<float>(childCount - 1u)) : 0.0f;
@@ -136,7 +145,10 @@ namespace aru::ui {
         // Pass 2a: Assign Fixed, Fit, and Fraction children; store tentative main size in
         // child.computedRect.width and lock flag (1.0f = locked, 0.0f = fill) in computedRect.height.
         for (uint32_t c = firstChild; c != aru::base::invalidIndex; c = nodes[c].nextSibling) {
-            LayoutNode&     child    = nodes[c];
+            LayoutNode& child = nodes[c];
+            if (child.desc.isFloating) {
+                continue;
+            }
             const SizeSpec& mainSpec = isRow ? child.desc.width : child.desc.height;
             const float     measured = isRow ? child.measuredSize.x : child.measuredSize.y;
 
@@ -178,7 +190,7 @@ namespace aru::ui {
             float totalWeight = 0.0f;
             for (uint32_t c = firstChild; c != aru::base::invalidIndex; c = nodes[c].nextSibling) {
                 const LayoutNode& child = nodes[c];
-                if (child.computedRect.height == 0.0f) {
+                if (!child.desc.isFloating && child.computedRect.height == 0.0f) {
                     const SizeSpec& mainSpec = isRow ? child.desc.width : child.desc.height;
                     totalWeight += maxFloat(0.0f, mainSpec.value);
                 }
@@ -189,7 +201,7 @@ namespace aru::ui {
 
             for (uint32_t c = firstChild; c != aru::base::invalidIndex; c = nodes[c].nextSibling) {
                 LayoutNode& child = nodes[c];
-                if (child.computedRect.height != 0.0f) {
+                if (child.desc.isFloating || child.computedRect.height != 0.0f) {
                     continue;
                 }
                 const SizeSpec& mainSpec = isRow ? child.desc.width : child.desc.height;
@@ -214,9 +226,12 @@ namespace aru::ui {
             }
         }
 
-        // Pass 2c: Place each child and recurse.
-        float cursor = isRow ? inner.x : inner.y;
+        // Pass 2c: Place each non-floating child and recurse.
+        float cursor = isRow ? inner.x : (desc.scrollableY ? (inner.y - desc.scrollOffsetY) : inner.y);
         for (uint32_t c = firstChild; c != aru::base::invalidIndex; c = nodes[c].nextSibling) {
+            if (nodes[c].desc.isFloating) {
+                continue;
+            }
             const float     childMain = nodes[c].computedRect.width;
             const SizeSpec& crossSpec = isRow ? nodes[c].desc.height : nodes[c].desc.width;
             const float     measuredC = isRow ? nodes[c].measuredSize.y : nodes[c].measuredSize.x;
@@ -266,9 +281,18 @@ namespace aru::ui {
             cursor += childMain + desc.gap;
             arrangeNode(c, childRect, clip);
         }
+
+        // Pass 2d: Arrange floating overlay children independently against root clip bounds.
+        for (uint32_t c = firstChild; c != aru::base::invalidIndex; c = nodes[c].nextSibling) {
+            if (nodes[c].desc.isFloating) {
+                const aru::math::Rect floatingRect = nodes[c].desc.floatingRect;
+                arrangeNode(c, floatingRect, rootClipBounds);
+            }
+        }
     }
 
     void LayoutTree::solve(aru::math::Rect rootBounds) noexcept {
+        rootClipBounds = rootBounds;
         if (nodes.empty()) {
             return;
         }

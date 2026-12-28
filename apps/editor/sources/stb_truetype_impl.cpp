@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -148,26 +149,9 @@ namespace {
         outAtlas.charWidth   = (advanceM > 0.0f) ? advanceM : (pixelHeight * 0.5f);
         return true;
     }
-}
 
-namespace aru::editor_app {
-    LoadedFontAtlas loadEditorFontAtlas(float pixelHeight) {
-        const float safePixelHeight = (pixelHeight > 4.0f) ? pixelHeight : 16.0f;
-
-        constexpr std::array<std::string_view, 3> candidatePaths{
-            "assets/fonts/Inter-Regular.ttf",
-            "C:/Windows/Fonts/segoeui.ttf",
-            "C:/Windows/Fonts/arial.ttf"
-        };
-
-        LoadedFontAtlas atlas{};
-        for (const std::string_view path : candidatePaths) {
-            if (tryPackTtf(path, safePixelHeight, atlas)) {
-                return atlas;
-            }
-        }
-
-        atlas             = {};
+    [[nodiscard]] aru::editor_app::LoadedFontAtlas buildBitmapFallback() {
+        aru::editor_app::LoadedFontAtlas atlas{};
         atlas.width       = aru::editor::app::fontAtlasWidth;
         atlas.height      = aru::editor::app::fontAtlasHeight;
         atlas.pixelHeight = 16.0f;
@@ -178,5 +162,55 @@ namespace aru::editor_app {
         atlas.rgba8Pixels = aru::editor::app::buildFontAtlasRgba8();
         atlas.asciiAdvances.fill(0.0f);
         return atlas;
+    }
+
+    [[nodiscard]] aru::editor_app::LoadedFontAtlas loadFontFromCandidates(
+        std::span<const std::string_view> candidatePaths,
+        float                             pixelHeight
+    ) {
+        const float                      safePixelHeight = (pixelHeight > 4.0f) ? pixelHeight : 16.0f;
+        aru::editor_app::LoadedFontAtlas atlas{};
+        for (const std::string_view path : candidatePaths) {
+            if (tryPackTtf(path, safePixelHeight, atlas)) {
+                return atlas;
+            }
+        }
+        return buildBitmapFallback();
+    }
+}
+
+namespace aru::editor_app {
+    LoadedFontAtlas loadEditorFontAtlas(float pixelHeight) {
+        constexpr std::array<std::string_view, 3> candidatePaths{
+            "assets/fonts/Inter-Regular.ttf",
+            "C:/Windows/Fonts/segoeui.ttf",
+            "C:/Windows/Fonts/arial.ttf"
+        };
+        return loadFontFromCandidates(std::span{candidatePaths}, pixelHeight);
+    }
+
+    EditorFontSet loadEditorFontSet() {
+        constexpr std::array<std::string_view, 3> bodyCandidates{
+            "assets/fonts/Inter-Regular.ttf",
+            "C:/Windows/Fonts/segoeui.ttf",
+            "C:/Windows/Fonts/arial.ttf"
+        };
+        constexpr std::array<std::string_view, 4> headingCandidates{
+            "assets/fonts/Inter-SemiBold.ttf",
+            "C:/Windows/Fonts/seguisb.ttf",
+            "C:/Windows/Fonts/segoeuib.ttf",
+            "C:/Windows/Fonts/arialbd.ttf"
+        };
+        constexpr std::array<std::string_view, 3> monoSmallCandidates{
+            "assets/fonts/JetBrainsMono-Regular.ttf",
+            "C:/Windows/Fonts/consola.ttf",
+            "C:/Windows/Fonts/lucon.ttf"
+        };
+
+        return EditorFontSet{
+            .body      = loadFontFromCandidates(std::span{bodyCandidates}, 15.0f),
+            .heading   = loadFontFromCandidates(std::span{headingCandidates}, 15.0f),
+            .monoSmall = loadFontFromCandidates(std::span{monoSmallCandidates}, 13.0f)
+        };
     }
 }

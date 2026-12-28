@@ -1,6 +1,6 @@
 # Referensi API UI — `aru.ui` (*Headless Core*)
 
-Dokumen ini adalah referensi API resmi untuk primary module **`aru.ui`** beserta keenam partisinya. Seluruh deklarasi, nilai default, struct, enum, dan signature di bawah mengacu langsung pada implementasi aktual **Phase 5B–7C**.
+Dokumen ini adalah referensi API resmi untuk primary module **`aru.ui`** beserta keenam partisinya. Seluruh deklarasi, nilai default, struct, enum, dan signature di bawah mengacu langsung pada implementasi aktual **Phase 5B–7C** beserta **UI Visual Polish Pass**.
 
 > **Isolasi Tooling & Konvensi Utama:**
 > - Primary module adalah **`aru.ui`** dengan namespace **`aru::ui`**, dan target CMake **`aru_ui`**.
@@ -17,12 +17,12 @@ Dokumen ini adalah referensi API resmi untuk primary module **`aru.ui`** beserta
 | Modul / Partisi | File Interface (`.cppm`) | File Implementasi (`.cpp`) | Isi Utama |
 | :--- | :--- | :--- | :--- |
 | `aru.ui` | [engine/modules/ui/lib.cppm](../../engine/modules/ui/lib.cppm) | — (*facade*) | Me-re-export `:Types`, `:Theme`, `:Layout`, `:Command`, `:Context`, `:Widgets` |
-| `aru.ui:Types` | [types.cppm](../../engine/modules/ui/types.cppm) | — (*interface-only*) | `WidgetId`, `makeWidgetId()`, `combineWidgetId()`, `Color`, `DrawPrimitiveKind` (termasuk `DotGrid`), `UiDrawCommand`, `UiRefreshMode`, `FrameRefreshHint`, `TextMetrics` (monospace & proporsional) |
-| `aru.ui:Theme` | [theme.cppm](../../engine/modules/ui/theme.cppm) | — (*interface-only*) | `ThemeTokens` (6 kategori, 20 token warna), `wireframeNeutralTheme()`, `darkDefaultTheme()` |
-| `aru.ui:Layout` | [layout.cppm](../../engine/modules/ui/layout.cppm) | [layout.cpp](../../engine/sources/ui/layout.cpp) | `LayoutDirection`, `SizeMode`, `SizeSpec`, `LayoutAlign`, `LayoutNodeDesc`, `LayoutNode`, `LayoutTree` (*2-pass solver* & *water-fill*) |
+| `aru.ui:Types` | [types.cppm](../../engine/modules/ui/types.cppm) | — (*interface-only*) | `WidgetId`, `makeWidgetId()`, `combineWidgetId()`, `Color`, `UiFontStyle`, `UiIconId` (`None=0..Check=31`), `DrawPrimitiveKind` (`0..9`), `UiDrawCommand` (`colorBottom`, `iconId`, `fontStyle`), `UiRefreshMode`, `FrameRefreshHint`, `TextMetrics` (monospace & proporsional) |
+| `aru.ui:Theme` | [theme.cppm](../../engine/modules/ui/theme.cppm) | — (*interface-only*) | `ThemeTokens` (6 kategori, 30 token warna, `fontMetrics(UiFontStyle)`), `wireframeNeutralTheme()`, `darkDefaultTheme()` |
+| `aru.ui:Layout` | [layout.cppm](../../engine/modules/ui/layout.cppm) | [layout.cpp](../../engine/sources/ui/layout.cpp) | `LayoutDirection`, `SizeMode`, `SizeSpec`, `LayoutAlign`, `LayoutNodeDesc` (`scrollableY`, `scrollOffsetY`, `isFloating`, `floatingRect`), `LayoutNode` (`contentMainSize`), `LayoutTree` (*2-pass solver* & *water-fill*) |
 | `aru.ui:Command` | [command.cppm](../../engine/modules/ui/command.cppm) | [command.cpp](../../engine/sources/ui/command.cpp) | `CommandTypeId`, `maxCommandPayloadBytes`, `CommandPayload`, `packCommandPayload()`, `unpackCommandPayload()`, `Command`, `CommandApplyFn`, `CommandUndoFn`, `CommandHandler`, `CommandHistory` |
-| `aru.ui:Context` | [context.cppm](../../engine/modules/ui/context.cppm) | [context.cpp](../../engine/sources/ui/context.cpp) | `ActiveMenuPopup`, `UiContext` (`overlayDraws`, `closeMenuAtEndOfFrame`), `UiContextOwner`, `createUiContext()`, `handle::UiContext` (`textInputCodepoints()`) |
-| `aru.ui:Widgets` | [widgets.cppm](../../engine/modules/ui/widgets.cppm) | [widgets.cpp](../../engine/sources/ui/widgets.cpp) | `PanelDesc`, `ButtonTone`, `ButtonDesc`, `ButtonResult`, `ViewportSlotResult`, `PixelCanvasResult`, `GraphCanvasDesc`, `GraphNodeDesc`, `GraphNodeResult`, `beginPanel()`/`endPanel()`, `label()`, `separatorVertical()`/`separatorHorizontal()`/`spacer()`, `beginMenuBar()`/`endMenuBar()`/`beginMenu()`/`menuItem()`/`menuSeparator()`/`endMenu()`, `collapsingHeader()`, `searchBox()`, `button()`, `toggle()`, `sliderFloat()`, `sliderFloatRow()`, `splitter()`, `tabBar()`, `viewportSlot()`, `pixelCanvas()`, `beginGraphCanvas()`/`graphNode()`/`graphEdge()`/`endGraphCanvas()` |
+| `aru.ui:Context` | [context.cppm](../../engine/modules/ui/context.cppm) | [context.cpp](../../engine/sources/ui/context.cpp) | `ActiveMenuPopup`, `ScrollState`, `UiContext` (`overlayDraws`, `closeMenuAtEndOfFrame`), `UiContextOwner`, `createUiContext()`, `handle::UiContext` (`textInputCodepoints()`) |
+| `aru.ui:Widgets` | [widgets.cppm](../../engine/modules/ui/widgets.cppm) | [widgets.cpp](../../engine/sources/ui/widgets.cpp) | `PanelDesc`, `ButtonTone`, `ButtonDesc`, `ButtonResult`, `ViewportSlotResult`, `PixelCanvasResult`, `GraphCanvasDesc`, `GraphNodeDesc`, `ScrollRegionDesc`, `GraphNodeResult`, `beginPanel()`/`endPanel()`, `label()`, `labelStyled()`, `icon()`, `tooltip()`, `badge()`, `beginScrollRegion()`/`endScrollRegion()`, `beginOverlayPanel()`/`endOverlayPanel()`, `shouldCloseOverlay()`, `separatorVertical()`/`separatorHorizontal()`/`spacer()`, `beginMenuBar()`/`endMenuBar()`/`beginMenu()`/`menuItem()`/`menuSeparator()`/`endMenu()`, `collapsingHeader()`, `searchBox()`, `button()`, `toggle()`, `sliderFloat()`, `sliderFloatRow()`, `splitter()`, `tabBar()`, `segmentedControl()`, `dropdown()`, `viewportSlot()`, `pixelCanvas()`, `beginGraphCanvas()`/`graphNode()`/`graphEdge()`/`endGraphCanvas()` |
 
 ### Grafik Impor Internal
 
@@ -99,17 +99,68 @@ struct Color {
 };
 ```
 
+### Tipografi & Katalog Ikon (`UiFontStyle` & `UiIconId`)
+
+```cpp
+enum class UiFontStyle : uint32_t {
+    Body      = 0,
+    Heading   = 1,
+    MonoSmall = 2
+};
+
+enum class UiIconId : uint32_t {
+    None         = 0,
+    Creator      = 1,
+    Builder      = 2,
+    Systems      = 3,
+    Select       = 4,
+    Move         = 5,
+    Rotate       = 6,
+    Scale        = 7,
+    Play         = 8,
+    Pause        = 9,
+    Stop         = 10,
+    Undo         = 11,
+    Redo         = 12,
+    Eye          = 13,
+    EyeOff       = 14,
+    Search       = 15,
+    Cube         = 16,
+    Pyramid      = 17,
+    Sphere       = 18,
+    Camera       = 19,
+    Light        = 20,
+    Sprite       = 21,
+    Settings     = 22,
+    Palette      = 23,
+    Refresh      = 24,
+    ChevronRight = 25,
+    ChevronDown  = 26,
+    Plus         = 27,
+    Trash        = 28,
+    Node         = 29,
+    Layers       = 30,
+    Check        = 31
+};
+```
+
+- `UiFontStyle` memilih peran tipografi (`Body`, `Heading`, `MonoSmall`) dan dipetakan ke slot atlas bindless GPU di sisi host (`apps/editor`).
+- `UiIconId` berisi sentinel `None = 0` plus **31 ikon vektor SDF** (`1..31`) yang digambar analitis di shader UI tanpa aset bitmap eksternal.
+
 ### Primitif Gambar (`DrawPrimitiveKind` & `UiDrawCommand`)
 
 ```cpp
 enum class DrawPrimitiveKind : uint32_t {
-    Rect            = 0,
-    RoundedRect     = 1,
-    Border          = 2,
-    BezierEdge      = 3,
-    TextGlyph       = 4,
-    ViewportTexture = 5,
-    DotGrid         = 6
+    Rect                = 0,
+    RoundedRect         = 1,
+    Border              = 2,
+    BezierEdge          = 3,
+    TextGlyph           = 4,
+    ViewportTexture     = 5,
+    DotGrid             = 6,
+    GradientRoundedRect = 7,
+    SoftShadow          = 8,
+    Icon                = 9
 };
 
 struct UiDrawCommand {
@@ -117,6 +168,7 @@ struct UiDrawCommand {
     aru::math::Rect   bounds{};
     aru::math::Rect   clipRect{};
     Color             color{};
+    Color             colorBottom{0.0f, 0.0f, 0.0f, 0.0f};
     float             cornerRadius{0.0f};
     float             thickness{1.0f};
     aru::math::Vec2   p0{};
@@ -126,10 +178,16 @@ struct UiDrawCommand {
     uint64_t          resourceHandleId{0u};
     uint32_t          textOffset{0u};
     uint32_t          textLength{0u};
+    UiIconId          iconId{UiIconId::None};
+    UiFontStyle       fontStyle{UiFontStyle::Body};
 };
 ```
 
 - `DotGrid = 6` digunakan oleh `beginGraphCanvas()` untuk menggambar latar grid titik *procedural* dengan `p0` = offset pan dan `p1` = `{spacing, radius}` (`{20.0f * zoom, 1.25f}`).
+- `GradientRoundedRect = 7` menggambar rounded rect bergradien vertikal dari `color` (atas) ke `colorBottom` (bawah) dengan radius per sudut `p2`/`p3` (`rTL, rTR, rBR, rBL`).
+- `SoftShadow = 8` memancarkan bayangan elevasi lembut memakai `color` (`shadowColor`), `cornerRadius` bentuk induk, dan parameter `(offsetX, offsetY, blur, spread)` pada `p0`/`p1`.
+- `Icon = 9` merender ikon SDF analitis berdasarkan `iconId` dan ketebalan `thickness`.
+- `fontStyle` memilih peran tipografi untuk `TextGlyph = 4`.
 - `resourceHandleId` menyimpan handle tekstur *opaque* untuk `ViewportTexture` (tanpa dependensi ke `aru::graphics`).
 - `textOffset` dan `textLength` mengindeks buffer teks per-frame yang dibaca lewat `handle::UiContext::commandText(cmd)`.
 
@@ -173,11 +231,21 @@ Sumber: [engine/modules/ui/theme.cppm](../../engine/modules/ui/theme.cppm) · Na
 
 ```cpp
 struct ThemeTokens {
-    // 1. Color roles (20 token)
+    // 1. Color roles (30 token)
     Color bgCanvas{};
     Color bgPanel{};
     Color bgElevated{};
     Color bgInput{};
+    Color bgTopBar{};
+    Color bgPanelHeader{};
+    Color bgSegmented{};
+    Color shadowColor{};
+    Color nodeTriggerTop{};
+    Color nodeTriggerBottom{};
+    Color nodeTransformTop{};
+    Color nodeTransformBottom{};
+    Color nodeMaterialTop{};
+    Color nodeMaterialBottom{};
     Color textPrimary{};
     Color textSecondary{};
     Color textMuted{};
@@ -229,19 +297,27 @@ struct ThemeTokens {
     float statePressedAlpha{0.24f};
     float stateSelectedAlpha{0.20f};
     float stateDisabledAlpha{0.45f};
+
+    [[nodiscard]] constexpr const TextMetrics& fontMetrics(UiFontStyle style) const noexcept;
 };
 
 [[nodiscard]] constexpr ThemeTokens wireframeNeutralTheme() noexcept;
 [[nodiscard]] constexpr ThemeTokens darkDefaultTheme() noexcept;
 ```
 
-- **`wireframeNeutralTheme()`:** Palet abu-abu netral (*grayscale*), termasuk `accentSecondary = (168, 168, 168)` dan `accentWarm = (140, 140, 140)`; `radiusNone = radiusSm = 0.0f`, `radiusMd = radiusLg = 2.0f`, dan `shadowLevel1 = shadowLevel2 = 0.0f` — dipakai untuk mode *wireframe* netral.
+- `fontMetrics(UiFontStyle)` memetakan `Heading` → `fontUiHeading`, `MonoSmall` → `fontMono`, dan `Body` (default) → `fontUiBody`.
+- **`wireframeNeutralTheme()`:** Palet abu-abu netral (*grayscale*), termasuk `bgTopBar = (30, 30, 30)`, `bgPanelHeader = (44, 44, 44)`, `bgSegmented = (22, 22, 22)`, `shadowColor = (0, 0, 0, 0)`, gradien node abu-abu netral (`nodeTrigger*`, `nodeTransform*`, `nodeMaterial*`), `accentSecondary = (168, 168, 168)`, dan `accentWarm = (140, 140, 140)`; `radiusNone = radiusSm = 0.0f`, `radiusMd = radiusLg = 2.0f`, dan `shadowLevel1 = shadowLevel2 = 0.0f` — dipakai untuk mode *wireframe* netral.
 - **`darkDefaultTheme()`:** Palet **Arunimesta Dark Theme** yang diselaraskan dengan mockup [assets/UI.jpeg](../../assets/UI.jpeg) & ikon [assets/icon.png](../../assets/icon.png):
 
 | Token | Nilai RGBA8 | Peran |
 | :--- | :--- | :--- |
 | `bgCanvas` / `bgInput` | `(22, 26, 32)` / `(23, 27, 34)` | Latar canvas graph & kolom input |
 | `bgPanel` / `bgElevated` | `(30, 35, 43)` / `(39, 46, 56)` | Panel dock & permukaan terangkat/popup |
+| `bgTopBar` / `bgPanelHeader` / `bgSegmented` | `(25, 30, 38)` / `(34, 41, 51)` / `(19, 23, 29)` | Pita *top bar*, header panel lipat, & track `segmentedControl` |
+| `shadowColor` | `(0, 0, 0, 115)` | Warna bayangan lembut `SoftShadow` (alpha `~0.45`) |
+| `nodeTriggerTop` / `nodeTriggerBottom` | `(240, 138, 29)` / `(196, 98, 16)` | Gradien header node pemicu (Vulkan Amber) |
+| `nodeTransformTop` / `nodeTransformBottom` | `(18, 162, 218)` / `(10, 114, 158)` | Gradien header node transformasi/aksi (Cyan) |
+| `nodeMaterialTop` / `nodeMaterialBottom` | `(230, 96, 52)` / `(178, 62, 32)` | Gradien header node material/warna (Coral) |
 | `textPrimary` / `textSecondary` / `textMuted` | `(228, 233, 240)` / `(154, 166, 182)` / `(105, 117, 134)` | Hierarki tipografi |
 | `accentPrimary` / `accentHover` / `accentMuted` | `(10, 157, 212)` / `(38, 180, 232)` / `(22, 70, 92)` | Aksen cyan-biru utama |
 | `accentSecondary` / `accentWarm` / `badgeVulkanOnly` | `(240, 138, 29)` / `(224, 86, 43)` / `(240, 138, 29)` | Aksen amber/oranye sekunder & hangat (node graph, tombol sekunder, badge) |
@@ -298,6 +374,10 @@ struct LayoutNodeDesc {
     float                 gap{0.0f};
     LayoutAlign           crossAlign{LayoutAlign::Stretch};
     bool                  clipsChildren{true};
+    bool                  scrollableY{false};
+    float                 scrollOffsetY{0.0f};
+    bool                  isFloating{false};
+    aru::math::Rect       floatingRect{};
 };
 
 struct LayoutNode {
@@ -308,6 +388,7 @@ struct LayoutNode {
     uint32_t        nextSibling{aru::base::invalidIndex};
     aru::math::Vec2 intrinsicSize{};
     aru::math::Vec2 measuredSize{};
+    float           contentMainSize{0.0f};
     aru::math::Rect computedRect{};
     aru::math::Rect clipRect{};
 };
@@ -525,10 +606,14 @@ enum class ButtonTone : uint32_t {
 };
 
 struct ButtonDesc {
-    bool       selected{false};
-    ButtonTone tone{ButtonTone::Default};
-    SizeSpec   width{SizeSpec::fit()};
-    bool       alignLeft{false};
+    bool             selected{false};
+    ButtonTone       tone{ButtonTone::Default};
+    SizeSpec         width{SizeSpec::fit()};
+    bool             alignLeft{false};
+    UiIconId         icon{UiIconId::None};
+    UiFontStyle      fontStyle{UiFontStyle::Body};
+    bool             iconOnly{false};
+    std::string_view tooltip{};
 };
 
 struct ButtonResult {
@@ -565,10 +650,19 @@ struct GraphCanvasDesc {
 
 struct GraphNodeDesc {
     Color            headerColor{};
+    Color            headerColorBottom{0.0f, 0.0f, 0.0f, 0.0f};
+    UiIconId         headerIcon{UiIconId::None};
     std::string_view subtitle{};
     bool             useCustomHeaderColor{false};
     bool             hasInputPort{true};
     bool             hasOutputPort{true};
+};
+
+struct ScrollRegionDesc {
+    SizeSpec              width{SizeSpec::fill()};
+    SizeSpec              height{SizeSpec::fill()};
+    aru::math::EdgeInsets padding{};
+    float                 gap{6.0f};
 };
 
 struct GraphNodeResult {
@@ -586,6 +680,17 @@ void beginPanel(handle::UiContext& ui, std::string_view id, const PanelDesc& des
 void endPanel(handle::UiContext& ui);
 
 void label(handle::UiContext& ui, std::string_view text);
+void labelStyled(handle::UiContext& ui, std::string_view text, UiFontStyle fontStyle, Color color);
+void icon(handle::UiContext& ui, UiIconId iconId, float size = 14.0f, Color color = {0.0f, 0.0f, 0.0f, 0.0f});
+void tooltip(handle::UiContext& ui, std::string_view text);
+void badge(handle::UiContext& ui, std::string_view text, Color tint, UiIconId iconId = UiIconId::None);
+
+void beginScrollRegion(handle::UiContext& ui, std::string_view id, const ScrollRegionDesc& desc = {});
+void endScrollRegion(handle::UiContext& ui);
+
+void beginOverlayPanel(handle::UiContext& ui, std::string_view id, aru::math::Rect rect, const PanelDesc& desc = {});
+void endOverlayPanel(handle::UiContext& ui);
+[[nodiscard]] bool shouldCloseOverlay(handle::UiContext& ui, aru::math::Rect overlayRect, aru::math::Rect anchorRect = {}) noexcept;
 
 void separatorVertical(handle::UiContext& ui, float height = 20.0f);
 void separatorHorizontal(handle::UiContext& ui);
@@ -608,6 +713,20 @@ bool sliderFloat(handle::UiContext& ui, std::string_view text, float& value, flo
 bool sliderFloatRow(handle::UiContext& ui, std::string_view labelText, float& value, float minVal, float maxVal, std::string_view formattedValue);
 bool splitter(handle::UiContext& ui, std::string_view id, LayoutDirection direction, float& ratio, float minRatio = 0.1f, float maxRatio = 0.9f);
 bool tabBar(handle::UiContext& ui, std::string_view id, std::span<const std::string_view> labels, uint32_t& activeIndex);
+bool segmentedControl(
+    handle::UiContext&                ui,
+    std::string_view                  id,
+    std::span<const std::string_view> labels,
+    uint32_t&                         activeIndex,
+    std::span<const UiIconId>         icons = {}
+);
+bool dropdown(
+    handle::UiContext&                ui,
+    std::string_view                  id,
+    std::span<const std::string_view> options,
+    uint32_t&                         selectedIndex,
+    SizeSpec                          width = SizeSpec::fill()
+);
 
 [[nodiscard]] ViewportSlotResult viewportSlot(
     handle::UiContext& ui,
@@ -650,23 +769,27 @@ void endGraphCanvas(handle::UiContext& ui);
 ### Perilaku Interaksi Utama
 
 - **`beginPanel` / `endPanel`:** Membuka kontainer `LayoutTree` dengan `clipsChildren = true`, opsional menggambar background & border, serta mendorong/mengeluarkan `pushId`/`popId` untuk scoping ID anak.
-- **`label`:** Leaf teks berukuran `fit()` mengikuti `theme().fontUiBody`.
+- **`label` / `labelStyled` / `icon` / `tooltip` / `badge`:** `label` memakai `theme().fontUiBody`; `labelStyled` menerima `UiFontStyle` dan warna eksplisit; `icon` memancarkan `DrawPrimitiveKind::Icon` dengan ukuran default `14.0f`; `tooltip` mendaftarkan overlay teks berbayangan (`SoftShadow`) saat widget di-hover; `badge` merender lencana *pill* bertint warna dengan ikon `UiIconId` opsional.
+- **`beginScrollRegion` / `endScrollRegion`:** Kontainer daftar vertikal dengan `scrollableY = true`, `contentMainSize`, *clip rect*, *mouse wheel scrolling*, dan `ScrollState` persisten di `UiContext` (termasuk dukungan drag thumb).
+- **`beginOverlayPanel` / `endOverlayPanel` / `shouldCloseOverlay`:** Kontainer melayang berbasis `isFloating = true` dan `floatingRect` yang digambar di layer overlay akhir (dengan elevasi `SoftShadow`); `shouldCloseOverlay()` mengembalikan `true` saat klik di luar area overlay maupun `Escape`.
 - **`separatorVertical` / `separatorHorizontal` / `spacer`:** Garis pemisah 1-px (`borderSubtle`, ketebalan `theme().strokeThin`) di dalam row/column toolbar serta pengisi ruang kosong fleksibel (`SizeSpec`).
-- **`beginMenuBar` / `endMenuBar` / `beginMenu` / `menuItem` / `menuSeparator` / `endMenu`:** Menu bar horizontal setinggi `28px` dengan perpindahan hover antar-menu saat popup terbuka, popup mengambang di layer `overlayDraws` (lebar minimal `220px`, otomatis menyesuaikan lebar label + teks `shortcut`), garis pemisah horizontal menu, penutupan via `closeMenuAtEndOfFrame` (anti *click-through*), klik di luar popup, atau tombol `Escape`.
-- **`collapsingHeader`:** Baris header lipat setinggi `26px` dengan prefiks `"v "` / `"> "`; mendukung klik mouse maupun `Enter`/`Space` saat fokus untuk membalik `open`.
-- **`searchBox`:** Kolom pencarian teks 1 baris setinggi `26px` yang menampilkan `placeholder` (`textMuted`) saat kosong; saat fokus menerima karakter ASCII cetak `0x20..0x7E` dari `ui.textInputCodepoints()` hingga `maxLength`, mendukung `Backspace`, dan melepas fokus saat `Escape` atau klik di luar.
-- **`button(ui, text)` / `button(ui, text, desc)`:** Overload `ButtonDesc` mengatur status `selected`, `tone` (`Default`, `Primary`, `Secondary` memakai `accentSecondary`, `Ghost` tanpa latar/border saat diam), lebar `SizeSpec`, dan perataan teks kiri (`alignLeft`). Fokus via `Tab` atau klik; klik terjadi saat mouse dilepas di atas tombol atau saat `Enter`/`Space` ditekan ketika fokus.
-- **`toggle`:** Baris kotak centang + label; membalik `value` pada pelepasan klik di atas widget atau `Enter`/`Space` saat fokus, dan mengembalikan `true` bila berubah.
-- **`sliderFloat` / `sliderFloatRow`:** `sliderFloat` menggeser `value` secara linier pada satu baris penuh; `sliderFloatRow` menampilkan tata letak 3 kolom (label `64px` | track pill dengan *thumb* bundar `12px` | kotak readout `formattedValue` selebar `54px`) dan meng-*clamp* `value` ke `[minVal, maxVal]`.
+- **`beginMenuBar` / `endMenuBar` / `beginMenu` / `menuItem` / `menuSeparator` / `endMenu`:** Menu bar horizontal setinggi `28px` dengan perpindahan hover antar-menu saat popup terbuka, popup mengambang berbayangan **`SoftShadow`** di layer `overlayDraws` (lebar minimal `220px`, otomatis menyesuaikan lebar label + teks `shortcut`), garis pemisah horizontal menu, penutupan via `closeMenuAtEndOfFrame` (anti *click-through*), klik di luar popup, atau tombol `Escape`.
+- **`collapsingHeader`:** Baris header lipat berlatar pita **`bgPanelHeader`**, ikon **`UiIconId::ChevronRight` / `ChevronDown`**, dan judul **`UiFontStyle::Heading`**; mendukung klik mouse maupun `Enter`/`Space` saat fokus untuk membalik `open`.
+- **`searchBox`:** Kolom pencarian teks 1 baris dengan ikon **`UiIconId::Search`** di sisi kiri dan `placeholder` (`textMuted`) saat kosong; saat fokus menerima karakter ASCII cetak `0x20..0x7E` dari `ui.textInputCodepoints()` hingga `maxLength`, mendukung `Backspace`, dan melepas fokus saat `Escape` atau klik di luar.
+- **`button(ui, text)` / `button(ui, text, desc)`:** Overload `ButtonDesc` mengatur status `selected`, `tone` (`Default`, `Primary`, `Secondary` memakai `accentSecondary`, `Ghost` tanpa latar/border saat diam), lebar `SizeSpec`, perataan teks kiri (`alignLeft`), **`icon` (`UiIconId`)**, **`fontStyle` (`UiFontStyle`)**, **`iconOnly`**, dan **`tooltip`**. Fokus via `Tab` atau klik; klik terjadi saat mouse dilepas di atas tombol atau saat `Enter`/`Space` ditekan ketika fokus.
+- **`toggle`:** Baris kotak centang + label yang menampilkan ikon SDF **`UiIconId::Check`** saat aktif; membalik `value` pada pelepasan klik di atas widget atau `Enter`/`Space` saat fokus, dan mengembalikan `true` bila berubah.
+- **`sliderFloat` / `sliderFloatRow`:** `sliderFloat` menggeser `value` secara linier pada satu baris penuh; `sliderFloatRow` menampilkan tata letak 3 kolom (label | track *pill* dengan *thumb ring* kontras | kotak readout `formattedValue` memakai **`UiFontStyle::MonoSmall`**) dan meng-*clamp* `value` ke `[minVal, maxVal]`.
 - **`splitter`:** Menyimpan *retained* `ratio` di `UiContext` (di-*clamp* ke `[minRatio, maxRatio]`); rasio dihitung relatif terhadap ukuran `parentRect` yang ter-cache (fallback `viewport`).
-- **`tabBar`:** Menyimpan *retained* `activeIndex` di `UiContext`; setiap tab diberi ID `combineWidgetId(id, index + 1u)`, mendukung aktivasi mouse maupun `Enter`/`Space` saat fokus, serta menggambar garis dasar `borderSubtle` dan **bottom accent bar `2px` (`theme().accentPrimary`)** pada tab aktif.
+- **`tabBar`:** Menyimpan *retained* `activeIndex` di `UiContext`; setiap tab diberi ID `combineWidgetId(id, index + 1u)`, mendukung aktivasi mouse maupun `Enter`/`Space` saat fokus, memakai judul **`UiFontStyle::Heading`**, serta menggambar garis dasar `borderSubtle` dan **bottom accent bar `2px` (`theme().accentPrimary`)** pada tab aktif.
+- **`segmentedControl`:** Grup tombol bersambung di atas track **`bgSegmented`** dengan highlight segmen aktif dan dukungan array `icons` (`std::span<const UiIconId>` opsional).
+- **`dropdown`:** Pemilih nilai berbasis tombol dengan daftar opsi *overlay* berbayangan **`SoftShadow`** yang menutup otomatis saat memilih item, klik di luar area, atau `Escape`.
 - **`viewportSlot`:** Mendaftarkan area `DrawPrimitiveKind::ViewportTexture` dengan `resourceHandleId = textureHandleId` serta mengembalikan `localMousePos` relatif terhadap sudut kiri-atas slot.
 - **`pixelCanvas` *(Phase 7C)*:** Kanvas piksel **100% GPU-agnostic** untuk *micro-editor* berbasis grid (`gridWidth × gridHeight`). Menggambar latar `theme.bgCanvas`, memancarkan `DrawPrimitiveKind::ViewportTexture` (`p0 = {0, 0}`, `p1 = {1, 1}`, `resourceHandleId = textureHandleId`) bila `textureHandleId != 0u`, border fokus/hover, serta **border sel hover** (`theme.accentHover`, terklip ke `nodeIdx`) ketika `hovered && pixelValid`. Memetakan posisi mouse lokal ke koordinat integer `(pixelX, pixelY)` yang di-clamp aman (tahan NaN/Inf) dan mengembalikan flag siklus interaksi `pressed`/`held`/`released` agar pemanggil dapat menggabungkan satu sapuan drag menjadi satu transaksi Undo.
 - **`beginGraphCanvas` / `graphNode` / `graphEdge` / `endGraphCanvas`:**
   - `beginGraphCanvas` memancarkan primitif latar **`DrawPrimitiveKind::DotGrid`** (`p0 = state.pan`, `p1 = {20.0f * state.zoom, 1.25f}`, `color = theme.borderSubtle`).
   - *Zoom* via scroll wheel di-*clamp* ke `[0.25f, 4.0f]`.
   - *Pan* dengan drag tombol mouse tengah/kanan, atau drag tombol kiri pada area kosong canvas (`nodeClaimedLeftPress == false`).
-  - `graphNode` memiliki overload `GraphNodeDesc` untuk header berwarna (`headerColor` / `useCustomHeaderColor`, default `theme.accentPrimary`) setinggi `26px * safeZoom`, teks sekunder opsional **`subtitle`** di bawah header (`theme.textSecondary`, dirender bila `screenRect.height > headerH + 8.0f`), serta titik port bundar input/output (`hasInputPort`, `hasOutputPort`). Node mengklaim klik kiri terlebih dahulu (mengembalikan **`clicked = true`** pada frame *mouse press* tersebut), menggeser `position` dalam koordinat dunia canvas (dibagi `safeZoom`), dan menghormati blokir area `openMenuRect`.
+  - `graphNode` menggabungkan bayangan **`SoftShadow`**, header **`GradientRoundedRect`** (*top-rounded*, memakai `headerColor` / `headerColorBottom` atau default `theme.accentPrimary`), **`headerIcon` (`UiIconId`)**, judul **`UiFontStyle::Heading`**, teks sekunder opsional **`subtitle`** di bawah header (`theme.textSecondary`, dirender bila `screenRect.height > headerH + 8.0f`), serta titik port bundar input/output (`hasInputPort`, `hasOutputPort`). Node mengklaim klik kiri terlebih dahulu (mengembalikan **`clicked = true`** pada frame *mouse press* tersebut), menggeser `position` dalam koordinat dunia canvas (dibagi `safeZoom`), dan menghormati blokir area `openMenuRect` / overlay aktif.
   - `graphEdge` memancarkan primitif `DrawPrimitiveKind::BezierEdge` dengan titik kontrol kubik horizontal di antara `fromPos` dan `toPos`.
 
 ---
@@ -761,7 +884,7 @@ int main() {
 
 ## 9. Status Verifikasi
 
-Unit test [tests/ui_tests.cpp](../../tests/ui_tests.cpp) (`aru_ui_tests`) terverifikasi **12/12 PASS** (100% ***headless*** tanpa window maupun GPU):
+Unit test [tests/ui_tests.cpp](../../tests/ui_tests.cpp) (`aru_ui_tests`) terverifikasi **14/14 PASS** (100% ***headless*** tanpa window maupun GPU):
 
 1. `ui.WidgetId and TextMetrics`
 2. `ui.TextMetrics proportional measurement`
@@ -775,6 +898,8 @@ Unit test [tests/ui_tests.cpp](../../tests/ui_tests.cpp) (`aru_ui_tests`) terver
 10. `ui.CollapsingHeader, SearchBox, SliderFloatRow, DotGrid, and colored GraphNode`
 11. `ui.graphNode subtitle and clicked edge` *(Phase 7B)*
 12. `ui.pixelCanvas coordinate mapping, drag, and hover border` *(Phase 7C)*
+13. `ui.UiIconId, UiFontStyle, and ThemeTokens fontMetrics` *(UI Visual Polish Pass)*
+14. `ui.polish primitives, segmentedControl, dropdown, scrollRegion, overlayPanel, tooltip, and badge` *(UI Visual Polish Pass)*
 
 Seluruh tipe utama diverifikasi dengan `static_assert`: `PinnedDataClass<UiContext>` serta `!std::is_polymorphic_v<...>` pada `WidgetId`, `Color`, `UiDrawCommand`, `TextMetrics`, `ThemeTokens`, `SizeSpec`, `LayoutNodeDesc`, `LayoutNode`, `LayoutTree`, `CommandPayload`, `Command`, `CommandHandler`, `CommandHistory`, `UiContext`, dan `handle::UiContext`.
 

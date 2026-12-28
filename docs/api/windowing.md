@@ -19,7 +19,7 @@ Seluruh lima partisi di bawah diekspor ulang oleh [engine/modules/core/lib.cppm]
 
 | Partisi | Namespace | File Interface (`.cppm`) | File Implementasi (`.cpp`) | Isi Utama |
 | :--- | :--- | :--- | :--- | :--- |
-| `aru.core:windowing.Event` | `aru::windowing` | [event.cppm](../../engine/modules/core/windowing/event.cppm) | — (*interface-only*) | `KeyCode`, `MouseButton`, `KeyModifier`, `KeyModifierFlagBits`, `EventType` (termasuk `TextInput`), `infiniteWaitMs`, `Event` |
+| `aru.core:windowing.Event` | `aru::windowing` | [event.cppm](../../engine/modules/core/windowing/event.cppm) | — (*interface-only*) | `KeyCode` (termasuk `Delete = 64`), `MouseButton`, `KeyModifier`, `KeyModifierFlagBits`, `EventType` (termasuk `TextInput`), `infiniteWaitMs`, `Event` |
 | `aru.core:windowing.Input` | `aru::windowing` | [input.cppm](../../engine/modules/core/windowing/input.cppm) | [input.cpp](../../engine/sources/core/windowing/input.cpp) | `InputState` (*OS-agnostic*) |
 | `aru.core:windowing.DynLib` | `aru::windowing` | [dynlib.cppm](../../engine/modules/core/windowing/dynlib.cppm) | [dynlib_win32.cpp](../../engine/sources/core/windowing/win32/dynlib_win32.cpp) | `DynLib`, `DynLibOwner`, `loadDynLib()`, `handle::DynLib` |
 | `aru.core:windowing.Window` | `aru::windowing` | [window.cppm](../../engine/modules/core/windowing/window.cppm) | [window_win32.cpp](../../engine/sources/core/windowing/win32/window_win32.cpp) | `WindowExtent`, `WindowFlag`, `WindowFlagBits`, `WindowDesc`, `NativeSurfaceHandle`, `Window`, `WindowOwner`, `handle::Window` |
@@ -156,7 +156,8 @@ enum class KeyCode : uint32_t {
     RightControl = 61,
     LeftAlt      = 62,
     RightAlt     = 63,
-    Count        = 64
+    Delete       = 64,
+    Count        = 65
 };
 ```
 
@@ -436,6 +437,7 @@ class Window {
     uint32_t            id{0u};
     void*               nativeHandle{};
     void*               nativeInstance{};
+    void*               nativeIcon{};
     std::string         title{};
     WindowExtent        clientExtent{};
     bool                closeRequested{false};
@@ -478,6 +480,7 @@ namespace handle {
         [[nodiscard]] uint32_t                id() const noexcept;
         [[nodiscard]] std::string_view        title() const noexcept;
         [[nodiscard]] aru::base::Result<void> setTitle(std::string_view newTitle);
+        [[nodiscard]] aru::base::Result<void> setIconRgba8(uint32_t width, uint32_t height, std::span<const std::byte> rgba8Pixels);
         [[nodiscard]] WindowExtent            extent() const noexcept;
         [[nodiscard]] bool                    shouldClose() const noexcept;
         void                                  requestClose() noexcept;
@@ -504,6 +507,10 @@ namespace handle {
   - `InvalidArgument` jika `newTitle` bukan UTF-8 valid atau mengandung `'\0'` tersemat.
   - `PlatformFailure` (dengan `nativeCode` error OS) jika `SetWindowTextW` gagal.
   - String `title()` hanya diperbarui jika panggilan OS berhasil.
+- **`setIconRgba8(width, height, rgba8Pixels)`:**
+  - Validasi *overflow-safe*: mengembalikan `InvalidState` bila `nativeHandle == nullptr`, `InvalidArgument` bila `width == 0` / `height == 0` atau `(rgba8Pixels.size() % 4 != 0)` / `(uint64_t(width) * uint64_t(height) != rgba8Pixels.size() / 4)`.
+  - Bila dimensi melebihi `64×64`, melakukan *box-downsample* proporsional dengan bobot alpha (*alpha-premultiplied averaging*, dimensi terjaga di rentang `[1, 64]`).
+  - Pada backend Win32: membuat DIB section BGRA 32-bit dan mask bitmap 1-bit, membentuk ikon via `CreateIconIndirect`, selalu melakukan cleanup objek GDI (`ReleaseDC`, `DeleteObject(hMask)`, `DeleteObject(hColor)`) di seluruh jalur, memasang `ICON_SMALL` & `ICON_BIG` lewat `WM_SETICON`, serta membebaskan ikon lama/terakhir dengan `DestroyIcon` (baik saat penggantian maupun di `Window::~Window()`). Kegagalan GDI/`CreateIconIndirect` mengembalikan `PlatformFailure`.
 - **`show()` / `hide()`:** Memanggil `ShowWindow(..., SW_SHOW / SW_HIDE)` dan memperbarui flag `visible` secara langsung.
 - **`requestClose()`:** Menyetel `closeRequested = true` tanpa menghancurkan window secara langsung; aplikasi memeriksa `shouldClose()` di akhir/awal loop frame.
 - **`nativeSurfaceHandle()`:** Mengembalikan pasangan opaque `{ platform, displayOrInstance, windowOrSurface }` untuk dikonsumsi oleh `aru.core:graphics.Surface` di unit implementasi `.cpp` (Phase 3+).
@@ -615,12 +622,12 @@ namespace handle {
 - **DPI Awareness:** Ketika `WindowFlag::HighDpi` aktif, `enablePerMonitorDpiAwarenessOnce()` berjalan maksimal satu kali per proses (`std::atomic<bool>`), mengambil `SetProcessDpiAwarenessContext` secara dinamis dari `user32.dll`, dan meminta mode *Per-Monitor Aware v2* (`-4`). Bila API tidak tersedia, panggilan diabaikan tanpa error fatal.
 - **Ukuran Client & Minimize:** `WM_SIZE` menganggap window minimized bila `wParam == SIZE_MINIMIZED || width == 0u || height == 0u`. Transisi masuk minimize hanya memancarkan satu `WindowMinimized`; transisi keluar minimize memancarkan `WindowRestored` diikuti `WindowResized` dengan dimensi client terbaru.
 - **Scroll Wheel:** `WM_MOUSEWHEEL` dan `WM_MOUSEHWHEEL` mengonversi koordinat layar menjadi koordinat client (`ScreenToClient`) serta menormalkan delta dengan membagi `120.0f`.
-- **Tombol Keyboard & Modifier:** `mapVirtualKey` memetakan huruf `A–Z`, angka `0–9`, `F1–F12`, navigasi/kontrol utama, serta membedakan `Left`/`Right` untuk `Shift` (melalui `MapVirtualKeyW`), `Control`, dan `Alt` (melalui flag extended key).
+- **Tombol Keyboard & Modifier:** `mapVirtualKey` memetakan huruf `A–Z`, angka `0–9`, `F1–F12`, navigasi/kontrol utama (termasuk `VK_DELETE` → `KeyCode::Delete = 64`), serta membedakan `Left`/`Right` untuk `Shift` (melalui `MapVirtualKeyW`), `Control`, dan `Alt` (melalui flag extended key).
 - **Input Teks Unicode (`WM_CHAR` → `EventType::TextInput`):** `WindowInternal::handleChar()` menyaring karakter kontrol (`unit < 0x20u` atau `unit == 0x7Fu`, sembari mereset `pendingHighSurrogate`), menyimpan *high surrogate* UTF-16 (`0xD800u..0xDBFFu`) pada `Window::pendingHighSurrogate`, lalu menggabungkannya dengan *low surrogate* (`0xDC00u..0xDFFFu`) menjadi scalar Unicode 21-bit (`0x10000u + (((high - 0xD800u) << 10u) | (low - 0xDC00u))`) di field `Event::codepoint`. Pasangan *low surrogate* yatim tanpa *high surrogate* diabaikan secara aman.
 
 ### 7.4 Status Verifikasi
 
-Unit test [tests/core_windowing_tests.cpp](../../tests/core_windowing_tests.cpp) (`aru_core_windowing_tests`) terverifikasi **8/8 PASS** (termasuk `windowing.waitEvents and TextInput event`).
+Unit test [tests/core_windowing_tests.cpp](../../tests/core_windowing_tests.cpp) (`aru_core_windowing_tests`) terverifikasi **10/10 PASS** (termasuk `windowing.waitEvents and TextInput event`, `windowing.KeyCode Delete enum value and InputState round-trip`, dan `windowing.Window setIconRgba8 validation and downsampling`).
 
 ---
 

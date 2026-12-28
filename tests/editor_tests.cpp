@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -961,18 +962,35 @@ ARU_TEST("editor.OpsiC preview lifecycle, behavior Undo/Redo, dirty flag, and To
         ARU_EXPECT(hasTextContaining(uiCtx, "Mode: Hold"));
         ARU_EXPECT(hasTextContaining(uiCtx, holdSub));
 
-        math::Rect modeHoldRect{};
-        bool       foundModeHold = false;
-        for (const ui::UiDrawCommand& cmd : uiCtx.drawCommands()) {
-            if (cmd.kind == ui::DrawPrimitiveKind::TextGlyph && uiCtx.commandText(cmd) == "Mode: Hold") {
-                modeHoldRect  = cmd.bounds;
-                foundModeHold = true;
-                break;
+        const auto findModeHoldCmd = [&]() -> std::optional<ui::UiDrawCommand> {
+            for (const ui::UiDrawCommand& cmd : uiCtx.drawCommands()) {
+                if (cmd.kind == ui::DrawPrimitiveKind::TextGlyph && uiCtx.commandText(cmd) == "Mode: Hold") {
+                    return cmd;
+                }
+            }
+            return std::nullopt;
+        };
+
+        auto modeHoldCmd = findModeHoldCmd();
+        ARU_EXPECT(modeHoldCmd.has_value());
+        if (modeHoldCmd.has_value()) {
+            // Inspector content is inside InspectorScroll; scroll down so "Mode: Hold" enters clipRect before clicking.
+            const ui::WidgetId inspectorScrollId = ui::makeWidgetId("InspectorScroll", ui::makeWidgetId("RightPanel", ui::makeWidgetId("MiddleArea")));
+            const auto         scrollRect        = uiCtx.findWidgetRect(inspectorScrollId);
+            if (scrollRect.has_value() && !modeHoldCmd->clipRect.contains(modeHoldCmd->bounds.center())) {
+                const math::Vec2 sc = scrollRect->center();
+                const std::array<aru::windowing::Event, 2> scrollDownEv{{
+                    {.type = aru::windowing::EventType::MouseMoved, .mouseX = static_cast<int32_t>(sc.x), .mouseY = static_cast<int32_t>(sc.y)},
+                    {.type = aru::windowing::EventType::MouseScrolled, .scrollDeltaY = -20.0f}
+                }};
+                static_cast<void>(runFrame(scrollDownEv));
+                modeHoldCmd = findModeHoldCmd();
+                ARU_EXPECT(modeHoldCmd.has_value());
             }
         }
-        ARU_EXPECT(foundModeHold);
-        if (foundModeHold) {
-            static_cast<void>(clickRectCenter(modeHoldRect));
+        if (modeHoldCmd.has_value()) {
+            ARU_EXPECT(modeHoldCmd->clipRect.contains(modeHoldCmd->bounds.center()));
+            static_cast<void>(clickRectCenter(modeHoldCmd->bounds));
             static_cast<void>(runFrame({}));
 
             const engine::BehaviorNode* afterToggle = state.scene.behaviorGraph().findNode(holdNodeId);
@@ -1305,6 +1323,118 @@ ARU_TEST("editor.SpriteMicroEditor, material Undo/Redo, and shader hot-reload UI
         ARU_EXPECT(hasTextContaining(uiCtx, "[ERR]"));
         ARU_EXPECT(hasTextContaining(uiCtx, "mesh3d.slang"));
         ARU_EXPECT(hasTextContaining(uiCtx, "grid3d.slang"));
+    }
+}
+
+ARU_TEST("editor.LayoutConfig, SettingsPopover, and polish draw primitives") {
+    constexpr uint64_t viewportTexId = 42u;
+    const math::Rect   viewport{0.0f, 0.0f, 1280.0f, 720.0f};
+
+    ed::EditorWorkspaceState state{};
+    ARU_EXPECT(ed::initEditorWorkspace(state).has_value());
+
+    // Default EditorLayoutConfig placement contract.
+    ARU_EXPECT_EQ(state.layoutConfig.refreshModePlacement, ed::ControlPlacement::SettingsPopover);
+    ARU_EXPECT_EQ(state.layoutConfig.themePlacement, ed::ControlPlacement::SettingsPopover);
+    ARU_EXPECT_EQ(state.layoutConfig.profilePlacement, ed::ControlPlacement::TopBar);
+
+    auto uiOwnerRes = ui::createUiContext(ui::darkDefaultTheme());
+    ARU_EXPECT(uiOwnerRes.has_value());
+    if (!uiOwnerRes.has_value()) {
+        return;
+    }
+    ui::UiContextOwner         uiOwner = std::move(uiOwnerRes.value());
+    ui::handle::UiContext      uiCtx{*uiOwner};
+    const ed::EditorFrameStats stats{.gpuDrawCalls = 2u};
+
+    const auto runFrame = [&](std::span<const aru::windowing::Event> events) -> ed::EditorBuildResult {
+        uiCtx.feedEvents(events);
+        uiCtx.beginFrame(viewport, 1.0f / 60.0f);
+        const ed::EditorBuildResult res = ed::buildEditorWorkspace(uiCtx, state, viewportTexId, stats);
+        uiCtx.endFrame();
+        return res;
+    };
+
+    const auto findTextRect = [&](std::string_view exactText, math::Rect& outRect) -> bool {
+        for (const ui::UiDrawCommand& cmd : uiCtx.drawCommands()) {
+            if (cmd.kind == ui::DrawPrimitiveKind::TextGlyph && uiCtx.commandText(cmd) == exactText) {
+                outRect = cmd.bounds;
+                return true;
+            }
+        }
+        return false;
+    };
+
+    // Frame 1: cache rects; verify polish primitives and clean default TopBar.
+    static_cast<void>(runFrame({}));
+    ARU_EXPECT(countDrawCommandsOfKind(uiCtx, ui::DrawPrimitiveKind::Icon) > static_cast<size_t>(0u));
+    ARU_EXPECT(countDrawCommandsOfKind(uiCtx, ui::DrawPrimitiveKind::SoftShadow) > static_cast<size_t>(0u));
+    ARU_EXPECT(countDrawCommandsOfKind(uiCtx, ui::DrawPrimitiveKind::GradientRoundedRect) > static_cast<size_t>(0u));
+
+    const ui::WidgetId topBarId   = ui::makeWidgetId("TopBar");
+    const ui::WidgetId settingsId = ui::makeWidgetId("Settings", topBarId);
+    const auto         topBarRect = uiCtx.findWidgetRect(topBarId);
+    const auto         settingsRt = uiCtx.findWidgetRect(settingsId);
+    ARU_EXPECT(topBarRect.has_value() && !topBarRect->empty());
+    ARU_EXPECT(settingsRt.has_value() && !settingsRt->empty());
+    if (!topBarRect || !settingsRt) {
+        return;
+    }
+
+    ARU_EXPECT(!hasExactTextInRect(uiCtx, "Auto", *topBarRect));
+    ARU_EXPECT(!hasExactTextInRect(uiCtx, "60Hz", *topBarRect));
+    ARU_EXPECT(!hasExactTextInRect(uiCtx, "Uncapped", *topBarRect));
+    ARU_EXPECT(!hasExactTextInRect(uiCtx, "Theme", *topBarRect));
+
+    // Click Settings button -> SettingsPopover opens with refresh & theme controls.
+    const math::Vec2 sc = settingsRt->center();
+    const std::array<aru::windowing::Event, 2> pressSettings{{
+        {.type = aru::windowing::EventType::MouseMoved, .mouseX = static_cast<int32_t>(sc.x), .mouseY = static_cast<int32_t>(sc.y)},
+        {.type = aru::windowing::EventType::MouseButtonDown, .mouseButton = aru::windowing::MouseButton::Left}
+    }};
+    const std::array<aru::windowing::Event, 1> mouseUp{{
+        {.type = aru::windowing::EventType::MouseButtonUp, .mouseButton = aru::windowing::MouseButton::Left}
+    }};
+    static_cast<void>(runFrame(pressSettings));
+    static_cast<void>(runFrame(mouseUp));
+    ARU_EXPECT(state.settingsPopoverOpen);
+
+    // Extra frame so SettingsPopover child widgets populate prevFrameRects.
+    static_cast<void>(runFrame({}));
+    const auto popoverRect = uiCtx.findWidgetRect(ui::makeWidgetId("SettingsPopover"));
+    ARU_EXPECT(popoverRect.has_value() && !popoverRect->empty());
+    if (popoverRect.has_value()) {
+        ARU_EXPECT(hasExactTextInRect(uiCtx, "Auto", *popoverRect));
+        ARU_EXPECT(hasExactTextInRect(uiCtx, "60Hz", *popoverRect));
+        ARU_EXPECT(hasExactTextInRect(uiCtx, "Uncapped", *popoverRect));
+        ARU_EXPECT(hasExactTextInRect(uiCtx, "Dark", *popoverRect));
+        ARU_EXPECT(hasExactTextInRect(uiCtx, "Wireframe", *popoverRect));
+    }
+
+    // Click "60Hz" inside SettingsPopover -> uiCtx.refreshMode() == UiRefreshMode::PowerSaver.
+    math::Rect hzRect{};
+    ARU_EXPECT(findTextRect("60Hz", hzRect));
+    if (!hzRect.empty()) {
+        const math::Vec2 hc = hzRect.center();
+        const std::array<aru::windowing::Event, 2> press60{{
+            {.type = aru::windowing::EventType::MouseMoved, .mouseX = static_cast<int32_t>(hc.x), .mouseY = static_cast<int32_t>(hc.y)},
+            {.type = aru::windowing::EventType::MouseButtonDown, .mouseButton = aru::windowing::MouseButton::Left}
+        }};
+        static_cast<void>(runFrame(press60));
+        static_cast<void>(runFrame(mouseUp));
+        ARU_EXPECT_EQ(uiCtx.refreshMode(), ui::UiRefreshMode::PowerSaver);
+    }
+
+    // Changing layoutConfig.refreshModePlacement to TopBar immediately renders Auto/60Hz/Uncapped in TopBar.
+    state.settingsPopoverOpen               = false;
+    state.layoutConfig.refreshModePlacement = ed::ControlPlacement::TopBar;
+    static_cast<void>(runFrame({}));
+    const auto topBarRectUpdated = uiCtx.findWidgetRect(topBarId);
+    ARU_EXPECT(topBarRectUpdated.has_value() && !topBarRectUpdated->empty());
+    if (topBarRectUpdated.has_value()) {
+        ARU_EXPECT(hasExactTextInRect(uiCtx, "Auto", *topBarRectUpdated));
+        ARU_EXPECT(hasExactTextInRect(uiCtx, "60Hz", *topBarRectUpdated));
+        ARU_EXPECT(hasExactTextInRect(uiCtx, "Uncapped", *topBarRectUpdated));
     }
 }
 

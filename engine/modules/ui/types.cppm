@@ -74,14 +74,58 @@ export namespace aru::ui {
         [[nodiscard]] constexpr bool operator==(const Color&) const noexcept = default;
     };
 
+    enum class UiFontStyle : uint32_t {
+        Body      = 0,
+        Heading   = 1,
+        MonoSmall = 2
+    };
+
+    enum class UiIconId : uint32_t {
+        None         = 0,
+        Creator      = 1,
+        Builder      = 2,
+        Systems      = 3,
+        Select       = 4,
+        Move         = 5,
+        Rotate       = 6,
+        Scale        = 7,
+        Play         = 8,
+        Pause        = 9,
+        Stop         = 10,
+        Undo         = 11,
+        Redo         = 12,
+        Eye          = 13,
+        EyeOff       = 14,
+        Search       = 15,
+        Cube         = 16,
+        Pyramid      = 17,
+        Sphere       = 18,
+        Camera       = 19,
+        Light        = 20,
+        Sprite       = 21,
+        Settings     = 22,
+        Palette      = 23,
+        Refresh      = 24,
+        ChevronRight = 25,
+        ChevronDown  = 26,
+        Plus         = 27,
+        Trash        = 28,
+        Node         = 29,
+        Layers       = 30,
+        Check        = 31
+    };
+
     enum class DrawPrimitiveKind : uint32_t {
-        Rect            = 0,
-        RoundedRect     = 1,
-        Border          = 2,
-        BezierEdge      = 3,
-        TextGlyph       = 4,
-        ViewportTexture = 5,
-        DotGrid         = 6
+        Rect                = 0,
+        RoundedRect         = 1,
+        Border              = 2,
+        BezierEdge          = 3,
+        TextGlyph           = 4,
+        ViewportTexture     = 5,
+        DotGrid             = 6,
+        GradientRoundedRect = 7,
+        SoftShadow          = 8,
+        Icon                = 9
     };
 
     struct UiDrawCommand {
@@ -89,6 +133,7 @@ export namespace aru::ui {
         aru::math::Rect   bounds{};
         aru::math::Rect   clipRect{};
         Color             color{};
+        Color             colorBottom{0.0f, 0.0f, 0.0f, 0.0f};
         float             cornerRadius{0.0f};
         float             thickness{1.0f};
         aru::math::Vec2   p0{};
@@ -98,6 +143,8 @@ export namespace aru::ui {
         uint64_t          resourceHandleId{0u};
         uint32_t          textOffset{0u};
         uint32_t          textLength{0u};
+        UiIconId          iconId{UiIconId::None};
+        UiFontStyle       fontStyle{UiFontStyle::Body};
     };
 
     enum class UiRefreshMode : uint32_t {

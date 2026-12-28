@@ -59,6 +59,10 @@ export namespace aru::ui {
         float                 gap{0.0f};
         LayoutAlign           crossAlign{LayoutAlign::Stretch};
         bool                  clipsChildren{true};
+        bool                  scrollableY{false};
+        float                 scrollOffsetY{0.0f};
+        bool                  isFloating{false};
+        aru::math::Rect       floatingRect{};
     };
 
     struct LayoutNode {
@@ -69,6 +73,7 @@ export namespace aru::ui {
         uint32_t        nextSibling{aru::base::invalidIndex};
         aru::math::Vec2 intrinsicSize{};
         aru::math::Vec2 measuredSize{};
+        float           contentMainSize{0.0f};
         aru::math::Rect computedRect{};
         aru::math::Rect clipRect{};
     };
@@ -76,6 +81,7 @@ export namespace aru::ui {
     class LayoutTree {
         std::vector<LayoutNode> nodes{};
         std::vector<uint32_t>   openStack{};
+        aru::math::Rect         rootClipBounds{};
 
         void measureNode(uint32_t index) noexcept;
         void arrangeNode(uint32_t index, aru::math::Rect rect, aru::math::Rect parentClip) noexcept;

@@ -10,7 +10,7 @@ Arunimesta memisahkan dengan tegas antara **waktu mengedit scene** (*authoring*)
 
 | Mode Eksekusi | Lokasi & Pemicu | Kondisi Simulasi & Viewport | Perilaku Data & Isolasi |
 | :--- | :--- | :--- | :--- |
-| **`Editing`** *(default)* | Awal membuka `aru_editor.exe`, atau setelah **`Stop`** | Viewport **beku** (*frozen*); `stepBehaviorSimulation()` langsung kembali tanpa mengeksekusi node. Di mode refresh `Auto`, loop utama memanggil `waitEvents(250u)` saat `ui.refreshHint() == Idle` sehingga pemakaian CPU/GPU **~0%** saat diam. | Aman untuk *ray-picking*, *gizmo dragging* (`Sel`/`Mov`/`Rot`/`Scl`), edit komponen di `Inspector`, serta edit graf *Visual Behavior* dengan Undo/Redo deterministik. |
+| **`Editing`** *(default)* | Awal membuka `aru_editor.exe`, atau setelah **`Stop`** | Viewport **beku** (*frozen*); `stepBehaviorSimulation()` langsung kembali tanpa mengeksekusi node. Di mode refresh `Auto` (default di popover **`Settings`** → ikon gear kanan `TopBar`), loop utama memanggil `waitEvents(250u)` saat `ui.refreshHint() == Idle` sehingga pemakaian CPU/GPU **~0%** saat diam. | Aman untuk *ray-picking*, *gizmo dragging* (`Sel`/`Mov`/`Rot`/`Scl`), edit komponen di `Inspector`, serta edit graf *Visual Behavior* dengan Undo/Redo deterministik. |
 | **`Preview` / `Pause` / `Stop`** | Toolbar `TopBar` (`Preview`, `Pause`, `Stop`), dock `Visual Behavior`, & menu `Scene` (`Preview / Pause` / `Stop Preview`) | **`Previewing`**: `stepBehaviorSimulation()` menjalankan `FixedStepClock` + `evaluateBehaviorStep()` secara langsung di dalam Editor Viewport (`requestContinuousRefresh()` aktif). **`Paused`**: simulasi berhenti pada frame terakhir tanpa mereset scene. **`Stop`**: menghentikan simulasi dan mengembalikan state. | Sebelum masuk `Previewing` dari `Editing`, editor menyimpan **snapshot in-memory `.arucsn`** (`EditorWorkspaceState::previewSnapshotArucsn`). Saat `Stop`, snapshot dideserialisasi kembali ke `Scene` sementara lalu di-`swap()` agar **seluruh posisi, rotasi, skala, warna, dan visibilitas kembali persis seperti semula** tanpa menyentuh file disk maupun riwayat Undo. |
 | **`Play Scene` / `Stop Game`** | Tombol **`Play Scene`** / **`Stop Game`** di `TopBar` dan menu `Scene -> Play Scene (Window)` | Editor menyimpan scene aktif ke **`%TEMP%\aru_editor_play.arucsn`** (fallback `aru_editor_play.arucsn` bila `%TEMP%` kosong), lalu **`RuntimeProcessLauncher`** (Win32 `CreateProcessW`) meluncurkan proses terpisah **`aru_sandbox.exe --scene "<path.arucsn>"`** (path disuntikkan via `ARU_RUNTIME_EXECUTABLE`). | Game berjalan di **jendela standalone terpisah** (`Arunimesta Runtime — <sceneName>`) dengan **0 byte** tooling (`aru.ui`, `aru.editor`, `stb_truetype`). **Crash-isolated**: kegagalan runtime tidak menjatuhkan `aru_editor.exe`. Tombol berubah menjadi **`Stop Game`** selama `pollRunning()` bernilai `true`. |
 
@@ -78,7 +78,7 @@ Arunimesta memilih strategi eksekusi berdasarkan lapisan agar tetap ringan tanpa
 
 ---
 
-## 5. Perjalanan Pengguna 3 Mode (*Progressive Disclosure*)
+## 5. Perjalanan Pengguna 3 Mode (*Progressive Disclosure*) & Kontrol Cepat
 
 Arunimesta menjaga satu jendela editor yang sama namun menyesuaikan panel untuk tiga tingkat kedalaman pengguna:
 
@@ -93,6 +93,24 @@ Arunimesta menjaga satu jendela editor yang sama namun menyesuaikan panel untuk 
    - Menginspeksi dan mengaktifkan/menonaktifkan 5 pass live `RenderGraph` (`Scene3DPass`, `Grid3DPass`, `Gizmo3DPass`, `Sprite2DPass`, `UiComposite`) melalui panel kiri dan tab **`Render Graph`**.
    - Memantau alokasi VRAM, `allocationCount`, `drawCommands`, dan `validationErrors` / `validationWarnings` di tab **`Memory Budget`**, serta menguji profil target (`Portable` vs `Vulkan`).
 
+### Popover `Settings` & Penempatan Kontrol Modular
+
+- Secara default, kontrol **`Auto / 60Hz / Uncapped`** (*Refresh Rate*) dan **`Theme` (`Dark / Wireframe`)** dipindahkan ke **popover `Settings`** (dibuka dari tombol **ikon gear** di sisi kanan `TopBar`), sementara pemilih profil **`Portable / Vulkan`** tetap di `TopBar` agar toolbar utama lebih lapang.
+- Di dalam popover `Settings` tersedia dua toggle penempatan modular (**`Show Refresh in TopBar`** dan **`Show Theme in TopBar`**) untuk mengubah `EditorLayoutConfig` secara instan tanpa me-restart editor.
+
+### Global Keyboard Shortcuts
+
+Ditangani terpusat di [apps/editor/sources/main.cpp](../apps/editor/sources/main.cpp) dengan guard fokus agar tidak mengganggu pengetikan di input teks:
+
+| Shortcut | Aksi | Syarat Konteks Aktif |
+| :--- | :--- | :--- |
+| **`Ctrl+Z`** | Undo command terakhir (`CommandHistory::undo()`) | Aktif selama tidak menekan `Shift` |
+| **`Ctrl+Y`** / **`Ctrl+Shift+Z`** | Redo command (`CommandHistory::redo()`) | Global saat workspace aktif |
+| **`Ctrl+S`** | Simpan scene aktif ke `.arucsn` (`saveActiveScene()`) | Global saat workspace aktif |
+| **`F5`** | Toggle **`Play Scene`** / **`Stop Game`** (`aru_sandbox.exe`) | Global saat workspace aktif |
+| **`Q`** / **`W`** / **`E`** / **`R`** | Pilih tool viewport: **`Select`** / **`Move`** / **`Rotate`** / **`Scale`** | Hanya saat `PreviewState::Editing`, tanpa `Ctrl`, dan tidak fokus input teks (`!ui.focusedId().isValid()`) |
+| **`Delete`** | Hapus entitas terpilih (`deleteEntity()`) | Hanya saat `PreviewState::Editing`, tanpa `Ctrl`, entitas masih hidup, dan tidak fokus input teks (`!ui.focusedId().isValid()`) |
+
 ---
 
 ## 6. Fitur *Authoring* & Iterasi Cepat (**Implemented in Phase 7C**)
@@ -103,10 +121,10 @@ Alur **Opsi 1 + Opsi C** kini diperkaya langsung di dalam `aru_editor.exe` tanpa
 - ***3D Material Authoring* (`Inspector -> Material`):** *Implemented in Phase 7C.* Menyunting warna dasar (`White`/`Cyan`/`Gold`/`Coral`/`Green`/`Slate`) dan `Rim Power` (`0.5..8.0`) untuk `MeshRendererComponent` dengan Undo/Redo (`cmdSetEntityMaterial = 20u`) dan integrasi *dirty flag* (`*`).
 - ***Live Shader Hot-Reload* (`Builder -> Shaders` & `Assets -> Reload Shaders`):** *Implemented in Phase 7C.* Mendukung reload manual (**`Reload Shaders`**) maupun pemantauan otomatis (**`Auto-Watch`**, interval polling `0.5s`) menggunakan alur **`slangc` → `AssetRegistry::loadSync()` → `reloadPipelines()` / `reloadPipeline()` → `deferDestroyPipeline()`** (`TimelineSemaphore`). Pipeline baru dikompilasi penuh terlebih dahulu; bila gagal, diagnostik tersanitasi ditampilkan di `Builder -> Shaders` sementara pipeline lama tetap berjalan aman.
 
-### Milestone Alur Berikutnya
+### Status Penyempurnaan & Milestone Alur Berikutnya
 
-- **`Project Hub`:** Layar pembuka ringkas untuk memilih, membuat, atau membuka proyek `.arucsn`/folder aset sebelum masuk ke ruang kerja editor.
-- ***UI Visual Polish Pass* (opsional, Phase 7D+):** Penyempurnaan kenyamanan visual, shortcut keyboard tambahan, dan konsistensi tipografi/ikon setelah demo game mini berjalan stabil.
+- ***UI Visual Polish Pass* (Selesai & Terverifikasi):** Tipografi 3 skala `EditorFontSet`, 31 ikon vektor SDF analitis, primitif GPU 96 byte (`GradientRoundedRect`, `SoftShadow`, `Icon`), ikon jendela `window.setIconRgba8(...)` dari `assets/icon.png`, global keyboard shortcuts, modularisasi `aru.editor:Panels`, dan popover `Settings` berbasis `EditorLayoutConfig`. Detail di [ui-polish-spec.md](ui-polish-spec.md).
+- **`Project Hub` *(Opsional berikutnya)*:** Layar pembuka ringkas untuk memilih, membuat, atau membuka proyek `.arucsn`/folder aset sebelum masuk ke ruang kerja editor.
 
 ---
 
@@ -116,6 +134,7 @@ Alur **Opsi 1 + Opsi C** kini diperkaya langsung di dalam `aru_editor.exe` tanpa
 - [Visi Produk](vision.md) — Filosofi *Low Floor, No Ceiling* & 4 pilar Arunimesta
 - [Arsitektur Besar](architecture.md) — Lapisan runtime vs tooling & isolasi facade `aru`
 - [Arsitektur `aru.ui` & `aru.editor`](ui-editor-architecture.md) — Desain workspace 3 mode & `ThemeTokens`
+- [Spesifikasi UI Visual Polish Pass](ui-polish-spec.md) — Status *Implemented & Verified*, `EditorFontSet`, ikon SDF, & `EditorLayoutConfig`
 - [Referensi API Engine](api/engine.md) — `BehaviorGraph`, `evaluateBehaviorStep()`, & `.arucsn`
 - [Referensi API Editor](api/editor.md) — `PreviewState`, `RuntimeProcessLauncher`, & command `cmdAddBehaviorNode`..`cmdUpdateBehaviorNode`
 - [Referensi API UI](api/ui.md) — `GraphNodeDesc::subtitle` & `GraphNodeResult::clicked`

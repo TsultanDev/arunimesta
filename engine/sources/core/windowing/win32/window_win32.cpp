@@ -1,8 +1,11 @@
 module;
 #include "win32_internal.hpp"
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -135,6 +138,8 @@ namespace aru::windowing {
                     return KeyCode::Tab;
                 case VK_BACK:
                     return KeyCode::Backspace;
+                case VK_DELETE:
+                    return KeyCode::Delete;
                 case VK_LEFT:
                     return KeyCode::Left;
                 case VK_RIGHT:
@@ -192,6 +197,10 @@ namespace aru::windowing {
             DestroyWindow(hwnd);
             nativeHandle = nullptr;
         }
+        if (nativeIcon != nullptr) {
+            DestroyIcon(static_cast<HICON>(nativeIcon));
+            nativeIcon = nullptr;
+        }
         eventSink = nullptr;
     }
 
@@ -222,6 +231,177 @@ namespace aru::windowing {
         }
 
         baseWindow.title.assign(newTitle);
+        return {};
+    }
+
+    aru::base::Result<void> handle::Window::setIconRgba8(uint32_t width, uint32_t height, std::span<const std::byte> rgba8Pixels) {
+        if (baseWindow.nativeHandle == nullptr) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Window native handle is not initialized");
+        }
+        if (width == 0u || height == 0u) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Window icon dimensions must be non-zero");
+        }
+
+        const uint64_t totalBytes = static_cast<uint64_t>(rgba8Pixels.size());
+        const uint64_t pixelCount = static_cast<uint64_t>(width) * static_cast<uint64_t>(height);
+        if ((totalBytes % 4ull) != 0ull || pixelCount != (totalBytes / 4ull)) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Window icon pixel buffer size does not match width * height * 4");
+        }
+
+        constexpr uint32_t maxIconExtent = 64u;
+        uint32_t           dstWidth      = width;
+        uint32_t           dstHeight     = height;
+        if (width > maxIconExtent || height > maxIconExtent) {
+            if (width >= height) {
+                dstWidth  = maxIconExtent;
+                dstHeight = std::clamp(
+                    static_cast<uint32_t>((static_cast<uint64_t>(height) * maxIconExtent + (static_cast<uint64_t>(width) / 2ull)) / static_cast<uint64_t>(width)),
+                    1u,
+                    maxIconExtent);
+            }
+            else {
+                dstHeight = maxIconExtent;
+                dstWidth  = std::clamp(
+                    static_cast<uint32_t>((static_cast<uint64_t>(width) * maxIconExtent + (static_cast<uint64_t>(height) / 2ull)) / static_cast<uint64_t>(height)),
+                    1u,
+                    maxIconExtent);
+            }
+        }
+
+        std::vector<uint8_t> downsampled{};
+        const uint8_t*       srcPixels = reinterpret_cast<const uint8_t*>(rgba8Pixels.data());
+        uint32_t             srcWidth  = width;
+        uint32_t             srcHeight = height;
+
+        if (dstWidth != width || dstHeight != height) {
+            downsampled.resize(static_cast<size_t>(dstWidth) * static_cast<size_t>(dstHeight) * 4u);
+            for (uint32_t dy = 0u; dy < dstHeight; ++dy) {
+                const uint32_t y0 = static_cast<uint32_t>((static_cast<uint64_t>(dy) * static_cast<uint64_t>(height)) / static_cast<uint64_t>(dstHeight));
+                uint32_t       y1 = static_cast<uint32_t>((static_cast<uint64_t>(dy + 1u) * static_cast<uint64_t>(height)) / static_cast<uint64_t>(dstHeight));
+                if (y1 <= y0) {
+                    y1 = std::min(y0 + 1u, height);
+                }
+
+                for (uint32_t dx = 0u; dx < dstWidth; ++dx) {
+                    const uint32_t x0 = static_cast<uint32_t>((static_cast<uint64_t>(dx) * static_cast<uint64_t>(width)) / static_cast<uint64_t>(dstWidth));
+                    uint32_t       x1 = static_cast<uint32_t>((static_cast<uint64_t>(dx + 1u) * static_cast<uint64_t>(width)) / static_cast<uint64_t>(dstWidth));
+                    if (x1 <= x0) {
+                        x1 = std::min(x0 + 1u, width);
+                    }
+
+                    uint64_t sumR  = 0ull;
+                    uint64_t sumG  = 0ull;
+                    uint64_t sumB  = 0ull;
+                    uint64_t sumA  = 0ull;
+                    uint64_t count = 0ull;
+
+                    for (uint32_t sy = y0; sy < y1; ++sy) {
+                        for (uint32_t sx = x0; sx < x1; ++sx) {
+                            const size_t   srcOffset = (static_cast<size_t>(sy) * static_cast<size_t>(width) + static_cast<size_t>(sx)) * 4u;
+                            const uint64_t alpha     = static_cast<uint64_t>(srcPixels[srcOffset + 3u]);
+                            sumR += static_cast<uint64_t>(srcPixels[srcOffset + 0u]) * alpha;
+                            sumG += static_cast<uint64_t>(srcPixels[srcOffset + 1u]) * alpha;
+                            sumB += static_cast<uint64_t>(srcPixels[srcOffset + 2u]) * alpha;
+                            sumA += alpha;
+                            ++count;
+                        }
+                    }
+
+                    const size_t dstOffset = (static_cast<size_t>(dy) * static_cast<size_t>(dstWidth) + static_cast<size_t>(dx)) * 4u;
+                    if (sumA > 0ull) {
+                        downsampled[dstOffset + 0u] = static_cast<uint8_t>((sumR + (sumA / 2ull)) / sumA);
+                        downsampled[dstOffset + 1u] = static_cast<uint8_t>((sumG + (sumA / 2ull)) / sumA);
+                        downsampled[dstOffset + 2u] = static_cast<uint8_t>((sumB + (sumA / 2ull)) / sumA);
+                        downsampled[dstOffset + 3u] = static_cast<uint8_t>((sumA + (count / 2ull)) / count);
+                    }
+                    else {
+                        downsampled[dstOffset + 0u] = 0u;
+                        downsampled[dstOffset + 1u] = 0u;
+                        downsampled[dstOffset + 2u] = 0u;
+                        downsampled[dstOffset + 3u] = 0u;
+                    }
+                }
+            }
+
+            srcPixels = downsampled.data();
+            srcWidth  = dstWidth;
+            srcHeight = dstHeight;
+        }
+
+        BITMAPV5HEADER bi{};
+        bi.bV5Size        = static_cast<DWORD>(sizeof(BITMAPV5HEADER));
+        bi.bV5Width       = static_cast<LONG>(dstWidth);
+        bi.bV5Height      = -static_cast<LONG>(dstHeight);
+        bi.bV5Planes      = static_cast<WORD>(1u);
+        bi.bV5BitCount    = static_cast<WORD>(32u);
+        bi.bV5Compression = BI_BITFIELDS;
+        bi.bV5RedMask     = 0x00FF0000u;
+        bi.bV5GreenMask   = 0x0000FF00u;
+        bi.bV5BlueMask    = 0x000000FFu;
+        bi.bV5AlphaMask   = 0xFF000000u;
+
+        HDC hdc = GetDC(nullptr);
+        if (hdc == nullptr) {
+            const DWORD errorCode = GetLastError();
+            return aru::base::makeUnexpected(aru::base::ErrorCode::PlatformFailure, "Failed to acquire screen DC for window icon", static_cast<int64_t>(errorCode));
+        }
+
+        void*       bits     = nullptr;
+        HBITMAP     hColor   = CreateDIBSection(hdc, reinterpret_cast<const BITMAPINFO*>(&bi), DIB_RGB_COLORS, &bits, nullptr, 0u);
+        const DWORD dibError = (hColor == nullptr) ? GetLastError() : 0u;
+        ReleaseDC(nullptr, hdc);
+
+        if (hColor == nullptr || bits == nullptr) {
+            if (hColor != nullptr) {
+                DeleteObject(hColor);
+            }
+            return aru::base::makeUnexpected(aru::base::ErrorCode::PlatformFailure, "Failed to create DIB section for window icon", static_cast<int64_t>(dibError));
+        }
+
+        auto*        dstPixels  = static_cast<uint8_t*>(bits);
+        const size_t pixelTotal = static_cast<size_t>(srcWidth) * static_cast<size_t>(srcHeight);
+        for (size_t i = 0u; i < pixelTotal; ++i) {
+            const size_t offset    = i * 4u;
+            dstPixels[offset + 0u] = srcPixels[offset + 2u];
+            dstPixels[offset + 1u] = srcPixels[offset + 1u];
+            dstPixels[offset + 2u] = srcPixels[offset + 0u];
+            dstPixels[offset + 3u] = srcPixels[offset + 3u];
+        }
+
+        const size_t         maskStride = ((static_cast<size_t>(dstWidth) + 15u) / 16u) * 2u;
+        std::vector<uint8_t> maskBits(maskStride * static_cast<size_t>(dstHeight), 0u);
+        HBITMAP              hMask = CreateBitmap(static_cast<int>(dstWidth), static_cast<int>(dstHeight), 1u, 1u, maskBits.data());
+        if (hMask == nullptr) {
+            const DWORD errorCode = GetLastError();
+            DeleteObject(hColor);
+            return aru::base::makeUnexpected(aru::base::ErrorCode::PlatformFailure, "Failed to create mask bitmap for window icon", static_cast<int64_t>(errorCode));
+        }
+
+        ICONINFO iconInfo{};
+        iconInfo.fIcon    = TRUE;
+        iconInfo.xHotspot = 0u;
+        iconInfo.yHotspot = 0u;
+        iconInfo.hbmMask  = hMask;
+        iconInfo.hbmColor = hColor;
+
+        HICON       hIcon     = CreateIconIndirect(&iconInfo);
+        const DWORD iconError = (hIcon == nullptr) ? GetLastError() : 0u;
+
+        DeleteObject(hMask);
+        DeleteObject(hColor);
+
+        if (hIcon == nullptr) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::PlatformFailure, "Failed to create window icon", static_cast<int64_t>(iconError));
+        }
+
+        HWND hwnd = static_cast<HWND>(baseWindow.nativeHandle);
+        SendMessageW(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(hIcon));
+        SendMessageW(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(hIcon));
+
+        if (baseWindow.nativeIcon != nullptr) {
+            DestroyIcon(static_cast<HICON>(baseWindow.nativeIcon));
+        }
+        baseWindow.nativeIcon = static_cast<void*>(hIcon);
         return {};
     }
 

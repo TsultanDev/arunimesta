@@ -32,10 +32,14 @@ export namespace aru::ui {
     };
 
     struct ButtonDesc {
-        bool       selected{false};
-        ButtonTone tone{ButtonTone::Default};
-        SizeSpec   width{SizeSpec::fit()};
-        bool       alignLeft{false};
+        bool             selected{false};
+        ButtonTone       tone{ButtonTone::Default};
+        SizeSpec         width{SizeSpec::fit()};
+        bool             alignLeft{false};
+        UiIconId         icon{UiIconId::None};
+        UiFontStyle      fontStyle{UiFontStyle::Body};
+        bool             iconOnly{false};
+        std::string_view tooltip{};
     };
 
     struct ButtonResult {
@@ -72,10 +76,19 @@ export namespace aru::ui {
 
     struct GraphNodeDesc {
         Color            headerColor{};
+        Color            headerColorBottom{0.0f, 0.0f, 0.0f, 0.0f};
+        UiIconId         headerIcon{UiIconId::None};
         std::string_view subtitle{};
         bool             useCustomHeaderColor{false};
         bool             hasInputPort{true};
         bool             hasOutputPort{true};
+    };
+
+    struct ScrollRegionDesc {
+        SizeSpec              width{SizeSpec::fill()};
+        SizeSpec              height{SizeSpec::fill()};
+        aru::math::EdgeInsets padding{};
+        float                 gap{6.0f};
     };
 
     struct GraphNodeResult {
@@ -89,6 +102,17 @@ export namespace aru::ui {
     void endPanel(handle::UiContext& ui);
 
     void label(handle::UiContext& ui, std::string_view text);
+    void labelStyled(handle::UiContext& ui, std::string_view text, UiFontStyle fontStyle, Color color);
+    void icon(handle::UiContext& ui, UiIconId iconId, float size = 14.0f, Color color = {0.0f, 0.0f, 0.0f, 0.0f});
+    void tooltip(handle::UiContext& ui, std::string_view text);
+    void badge(handle::UiContext& ui, std::string_view text, Color tint, UiIconId iconId = UiIconId::None);
+
+    void beginScrollRegion(handle::UiContext& ui, std::string_view id, const ScrollRegionDesc& desc = {});
+    void endScrollRegion(handle::UiContext& ui);
+
+    void beginOverlayPanel(handle::UiContext& ui, std::string_view id, aru::math::Rect rect, const PanelDesc& desc = {});
+    void endOverlayPanel(handle::UiContext& ui);
+    [[nodiscard]] bool shouldCloseOverlay(handle::UiContext& ui, aru::math::Rect overlayRect, aru::math::Rect anchorRect = {}) noexcept;
 
     void separatorVertical(handle::UiContext& ui, float height = 20.0f);
     void separatorHorizontal(handle::UiContext& ui);
@@ -111,6 +135,20 @@ export namespace aru::ui {
     bool sliderFloatRow(handle::UiContext& ui, std::string_view labelText, float& value, float minVal, float maxVal, std::string_view formattedValue);
     bool splitter(handle::UiContext& ui, std::string_view id, LayoutDirection direction, float& ratio, float minRatio = 0.1f, float maxRatio = 0.9f);
     bool tabBar(handle::UiContext& ui, std::string_view id, std::span<const std::string_view> labels, uint32_t& activeIndex);
+    bool segmentedControl(
+        handle::UiContext&                ui,
+        std::string_view                  id,
+        std::span<const std::string_view> labels,
+        uint32_t&                         activeIndex,
+        std::span<const UiIconId>         icons = {}
+    );
+    bool dropdown(
+        handle::UiContext&                ui,
+        std::string_view                  id,
+        std::span<const std::string_view> options,
+        uint32_t&                         selectedIndex,
+        SizeSpec                          width = SizeSpec::fill()
+    );
 
     [[nodiscard]] ViewportSlotResult viewportSlot(
         handle::UiContext& ui,

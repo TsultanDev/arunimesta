@@ -24,7 +24,8 @@ Roadmap ini disusun untuk membangun **Arunimesta Engine** (2D/3D ringan/*stylize
 | **Phase 7A** | `aru.engine` Core (*Step-Loop*, Sparse-Set ECS, `.arucsn` Serializer, `AssetRegistry`) + Ray-Picking & Draggable 3D Axis Gizmo | `aru.engine:{App,Scene,Serializer,Asset}`, `aru.editor:ViewportInteraction` (+ `Ray3D`, `screenPointToRay()`, `highlightedAxis`) | Build Debug/Release 0 error/0 warning, **8/8 suites / 63/63 unit tests PASS** (`engine` 4/4, `renderer` 8/8, `editor` 5/5), 6/6 Slang shaders `spirv-val`, `aru_editor.exe --smoke` & `aru_sandbox.exe --smoke` exit 0, 0 validation errors/warnings, 0 leaks, 0 new third-party deps | Selesai |
 | **Phase 7B** | Live *Visual Behavior* runtime, *Node Editor* interaktif, & Alur Opsi C Hybrid (`Play Scene` + `Preview/Pause/Stop`) | `aru.engine:Behavior` (+ `evaluateBehaviorStep()`, `.arucsn` perilaku, `std::from_chars`), `aru.ui` (`subtitle`, `clicked`), `aru.editor` (`PreviewState`, `cmdAddBehaviorNode`..`cmdUpdateBehaviorNode`), `apps/editor/headers/process_launcher.hpp`, `docs/app-flow.md` | Build Debug/Release 0 error/0 warning, **8/8 suites / 67/67 unit tests PASS** (`base` 8/8, `windowing` 8/8, `graphics` 15/15, `math` 5/5, `renderer` 8/8, `engine` 6/6, `ui` 11/11, `editor` 6/6), 6/6 Slang shaders `spirv-val`, 8/8 smoke runs (incl. `aru_sandbox.exe --scene --smoke` Phase 7A & 7B + `aru_editor.exe --smoke`) exit 0, 0 validation errors/warnings, 0 leaks, 0 new third-party deps | Selesai |
 | **Phase 7C** | *Sprite Micro-Editor* (`8×8`/`16×16`/`32×32` + PNG export), *3D Material Authoring*, *Live Shader Hot-Reload* (`Reload Shaders` + `Auto-Watch`), & pemisahan `headers/`/`modules/`/`sources/` | `aru.editor:SpriteMicroEditor`, `aru.ui` (`pixelCanvas()`), `aru.renderer` (`reloadPipeline()`, `reloadPipelines()`), `apps/editor/headers/{png_exporter,shader_compiler}.hpp`, `apps/editor/sources/stb_image_write_impl.cpp` | Build Debug/Release 0 error/0 warning, **8/8 suites / 71/71 unit tests PASS** (`base` 8, `windowing` 8, `graphics` 15, `math` 5, `renderer` 9, `engine` 7, `ui` 12, `editor` 7), `6/6` Slang shaders `spirv-val`, `6/6` smoke runs exit 0, 0 validation errors/warnings, 0 leaks, `pendingDestructions=0`, strict `headers/`/`modules/`/`sources/` separation, 0 new third-party repos | Selesai |
-| **Phase 7D** | Demo Game Mini *End-to-End*, Multi-Target (Linux + Web/WebGPU Profile), & *(opsional) UI Visual Polish Pass* | Backend `windowing/linux/`, profil CMake Web/WASM + WebGPU & Slang `WGSL` | Demo game mini di dalam `aru_editor.exe` & pembuktian profil Linux / WebGPU | Berikutnya |
+| **UI Visual Polish Pass** | **Opsi A + Opsi A + Modular Layout Refactor** — tipografi 3 skala `EditorFontSet`, 31 ikon SDF analitis, primitif GPU 96 byte (`GradientRoundedRect`/`SoftShadow`/`Icon`), widget polish, `KeyCode::Delete` + `setIconRgba8()`, global keyboard shortcuts, & `aru.editor:Panels` + `EditorLayoutConfig` popover `Settings` | `aru.editor:Panels` (`panels.cppm`, `panels.cpp`, `workspace_commands.cpp`), perluasan `aru.ui` (`UiFontStyle`, `UiIconId`, `ThemeTokens`, `ScrollRegionDesc`, overlay/dropdown/segmented), `aru.core:windowing` (`Delete`, `setIconRgba8`) | Build Debug/Release 0 error/0 warning, **8/8 suites / 76/76 unit tests PASS** (`base` 8, `windowing` 10, `graphics` 15, `math` 5, `renderer` 9, `engine` 7, `ui` 14, `editor` 8), `6/6` Slang shaders `spirv-val`, `6/6` smoke runs exit 0, 0 validation errors/warnings, 0 leaks, 0-byte tooling isolation | Selesai |
+| **Phase 7D** | Opsi langkah lanjut: *Upgrade `Play Scene` ke 2D+3D*, *Project Hub*, Demo Game Mini *End-to-End*, & Multi-Target (Linux + Web/WebGPU Profile) | Backend `windowing/linux/`, profil CMake Web/WASM + WebGPU & Slang `WGSL` | Demo game mini di dalam `aru_editor.exe` & pembuktian profil Linux / WebGPU | Berikutnya |
 
 ---
 
@@ -289,6 +290,27 @@ Roadmap ini disusun untuk membangun **Arunimesta Engine** (2D/3D ringan/*stylize
 
 ---
 
-### Phase 7D — Demo Game Mini, Multi-Target (Linux + Web/WebGPU Profile), & *(opsional) UI Visual Polish Pass* — Berikutnya
-- **Fokus:** Demo game mini 2D/3D *end-to-end* yang dibangun di dalam `aru_editor.exe`, backend **Linux (Wayland/X11)** di `engine/sources/core/windowing/linux/`, **profil Web (WASM + WebGPU)** terpisah lewat CMake *compile/link-time* + target shader Slang `WGSL` (dengan menjaga profil *Dedicated Vulkan* tetap penuh tanpa dipangkas), serta opsi ***UI Visual Polish Pass*** setelah alur demo utama stabil.
+### UI Visual Polish Pass (Opsi A + Opsi A + Modular Layout Refactor) — Selesai
+- **Tipografi, Ikon & Primitif SDF (`aru.ui` + `shaders/ui.slang` + `apps/editor`):**
+  - `UiFontStyle` (`Body`, `Heading`, `MonoSmall`) + **`EditorFontSet`** 3 slot atlas bindless (`stb_truetype` terisolasi di `apps/editor`, fallback `font8x16.hpp`).
+  - Katalog **31 ikon vektor SDF analitis** (`UiIconId::None=0..Check=31`) dan primitif GPU tetap **96 byte** (`GradientRoundedRect`, `SoftShadow`, `Icon`).
+  - Token `ThemeTokens` baru (`bgTopBar`, `bgPanelHeader`, `bgSegmented`, `shadowColor`, `nodeTrigger*`, `nodeTransform*`, `nodeMaterial*`) + `fontMetrics(UiFontStyle)`.
+  - Widget baru (`labelStyled`, `icon`, `tooltip`, `badge`, `segmentedControl`, `dropdown`, `beginScrollRegion`/`endScrollRegion`, `beginOverlayPanel`/`endOverlayPanel`, `shouldCloseOverlay`) serta upgrade visual widget eksisting (`beginMenu`, `button`, `toggle`, `collapsingHeader`, `searchBox`, `sliderFloatRow`, `tabBar`, `graphNode`).
+- **Windowing & Global Shortcuts (`aru.core:windowing` + `apps/editor`):**
+  - `KeyCode::Delete = 64` (`VK_DELETE`) dan `handle::Window::setIconRgba8(...)` (validasi overflow-safe, *box-downsample* maks `64×64`, cleanup GDI & `DestroyIcon`) diterapkan dari `assets/icon.png`.
+  - Global keyboard shortcuts di `apps/editor/sources/main.cpp`: `Ctrl+Z`, `Ctrl+Y`/`Ctrl+Shift+Z`, `Ctrl+S`, `F5`, `Q`/`W`/`E`/`R`, `Delete`.
+- **Modular Layout Refactor (`aru.editor:Panels`):**
+  - Pemecahan implementasi editor menjadi [panels.cppm](../engine/modules/editor/panels.cppm), [panels.cpp](../engine/sources/editor/panels.cpp) (9 fungsi modular), [workspace_commands.cpp](../engine/sources/editor/workspace_commands.cpp), dan [workspace.cpp](../engine/sources/editor/workspace.cpp) (`65` baris).
+  - `ControlPlacement` & `EditorLayoutConfig` memindahkan `Refresh Rate` dan `Theme` secara default ke popover **`Settings`** (ikon gear kanan `TopBar`) dengan toggle langsung ke `TopBar`.
+- **Deliverable:** Pembaruan [docs/ui-polish-spec.md](ui-polish-spec.md), [docs/api/windowing.md](api/windowing.md), [docs/api/ui.md](api/ui.md), [docs/api/editor.md](api/editor.md), [docs/ui-editor-architecture.md](ui-editor-architecture.md), [docs/app-flow.md](app-flow.md), [docs/roadmap.md](roadmap.md), dan [README.md](../README.md).
+- **Verifikasi:**
+  - Build Debug & Release: **0 errors, 0 warnings**.
+  - **8/8 CTest suites, 76/76 unit tests PASS** (`base` 8, `windowing` 10, `graphics` 15, `math` 5, `renderer` 9, `engine` 7, `ui` 14, `editor` 8).
+  - **`6/6` Slang shaders** lulus `spirv-val --target-env vulkan1.3`.
+  - **`6/6` smoke runs** exit **`0`**, **0 validation errors/warnings**, **0 leaks**, isolasi tooling **0 byte**.
+
+---
+
+### Phase 7D — Demo Game Mini & Multi-Target (Linux + Web/WebGPU Profile) — Berikutnya
+- **Opsi Langkah Lanjut:** *Upgrade `Play Scene` ke 2D+3D* (menyelaraskan renderer standalone `aru_sandbox.exe` agar merender layer 2D+3D bersama), *Project Hub* (layar pembuka pemilihan/pembuatan proyek `.arucsn`), serta pelaksanaan **Phase 7D** (demo game mini 2D/3D *end-to-end* di dalam `aru_editor.exe`, backend **Linux Wayland/X11** di `engine/sources/core/windowing/linux/`, dan **profil Web WASM + WebGPU** terpisah lewat CMake *compile/link-time* + target shader Slang `WGSL`).
 - **Verifikasi:** Uji stabilitas memori jangka panjang demo game mini serta build lintas preset (GCC/Clang/MSVC + target baru saat dijadwalkan).

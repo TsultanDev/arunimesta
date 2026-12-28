@@ -4,3 +4,4 @@ export import :Types;
 export import :SpriteMicroEditor;
 export import :ViewportInteraction;
 export import :Workspace;
+export import :Panels;

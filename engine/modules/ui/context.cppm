@@ -34,6 +34,11 @@ namespace aru::ui {
     struct ScrollState {
         WidgetId id{};
         float    scrollY{0.0f};
+        float    lastContentHeight{0.0f};
+        float    lastViewportHeight{0.0f};
+        bool     draggingThumb{false};
+        float    dragStartMouseY{0.0f};
+        float    dragStartScrollY{0.0f};
     };
 
     struct GraphCanvasState {
@@ -80,6 +85,7 @@ namespace aru::ui {
         float                 fixedSizeX{0.0f};
         float                 fixedSizeY{0.0f};
         Color                 color{};
+        Color                 colorBottom{0.0f, 0.0f, 0.0f, 0.0f};
         float                 cornerRadius{0.0f};
         float                 thickness{1.0f};
         aru::math::Vec2       p0{};
@@ -89,6 +95,8 @@ namespace aru::ui {
         uint64_t              resourceHandleId{0u};
         uint32_t              textOffset{0u};
         uint32_t              textLength{0u};
+        UiIconId              iconId{UiIconId::None};
+        UiFontStyle           fontStyle{UiFontStyle::Body};
     };
 
     struct UiContextAccess;
@@ -143,6 +151,22 @@ export namespace aru::ui {
         bool                           menuOpenedThisFrame{false};
         bool                           closeMenuAtEndOfFrame{false};
         std::optional<ActiveMenuPopup> activeMenuPopup{};
+
+        uint32_t        overlayLayerDepth{0u};
+        bool            hasOverlayBlocker{false};
+        aru::math::Rect overlayBlockerRect{};
+        bool            prevHasOverlayBlocker{false};
+        aru::math::Rect prevOverlayBlockerRect{};
+
+        WidgetId        openDropdownId{};
+        aru::math::Rect openDropdownRect{};
+        aru::math::Rect openDropdownTriggerRect{};
+        bool            dropdownInteractedThisFrame{false};
+        bool            dropdownOpenedThisFrame{false};
+        bool            closeDropdownAtEndOfFrame{false};
+
+        std::string     pendingTooltipText{};
+        aru::math::Vec2 pendingTooltipPos{};
 
         bool     hadEventsThisFrame{false};
         bool     themeChangedThisFrame{true};

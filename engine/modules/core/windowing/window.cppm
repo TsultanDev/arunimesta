@@ -1,5 +1,7 @@
 module;
+#include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -63,6 +65,7 @@ export namespace aru::windowing {
         uint32_t            id{0u};
         void*               nativeHandle{};
         void*               nativeInstance{};
+        void*               nativeIcon{};
         std::string         title{};
         WindowExtent        clientExtent{};
         bool                closeRequested{false};
@@ -105,6 +108,7 @@ export namespace aru::windowing {
             [[nodiscard]] uint32_t                id() const noexcept;
             [[nodiscard]] std::string_view        title() const noexcept;
             [[nodiscard]] aru::base::Result<void> setTitle(std::string_view newTitle);
+            [[nodiscard]] aru::base::Result<void> setIconRgba8(uint32_t width, uint32_t height, std::span<const std::byte> rgba8Pixels);
             [[nodiscard]] WindowExtent            extent() const noexcept;
             [[nodiscard]] bool                    shouldClose() const noexcept;
             void                                  requestClose() noexcept;

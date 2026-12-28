@@ -915,7 +915,7 @@ ARU_TEST("ui.CollapsingHeader, SearchBox, SliderFloatRow, DotGrid, and colored G
         if (cmd.kind == DrawPrimitiveKind::TextGlyph && ui.commandText(cmd) == "5.00x") {
             foundReadout = true;
         }
-        if (cmd.kind == DrawPrimitiveKind::RoundedRect && cmd.color == customHeader) {
+        if (cmd.kind == DrawPrimitiveKind::GradientRoundedRect && cmd.color == customHeader) {
             foundCustomHeader = true;
         }
         if (cmd.kind == DrawPrimitiveKind::Border && cmd.color == customHeader && approxEqual(cmd.cornerRadius, ui.theme().radiusPill)) {
@@ -1181,6 +1181,357 @@ ARU_TEST("ui.pixelCanvas coordinate mapping, drag, and hover border") {
         }
     }
     ARU_EXPECT(!foundAnyViewportTex);
+}
+
+ARU_TEST("ui.UiIconId, UiFontStyle, and ThemeTokens fontMetrics") {
+    static_assert(static_cast<uint32_t>(UiIconId::None) == 0u);
+    static_assert(static_cast<uint32_t>(UiIconId::Creator) == 1u);
+    static_assert(static_cast<uint32_t>(UiIconId::Check) == 31u);
+    static_assert(static_cast<uint32_t>(UiFontStyle::Body) == 0u);
+    static_assert(static_cast<uint32_t>(UiFontStyle::Heading) == 1u);
+    static_assert(static_cast<uint32_t>(UiFontStyle::MonoSmall) == 2u);
+    static_assert(static_cast<uint32_t>(DrawPrimitiveKind::GradientRoundedRect) == 7u);
+    static_assert(static_cast<uint32_t>(DrawPrimitiveKind::SoftShadow) == 8u);
+    static_assert(static_cast<uint32_t>(DrawPrimitiveKind::Icon) == 9u);
+
+    const ThemeTokens theme = darkDefaultTheme();
+    ARU_EXPECT_EQ(theme.fontMetrics(UiFontStyle::Body).charWidth, theme.fontUiBody.charWidth);
+    ARU_EXPECT_EQ(theme.fontMetrics(UiFontStyle::Body).lineHeight, theme.fontUiBody.lineHeight);
+    ARU_EXPECT_EQ(theme.fontMetrics(UiFontStyle::Heading).charWidth, theme.fontUiHeading.charWidth);
+    ARU_EXPECT_EQ(theme.fontMetrics(UiFontStyle::Heading).lineHeight, theme.fontUiHeading.lineHeight);
+    ARU_EXPECT_EQ(theme.fontMetrics(UiFontStyle::MonoSmall).charWidth, theme.fontMono.charWidth);
+    ARU_EXPECT_EQ(theme.fontMetrics(UiFontStyle::MonoSmall).lineHeight, theme.fontMono.lineHeight);
+    ARU_EXPECT(theme.fontMetrics(UiFontStyle::Heading).lineHeight > theme.fontMetrics(UiFontStyle::Body).lineHeight);
+}
+
+ARU_TEST("ui.polish primitives, segmentedControl, dropdown, scrollRegion, overlayPanel, tooltip, and badge") {
+    auto ownerResult = createUiContext(darkDefaultTheme());
+    ARU_EXPECT(ownerResult.has_value());
+    if (!ownerResult.has_value()) {
+        return;
+    }
+    UiContextOwner             owner = std::move(ownerResult.value());
+    aru::ui::handle::UiContext ui{*owner};
+
+    const Rect viewport{0.0f, 0.0f, 800.0f, 600.0f};
+    const auto findTextCmd = [&](std::string_view needle) -> std::optional<size_t> {
+        const auto cmds = ui.drawCommands();
+        for (size_t i = 0u; i < cmds.size(); ++i) {
+            if (cmds[i].kind == DrawPrimitiveKind::TextGlyph && ui.commandText(cmds[i]) == needle) {
+                return i;
+            }
+        }
+        return std::nullopt;
+    };
+
+    // 1. GradientRoundedRect, SoftShadow, Icon, Badge, and SegmentedControl click.
+    {
+        const std::array<std::string_view, 3> segLabels{"Alpha", "Beta", "Gamma"};
+        const std::array<UiIconId, 3>         segIcons{UiIconId::Creator, UiIconId::Builder, UiIconId::Systems};
+        uint32_t                              activeSeg = 0u;
+        bool                                  segChanged = false;
+        Vec2                                  nodePos{30.0f, 30.0f};
+
+        const auto buildSegFrame = [&](std::span<const Event> events) {
+            ui.feedEvents(events);
+            ui.beginFrame(viewport, 0.016f);
+            segChanged = segmentedControl(ui, "ModeSeg", segLabels, activeSeg, segIcons);
+            icon(ui, UiIconId::Settings, 16.0f, ui.theme().accentPrimary);
+            badge(ui, "NEW", ui.theme().statusOk, UiIconId::Check);
+            beginGraphCanvas(ui, "PolishGraph", {.defaultPan = {0.0f, 0.0f}, .defaultZoom = 1.0f});
+            (void)graphNode(ui, "pNode", "Node", nodePos, {160.0f, 68.0f}, GraphNodeDesc{.headerIcon = UiIconId::Play});
+            endGraphCanvas(ui);
+            ui.endFrame();
+        };
+
+        buildSegFrame({});
+        bool foundGradient = false;
+        bool foundShadow   = false;
+        bool foundIcon     = false;
+        bool foundBadgeTxt = false;
+        for (const UiDrawCommand& cmd : ui.drawCommands()) {
+            if (cmd.kind == DrawPrimitiveKind::GradientRoundedRect) {
+                foundGradient = true;
+            }
+            if (cmd.kind == DrawPrimitiveKind::SoftShadow) {
+                foundShadow = true;
+            }
+            if (cmd.kind == DrawPrimitiveKind::Icon) {
+                foundIcon = true;
+            }
+            if (cmd.kind == DrawPrimitiveKind::TextGlyph &&
+                cmd.fontStyle == UiFontStyle::MonoSmall &&
+                ui.commandText(cmd) == "NEW") {
+                foundBadgeTxt = true;
+            }
+        }
+        ARU_EXPECT(foundGradient);
+        ARU_EXPECT(foundShadow);
+        ARU_EXPECT(foundIcon);
+        ARU_EXPECT(foundBadgeTxt);
+
+        const WidgetId segBetaId = combineWidgetId(makeWidgetId("ModeSeg"), 2u);
+        const auto     betaRect  = ui.findWidgetRect(segBetaId);
+        ARU_EXPECT(betaRect.has_value() && !betaRect->empty());
+        if (betaRect.has_value()) {
+            const Vec2 c = betaRect->center();
+            const std::array<Event, 2> pressBeta{{
+                {.type = EventType::MouseMoved, .mouseX = static_cast<int32_t>(c.x), .mouseY = static_cast<int32_t>(c.y)},
+                {.type = EventType::MouseButtonDown, .mouseButton = MouseButton::Left}
+            }};
+            buildSegFrame(pressBeta);
+            const std::array<Event, 1> releaseBeta{{{.type = EventType::MouseButtonUp, .mouseButton = MouseButton::Left}}};
+            buildSegFrame(releaseBeta);
+            ARU_EXPECT(segChanged);
+            ARU_EXPECT_EQ(activeSeg, 1u);
+        }
+    }
+
+    // 2. Dropdown: open popup -> overlayDraws populated -> select option -> closes; Escape closes popup.
+    {
+        auto ddOwnerRes = createUiContext(darkDefaultTheme());
+        ARU_EXPECT(ddOwnerRes.has_value());
+        if (!ddOwnerRes.has_value()) {
+            return;
+        }
+        UiContextOwner             ddOwner = std::move(ddOwnerRes.value());
+        aru::ui::handle::UiContext ddUi{*ddOwner};
+
+        const std::array<std::string_view, 3> options{"Low", "Medium", "High"};
+        uint32_t                              selectedIdx = 0u;
+        bool                                  ddChanged   = false;
+
+        const auto buildDdFrame = [&](std::span<const Event> events) {
+            ddUi.feedEvents(events);
+            ddUi.beginFrame(viewport, 0.016f);
+            ddChanged = dropdown(ddUi, "Quality", options, selectedIdx, SizeSpec::fixed(160.0f));
+            (void)button(ddUi, "BelowDD");
+            ddUi.endFrame();
+        };
+
+        const auto findDdText = [&](std::string_view needle) -> std::optional<size_t> {
+            const auto cmds = ddUi.drawCommands();
+            for (size_t i = 0u; i < cmds.size(); ++i) {
+                if (cmds[i].kind == DrawPrimitiveKind::TextGlyph && ddUi.commandText(cmds[i]) == needle) {
+                    return i;
+                }
+            }
+            return std::nullopt;
+        };
+
+        buildDdFrame({});
+        const auto ddRect = ddUi.findWidgetRect(makeWidgetId("Quality"));
+        ARU_EXPECT(ddRect.has_value() && !ddRect->empty());
+        if (!ddRect.has_value()) {
+            return;
+        }
+        ARU_EXPECT(!findDdText("High").has_value());
+
+        const Vec2 ddCenter = ddRect->center();
+        const std::array<Event, 2> openDd{{
+            {.type = EventType::MouseMoved, .mouseX = static_cast<int32_t>(ddCenter.x), .mouseY = static_cast<int32_t>(ddCenter.y)},
+            {.type = EventType::MouseButtonDown, .mouseButton = MouseButton::Left}
+        }};
+        const std::array<Event, 1> mouseUp{{{.type = EventType::MouseButtonUp, .mouseButton = MouseButton::Left}}};
+        buildDdFrame(openDd);
+        const auto belowIdx = findDdText("BelowDD");
+        const auto highIdx  = findDdText("High");
+        ARU_EXPECT(belowIdx.has_value());
+        ARU_EXPECT(highIdx.has_value());
+        // Overlay draws are appended after all base-layer deferred draws.
+        if (belowIdx && highIdx) {
+            ARU_EXPECT(*highIdx > *belowIdx);
+        }
+        const Rect highRect = highIdx.has_value() ? ddUi.drawCommands()[*highIdx].bounds : Rect{};
+        buildDdFrame(mouseUp);
+        ARU_EXPECT(findDdText("High").has_value());
+
+        // Select "High" -> selectedIndex becomes 2 and popup closes.
+        const Vec2 highCenter = highRect.center();
+        const std::array<Event, 2> pickHigh{{
+            {.type = EventType::MouseMoved, .mouseX = static_cast<int32_t>(highCenter.x), .mouseY = static_cast<int32_t>(highCenter.y)},
+            {.type = EventType::MouseButtonDown, .mouseButton = MouseButton::Left}
+        }};
+        buildDdFrame(pickHigh);
+        ARU_EXPECT(ddChanged);
+        ARU_EXPECT_EQ(selectedIdx, 2u);
+        buildDdFrame(mouseUp);
+        ARU_EXPECT(!findDdText("Medium").has_value());
+
+        // Re-open dropdown -> Escape closes popup.
+        buildDdFrame(openDd);
+        ARU_EXPECT(findDdText("Medium").has_value());
+        buildDdFrame(mouseUp);
+        const std::array<Event, 1> escDown{{{.type = EventType::KeyDown, .key = KeyCode::Escape}}};
+        const std::array<Event, 1> escUp{{{.type = EventType::KeyUp, .key = KeyCode::Escape}}};
+        buildDdFrame(escDown);
+        buildDdFrame(escUp);
+        ARU_EXPECT(!findDdText("Medium").has_value());
+    }
+
+    // 3. ScrollRegion: mouse wheel shifts scrollY and child computedRect, clamped to [0, max(0, contentH - viewportH)].
+    {
+        auto scOwnerRes = createUiContext(darkDefaultTheme());
+        ARU_EXPECT(scOwnerRes.has_value());
+        if (!scOwnerRes.has_value()) {
+            return;
+        }
+        UiContextOwner             scOwner = std::move(scOwnerRes.value());
+        aru::ui::handle::UiContext scUi{*scOwner};
+
+        const auto buildScrollFrame = [&](std::span<const Event> events) {
+            scUi.feedEvents(events);
+            scUi.beginFrame(Rect{0.0f, 0.0f, 300.0f, 200.0f}, 0.016f);
+            beginScrollRegion(scUi, "ScrollBox", ScrollRegionDesc{
+                .width   = SizeSpec::fixed(200.0f),
+                .height  = SizeSpec::fixed(100.0f),
+                .padding = {},
+                .gap     = 0.0f
+            });
+            for (int i = 0; i < 6; ++i) {
+                (void)button(scUi, "Item" + std::to_string(i));
+            }
+            endScrollRegion(scUi);
+            scUi.endFrame();
+        };
+
+        // Frame 1: measure content (6 * 32 = 192px) vs viewport (100px) -> maxScroll = 92px.
+        buildScrollFrame({});
+        const WidgetId item0Id   = makeWidgetId("Item0", makeWidgetId("ScrollBox"));
+        const WidgetId item5Id   = makeWidgetId("Item5", makeWidgetId("ScrollBox"));
+        const auto     item0Init = scUi.findWidgetRect(item0Id);
+        const auto     item5Init = scUi.findWidgetRect(item5Id);
+        ARU_EXPECT(item0Init.has_value() && item5Init.has_value());
+        if (!item0Init || !item5Init) {
+            return;
+        }
+        const float contentH  = item5Init->bottom() - item0Init->y;
+        const float maxScroll = (contentH > 100.0f) ? (contentH - 100.0f) : 0.0f;
+        ARU_EXPECT(maxScroll > 0.0f);
+        ARU_EXPECT(approxEqual(item0Init->y, 0.0f));
+
+        // Wheel down by 1 notch (-1.0f) -> scrollY = 28.0f -> child shifts by -28.0f.
+        const std::array<Event, 2> wheelDown1{{
+            {.type = EventType::MouseMoved, .mouseX = 40, .mouseY = 40},
+            {.type = EventType::MouseScrolled, .scrollDeltaY = -1.0f}
+        }};
+        buildScrollFrame(wheelDown1);
+        const auto item0After1 = scUi.findWidgetRect(item0Id);
+        ARU_EXPECT(item0After1.has_value());
+        if (item0After1) {
+            ARU_EXPECT(approxEqual(item0After1->y, -28.0f, 1.0e-2f));
+        }
+
+        // Huge wheel down -> clamped to maxScroll.
+        const std::array<Event, 1> wheelDownMax{{{.type = EventType::MouseScrolled, .scrollDeltaY = -100.0f}}};
+        buildScrollFrame(wheelDownMax);
+        const auto item0Max = scUi.findWidgetRect(item0Id);
+        ARU_EXPECT(item0Max.has_value());
+        if (item0Max) {
+            ARU_EXPECT(approxEqual(item0Max->y, -maxScroll, 1.0e-2f));
+        }
+
+        // Huge wheel up -> clamped to 0.
+        const std::array<Event, 1> wheelUpMin{{{.type = EventType::MouseScrolled, .scrollDeltaY = 100.0f}}};
+        buildScrollFrame(wheelUpMin);
+        const auto item0Min = scUi.findWidgetRect(item0Id);
+        ARU_EXPECT(item0Min.has_value());
+        if (item0Min) {
+            ARU_EXPECT(approxEqual(item0Min->y, 0.0f, 1.0e-2f));
+        }
+    }
+
+    // 4. OverlayPanel: shouldCloseOverlay (Escape, click outside vs inside/anchor) and click-blocking.
+    {
+        auto ovOwnerRes = createUiContext(darkDefaultTheme());
+        ARU_EXPECT(ovOwnerRes.has_value());
+        if (!ovOwnerRes.has_value()) {
+            return;
+        }
+        UiContextOwner             ovOwner = std::move(ovOwnerRes.value());
+        aru::ui::handle::UiContext ovUi{*ovOwner};
+
+        const Rect   overlayRect{0.0f, 0.0f, 200.0f, 120.0f};
+        const Rect   anchorRect{210.0f, 0.0f, 40.0f, 30.0f};
+        ButtonResult baseRes{};
+        bool         closeOverlay = false;
+
+        const auto buildOvFrame = [&](std::span<const Event> events) {
+            ovUi.feedEvents(events);
+            ovUi.beginFrame(viewport, 0.016f);
+            baseRes = button(ovUi, "CoveredBaseBtn", ButtonDesc{.width = SizeSpec::fixed(180.0f)});
+            beginOverlayPanel(ovUi, "ModalOverlay", overlayRect);
+            label(ovUi, "OverlayContent");
+            endOverlayPanel(ovUi);
+            closeOverlay = shouldCloseOverlay(ovUi, overlayRect, anchorRect);
+            ovUi.endFrame();
+        };
+
+        // Frame 1: registers overlay blocker for next frame.
+        buildOvFrame({});
+        ARU_EXPECT(!closeOverlay);
+
+        // Pointer inside overlayRect -> base-layer hitTestWidget blocked and shouldCloseOverlay == false.
+        const std::array<Event, 2> clickInsideOv{{
+            {.type = EventType::MouseMoved, .mouseX = 20, .mouseY = 12},
+            {.type = EventType::MouseButtonDown, .mouseButton = MouseButton::Left}
+        }};
+        const std::array<Event, 1> mouseUp{{{.type = EventType::MouseButtonUp, .mouseButton = MouseButton::Left}}};
+        buildOvFrame(clickInsideOv);
+        ARU_EXPECT(!baseRes.hovered);
+        ARU_EXPECT(!baseRes.held);
+        ARU_EXPECT(!closeOverlay);
+        buildOvFrame(mouseUp);
+        ARU_EXPECT(!baseRes.clicked);
+
+        // Click inside anchorRect -> shouldCloseOverlay == false.
+        const std::array<Event, 2> clickAnchor{{
+            {.type = EventType::MouseMoved, .mouseX = 225, .mouseY = 15},
+            {.type = EventType::MouseButtonDown, .mouseButton = MouseButton::Left}
+        }};
+        buildOvFrame(clickAnchor);
+        ARU_EXPECT(!closeOverlay);
+        buildOvFrame(mouseUp);
+
+        // Click outside both overlayRect and anchorRect -> shouldCloseOverlay == true.
+        const std::array<Event, 2> clickOutside{{
+            {.type = EventType::MouseMoved, .mouseX = 500, .mouseY = 400},
+            {.type = EventType::MouseButtonDown, .mouseButton = MouseButton::Left}
+        }};
+        buildOvFrame(clickOutside);
+        ARU_EXPECT(closeOverlay);
+        buildOvFrame(mouseUp);
+
+        // Escape -> shouldCloseOverlay == true.
+        const std::array<Event, 1> escEv{{{.type = EventType::KeyDown, .key = KeyCode::Escape}}};
+        buildOvFrame(escEv);
+        ARU_EXPECT(closeOverlay);
+    }
+
+    // 5. Tooltip: appears in overlayDraws (after base commands) with MonoSmall and clamped inside viewport.
+    {
+        const Rect smallVp{0.0f, 0.0f, 240.0f, 120.0f};
+        const std::array<Event, 1> nearCorner{{{.type = EventType::MouseMoved, .mouseX = 235, .mouseY = 115}}};
+        ui.feedEvents(nearCorner);
+        ui.beginFrame(smallVp, 0.016f);
+        label(ui, "BaseLabel");
+        tooltip(ui, "ClampedTooltipMessage");
+        ui.endFrame();
+
+        const auto baseIdx = findTextCmd("BaseLabel");
+        const auto tipIdx  = findTextCmd("ClampedTooltipMessage");
+        ARU_EXPECT(baseIdx.has_value());
+        ARU_EXPECT(tipIdx.has_value());
+        if (baseIdx && tipIdx) {
+            ARU_EXPECT(*tipIdx > *baseIdx);
+            const UiDrawCommand& tipCmd = ui.drawCommands()[*tipIdx];
+            ARU_EXPECT_EQ(tipCmd.fontStyle, UiFontStyle::MonoSmall);
+            ARU_EXPECT(tipCmd.bounds.x >= smallVp.x);
+            ARU_EXPECT(tipCmd.bounds.y >= smallVp.y);
+            ARU_EXPECT(tipCmd.bounds.right() <= smallVp.right());
+            ARU_EXPECT(tipCmd.bounds.bottom() <= smallVp.bottom());
+        }
+    }
 }
 
 int main() {

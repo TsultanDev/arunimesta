@@ -69,7 +69,8 @@ export namespace aru::windowing {
         RightControl = 61,
         LeftAlt      = 62,
         RightAlt     = 63,
-        Count        = 64
+        Delete       = 64,
+        Count        = 65
     };
 
     enum class MouseButton : uint32_t {

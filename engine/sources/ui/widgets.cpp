@@ -122,6 +122,62 @@ namespace aru::ui {
             return ctx.activeMenuPopup;
         }
 
+        [[nodiscard]] static bool isZeroColor(Color color) noexcept {
+            return color.r == 0.0f && color.g == 0.0f && color.b == 0.0f && color.a == 0.0f;
+        }
+
+        [[nodiscard]] static WidgetId& openDropdownId(UiContext& ctx) noexcept {
+            return ctx.openDropdownId;
+        }
+
+        [[nodiscard]] static aru::math::Rect& openDropdownRect(UiContext& ctx) noexcept {
+            return ctx.openDropdownRect;
+        }
+
+        [[nodiscard]] static aru::math::Rect& openDropdownTriggerRect(UiContext& ctx) noexcept {
+            return ctx.openDropdownTriggerRect;
+        }
+
+        [[nodiscard]] static bool& dropdownInteractedThisFrame(UiContext& ctx) noexcept {
+            return ctx.dropdownInteractedThisFrame;
+        }
+
+        [[nodiscard]] static bool& dropdownOpenedThisFrame(UiContext& ctx) noexcept {
+            return ctx.dropdownOpenedThisFrame;
+        }
+
+        [[nodiscard]] static bool& closeDropdownAtEndOfFrame(UiContext& ctx) noexcept {
+            return ctx.closeDropdownAtEndOfFrame;
+        }
+
+        [[nodiscard]] static uint32_t& overlayLayerDepth(UiContext& ctx) noexcept {
+            return ctx.overlayLayerDepth;
+        }
+
+        [[nodiscard]] static bool& hasOverlayBlocker(UiContext& ctx) noexcept {
+            return ctx.hasOverlayBlocker;
+        }
+
+        [[nodiscard]] static aru::math::Rect& overlayBlockerRect(UiContext& ctx) noexcept {
+            return ctx.overlayBlockerRect;
+        }
+
+        [[nodiscard]] static bool prevHasOverlayBlocker(const UiContext& ctx) noexcept {
+            return ctx.prevHasOverlayBlocker;
+        }
+
+        [[nodiscard]] static const aru::math::Rect& prevOverlayBlockerRect(const UiContext& ctx) noexcept {
+            return ctx.prevOverlayBlockerRect;
+        }
+
+        [[nodiscard]] static std::string& pendingTooltipText(UiContext& ctx) noexcept {
+            return ctx.pendingTooltipText;
+        }
+
+        [[nodiscard]] static aru::math::Vec2& pendingTooltipPos(UiContext& ctx) noexcept {
+            return ctx.pendingTooltipPos;
+        }
+
         [[nodiscard]] static WidgetId makeId(handle::UiContext& ui, std::string_view label) noexcept {
             return makeWidgetId(label, ui.currentScopeId());
         }
@@ -154,8 +210,16 @@ namespace aru::ui {
                 return false;
             }
             const aru::math::Vec2 m = mousePos(ui);
-            if (raw(ui).openMenuId.isValid() && !raw(ui).menuBarActive && raw(ui).openMenuRect.contains(m)) {
-                return false;
+            if (raw(ui).overlayLayerDepth == 0u) {
+                if (raw(ui).openMenuId.isValid() && !raw(ui).menuBarActive && raw(ui).openMenuRect.contains(m)) {
+                    return false;
+                }
+                if (raw(ui).openDropdownId.isValid() && raw(ui).openDropdownRect.contains(m)) {
+                    return false;
+                }
+                if (raw(ui).prevHasOverlayBlocker && raw(ui).prevOverlayBlockerRect.contains(m)) {
+                    return false;
+                }
             }
             const aru::math::Rect hitRect = cached->clipRect.intersect(cached->rect);
             const bool            hovered = hitRect.contains(m);
@@ -179,7 +243,13 @@ namespace aru::ui {
         }
 
         static void emitDraw(handle::UiContext& ui, const DeferredDrawItem& item) noexcept {
-            raw(ui).deferredDraws.push_back(item);
+            UiContext& ctx = raw(ui);
+            if (ctx.overlayLayerDepth > 0u) {
+                ctx.overlayDraws.push_back(item);
+            }
+            else {
+                ctx.deferredDraws.push_back(item);
+            }
         }
 
         static uint32_t emitOverlayDraw(handle::UiContext& ui, const DeferredDrawItem& item) noexcept {
@@ -209,6 +279,17 @@ namespace aru::ui {
             }
             ctx.tabBarStates.push_back({id, initialIndex});
             return ctx.tabBarStates.back();
+        }
+
+        [[nodiscard]] static ScrollState& getScrollState(handle::UiContext& ui, WidgetId id) noexcept {
+            UiContext& ctx = raw(ui);
+            for (ScrollState& state : ctx.scrollStates) {
+                if (state.id == id) {
+                    return state;
+                }
+            }
+            ctx.scrollStates.push_back({id});
+            return ctx.scrollStates.back();
         }
 
         [[nodiscard]] static GraphCanvasState& getGraphCanvasState(handle::UiContext& ui, WidgetId id, const GraphCanvasDesc& desc) noexcept {
@@ -303,6 +384,364 @@ namespace aru::ui {
         draw.color           = theme.textPrimary;
         UiContextAccess::appendText(ui, text, draw);
         UiContextAccess::emitDraw(ui, draw);
+    }
+
+    void labelStyled(handle::UiContext& ui, std::string_view text, UiFontStyle fontStyle, Color color) {
+        UiContext&            ctx      = UiContextAccess::raw(ui);
+        const ThemeTokens&    theme    = ui.theme();
+        const TextMetrics&    metrics  = theme.fontMetrics(fontStyle);
+        const aru::math::Vec2 textSize = metrics.measureText(text);
+        const float           height   = maxFloat(textSize.y, metrics.lineHeight);
+
+        LayoutNodeDesc layoutDesc{};
+        layoutDesc.id            = UiContextAccess::makeId(ui, text);
+        layoutDesc.direction     = LayoutDirection::Row;
+        layoutDesc.width         = SizeSpec::fit();
+        layoutDesc.height        = SizeSpec::fixed(height);
+        layoutDesc.clipsChildren = true;
+
+        const uint32_t nodeIdx = UiContextAccess::layout(ctx).addLeaf(layoutDesc, {textSize.x, height});
+
+        DeferredDrawItem draw{};
+        draw.kind            = DrawPrimitiveKind::TextGlyph;
+        draw.layoutNodeIndex = nodeIdx;
+        draw.color           = color;
+        draw.fontStyle       = fontStyle;
+        UiContextAccess::appendText(ui, text, draw);
+        UiContextAccess::emitDraw(ui, draw);
+    }
+
+    void icon(handle::UiContext& ui, UiIconId iconId, float size, Color color) {
+        UiContext&         ctx   = UiContextAccess::raw(ui);
+        const ThemeTokens& theme = ui.theme();
+        const float        safeS = maxFloat(size, 1.0f);
+
+        LayoutNodeDesc layoutDesc{};
+        layoutDesc.direction     = LayoutDirection::Row;
+        layoutDesc.width         = SizeSpec::fixed(safeS);
+        layoutDesc.height        = SizeSpec::fixed(safeS);
+        layoutDesc.clipsChildren = false;
+
+        const uint32_t nodeIdx = UiContextAccess::layout(ctx).addLeaf(layoutDesc, {safeS, safeS});
+        if (iconId == UiIconId::None) {
+            return;
+        }
+
+        DeferredDrawItem iconDraw{};
+        iconDraw.kind            = DrawPrimitiveKind::Icon;
+        iconDraw.layoutNodeIndex = nodeIdx;
+        iconDraw.color           = UiContextAccess::isZeroColor(color) ? theme.textPrimary : color;
+        iconDraw.iconId          = iconId;
+        iconDraw.thickness       = 1.5f;
+        UiContextAccess::emitDraw(ui, iconDraw);
+    }
+
+    void tooltip(handle::UiContext& ui, std::string_view text) {
+        UiContext& ctx = UiContextAccess::raw(ui);
+        if (text.empty() || !UiContextAccess::hasMousePosition(ctx)) {
+            return;
+        }
+        UiContextAccess::pendingTooltipText(ctx).assign(text);
+        UiContextAccess::pendingTooltipPos(ctx) = UiContextAccess::mousePos(ui) + aru::math::Vec2{14.0f, 18.0f};
+    }
+
+    void badge(handle::UiContext& ui, std::string_view text, Color tint, UiIconId iconId) {
+        UiContext&         ctx     = UiContextAccess::raw(ui);
+        const ThemeTokens& theme   = ui.theme();
+        const TextMetrics& metrics = theme.fontMetrics(UiFontStyle::MonoSmall);
+        const float        badgeH  = maxFloat(metrics.lineHeight + 4.0f, 18.0f);
+
+        LayoutNodeDesc rowDesc{};
+        rowDesc.direction     = LayoutDirection::Row;
+        rowDesc.width         = SizeSpec::fit();
+        rowDesc.height        = SizeSpec::fixed(badgeH);
+        rowDesc.padding       = aru::math::EdgeInsets::symmetric(6.0f, 2.0f);
+        rowDesc.gap           = 4.0f;
+        rowDesc.crossAlign    = LayoutAlign::Center;
+        rowDesc.clipsChildren = true;
+
+        const uint32_t rowIdx = UiContextAccess::layout(ctx).beginNode(rowDesc);
+
+        DeferredDrawItem bg{};
+        bg.kind            = DrawPrimitiveKind::RoundedRect;
+        bg.layoutNodeIndex = rowIdx;
+        bg.color           = tint.withAlpha(0.18f);
+        bg.cornerRadius    = theme.radiusPill;
+        UiContextAccess::emitDraw(ui, bg);
+
+        DeferredDrawItem border{};
+        border.kind            = DrawPrimitiveKind::Border;
+        border.layoutNodeIndex = rowIdx;
+        border.color           = tint.withAlpha(0.65f);
+        border.cornerRadius    = theme.radiusPill;
+        border.thickness       = theme.strokeThin;
+        UiContextAccess::emitDraw(ui, border);
+
+        if (iconId != UiIconId::None) {
+            constexpr float iconSz = 11.0f;
+            LayoutNodeDesc  iconDesc{};
+            iconDesc.width         = SizeSpec::fixed(iconSz);
+            iconDesc.height        = SizeSpec::fixed(iconSz);
+            iconDesc.clipsChildren = false;
+            const uint32_t iconIdx = UiContextAccess::layout(ctx).addLeaf(iconDesc, {iconSz, iconSz});
+
+            DeferredDrawItem iconDraw{};
+            iconDraw.kind            = DrawPrimitiveKind::Icon;
+            iconDraw.layoutNodeIndex = iconIdx;
+            iconDraw.clipNodeIndex   = rowIdx;
+            iconDraw.color           = tint;
+            iconDraw.iconId          = iconId;
+            iconDraw.thickness       = 1.4f;
+            UiContextAccess::emitDraw(ui, iconDraw);
+        }
+
+        const aru::math::Vec2 textSize = metrics.measureText(text);
+        LayoutNodeDesc        textDesc{};
+        textDesc.width         = SizeSpec::fit();
+        textDesc.height        = SizeSpec::fixed(maxFloat(textSize.y, metrics.lineHeight));
+        textDesc.clipsChildren = true;
+        const uint32_t textIdx = UiContextAccess::layout(ctx).addLeaf(textDesc, textSize);
+
+        DeferredDrawItem textDraw{};
+        textDraw.kind            = DrawPrimitiveKind::TextGlyph;
+        textDraw.layoutNodeIndex = textIdx;
+        textDraw.clipNodeIndex   = rowIdx;
+        textDraw.color           = tint;
+        textDraw.fontStyle       = UiFontStyle::MonoSmall;
+        UiContextAccess::appendText(ui, text, textDraw);
+        UiContextAccess::emitDraw(ui, textDraw);
+
+        (void)UiContextAccess::layout(ctx).endNode();
+    }
+
+    void beginScrollRegion(handle::UiContext& ui, std::string_view idText, const ScrollRegionDesc& desc) {
+        UiContext&                        ctx        = UiContextAccess::raw(ui);
+        const aru::windowing::InputState& in         = UiContextAccess::input(ctx);
+        const WidgetId                    id         = UiContextAccess::makeId(ui, idText);
+        const WidgetId                    thumbId    = combineWidgetId(id, 0x5C80u);
+        ScrollState&                      scroll     = UiContextAccess::getScrollState(ui, id);
+        constexpr float                   scrollbarW = 6.0f;
+
+        aru::math::Rect cachedRect{};
+        const bool      hovered = UiContextAccess::hitTestWidget(ui, id, cachedRect);
+
+        const bool  scrollable = scroll.lastContentHeight > scroll.lastViewportHeight + 1.0f;
+        const float maxScroll  = scrollable ? (scroll.lastContentHeight - scroll.lastViewportHeight) : 0.0f;
+
+        if (hovered && in.scrollDeltaY() != 0.0f && scrollable) {
+            scroll.scrollY -= in.scrollDeltaY() * 28.0f;
+        }
+
+        if (scrollable && cachedRect.width > scrollbarW + 4.0f && cachedRect.height > 8.0f) {
+            const aru::math::Rect trackRect{
+                cachedRect.right() - scrollbarW - 2.0f,
+                cachedRect.y + 2.0f,
+                scrollbarW,
+                maxFloat(0.0f, cachedRect.height - 4.0f)
+            };
+            const float ratio     = aru::math::clamp(scroll.lastViewportHeight / scroll.lastContentHeight, 0.05f, 1.0f);
+            const float thumbH    = maxFloat(20.0f, trackRect.height * ratio);
+            const float travel    = maxFloat(0.0f, trackRect.height - thumbH);
+            const float curThumbT = (maxScroll > aru::math::epsilon) ? aru::math::clamp(scroll.scrollY / maxScroll, 0.0f, 1.0f) : 0.0f;
+            const aru::math::Rect thumbRect{trackRect.x, trackRect.y + travel * curThumbT, trackRect.width, thumbH};
+
+            const aru::math::Vec2 m = UiContextAccess::mousePos(ui);
+            if (UiContextAccess::hasMousePosition(ctx) && in.isMouseButtonPressed(aru::windowing::MouseButton::Left)) {
+                if (thumbRect.contains(m)) {
+                    scroll.draggingThumb    = true;
+                    scroll.dragStartMouseY  = m.y;
+                    scroll.dragStartScrollY = scroll.scrollY;
+                    UiContextAccess::activeId(ctx) = thumbId;
+                }
+                else if (trackRect.contains(m) && travel > aru::math::epsilon) {
+                    const float targetT     = aru::math::clamp((m.y - trackRect.y - thumbH * 0.5f) / travel, 0.0f, 1.0f);
+                    scroll.scrollY          = targetT * maxScroll;
+                    scroll.draggingThumb    = true;
+                    scroll.dragStartMouseY  = m.y;
+                    scroll.dragStartScrollY = scroll.scrollY;
+                    UiContextAccess::activeId(ctx) = thumbId;
+                }
+            }
+
+            if (scroll.draggingThumb) {
+                if (in.isMouseButtonDown(aru::windowing::MouseButton::Left) && travel > aru::math::epsilon) {
+                    const float deltaY = m.y - scroll.dragStartMouseY;
+                    scroll.scrollY     = scroll.dragStartScrollY + (deltaY / travel) * maxScroll;
+                }
+                else {
+                    scroll.draggingThumb = false;
+                    if (UiContextAccess::activeId(ctx) == thumbId) {
+                        UiContextAccess::activeId(ctx) = {};
+                    }
+                }
+            }
+        }
+        else if (scroll.draggingThumb) {
+            scroll.draggingThumb = false;
+            if (UiContextAccess::activeId(ctx) == thumbId) {
+                UiContextAccess::activeId(ctx) = {};
+            }
+        }
+
+        scroll.scrollY = aru::math::clamp(scroll.scrollY, 0.0f, maxScroll);
+
+        aru::math::EdgeInsets pad = desc.padding;
+        if (scrollable) {
+            pad.right += scrollbarW + 4.0f;
+        }
+
+        LayoutNodeDesc layoutDesc{};
+        layoutDesc.id            = id;
+        layoutDesc.direction     = LayoutDirection::Column;
+        layoutDesc.width         = desc.width;
+        layoutDesc.height        = desc.height;
+        layoutDesc.padding       = pad;
+        layoutDesc.gap           = desc.gap;
+        layoutDesc.crossAlign    = LayoutAlign::Stretch;
+        layoutDesc.clipsChildren = true;
+        layoutDesc.scrollableY   = true;
+        layoutDesc.scrollOffsetY = scroll.scrollY;
+
+        (void)UiContextAccess::layout(ctx).beginNode(layoutDesc);
+        ui.pushId(idText);
+    }
+
+    void endScrollRegion(handle::UiContext& ui) {
+        UiContext&         ctx        = UiContextAccess::raw(ui);
+        const ThemeTokens& theme      = ui.theme();
+        const WidgetId     id         = ui.currentScopeId();
+        const WidgetId     thumbId    = combineWidgetId(id, 0x5C80u);
+        constexpr float    scrollbarW = 6.0f;
+
+        uint32_t       scrollNodeIdx = aru::base::invalidIndex;
+        const uint32_t totalNodes    = UiContextAccess::layout(ctx).nodeCount();
+        for (uint32_t i = totalNodes; i > 0u; --i) {
+            const LayoutNode* candidate = UiContextAccess::layout(ctx).node(i - 1u);
+            if (candidate != nullptr && candidate->desc.id == id) {
+                scrollNodeIdx = i - 1u;
+                break;
+            }
+        }
+
+        const ScrollState&      scroll = UiContextAccess::getScrollState(ui, id);
+        const CachedWidgetRect* cached = UiContextAccess::findCached(ui, id);
+        if (cached != nullptr && scroll.lastContentHeight > scroll.lastViewportHeight + 1.0f &&
+            cached->rect.width > scrollbarW + 4.0f && cached->rect.height > 8.0f) {
+            const float           maxScroll = scroll.lastContentHeight - scroll.lastViewportHeight;
+            const aru::math::Rect trackRect{
+                cached->rect.right() - scrollbarW - 2.0f,
+                cached->rect.y + 2.0f,
+                scrollbarW,
+                maxFloat(0.0f, cached->rect.height - 4.0f)
+            };
+            const float ratio     = aru::math::clamp(scroll.lastViewportHeight / scroll.lastContentHeight, 0.05f, 1.0f);
+            const float thumbH    = maxFloat(20.0f, trackRect.height * ratio);
+            const float travel    = maxFloat(0.0f, trackRect.height - thumbH);
+            const float thumbT    = (maxScroll > aru::math::epsilon) ? aru::math::clamp(scroll.scrollY / maxScroll, 0.0f, 1.0f) : 0.0f;
+            const aru::math::Rect thumbRect{trackRect.x, trackRect.y + travel * thumbT, trackRect.width, thumbH};
+            const bool            thumbHot = scroll.draggingThumb || (UiContextAccess::activeId(ctx) == thumbId) ||
+                                             (UiContextAccess::hasMousePosition(ctx) && trackRect.contains(UiContextAccess::mousePos(ui)));
+
+            DeferredDrawItem track{};
+            track.kind              = DrawPrimitiveKind::RoundedRect;
+            track.clipNodeIndex     = scrollNodeIdx;
+            track.useExplicitBounds = true;
+            track.explicitBounds    = trackRect;
+            track.color             = theme.bgInput.withAlpha(0.55f);
+            track.cornerRadius      = theme.radiusPill;
+            UiContextAccess::emitDraw(ui, track);
+
+            DeferredDrawItem thumb{};
+            thumb.kind              = DrawPrimitiveKind::RoundedRect;
+            thumb.clipNodeIndex     = scrollNodeIdx;
+            thumb.useExplicitBounds = true;
+            thumb.explicitBounds    = thumbRect;
+            thumb.color             = thumbHot ? theme.accentPrimary : theme.borderStrong;
+            thumb.cornerRadius      = theme.radiusPill;
+            UiContextAccess::emitDraw(ui, thumb);
+        }
+
+        ui.popId();
+        (void)UiContextAccess::layout(ctx).endNode();
+    }
+
+    void beginOverlayPanel(handle::UiContext& ui, std::string_view idText, aru::math::Rect rect, const PanelDesc& desc) {
+        UiContext&         ctx   = UiContextAccess::raw(ui);
+        const ThemeTokens& theme = ui.theme();
+        const WidgetId     id    = UiContextAccess::makeId(ui, idText);
+
+        ++UiContextAccess::overlayLayerDepth(ctx);
+        UiContextAccess::hasOverlayBlocker(ctx)  = true;
+        UiContextAccess::overlayBlockerRect(ctx) = rect;
+
+        LayoutNodeDesc layoutDesc{};
+        layoutDesc.id            = id;
+        layoutDesc.direction     = desc.direction;
+        layoutDesc.width         = SizeSpec::fixed(rect.width);
+        layoutDesc.height        = SizeSpec::fixed(rect.height);
+        layoutDesc.padding       = desc.padding;
+        layoutDesc.gap           = desc.gap;
+        layoutDesc.crossAlign    = LayoutAlign::Stretch;
+        layoutDesc.clipsChildren = true;
+        layoutDesc.isFloating    = true;
+        layoutDesc.floatingRect  = rect;
+
+        const uint32_t nodeIdx = UiContextAccess::layout(ctx).beginNode(layoutDesc);
+
+        DeferredDrawItem shadow{};
+        shadow.kind            = DrawPrimitiveKind::SoftShadow;
+        shadow.layoutNodeIndex = nodeIdx;
+        shadow.clipNodeIndex   = 0u;
+        shadow.color           = theme.shadowColor;
+        shadow.cornerRadius    = theme.radiusMd;
+        shadow.p0              = {0.0f, 6.0f};
+        shadow.p1              = {16.0f, 0.0f};
+        UiContextAccess::emitDraw(ui, shadow);
+
+        if (desc.drawBackground) {
+            DeferredDrawItem bg{};
+            bg.kind            = (theme.radiusMd > 0.0f) ? DrawPrimitiveKind::RoundedRect : DrawPrimitiveKind::Rect;
+            bg.layoutNodeIndex = nodeIdx;
+            bg.color           = desc.elevated ? theme.bgElevated : theme.bgPanel;
+            bg.cornerRadius    = theme.radiusMd;
+            UiContextAccess::emitDraw(ui, bg);
+        }
+
+        if (desc.drawBorder) {
+            DeferredDrawItem border{};
+            border.kind            = DrawPrimitiveKind::Border;
+            border.layoutNodeIndex = nodeIdx;
+            border.color           = theme.borderStrong;
+            border.cornerRadius    = theme.radiusMd;
+            border.thickness       = theme.strokeThin;
+            UiContextAccess::emitDraw(ui, border);
+        }
+
+        ui.pushId(idText);
+    }
+
+    void endOverlayPanel(handle::UiContext& ui) {
+        UiContext& ctx = UiContextAccess::raw(ui);
+        ui.popId();
+        (void)UiContextAccess::layout(ctx).endNode();
+        if (UiContextAccess::overlayLayerDepth(ctx) > 0u) {
+            --UiContextAccess::overlayLayerDepth(ctx);
+        }
+    }
+
+    bool shouldCloseOverlay(handle::UiContext& ui, aru::math::Rect overlayRect, aru::math::Rect anchorRect) noexcept {
+        UiContext&                        ctx = UiContextAccess::raw(ui);
+        const aru::windowing::InputState& in  = UiContextAccess::input(ctx);
+        if (in.isKeyPressed(aru::windowing::KeyCode::Escape)) {
+            return true;
+        }
+        if (in.isMouseButtonPressed(aru::windowing::MouseButton::Left) && UiContextAccess::hasMousePosition(ctx)) {
+            const aru::math::Vec2 m         = UiContextAccess::mousePos(ui);
+            const bool            inOverlay = overlayRect.contains(m);
+            const bool            inAnchor  = !anchorRect.empty() && anchorRect.contains(m);
+            return !inOverlay && !inAnchor;
+        }
+        return false;
     }
 
     void separatorVertical(handle::UiContext& ui, float height) {
@@ -487,6 +926,16 @@ namespace aru::ui {
 
         const aru::math::Rect initialPopupRect{popupX, popupY, defaultPopupWidth, theme.space1 * 2.0f};
 
+        DeferredDrawItem popupShadow{};
+        popupShadow.kind              = DrawPrimitiveKind::SoftShadow;
+        popupShadow.useExplicitBounds = true;
+        popupShadow.explicitBounds    = initialPopupRect;
+        popupShadow.color             = theme.shadowColor;
+        popupShadow.cornerRadius      = theme.radiusSm;
+        popupShadow.p0                = {0.0f, 4.0f};
+        popupShadow.p1                = {12.0f, 0.0f};
+        (void)UiContextAccess::emitOverlayDraw(ui, popupShadow);
+
         DeferredDrawItem popupBg{};
         popupBg.kind              = (theme.radiusSm > 0.0f) ? DrawPrimitiveKind::RoundedRect : DrawPrimitiveKind::Rect;
         popupBg.useExplicitBounds = true;
@@ -624,6 +1073,10 @@ namespace aru::ui {
         popup.popupRect.height   = (popup.cursorY - popup.popupRect.y) + theme.space1;
 
         std::vector<DeferredDrawItem>& overlays = UiContextAccess::overlayDraws(ctx);
+        if (popup.bgOverlayIndex > 0u && popup.bgOverlayIndex <= overlays.size() &&
+            overlays[popup.bgOverlayIndex - 1u].kind == DrawPrimitiveKind::SoftShadow) {
+            overlays[popup.bgOverlayIndex - 1u].explicitBounds = popup.popupRect;
+        }
         if (popup.bgOverlayIndex < overlays.size()) {
             overlays[popup.bgOverlayIndex].explicitBounds = popup.popupRect;
         }
@@ -646,7 +1099,9 @@ namespace aru::ui {
         const ThemeTokens&                theme     = ui.theme();
         const aru::windowing::InputState& in        = UiContextAccess::input(ctx);
         const WidgetId                    id        = UiContextAccess::makeId(ui, title);
+        const TextMetrics&                metrics   = theme.fontMetrics(UiFontStyle::Heading);
         constexpr float                   barHeight = 26.0f;
+        constexpr float                   iconSize  = 12.0f;
 
         UiContextAccess::registerFocusable(ui, id);
 
@@ -655,9 +1110,27 @@ namespace aru::ui {
         layoutDesc.direction     = LayoutDirection::Row;
         layoutDesc.width         = SizeSpec::fill();
         layoutDesc.height        = SizeSpec::fixed(barHeight);
+        layoutDesc.padding       = aru::math::EdgeInsets::symmetric(theme.space2, 0.0f);
+        layoutDesc.gap           = theme.space1;
+        layoutDesc.crossAlign    = LayoutAlign::Center;
         layoutDesc.clipsChildren = true;
 
-        const uint32_t nodeIdx = UiContextAccess::layout(ctx).addLeaf(layoutDesc, {80.0f, barHeight});
+        const uint32_t nodeIdx = UiContextAccess::layout(ctx).beginNode(layoutDesc, {80.0f, barHeight});
+
+        LayoutNodeDesc iconDesc{};
+        iconDesc.width         = SizeSpec::fixed(iconSize);
+        iconDesc.height        = SizeSpec::fixed(iconSize);
+        iconDesc.clipsChildren = false;
+        const uint32_t iconIdx = UiContextAccess::layout(ctx).addLeaf(iconDesc, {iconSize, iconSize});
+
+        const aru::math::Vec2 titleSize = metrics.measureText(title);
+        LayoutNodeDesc        textDesc{};
+        textDesc.width         = SizeSpec::fill();
+        textDesc.height        = SizeSpec::fixed(maxFloat(titleSize.y, metrics.lineHeight));
+        textDesc.clipsChildren = true;
+        const uint32_t textIdx = UiContextAccess::layout(ctx).addLeaf(textDesc, titleSize);
+
+        (void)UiContextAccess::layout(ctx).endNode();
 
         aru::math::Rect cachedRect{};
         const bool      hovered = UiContextAccess::hitTestWidget(ui, id, cachedRect);
@@ -682,7 +1155,7 @@ namespace aru::ui {
         DeferredDrawItem bg{};
         bg.kind            = (theme.radiusSm > 0.0f) ? DrawPrimitiveKind::RoundedRect : DrawPrimitiveKind::Rect;
         bg.layoutNodeIndex = nodeIdx;
-        bg.color           = theme.bgElevated;
+        bg.color           = hovered ? theme.bgElevated : theme.bgPanelHeader;
         bg.cornerRadius    = theme.radiusSm;
         UiContextAccess::emitDraw(ui, bg);
 
@@ -694,15 +1167,22 @@ namespace aru::ui {
         border.thickness       = focused ? theme.strokeFocus : theme.strokeThin;
         UiContextAccess::emitDraw(ui, border);
 
-        std::string displayText = open ? std::string("v ") : std::string("> ");
-        displayText.append(title);
+        DeferredDrawItem chevron{};
+        chevron.kind            = DrawPrimitiveKind::Icon;
+        chevron.layoutNodeIndex = iconIdx;
+        chevron.clipNodeIndex   = nodeIdx;
+        chevron.color           = hovered ? theme.textPrimary : theme.textSecondary;
+        chevron.iconId          = open ? UiIconId::ChevronDown : UiIconId::ChevronRight;
+        chevron.thickness       = 1.6f;
+        UiContextAccess::emitDraw(ui, chevron);
 
         DeferredDrawItem textDraw{};
         textDraw.kind            = DrawPrimitiveKind::TextGlyph;
-        textDraw.layoutNodeIndex = nodeIdx;
-        textDraw.boundsInset     = aru::math::EdgeInsets::symmetric(theme.space2, 5.0f);
+        textDraw.layoutNodeIndex = textIdx;
+        textDraw.clipNodeIndex   = nodeIdx;
         textDraw.color           = theme.textPrimary;
-        UiContextAccess::appendText(ui, displayText, textDraw);
+        textDraw.fontStyle       = UiFontStyle::Heading;
+        UiContextAccess::appendText(ui, title, textDraw);
         UiContextAccess::emitDraw(ui, textDraw);
 
         return open;
@@ -714,6 +1194,7 @@ namespace aru::ui {
         const aru::windowing::InputState& in        = UiContextAccess::input(ctx);
         const WidgetId                    id        = UiContextAccess::makeId(ui, idText);
         constexpr float                   boxHeight = 26.0f;
+        constexpr float                   iconSize  = 13.0f;
 
         UiContextAccess::registerFocusable(ui, id);
 
@@ -722,9 +1203,26 @@ namespace aru::ui {
         layoutDesc.direction     = LayoutDirection::Row;
         layoutDesc.width         = SizeSpec::fill();
         layoutDesc.height        = SizeSpec::fixed(boxHeight);
+        layoutDesc.padding       = aru::math::EdgeInsets::symmetric(theme.space2, 0.0f);
+        layoutDesc.gap           = 6.0f;
+        layoutDesc.crossAlign    = LayoutAlign::Center;
         layoutDesc.clipsChildren = true;
 
-        const uint32_t nodeIdx = UiContextAccess::layout(ctx).addLeaf(layoutDesc, {120.0f, boxHeight});
+        const uint32_t nodeIdx = UiContextAccess::layout(ctx).beginNode(layoutDesc, {120.0f, boxHeight});
+
+        LayoutNodeDesc iconDesc{};
+        iconDesc.width         = SizeSpec::fixed(iconSize);
+        iconDesc.height        = SizeSpec::fixed(iconSize);
+        iconDesc.clipsChildren = false;
+        const uint32_t iconIdx = UiContextAccess::layout(ctx).addLeaf(iconDesc, {iconSize, iconSize});
+
+        LayoutNodeDesc textDesc{};
+        textDesc.width         = SizeSpec::fill();
+        textDesc.height        = SizeSpec::fixed(theme.fontUiBody.lineHeight);
+        textDesc.clipsChildren = true;
+        const uint32_t textIdx = UiContextAccess::layout(ctx).addLeaf(textDesc, {40.0f, theme.fontUiBody.lineHeight});
+
+        (void)UiContextAccess::layout(ctx).endNode();
 
         aru::math::Rect cachedRect{};
         const bool      hovered = UiContextAccess::hitTestWidget(ui, id, cachedRect);
@@ -772,13 +1270,22 @@ namespace aru::ui {
         border.thickness       = focused ? theme.strokeFocus : theme.strokeThin;
         UiContextAccess::emitDraw(ui, border);
 
+        DeferredDrawItem searchIcon{};
+        searchIcon.kind            = DrawPrimitiveKind::Icon;
+        searchIcon.layoutNodeIndex = iconIdx;
+        searchIcon.clipNodeIndex   = nodeIdx;
+        searchIcon.color           = focused ? theme.accentPrimary : theme.textMuted;
+        searchIcon.iconId          = UiIconId::Search;
+        searchIcon.thickness       = 1.5f;
+        UiContextAccess::emitDraw(ui, searchIcon);
+
         const bool             showPlaceholder = text.empty();
         const std::string_view display         = showPlaceholder ? placeholder : std::string_view{text};
 
         DeferredDrawItem textDraw{};
         textDraw.kind            = DrawPrimitiveKind::TextGlyph;
-        textDraw.layoutNodeIndex = nodeIdx;
-        textDraw.boundsInset     = aru::math::EdgeInsets::symmetric(theme.space2, 5.0f);
+        textDraw.layoutNodeIndex = textIdx;
+        textDraw.clipNodeIndex   = nodeIdx;
         textDraw.color           = showPlaceholder ? theme.textMuted : theme.textPrimary;
         UiContextAccess::appendText(ui, display, textDraw);
         UiContextAccess::emitDraw(ui, textDraw);
@@ -795,25 +1302,84 @@ namespace aru::ui {
         const ThemeTokens&                theme    = ui.theme();
         const aru::windowing::InputState& in       = UiContextAccess::input(ctx);
         const WidgetId                    id       = UiContextAccess::makeId(ui, text);
-        const aru::math::Vec2             textSize = theme.fontUiBody.measureText(text);
-        const aru::math::Vec2             intrinsic{
-            textSize.x + theme.space3 * 2.0f,
-            textSize.y + theme.space2 * 2.0f
-        };
+        const TextMetrics&                metrics  = theme.fontMetrics(desc.fontStyle);
+        const bool                        hasIcon  = (desc.icon != UiIconId::None);
+        constexpr float                   iconSize = 14.0f;
+        const float                       padX     = desc.alignLeft ? theme.space2 : theme.space3;
+        const float                       padY     = theme.space2;
 
         UiContextAccess::registerFocusable(ui, id);
 
-        LayoutNodeDesc layoutDesc{};
-        layoutDesc.id            = id;
-        layoutDesc.direction     = LayoutDirection::Row;
-        layoutDesc.width         = desc.width;
-        layoutDesc.height        = SizeSpec::fixed(intrinsic.y);
-        layoutDesc.clipsChildren = true;
+        uint32_t nodeIdx = aru::base::invalidIndex;
+        uint32_t iconIdx = aru::base::invalidIndex;
+        uint32_t textIdx = aru::base::invalidIndex;
 
-        const uint32_t nodeIdx = UiContextAccess::layout(ctx).addLeaf(layoutDesc, intrinsic);
+        if (desc.iconOnly) {
+            const float btnH = maxFloat(iconSize + theme.space2, 24.0f);
+            const float btnW = maxFloat(iconSize + theme.space2 * 1.5f, 26.0f);
+
+            LayoutNodeDesc layoutDesc{};
+            layoutDesc.id            = id;
+            layoutDesc.direction     = LayoutDirection::Row;
+            layoutDesc.width         = desc.width;
+            layoutDesc.height        = SizeSpec::fixed(btnH);
+            layoutDesc.clipsChildren = true;
+
+            nodeIdx = UiContextAccess::layout(ctx).addLeaf(layoutDesc, {btnW, btnH});
+        }
+        else if (hasIcon) {
+            const aru::math::Vec2 textSize = metrics.measureText(text);
+            const float           btnH     = maxFloat(maxFloat(textSize.y, metrics.lineHeight), iconSize) + padY * 2.0f;
+
+            LayoutNodeDesc layoutDesc{};
+            layoutDesc.id            = id;
+            layoutDesc.direction     = LayoutDirection::Row;
+            layoutDesc.width         = desc.width;
+            layoutDesc.height        = SizeSpec::fixed(btnH);
+            layoutDesc.padding       = aru::math::EdgeInsets::symmetric(padX, padY);
+            layoutDesc.gap           = 6.0f;
+            layoutDesc.crossAlign    = LayoutAlign::Center;
+            layoutDesc.clipsChildren = true;
+
+            nodeIdx = UiContextAccess::layout(ctx).beginNode(layoutDesc, {0.0f, btnH});
+
+            LayoutNodeDesc iconDesc{};
+            iconDesc.width         = SizeSpec::fixed(iconSize);
+            iconDesc.height        = SizeSpec::fixed(iconSize);
+            iconDesc.clipsChildren = false;
+            iconIdx                = UiContextAccess::layout(ctx).addLeaf(iconDesc, {iconSize, iconSize});
+
+            LayoutNodeDesc textDesc{};
+            textDesc.width         = SizeSpec::fit();
+            textDesc.height        = SizeSpec::fixed(maxFloat(textSize.y, metrics.lineHeight));
+            textDesc.clipsChildren = true;
+            textIdx                = UiContextAccess::layout(ctx).addLeaf(textDesc, textSize);
+
+            (void)UiContextAccess::layout(ctx).endNode();
+        }
+        else {
+            const aru::math::Vec2 textSize = metrics.measureText(text);
+            const aru::math::Vec2 intrinsic{
+                textSize.x + theme.space3 * 2.0f,
+                textSize.y + padY * 2.0f
+            };
+
+            LayoutNodeDesc layoutDesc{};
+            layoutDesc.id            = id;
+            layoutDesc.direction     = LayoutDirection::Row;
+            layoutDesc.width         = desc.width;
+            layoutDesc.height        = SizeSpec::fixed(intrinsic.y);
+            layoutDesc.clipsChildren = true;
+
+            nodeIdx = UiContextAccess::layout(ctx).addLeaf(layoutDesc, intrinsic);
+        }
 
         aru::math::Rect cachedRect{};
         const bool      hovered = UiContextAccess::hitTestWidget(ui, id, cachedRect);
+
+        if (hovered && !desc.tooltip.empty()) {
+            tooltip(ui, desc.tooltip);
+        }
 
         if (hovered && in.isMouseButtonPressed(aru::windowing::MouseButton::Left)) {
             UiContextAccess::activeId(ctx)  = id;
@@ -890,15 +1456,51 @@ namespace aru::ui {
 
         const Color textColor = (held || desc.selected || (isPrimary && !isGhost)) ? theme.textOnAccent : theme.textPrimary;
 
-        DeferredDrawItem textDraw{};
-        textDraw.kind            = DrawPrimitiveKind::TextGlyph;
-        textDraw.layoutNodeIndex = nodeIdx;
-        textDraw.boundsInset     = desc.alignLeft
-            ? aru::math::EdgeInsets::symmetric(theme.space2, theme.space2)
-            : aru::math::EdgeInsets::symmetric(theme.space3, theme.space2);
-        textDraw.color           = textColor;
-        UiContextAccess::appendText(ui, text, textDraw);
-        UiContextAccess::emitDraw(ui, textDraw);
+        if (desc.iconOnly) {
+            if (hasIcon) {
+                DeferredDrawItem iconDraw{};
+                iconDraw.kind              = DrawPrimitiveKind::Icon;
+                iconDraw.layoutNodeIndex   = nodeIdx;
+                iconDraw.clipNodeIndex     = nodeIdx;
+                iconDraw.centerAtFractionX = true;
+                iconDraw.fractionX         = 0.5f;
+                iconDraw.fixedSizeX        = iconSize;
+                iconDraw.fixedSizeY        = iconSize;
+                iconDraw.color             = textColor;
+                iconDraw.iconId            = desc.icon;
+                iconDraw.thickness         = 1.5f;
+                UiContextAccess::emitDraw(ui, iconDraw);
+            }
+        }
+        else if (hasIcon) {
+            DeferredDrawItem iconDraw{};
+            iconDraw.kind            = DrawPrimitiveKind::Icon;
+            iconDraw.layoutNodeIndex = iconIdx;
+            iconDraw.clipNodeIndex   = nodeIdx;
+            iconDraw.color           = textColor;
+            iconDraw.iconId          = desc.icon;
+            iconDraw.thickness       = 1.5f;
+            UiContextAccess::emitDraw(ui, iconDraw);
+
+            DeferredDrawItem textDraw{};
+            textDraw.kind            = DrawPrimitiveKind::TextGlyph;
+            textDraw.layoutNodeIndex = textIdx;
+            textDraw.clipNodeIndex   = nodeIdx;
+            textDraw.color           = textColor;
+            textDraw.fontStyle       = desc.fontStyle;
+            UiContextAccess::appendText(ui, text, textDraw);
+            UiContextAccess::emitDraw(ui, textDraw);
+        }
+        else {
+            DeferredDrawItem textDraw{};
+            textDraw.kind            = DrawPrimitiveKind::TextGlyph;
+            textDraw.layoutNodeIndex = nodeIdx;
+            textDraw.boundsInset     = aru::math::EdgeInsets::symmetric(padX, padY);
+            textDraw.color           = textColor;
+            textDraw.fontStyle       = desc.fontStyle;
+            UiContextAccess::appendText(ui, text, textDraw);
+            UiContextAccess::emitDraw(ui, textDraw);
+        }
 
         return {clicked, hovered, held, cachedRect};
     }
@@ -977,6 +1579,17 @@ namespace aru::ui {
         boxBorder.cornerRadius    = theme.radiusSm;
         boxBorder.thickness       = focused ? theme.strokeFocus : theme.strokeThin;
         UiContextAccess::emitDraw(ui, boxBorder);
+
+        if (value) {
+            DeferredDrawItem checkIcon{};
+            checkIcon.kind            = DrawPrimitiveKind::Icon;
+            checkIcon.layoutNodeIndex = boxIdx;
+            checkIcon.boundsInset     = aru::math::EdgeInsets::uniform(2.0f);
+            checkIcon.color           = theme.textOnAccent;
+            checkIcon.iconId          = UiIconId::Check;
+            checkIcon.thickness       = 1.8f;
+            UiContextAccess::emitDraw(ui, checkIcon);
+        }
 
         DeferredDrawItem labelDraw{};
         labelDraw.kind            = DrawPrimitiveKind::TextGlyph;
@@ -1177,7 +1790,7 @@ namespace aru::ui {
         trackBg.kind            = DrawPrimitiveKind::RoundedRect;
         trackBg.layoutNodeIndex = trackIdx;
         trackBg.clipNodeIndex   = rowIdx;
-        trackBg.boundsInset     = aru::math::EdgeInsets::symmetric(trackPadX, 10.0f);
+        trackBg.boundsInset     = aru::math::EdgeInsets::symmetric(trackPadX, 9.0f);
         trackBg.color           = theme.bgInput;
         trackBg.cornerRadius    = theme.radiusPill;
         UiContextAccess::emitDraw(ui, trackBg);
@@ -1186,7 +1799,7 @@ namespace aru::ui {
         trackFill.kind             = DrawPrimitiveKind::RoundedRect;
         trackFill.layoutNodeIndex  = trackIdx;
         trackFill.clipNodeIndex    = rowIdx;
-        trackFill.boundsInset      = aru::math::EdgeInsets::symmetric(trackPadX, 10.0f);
+        trackFill.boundsInset      = aru::math::EdgeInsets::symmetric(trackPadX, 9.0f);
         trackFill.useFractionWidth = true;
         trackFill.fractionWidth    = normalized;
         trackFill.color            = theme.accentPrimary;
@@ -1205,6 +1818,20 @@ namespace aru::ui {
         thumb.color             = (active || hovered || focused) ? theme.accentHover : theme.textPrimary;
         thumb.cornerRadius      = theme.radiusPill;
         UiContextAccess::emitDraw(ui, thumb);
+
+        DeferredDrawItem thumbBorder{};
+        thumbBorder.kind              = DrawPrimitiveKind::Border;
+        thumbBorder.layoutNodeIndex   = trackIdx;
+        thumbBorder.clipNodeIndex     = rowIdx;
+        thumbBorder.boundsInset       = aru::math::EdgeInsets::symmetric(trackPadX, 0.0f);
+        thumbBorder.centerAtFractionX = true;
+        thumbBorder.fractionX         = normalized;
+        thumbBorder.fixedSizeX        = thumbSize;
+        thumbBorder.fixedSizeY        = thumbSize;
+        thumbBorder.color             = (active || hovered || focused) ? theme.borderFocus : theme.bgCanvas;
+        thumbBorder.cornerRadius      = theme.radiusPill;
+        thumbBorder.thickness         = 1.5f;
+        UiContextAccess::emitDraw(ui, thumbBorder);
 
         DeferredDrawItem readoutBg{};
         readoutBg.kind            = (theme.radiusSm > 0.0f) ? DrawPrimitiveKind::RoundedRect : DrawPrimitiveKind::Rect;
@@ -1226,6 +1853,7 @@ namespace aru::ui {
         readoutText.layoutNodeIndex = readoutIdx;
         readoutText.boundsInset     = aru::math::EdgeInsets::symmetric(theme.space1, 3.0f);
         readoutText.color           = theme.textPrimary;
+        readoutText.fontStyle       = UiFontStyle::MonoSmall;
         UiContextAccess::appendText(ui, formattedValue, readoutText);
         UiContextAccess::emitDraw(ui, readoutText);
 
@@ -1297,11 +1925,12 @@ namespace aru::ui {
     }
 
     bool tabBar(handle::UiContext& ui, std::string_view idText, std::span<const std::string_view> labels, uint32_t& activeIndex) {
-        UiContext&                        ctx   = UiContextAccess::raw(ui);
-        const ThemeTokens&                theme = ui.theme();
-        const aru::windowing::InputState& in    = UiContextAccess::input(ctx);
-        const WidgetId                    id    = UiContextAccess::makeId(ui, idText);
-        const float                       barH  = theme.fontUiBody.lineHeight + theme.space2 * 2.0f;
+        UiContext&                        ctx     = UiContextAccess::raw(ui);
+        const ThemeTokens&                theme   = ui.theme();
+        const aru::windowing::InputState& in      = UiContextAccess::input(ctx);
+        const WidgetId                    id      = UiContextAccess::makeId(ui, idText);
+        const TextMetrics&                metrics = theme.fontMetrics(UiFontStyle::Heading);
+        const float                       barH    = maxFloat(metrics.lineHeight + theme.space1 * 2.0f, 30.0f);
 
         if (labels.empty()) {
             activeIndex = 0u;
@@ -1341,7 +1970,7 @@ namespace aru::ui {
         for (uint32_t i = 0u; i < static_cast<uint32_t>(labels.size()); ++i) {
             const std::string_view tabLabel = labels[i];
             const WidgetId         tabId    = combineWidgetId(id, static_cast<uint64_t>(i) + 1u);
-            const aru::math::Vec2  textSize = theme.fontUiBody.measureText(tabLabel);
+            const aru::math::Vec2  textSize = metrics.measureText(tabLabel);
             const aru::math::Vec2  intrinsic{textSize.x + theme.space3 * 2.0f, barH};
 
             UiContextAccess::registerFocusable(ui, tabId);
@@ -1383,7 +2012,7 @@ namespace aru::ui {
             DeferredDrawItem tabBg{};
             tabBg.kind            = DrawPrimitiveKind::Rect;
             tabBg.layoutNodeIndex = tabIdx;
-            tabBg.color           = isActive ? theme.bgElevated : (hovered ? theme.bgInput : theme.bgPanel);
+            tabBg.color           = (isActive || hovered) ? theme.bgElevated : theme.bgPanel;
             UiContextAccess::emitDraw(ui, tabBg);
 
             if (isActive) {
@@ -1407,14 +2036,425 @@ namespace aru::ui {
             DeferredDrawItem tabText{};
             tabText.kind            = DrawPrimitiveKind::TextGlyph;
             tabText.layoutNodeIndex = tabIdx;
-            tabText.boundsInset     = aru::math::EdgeInsets::symmetric(theme.space3, theme.space2);
+            tabText.boundsInset     = aru::math::EdgeInsets::symmetric(theme.space3, theme.space1);
             tabText.color           = isActive ? theme.textPrimary : theme.textSecondary;
+            tabText.fontStyle       = UiFontStyle::Heading;
             UiContextAccess::appendText(ui, tabLabel, tabText);
             UiContextAccess::emitDraw(ui, tabText);
         }
 
         (void)UiContextAccess::layout(ctx).endNode();
         activeIndex = state.activeIndex;
+        return changed;
+    }
+
+    bool segmentedControl(
+        handle::UiContext&                ui,
+        std::string_view                  idText,
+        std::span<const std::string_view> labels,
+        uint32_t&                         activeIndex,
+        std::span<const UiIconId>         icons
+    ) {
+        if (labels.empty()) {
+            activeIndex = 0u;
+            return false;
+        }
+
+        UiContext&                        ctx      = UiContextAccess::raw(ui);
+        const ThemeTokens&                theme    = ui.theme();
+        const aru::windowing::InputState& in       = UiContextAccess::input(ctx);
+        const WidgetId                    id       = UiContextAccess::makeId(ui, idText);
+        constexpr float                   barH     = 28.0f;
+        constexpr float                   iconSize = 13.0f;
+        const uint32_t                    maxIndex = static_cast<uint32_t>(labels.size() - 1u);
+        if (activeIndex > maxIndex) {
+            activeIndex = maxIndex;
+        }
+
+        LayoutNodeDesc barDesc{};
+        barDesc.id            = id;
+        barDesc.direction     = LayoutDirection::Row;
+        barDesc.width         = SizeSpec::fit();
+        barDesc.height        = SizeSpec::fixed(barH);
+        barDesc.padding       = aru::math::EdgeInsets::uniform(2.0f);
+        barDesc.gap           = 2.0f;
+        barDesc.crossAlign    = LayoutAlign::Center;
+        barDesc.clipsChildren = true;
+
+        const uint32_t barIdx = UiContextAccess::layout(ctx).beginNode(barDesc);
+
+        DeferredDrawItem barBg{};
+        barBg.kind            = (theme.radiusSm > 0.0f) ? DrawPrimitiveKind::RoundedRect : DrawPrimitiveKind::Rect;
+        barBg.layoutNodeIndex = barIdx;
+        barBg.color           = theme.bgSegmented;
+        barBg.cornerRadius    = theme.radiusSm;
+        UiContextAccess::emitDraw(ui, barBg);
+
+        DeferredDrawItem barBorder{};
+        barBorder.kind            = DrawPrimitiveKind::Border;
+        barBorder.layoutNodeIndex = barIdx;
+        barBorder.color           = theme.borderSubtle;
+        barBorder.cornerRadius    = theme.radiusSm;
+        barBorder.thickness       = theme.strokeThin;
+        UiContextAccess::emitDraw(ui, barBorder);
+
+        ui.pushId(idText);
+        bool changed = false;
+
+        for (uint32_t i = 0u; i < static_cast<uint32_t>(labels.size()); ++i) {
+            const std::string_view itemLabel = labels[i];
+            const UiIconId         itemIcon  = (i < icons.size()) ? icons[i] : UiIconId::None;
+            const WidgetId         itemId    = combineWidgetId(id, static_cast<uint64_t>(i) + 1u);
+            const aru::math::Vec2  textSize  = theme.fontUiBody.measureText(itemLabel);
+            constexpr float        segH      = barH - 4.0f;
+
+            UiContextAccess::registerFocusable(ui, itemId);
+
+            LayoutNodeDesc itemDesc{};
+            itemDesc.id            = itemId;
+            itemDesc.direction     = LayoutDirection::Row;
+            itemDesc.width         = SizeSpec::fit();
+            itemDesc.height        = SizeSpec::fixed(segH);
+            itemDesc.padding       = aru::math::EdgeInsets::symmetric(theme.space2, 0.0f);
+            itemDesc.gap           = 5.0f;
+            itemDesc.crossAlign    = LayoutAlign::Center;
+            itemDesc.clipsChildren = true;
+
+            const uint32_t itemIdx = UiContextAccess::layout(ctx).beginNode(itemDesc, {0.0f, segH});
+            uint32_t       iconIdx = aru::base::invalidIndex;
+            if (itemIcon != UiIconId::None) {
+                LayoutNodeDesc iconDesc{};
+                iconDesc.width         = SizeSpec::fixed(iconSize);
+                iconDesc.height        = SizeSpec::fixed(iconSize);
+                iconDesc.clipsChildren = false;
+                iconIdx                = UiContextAccess::layout(ctx).addLeaf(iconDesc, {iconSize, iconSize});
+            }
+
+            LayoutNodeDesc textDesc{};
+            textDesc.width         = SizeSpec::fit();
+            textDesc.height        = SizeSpec::fixed(maxFloat(textSize.y, theme.fontUiBody.lineHeight));
+            textDesc.clipsChildren = true;
+            const uint32_t textIdx = UiContextAccess::layout(ctx).addLeaf(textDesc, textSize);
+
+            (void)UiContextAccess::layout(ctx).endNode();
+
+            aru::math::Rect cachedItem{};
+            const bool      hovered = UiContextAccess::hitTestWidget(ui, itemId, cachedItem);
+
+            if (hovered && in.isMouseButtonPressed(aru::windowing::MouseButton::Left)) {
+                UiContextAccess::activeId(ctx)  = itemId;
+                UiContextAccess::focusedId(ctx) = itemId;
+            }
+            if (UiContextAccess::activeId(ctx) == itemId && in.isMouseButtonReleased(aru::windowing::MouseButton::Left)) {
+                if (hovered && activeIndex != i) {
+                    activeIndex = i;
+                    changed     = true;
+                }
+                UiContextAccess::activeId(ctx) = {};
+            }
+
+            const bool focused = (UiContextAccess::focusedId(ctx) == itemId);
+            if (focused && (in.isKeyPressed(aru::windowing::KeyCode::Enter) || in.isKeyPressed(aru::windowing::KeyCode::Space))) {
+                if (activeIndex != i) {
+                    activeIndex = i;
+                    changed     = true;
+                }
+            }
+
+            const bool isActive = (activeIndex == i);
+
+            if (isActive) {
+                DeferredDrawItem activeBg{};
+                activeBg.layoutNodeIndex = itemIdx;
+                activeBg.clipNodeIndex   = barIdx;
+                activeBg.cornerRadius    = theme.radiusSm;
+                if (theme.radiusSm > 0.0f) {
+                    activeBg.kind        = DrawPrimitiveKind::GradientRoundedRect;
+                    activeBg.color       = theme.accentPrimary;
+                    activeBg.colorBottom = {
+                        theme.accentPrimary.r * 0.80f,
+                        theme.accentPrimary.g * 0.80f,
+                        theme.accentPrimary.b * 0.80f,
+                        theme.accentPrimary.a
+                    };
+                    activeBg.p0          = {theme.radiusSm, theme.radiusSm};
+                    activeBg.p1          = {theme.radiusSm, theme.radiusSm};
+                }
+                else {
+                    activeBg.kind  = DrawPrimitiveKind::Rect;
+                    activeBg.color = theme.accentPrimary;
+                }
+                UiContextAccess::emitDraw(ui, activeBg);
+            }
+            else if (hovered) {
+                DeferredDrawItem hoverBg{};
+                hoverBg.kind            = (theme.radiusSm > 0.0f) ? DrawPrimitiveKind::RoundedRect : DrawPrimitiveKind::Rect;
+                hoverBg.layoutNodeIndex = itemIdx;
+                hoverBg.clipNodeIndex   = barIdx;
+                hoverBg.color           = theme.bgElevated;
+                hoverBg.cornerRadius    = theme.radiusSm;
+                UiContextAccess::emitDraw(ui, hoverBg);
+            }
+
+            if (focused) {
+                DeferredDrawItem focusBorder{};
+                focusBorder.kind            = DrawPrimitiveKind::Border;
+                focusBorder.layoutNodeIndex = itemIdx;
+                focusBorder.clipNodeIndex   = barIdx;
+                focusBorder.color           = theme.borderFocus;
+                focusBorder.cornerRadius    = theme.radiusSm;
+                focusBorder.thickness       = theme.strokeFocus;
+                UiContextAccess::emitDraw(ui, focusBorder);
+            }
+
+            const Color contentColor = isActive ? theme.textOnAccent : (hovered ? theme.textPrimary : theme.textSecondary);
+            if (iconIdx != aru::base::invalidIndex) {
+                DeferredDrawItem iconDraw{};
+                iconDraw.kind            = DrawPrimitiveKind::Icon;
+                iconDraw.layoutNodeIndex = iconIdx;
+                iconDraw.clipNodeIndex   = itemIdx;
+                iconDraw.color           = contentColor;
+                iconDraw.iconId          = itemIcon;
+                iconDraw.thickness       = 1.5f;
+                UiContextAccess::emitDraw(ui, iconDraw);
+            }
+
+            DeferredDrawItem textDraw{};
+            textDraw.kind            = DrawPrimitiveKind::TextGlyph;
+            textDraw.layoutNodeIndex = textIdx;
+            textDraw.clipNodeIndex   = itemIdx;
+            textDraw.color           = contentColor;
+            UiContextAccess::appendText(ui, itemLabel, textDraw);
+            UiContextAccess::emitDraw(ui, textDraw);
+        }
+
+        ui.popId();
+        (void)UiContextAccess::layout(ctx).endNode();
+        return changed;
+    }
+
+    bool dropdown(
+        handle::UiContext&                ui,
+        std::string_view                  idText,
+        std::span<const std::string_view> options,
+        uint32_t&                         selectedIndex,
+        SizeSpec                          width
+    ) {
+        UiContext&                        ctx      = UiContextAccess::raw(ui);
+        const ThemeTokens&                theme    = ui.theme();
+        const aru::windowing::InputState& in       = UiContextAccess::input(ctx);
+        const WidgetId                    id       = UiContextAccess::makeId(ui, idText);
+        constexpr float                   trigH    = 26.0f;
+        constexpr float                   iconSize = 12.0f;
+
+        if (!options.empty() && selectedIndex >= static_cast<uint32_t>(options.size())) {
+            selectedIndex = static_cast<uint32_t>(options.size() - 1u);
+        }
+        else if (options.empty()) {
+            selectedIndex = 0u;
+        }
+
+        UiContextAccess::registerFocusable(ui, id);
+
+        LayoutNodeDesc layoutDesc{};
+        layoutDesc.id            = id;
+        layoutDesc.direction     = LayoutDirection::Row;
+        layoutDesc.width         = width;
+        layoutDesc.height        = SizeSpec::fixed(trigH);
+        layoutDesc.padding       = aru::math::EdgeInsets::symmetric(theme.space2, 0.0f);
+        layoutDesc.gap           = theme.space1;
+        layoutDesc.crossAlign    = LayoutAlign::Center;
+        layoutDesc.clipsChildren = true;
+
+        const uint32_t nodeIdx = UiContextAccess::layout(ctx).beginNode(layoutDesc, {100.0f, trigH});
+
+        const std::string_view selectedText = options.empty() ? std::string_view{} : options[selectedIndex];
+        LayoutNodeDesc         textDesc{};
+        textDesc.width         = SizeSpec::fill();
+        textDesc.height        = SizeSpec::fixed(theme.fontUiBody.lineHeight);
+        textDesc.clipsChildren = true;
+        const uint32_t textIdx = UiContextAccess::layout(ctx).addLeaf(textDesc, {40.0f, theme.fontUiBody.lineHeight});
+
+        LayoutNodeDesc iconDesc{};
+        iconDesc.width         = SizeSpec::fixed(iconSize);
+        iconDesc.height        = SizeSpec::fixed(iconSize);
+        iconDesc.clipsChildren = false;
+        const uint32_t iconIdx = UiContextAccess::layout(ctx).addLeaf(iconDesc, {iconSize, iconSize});
+
+        (void)UiContextAccess::layout(ctx).endNode();
+
+        aru::math::Rect cachedRect{};
+        const bool      hovered = UiContextAccess::hitTestWidget(ui, id, cachedRect);
+        const bool      wasOpen = (UiContextAccess::openDropdownId(ctx) == id);
+
+        if (hovered && !options.empty() && in.isMouseButtonPressed(aru::windowing::MouseButton::Left)) {
+            UiContextAccess::focusedId(ctx)                   = id;
+            UiContextAccess::dropdownInteractedThisFrame(ctx) = true;
+            if (wasOpen) {
+                UiContextAccess::closeDropdownAtEndOfFrame(ctx) = true;
+            }
+            else {
+                UiContextAccess::openDropdownId(ctx)            = id;
+                UiContextAccess::openDropdownTriggerRect(ctx)   = cachedRect;
+                UiContextAccess::dropdownOpenedThisFrame(ctx)   = true;
+                UiContextAccess::closeDropdownAtEndOfFrame(ctx) = false;
+            }
+        }
+
+        const bool focused = (UiContextAccess::focusedId(ctx) == id);
+        if (focused && !options.empty() && (in.isKeyPressed(aru::windowing::KeyCode::Enter) || in.isKeyPressed(aru::windowing::KeyCode::Space))) {
+            UiContextAccess::dropdownInteractedThisFrame(ctx) = true;
+            if (wasOpen) {
+                UiContextAccess::closeDropdownAtEndOfFrame(ctx) = true;
+            }
+            else {
+                UiContextAccess::openDropdownId(ctx)            = id;
+                UiContextAccess::openDropdownTriggerRect(ctx)   = cachedRect;
+                UiContextAccess::dropdownOpenedThisFrame(ctx)   = true;
+                UiContextAccess::closeDropdownAtEndOfFrame(ctx) = false;
+            }
+        }
+
+        const bool isOpen = (UiContextAccess::openDropdownId(ctx) == id) && !UiContextAccess::closeDropdownAtEndOfFrame(ctx);
+
+        DeferredDrawItem bg{};
+        bg.kind            = (theme.radiusSm > 0.0f) ? DrawPrimitiveKind::RoundedRect : DrawPrimitiveKind::Rect;
+        bg.layoutNodeIndex = nodeIdx;
+        bg.color           = (isOpen || hovered) ? theme.bgElevated : theme.bgInput;
+        bg.cornerRadius    = theme.radiusSm;
+        UiContextAccess::emitDraw(ui, bg);
+
+        DeferredDrawItem border{};
+        border.kind            = DrawPrimitiveKind::Border;
+        border.layoutNodeIndex = nodeIdx;
+        border.color           = (isOpen || focused) ? theme.borderFocus : (hovered ? theme.borderStrong : theme.borderSubtle);
+        border.cornerRadius    = theme.radiusSm;
+        border.thickness       = (isOpen || focused) ? theme.strokeFocus : theme.strokeThin;
+        UiContextAccess::emitDraw(ui, border);
+
+        if (!selectedText.empty()) {
+            DeferredDrawItem textDraw{};
+            textDraw.kind            = DrawPrimitiveKind::TextGlyph;
+            textDraw.layoutNodeIndex = textIdx;
+            textDraw.clipNodeIndex   = nodeIdx;
+            textDraw.color           = theme.textPrimary;
+            UiContextAccess::appendText(ui, selectedText, textDraw);
+            UiContextAccess::emitDraw(ui, textDraw);
+        }
+
+        DeferredDrawItem chevron{};
+        chevron.kind            = DrawPrimitiveKind::Icon;
+        chevron.layoutNodeIndex = iconIdx;
+        chevron.clipNodeIndex   = nodeIdx;
+        chevron.color           = isOpen ? theme.accentPrimary : theme.textSecondary;
+        chevron.iconId          = UiIconId::ChevronDown;
+        chevron.thickness       = 1.5f;
+        UiContextAccess::emitDraw(ui, chevron);
+
+        if (!isOpen || options.empty()) {
+            return false;
+        }
+
+        const aru::math::Rect triggerRect = (cachedRect.width > 0.0f) ? cachedRect : UiContextAccess::openDropdownTriggerRect(ctx);
+        if (triggerRect.width <= 0.0f && triggerRect.height <= 0.0f) {
+            return false;
+        }
+
+        constexpr float rowHeight = 24.0f;
+        float           popupW    = triggerRect.width;
+        for (const std::string_view option : options) {
+            const float needed = theme.fontUiBody.measureText(option).x + theme.space4 * 2.0f;
+            popupW             = maxFloat(popupW, needed);
+        }
+        const float            popupH = static_cast<float>(options.size()) * rowHeight + theme.space1 * 2.0f;
+        const aru::math::Rect& vp     = UiContextAccess::viewport(ctx);
+        float                  popupX = triggerRect.x;
+        float                  popupY = triggerRect.bottom() + 2.0f;
+        if (popupX + popupW > vp.right()) {
+            popupX = maxFloat(vp.x, vp.right() - popupW);
+        }
+        if (popupY + popupH > vp.bottom() && triggerRect.y - popupH - 2.0f >= vp.y) {
+            popupY = triggerRect.y - popupH - 2.0f;
+        }
+
+        const aru::math::Rect popupRect{popupX, popupY, popupW, popupH};
+        UiContextAccess::openDropdownRect(ctx)        = popupRect;
+        UiContextAccess::openDropdownTriggerRect(ctx) = triggerRect;
+
+        DeferredDrawItem popupShadow{};
+        popupShadow.kind              = DrawPrimitiveKind::SoftShadow;
+        popupShadow.useExplicitBounds = true;
+        popupShadow.explicitBounds    = popupRect;
+        popupShadow.color             = theme.shadowColor;
+        popupShadow.cornerRadius      = theme.radiusSm;
+        popupShadow.p0                = {0.0f, 4.0f};
+        popupShadow.p1                = {12.0f, 0.0f};
+        (void)UiContextAccess::emitOverlayDraw(ui, popupShadow);
+
+        DeferredDrawItem popupBg{};
+        popupBg.kind              = (theme.radiusSm > 0.0f) ? DrawPrimitiveKind::RoundedRect : DrawPrimitiveKind::Rect;
+        popupBg.useExplicitBounds = true;
+        popupBg.explicitBounds    = popupRect;
+        popupBg.color             = theme.bgElevated;
+        popupBg.cornerRadius      = theme.radiusSm;
+        (void)UiContextAccess::emitOverlayDraw(ui, popupBg);
+
+        DeferredDrawItem popupBorder{};
+        popupBorder.kind              = DrawPrimitiveKind::Border;
+        popupBorder.useExplicitBounds = true;
+        popupBorder.explicitBounds    = popupRect;
+        popupBorder.color             = theme.borderStrong;
+        popupBorder.cornerRadius      = theme.radiusSm;
+        popupBorder.thickness         = theme.strokeThin;
+        (void)UiContextAccess::emitOverlayDraw(ui, popupBorder);
+
+        bool                  changed   = false;
+        const bool            hasMouse  = UiContextAccess::hasMousePosition(ctx);
+        const aru::math::Vec2 m         = UiContextAccess::mousePos(ui);
+        const bool            leftPress = in.isMouseButtonPressed(aru::windowing::MouseButton::Left);
+
+        if (hasMouse && leftPress && popupRect.contains(m)) {
+            UiContextAccess::dropdownInteractedThisFrame(ctx) = true;
+        }
+
+        for (uint32_t i = 0u; i < static_cast<uint32_t>(options.size()); ++i) {
+            const aru::math::Rect rowRect{popupX, popupY + theme.space1 + static_cast<float>(i) * rowHeight, popupW, rowHeight};
+            const bool            rowHovered  = hasMouse && rowRect.contains(m);
+            const bool            rowSelected = (i == selectedIndex);
+
+            if (rowHovered) {
+                UiContextAccess::hoveredId(ctx) = combineWidgetId(id, static_cast<uint64_t>(i) + 100u);
+            }
+
+            if (rowHovered || rowSelected) {
+                DeferredDrawItem rowBg{};
+                rowBg.kind              = (theme.radiusSm > 0.0f) ? DrawPrimitiveKind::RoundedRect : DrawPrimitiveKind::Rect;
+                rowBg.useExplicitBounds = true;
+                rowBg.explicitBounds    = {rowRect.x + 2.0f, rowRect.y, maxFloat(0.0f, rowRect.width - 4.0f), rowRect.height};
+                rowBg.color             = rowHovered ? theme.accentPrimary : theme.accentMuted;
+                rowBg.cornerRadius      = theme.radiusSm;
+                (void)UiContextAccess::emitOverlayDraw(ui, rowBg);
+            }
+
+            DeferredDrawItem optText{};
+            optText.kind              = DrawPrimitiveKind::TextGlyph;
+            optText.useExplicitBounds = true;
+            optText.explicitBounds    = rowRect;
+            optText.boundsInset       = {theme.space2, 4.0f, theme.space2, 4.0f};
+            optText.color             = rowHovered ? theme.textOnAccent : theme.textPrimary;
+            UiContextAccess::appendText(ui, options[i], optText);
+            (void)UiContextAccess::emitOverlayDraw(ui, optText);
+
+            if (rowHovered && leftPress) {
+                if (selectedIndex != i) {
+                    selectedIndex = i;
+                    changed       = true;
+                }
+                UiContextAccess::dropdownInteractedThisFrame(ctx) = true;
+                UiContextAccess::closeDropdownAtEndOfFrame(ctx)   = true;
+            }
+        }
+
         return changed;
     }
 
@@ -1716,10 +2756,15 @@ namespace aru::ui {
         if (const CachedWidgetRect* cachedCanvas = UiContextAccess::findCached(ui, canvas.id); cachedCanvas != nullptr) {
             clipRect = cachedCanvas->clipRect;
         }
-        const bool blockedByMenu = UiContextAccess::openMenuId(ctx).isValid() &&
-                                   !UiContextAccess::menuBarActive(ctx) &&
-                                   UiContextAccess::openMenuRect(ctx).contains(m);
-        const bool hovered = UiContextAccess::hasMousePosition(ctx) && !blockedByMenu && clipRect.intersect(screenRect).contains(m);
+        const bool blockedByOverlay = (UiContextAccess::overlayLayerDepth(ctx) == 0u) && (
+            (UiContextAccess::openMenuId(ctx).isValid() && !UiContextAccess::menuBarActive(ctx) &&
+             UiContextAccess::openMenuRect(ctx).contains(m)) ||
+            (UiContextAccess::openDropdownId(ctx).isValid() &&
+             UiContextAccess::openDropdownRect(ctx).contains(m)) ||
+            (UiContextAccess::prevHasOverlayBlocker(ctx) &&
+             UiContextAccess::prevOverlayBlockerRect(ctx).contains(m))
+        );
+        const bool hovered = UiContextAccess::hasMousePosition(ctx) && !blockedByOverlay && clipRect.intersect(screenRect).contains(m);
         if (hovered) {
             UiContextAccess::hoveredId(ctx) = nodeId;
         }
@@ -1757,10 +2802,26 @@ namespace aru::ui {
 
         UiContextAccess::extraRects(ctx).push_back({nodeId, screenRect, clipRect});
 
-        const bool            selected    = (UiContextAccess::focusedId(ctx) == nodeId);
-        const Color           headerColor = desc.useCustomHeaderColor ? desc.headerColor : theme.accentPrimary;
-        const float           headerH     = minFloat(screenRect.height, 26.0f * safeZoom);
+        const bool  selected    = (UiContextAccess::focusedId(ctx) == nodeId);
+        const Color headerColor = desc.useCustomHeaderColor ? desc.headerColor : theme.accentPrimary;
+        const Color headerColorBottom = !UiContextAccess::isZeroColor(desc.headerColorBottom)
+            ? desc.headerColorBottom
+            : (desc.useCustomHeaderColor
+                ? Color{headerColor.r * 0.78f, headerColor.g * 0.78f, headerColor.b * 0.78f, headerColor.a}
+                : theme.accentMuted);
+        const float           headerH = minFloat(screenRect.height, 26.0f * safeZoom);
         const aru::math::Rect headerRect{screenRect.x, screenRect.y, screenRect.width, headerH};
+
+        DeferredDrawItem shadow{};
+        shadow.kind              = DrawPrimitiveKind::SoftShadow;
+        shadow.clipNodeIndex     = canvas.layoutNodeIndex;
+        shadow.useExplicitBounds = true;
+        shadow.explicitBounds    = screenRect;
+        shadow.color             = theme.shadowColor;
+        shadow.cornerRadius      = theme.radiusMd;
+        shadow.p0                = {0.0f, 4.0f};
+        shadow.p1                = {12.0f, 0.0f};
+        UiContextAccess::emitDraw(ui, shadow);
 
         DeferredDrawItem bg{};
         bg.kind              = (theme.radiusMd > 0.0f) ? DrawPrimitiveKind::RoundedRect : DrawPrimitiveKind::Rect;
@@ -1773,23 +2834,16 @@ namespace aru::ui {
 
         if (headerH > 0.0f) {
             DeferredDrawItem headerBg{};
-            headerBg.kind              = (theme.radiusMd > 0.0f) ? DrawPrimitiveKind::RoundedRect : DrawPrimitiveKind::Rect;
+            headerBg.kind              = DrawPrimitiveKind::GradientRoundedRect;
             headerBg.clipNodeIndex     = canvas.layoutNodeIndex;
             headerBg.useExplicitBounds = true;
             headerBg.explicitBounds    = headerRect;
             headerBg.color             = headerColor;
+            headerBg.colorBottom       = headerColorBottom;
             headerBg.cornerRadius      = theme.radiusMd;
+            headerBg.p0                = {theme.radiusMd, theme.radiusMd};
+            headerBg.p1                = {0.0f, 0.0f};
             UiContextAccess::emitDraw(ui, headerBg);
-
-            if (headerH >= theme.radiusMd * 2.0f && theme.radiusMd > 0.0f) {
-                DeferredDrawItem headerFlat{};
-                headerFlat.kind              = DrawPrimitiveKind::Rect;
-                headerFlat.clipNodeIndex     = canvas.layoutNodeIndex;
-                headerFlat.useExplicitBounds = true;
-                headerFlat.explicitBounds    = {headerRect.x, headerRect.y + headerH * 0.5f, headerRect.width, headerH * 0.5f};
-                headerFlat.color             = headerColor;
-                UiContextAccess::emitDraw(ui, headerFlat);
-            }
         }
 
         DeferredDrawItem border{};
@@ -1802,13 +2856,34 @@ namespace aru::ui {
         border.thickness         = selected ? theme.strokeFocus : theme.strokeThin;
         UiContextAccess::emitDraw(ui, border);
 
+        float titleInsetLeft = theme.space2;
+        if (desc.headerIcon != UiIconId::None && headerH > 6.0f) {
+            const float iconSz = minFloat(13.0f * safeZoom, headerH - 4.0f);
+            DeferredDrawItem headerIconDraw{};
+            headerIconDraw.kind              = DrawPrimitiveKind::Icon;
+            headerIconDraw.clipNodeIndex     = canvas.layoutNodeIndex;
+            headerIconDraw.useExplicitBounds = true;
+            headerIconDraw.explicitBounds    = {
+                headerRect.x + theme.space2,
+                headerRect.y + (headerH - iconSz) * 0.5f,
+                iconSz,
+                iconSz
+            };
+            headerIconDraw.color             = theme.textOnAccent;
+            headerIconDraw.iconId            = desc.headerIcon;
+            headerIconDraw.thickness         = 1.5f;
+            UiContextAccess::emitDraw(ui, headerIconDraw);
+            titleInsetLeft += iconSz + 5.0f * safeZoom;
+        }
+
         DeferredDrawItem titleDraw{};
         titleDraw.kind              = DrawPrimitiveKind::TextGlyph;
         titleDraw.clipNodeIndex     = canvas.layoutNodeIndex;
         titleDraw.useExplicitBounds = true;
         titleDraw.explicitBounds    = headerRect;
-        titleDraw.boundsInset       = aru::math::EdgeInsets::symmetric(theme.space2, 4.0f);
+        titleDraw.boundsInset       = {titleInsetLeft, 4.0f, theme.space2, 4.0f};
         titleDraw.color             = theme.textOnAccent;
+        titleDraw.fontStyle         = UiFontStyle::Heading;
         UiContextAccess::appendText(ui, title, titleDraw);
         UiContextAccess::emitDraw(ui, titleDraw);
 
@@ -1820,6 +2895,7 @@ namespace aru::ui {
             subtitleDraw.explicitBounds    = {screenRect.x, screenRect.y + headerH, screenRect.width, screenRect.height - headerH};
             subtitleDraw.boundsInset       = aru::math::EdgeInsets::symmetric(theme.space2, 4.0f);
             subtitleDraw.color             = theme.textSecondary;
+            subtitleDraw.fontStyle         = UiFontStyle::MonoSmall;
             UiContextAccess::appendText(ui, desc.subtitle, subtitleDraw);
             UiContextAccess::emitDraw(ui, subtitleDraw);
         }
@@ -1849,6 +2925,23 @@ namespace aru::ui {
             portBorder.cornerRadius      = theme.radiusPill;
             portBorder.thickness         = theme.strokeMedium;
             UiContextAccess::emitDraw(ui, portBorder);
+
+            const float innerInset = 2.5f * safeZoom;
+            if (portDiameter > innerInset * 2.0f) {
+                DeferredDrawItem portCore{};
+                portCore.kind              = DrawPrimitiveKind::RoundedRect;
+                portCore.clipNodeIndex     = canvas.layoutNodeIndex;
+                portCore.useExplicitBounds = true;
+                portCore.explicitBounds    = {
+                    portRect.x + innerInset,
+                    portRect.y + innerInset,
+                    portRect.width - innerInset * 2.0f,
+                    portRect.height - innerInset * 2.0f
+                };
+                portCore.color             = headerColor;
+                portCore.cornerRadius      = theme.radiusPill;
+                UiContextAccess::emitDraw(ui, portCore);
+            }
         };
 
         if (desc.hasInputPort) {

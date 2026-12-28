@@ -116,11 +116,21 @@ namespace aru::ui {
             ctx.focusablesThisFrame.clear();
             ctx.extraFrameRects.clear();
             ctx.activeGraphCanvases.clear();
-            ctx.menuBarActive           = false;
-            ctx.menuInteractedThisFrame = false;
-            ctx.menuOpenedThisFrame     = false;
-            ctx.closeMenuAtEndOfFrame   = false;
+            ctx.menuBarActive               = false;
+            ctx.menuInteractedThisFrame     = false;
+            ctx.menuOpenedThisFrame         = false;
+            ctx.closeMenuAtEndOfFrame       = false;
             ctx.activeMenuPopup.reset();
+            ctx.prevHasOverlayBlocker       = ctx.hasOverlayBlocker;
+            ctx.prevOverlayBlockerRect      = ctx.overlayBlockerRect;
+            ctx.hasOverlayBlocker           = false;
+            ctx.overlayBlockerRect          = {};
+            ctx.overlayLayerDepth           = 0u;
+            ctx.dropdownInteractedThisFrame = false;
+            ctx.dropdownOpenedThisFrame     = false;
+            ctx.closeDropdownAtEndOfFrame   = false;
+            ctx.pendingTooltipText.clear();
+            ctx.pendingTooltipPos           = {};
 
             LayoutNodeDesc rootDesc{};
             rootDesc.id            = makeWidgetId("__aru_ui_root");
@@ -137,6 +147,81 @@ namespace aru::ui {
             ctx.activeGraphCanvases.clear();
 
             ctx.layoutTree.solve(ctx.currentViewport);
+
+            for (ScrollState& scroll : ctx.scrollStates) {
+                const LayoutNode* node = ctx.layoutTree.findById(scroll.id);
+                if (node != nullptr) {
+                    scroll.lastContentHeight  = node->contentMainSize;
+                    scroll.lastViewportHeight = node->computedRect.height;
+                    const float maxScroll     = (scroll.lastContentHeight > scroll.lastViewportHeight)
+                        ? (scroll.lastContentHeight - scroll.lastViewportHeight)
+                        : 0.0f;
+                    scroll.scrollY = aru::math::clamp(scroll.scrollY, 0.0f, maxScroll);
+                }
+            }
+
+            if (!ctx.pendingTooltipText.empty()) {
+                const ThemeTokens&    theme    = ctx.activeTheme;
+                const TextMetrics&    metrics  = theme.fontMetrics(UiFontStyle::MonoSmall);
+                const aru::math::Vec2 textSize = metrics.measureText(ctx.pendingTooltipText);
+                const float           padX     = theme.space2;
+                const float           padY     = theme.space1;
+                const float           boxW     = textSize.x + padX * 2.0f;
+                const float           boxH     = ((textSize.y > metrics.lineHeight) ? textSize.y : metrics.lineHeight) + padY * 2.0f;
+                const float           minX     = ctx.currentViewport.x + 2.0f;
+                const float           minY     = ctx.currentViewport.y + 2.0f;
+                const float           maxX     = (ctx.currentViewport.right() - boxW - 2.0f > minX)
+                    ? (ctx.currentViewport.right() - boxW - 2.0f)
+                    : minX;
+                const float           maxY     = (ctx.currentViewport.bottom() - boxH - 2.0f > minY)
+                    ? (ctx.currentViewport.bottom() - boxH - 2.0f)
+                    : minY;
+                const aru::math::Rect tipRect{
+                    aru::math::clamp(ctx.pendingTooltipPos.x, minX, maxX),
+                    aru::math::clamp(ctx.pendingTooltipPos.y, minY, maxY),
+                    boxW,
+                    boxH
+                };
+
+                DeferredDrawItem tipShadow{};
+                tipShadow.kind              = DrawPrimitiveKind::SoftShadow;
+                tipShadow.useExplicitBounds = true;
+                tipShadow.explicitBounds    = tipRect;
+                tipShadow.color             = theme.shadowColor;
+                tipShadow.cornerRadius      = theme.radiusSm;
+                tipShadow.p0                = {0.0f, 3.0f};
+                tipShadow.p1                = {10.0f, 0.0f};
+                ctx.overlayDraws.push_back(tipShadow);
+
+                DeferredDrawItem tipBg{};
+                tipBg.kind              = (theme.radiusSm > 0.0f) ? DrawPrimitiveKind::RoundedRect : DrawPrimitiveKind::Rect;
+                tipBg.useExplicitBounds = true;
+                tipBg.explicitBounds    = tipRect;
+                tipBg.color             = theme.bgElevated;
+                tipBg.cornerRadius      = theme.radiusSm;
+                ctx.overlayDraws.push_back(tipBg);
+
+                DeferredDrawItem tipBorder{};
+                tipBorder.kind              = DrawPrimitiveKind::Border;
+                tipBorder.useExplicitBounds = true;
+                tipBorder.explicitBounds    = tipRect;
+                tipBorder.color             = theme.borderStrong;
+                tipBorder.cornerRadius      = theme.radiusSm;
+                tipBorder.thickness         = theme.strokeThin;
+                ctx.overlayDraws.push_back(tipBorder);
+
+                DeferredDrawItem tipText{};
+                tipText.kind              = DrawPrimitiveKind::TextGlyph;
+                tipText.useExplicitBounds = true;
+                tipText.explicitBounds    = tipRect;
+                tipText.boundsInset       = aru::math::EdgeInsets::symmetric(padX, padY);
+                tipText.color             = theme.textPrimary;
+                tipText.fontStyle         = UiFontStyle::MonoSmall;
+                tipText.textOffset        = static_cast<uint32_t>(ctx.frameTextBuffer.size());
+                tipText.textLength        = static_cast<uint32_t>(ctx.pendingTooltipText.size());
+                ctx.frameTextBuffer.append(ctx.pendingTooltipText);
+                ctx.overlayDraws.push_back(tipText);
+            }
 
             ctx.prevFrameRects.clear();
             const uint32_t count = ctx.layoutTree.nodeCount();
@@ -194,6 +279,7 @@ namespace aru::ui {
                 cmd.bounds           = bounds;
                 cmd.clipRect         = clipRect;
                 cmd.color            = item.color;
+                cmd.colorBottom      = item.colorBottom;
                 cmd.cornerRadius     = item.cornerRadius;
                 cmd.thickness        = item.thickness;
                 cmd.p0               = item.p0;
@@ -203,6 +289,8 @@ namespace aru::ui {
                 cmd.resourceHandleId = item.resourceHandleId;
                 cmd.textOffset       = item.textOffset;
                 cmd.textLength       = item.textLength;
+                cmd.iconId           = item.iconId;
+                cmd.fontStyle        = item.fontStyle;
                 ctx.frameDrawCommands.push_back(cmd);
             };
 
@@ -233,6 +321,25 @@ namespace aru::ui {
             }
             ctx.activeMenuPopup.reset();
             ctx.menuBarActive = false;
+
+            if (ctx.closeDropdownAtEndOfFrame) {
+                ctx.openDropdownId            = {};
+                ctx.openDropdownRect          = {};
+                ctx.openDropdownTriggerRect   = {};
+                ctx.closeDropdownAtEndOfFrame = false;
+            }
+            else if (ctx.openDropdownId.isValid() && !ctx.dropdownOpenedThisFrame &&
+                     ctx.inputState.isMouseButtonPressed(aru::windowing::MouseButton::Left) &&
+                     !ctx.dropdownInteractedThisFrame) {
+                ctx.openDropdownId          = {};
+                ctx.openDropdownRect        = {};
+                ctx.openDropdownTriggerRect = {};
+            }
+            else if (ctx.openDropdownId.isValid() && ctx.inputState.isKeyPressed(aru::windowing::KeyCode::Escape)) {
+                ctx.openDropdownId          = {};
+                ctx.openDropdownRect        = {};
+                ctx.openDropdownTriggerRect = {};
+            }
 
             // Handle keyboard Tab / Shift+Tab focus traversal.
             if (ctx.pendingTabSteps != 0 && !ctx.focusablesThisFrame.empty()) {

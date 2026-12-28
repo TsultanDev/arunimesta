@@ -118,7 +118,10 @@ Seluruh widget diekspos sebagai fungsi/struct ringan tanpa inheritance `virtual`
   - `textGlyph` (referensi kode glyph atlas MSDF, posisi, skala, warna).
   - `clipRect` (push/pop atau rentang command dengan area *scissor* terhitung).
   - `viewportTexture` (ID tekstur opaque + UV untuk menampilkan render target 2D/3D maupun pratinjau *micro-editor*).
-- **Rencana Backend Render (Phase 5C):** Ketiadaan API grafis di dalam `aru.ui` adalah **pemisahan arsitektural**, bukan rendering CPU. Rendering aktual tetap berjalan penuh di GPU via Vulkan: backend terpisah di `apps/editor` (atau modul adapter render UI di luar `aru.ui`) akan mengunggah buffer primitif `UiDrawList` melalui `aru.core:graphics.Buffer` (*BDA*) dan menggambar bentuk tajam bebas pikselisasi memakai **shader Slang SDF** (rect, rounded rect, border, bezier) serta teks tajam multi-zoom memakai **font atlas MSDF**.
+- **Rencana & Status Backend Render (Phase 5C – UI Visual Polish Pass):** Ketiadaan API grafis di dalam `aru.ui` adalah **pemisahan arsitektural**, bukan rendering CPU. Rendering aktual berjalan penuh di GPU via Vulkan di `apps/editor` (`shaders/ui.slang`, layout **`GpuUiPrimitive` 96 byte**) yang mengunggah buffer primitif `UiDrawList` melalui `aru.core:graphics.Buffer` (*BDA*). Setelah **UI Visual Polish Pass**, backend UI mendukung:
+  - Primitif SDF baru **`GradientRoundedRect`**, **`SoftShadow`**, dan **`Icon`** (katalog **31 ikon vektor SDF analitis** `UiIconId::None=0..Check=31` tanpa aset ikon eksternal).
+  - Tipografi 3 skala **`UiFontStyle`** (`Body`, `Heading`, `MonoSmall`) yang dipetakan ke **`EditorFontSet`** (3 slot atlas bindless `stb_truetype` `512×512` 2×2 oversampled, fallback `font8x16.hpp`, tetap **0 byte** di luar `apps/editor`).
+  - Widget polish baru: `labelStyled`, `icon`, `tooltip`, `badge`, `segmentedControl`, `dropdown`, `beginScrollRegion`/`endScrollRegion`, `beginOverlayPanel`/`endOverlayPanel`, dan `shouldCloseOverlay`. Lihat spesifikasi lengkap di [ui-polish-spec.md](ui-polish-spec.md) dan referensi [api/ui.md](api/ui.md).
 
 ### Ilustrasi Sketsa Antarmuka `aru.ui`
 
@@ -299,6 +302,14 @@ Agar Editor tetap responsif pada monitor *high-refresh* sekaligus hemat daya saa
   - `Continuous` — interaksi berkelanjutan (*drag* slider/splitter, *pan/zoom* kanvas), transisi animasi UI, atau Viewport *Play / Live Preview Mode* sedang berjalan sehingga host merender tiap siklus refresh aktif.
 - ***Fixed-Timestep Decoupling*:** Laju `tick(dt)` simulasi game tetap berjalan pada ***fixed timestep*** yang sepenuhnya independen dari FPS UI maupun *refresh rate* monitor (60/120/144/240 Hz atau *idle*), sehingga hasil fisika dan gameplay tetap deterministik di semua mode.
 
+### 3.6 Modularitas `aru.editor:Panels` & `EditorLayoutConfig` *(Selesai — UI Visual Polish Pass)*
+Untuk menjaga kode workspace tetap ringkas dan *TopBar* bersih:
+- Implementasi `aru.editor` telah dipecah menjadi:
+  - **`aru.editor:Panels`** ([panels.cppm](../engine/modules/editor/panels.cppm) & [panels.cpp](../engine/sources/editor/panels.cpp)) — 9 fungsi builder panel modular (`buildMainMenuBar`, `buildTopBar`, `buildEditorSettingsSection`, `buildSettingsPopover`, `buildLeftPanel`, `buildViewportPanel`, `buildInspectorPanel`, `buildBottomDockPanel`, `buildStatusBar`).
+  - [workspace_commands.cpp](../engine/sources/editor/workspace_commands.cpp) — handler `CommandHistory`, `initEditorWorkspace()`, mutasi ECS/*Visual Behavior*/sprite/material, dan persistensi `.arucsn`.
+  - [workspace.cpp](../engine/sources/editor/workspace.cpp) — orkestrator ringkas `buildEditorWorkspace()` (`65` baris).
+- **`ControlPlacement` & `EditorLayoutConfig`** (`aru.editor:Types`) mengendalikan penempatan kontrol secara data-driven: secara default **`Refresh Rate` (`Auto / 60Hz / Uncapped`)** dan **`Theme` (`Dark / Wireframe`)** berada di **popover `Settings`** (ikon gear di kanan `TopBar`), sementara profil **`Portable / Vulkan`** tetap di `TopBar`. Popover menyediakan toggle langsung (*Show Refresh in TopBar* & *Show Theme in TopBar*) untuk memindahkannya tanpa restart. Detail lengkap di [api/editor.md](api/editor.md) dan [ui-polish-spec.md](ui-polish-spec.md).
+
 ---
 
 ## 4. Alur Desain UI/UX Standar (`Wireframe → Mockup → Implementasi`)
@@ -425,6 +436,9 @@ Tahap *mockup* (baik dikerjakan internal maupun bersama UI/UX designer di tool d
 - [Visi Produk](vision.md) — 4 pilar keunikan Arunimesta & strategi 1 codebase multi-target
 - [Arsitektur Besar](architecture.md) — Diagram layer runtime + tooling opsional & *hybrid ownership*
 - [Roadmap Pengembangan](roadmap.md) — Jadwal Phase 5A–7 & milestone verifikasi
+- [Spesifikasi UI Visual Polish Pass](ui-polish-spec.md) — Status *Implemented & Verified*, `EditorFontSet`, 31 ikon SDF, primitif 96 byte, & `EditorLayoutConfig`
+- [Referensi API UI](api/ui.md) — Dokumentasi lengkap modul `aru.ui`
+- [Referensi API Editor](api/editor.md) — Dokumentasi lengkap `aru.editor` & `aru.editor:Panels`
 - [Referensi API Base](api/base.md) — `Owner<T>`, `PinnedDataClass`, `Result<T>`, `ResourcePool`, `GenerationalHandle`
 - [Referensi API Windowing](api/windowing.md) — `Event`, `InputState`, `Window`, `Context`
 - [Referensi API Graphics](api/graphics.md) — `Buffer`, `Shader`, `Pipeline`, `CommandBuffer`, `Swapchain`, `MemoryStats`

@@ -68,9 +68,13 @@ namespace {
     };
 
     struct EditorGpuResources {
-        aru::graphics::ImageHandle                             fontAtlas{};
+        std::array<aru::graphics::ImageHandle, 3>              fontAtlases{};
         aru::graphics::SamplerHandle                           fontSampler{};
-        uint32_t                                               fontBindlessIndex{aru::graphics::invalidBindlessIndex};
+        std::array<uint32_t, 3>                                fontBindlessIndices{
+            aru::graphics::invalidBindlessIndex,
+            aru::graphics::invalidBindlessIndex,
+            aru::graphics::invalidBindlessIndex
+        };
 
         aru::graphics::ImageHandle                             viewportImage{};
         aru::graphics::ImageHandle                             viewportDepthImage{};
@@ -467,13 +471,15 @@ namespace {
             resources.viewportSampler = {};
         }
 
-        if (resources.fontBindlessIndex != aru::graphics::invalidBindlessIndex) {
-            static_cast<void>(device.unregisterBindlessTexture(resources.fontBindlessIndex));
-            resources.fontBindlessIndex = aru::graphics::invalidBindlessIndex;
-        }
-        if (resources.fontAtlas.isValid()) {
-            static_cast<void>(device.destroyImage(resources.fontAtlas));
-            resources.fontAtlas = {};
+        for (size_t i = 0u; i < resources.fontAtlases.size(); ++i) {
+            if (resources.fontBindlessIndices[i] != aru::graphics::invalidBindlessIndex) {
+                static_cast<void>(device.unregisterBindlessTexture(resources.fontBindlessIndices[i]));
+                resources.fontBindlessIndices[i] = aru::graphics::invalidBindlessIndex;
+            }
+            if (resources.fontAtlases[i].isValid()) {
+                static_cast<void>(device.destroyImage(resources.fontAtlases[i]));
+                resources.fontAtlases[i] = {};
+            }
         }
         if (resources.fontSampler.isValid()) {
             static_cast<void>(device.destroySampler(resources.fontSampler));
@@ -481,22 +487,78 @@ namespace {
         }
     }
 
+    [[nodiscard]] constexpr size_t fontStyleIndex(aru::ui::UiFontStyle style) noexcept {
+        switch (style) {
+            case aru::ui::UiFontStyle::Heading:
+                return 1u;
+            case aru::ui::UiFontStyle::MonoSmall:
+                return 2u;
+            case aru::ui::UiFontStyle::Body:
+            default:
+                return 0u;
+        }
+    }
+
+    [[nodiscard]] constexpr const aru::editor_app::LoadedFontAtlas& selectFontAtlas(
+        const aru::editor_app::EditorFontSet& fontSet,
+        aru::ui::UiFontStyle                  style
+    ) noexcept {
+        switch (style) {
+            case aru::ui::UiFontStyle::Heading:
+                return fontSet.heading;
+            case aru::ui::UiFontStyle::MonoSmall:
+                return fontSet.monoSmall;
+            case aru::ui::UiFontStyle::Body:
+            default:
+                return fontSet.body;
+        }
+    }
+
     void applyFontMetrics(
-        aru::ui::handle::UiContext&            ui,
-        const aru::editor_app::LoadedFontAtlas& fontAtlas
+        aru::ui::handle::UiContext&           ui,
+        const aru::editor_app::EditorFontSet& fontSet
     ) {
         aru::ui::ThemeTokens theme = ui.theme();
-        const auto           configure = [&](aru::ui::TextMetrics& metrics) noexcept {
-            metrics.charWidth       = fontAtlas.charWidth;
-            metrics.lineHeight      = fontAtlas.lineHeight;
-            metrics.asciiAdvances   = fontAtlas.asciiAdvances;
-            metrics.useProportional = fontAtlas.isTtf;
+        const auto           configure = [](aru::ui::TextMetrics& metrics, const aru::editor_app::LoadedFontAtlas& atlas) noexcept {
+            metrics.charWidth       = atlas.charWidth;
+            metrics.lineHeight      = atlas.lineHeight;
+            metrics.asciiAdvances   = atlas.asciiAdvances;
+            metrics.useProportional = atlas.isTtf;
         };
-        configure(theme.fontUiBody);
-        configure(theme.fontUiSm);
-        configure(theme.fontUiHeading);
-        configure(theme.fontMono);
+        configure(theme.fontUiBody, fontSet.body);
+        configure(theme.fontUiHeading, fontSet.heading);
+        configure(theme.fontMono, fontSet.monoSmall);
+        configure(theme.fontUiSm, fontSet.monoSmall);
         ui.setTheme(theme);
+    }
+
+    void applyEditorWindowIcon(aru::windowing::handle::Window& window) {
+        namespace base     = aru::base;
+        namespace render2d = aru::render2d;
+
+        base::Result<render2d::DecodedImage> decodedRes = base::makeUnexpected(
+            base::ErrorCode::NotFound,
+            "Window icon not loaded."
+        );
+        std::string usedPath{};
+
+#if defined(ARU_ASSETS_DIR)
+        usedPath   = std::string{ARU_ASSETS_DIR} + "/icon.png";
+        decodedRes = render2d::decodeImageFile(usedPath);
+#endif
+        if (!decodedRes.has_value()) {
+            usedPath   = "assets/icon.png";
+            decodedRes = render2d::decodeImageFile(usedPath);
+        }
+        if (!decodedRes.has_value()) {
+            base::logWarn("Editor", "Failed to load window icon '{}': {}", usedPath, decodedRes.error().format());
+            return;
+        }
+        if (const auto setRes = window.setIconRgba8(decodedRes->width, decodedRes->height, decodedRes->rgba8Pixels); !setRes.has_value()) {
+            base::logWarn("Editor", "Failed to apply window icon from '{}': {}", usedPath, setRes.error().format());
+            return;
+        }
+        base::logInfo("Editor", "Window icon applied from '{}' ({}x{})", usedPath, decodedRes->width, decodedRes->height);
     }
 
     [[nodiscard]] aru::base::Result<aru::render2d::Texture2D> loadEditorIconTexture(
@@ -530,46 +592,19 @@ namespace {
     }
 
     [[nodiscard]] bool initEditorResources(
-        aru::graphics::handle::Device&          device,
-        aru::graphics::Format                   swapchainFormat,
-        aru::graphics::Extent2D                 swapchainExtent,
-        const aru::editor_app::LoadedFontAtlas& fontAtlas,
-        aru::editor::EditorWorkspaceState&      workspace,
-        EditorGpuResources&                     resources
+        aru::graphics::handle::Device&        device,
+        aru::graphics::Format                 swapchainFormat,
+        aru::graphics::Extent2D               swapchainExtent,
+        const aru::editor_app::EditorFontSet& fontSet,
+        aru::editor::EditorWorkspaceState&    workspace,
+        EditorGpuResources&                   resources
     ) {
         namespace base = aru::base;
         namespace gfx  = aru::graphics;
 
-        // 1. Font atlas & samplers
-        base::logInfo(
-            "Editor",
-            "Font atlas loaded: font={} ({}x{}) lineHeight={:.1f} ascent={:.1f}",
-            fontAtlas.isTtf ? "TTF" : "Bitmap8x16",
-            fontAtlas.width,
-            fontAtlas.height,
-            fontAtlas.lineHeight,
-            fontAtlas.ascent
-        );
-
-        const base::Flags<gfx::ImageUsageFlag> fontUsage = base::Flags<gfx::ImageUsageFlag>{gfx::ImageUsageFlag::Sampled} | gfx::ImageUsageFlag::TransferDst;
-        const auto fontImgResult = device.createImage(gfx::ImageDesc{
-            .extent = gfx::Extent2D{.width = fontAtlas.width, .height = fontAtlas.height},
-            .format = gfx::Format::R8G8B8A8Unorm,
-            .usage  = fontUsage
-        });
-        if (!fontImgResult.has_value()) {
-            base::logError("Editor", "Failed to create font atlas image: {}", fontImgResult.error().format());
-            return false;
-        }
-        resources.fontAtlas = fontImgResult.value();
-
-        if (const auto uploadResult = device.uploadImageData(resources.fontAtlas, fontAtlas.rgba8Pixels, gfx::ImageLayout::ShaderReadOnly); !uploadResult.has_value()) {
-            base::logError("Editor", "Failed to upload font atlas pixels: {}", uploadResult.error().format());
-            destroyEditorResources(device, resources);
-            return false;
-        }
-
-        const gfx::FilterMode fontFilter = fontAtlas.isTtf ? gfx::FilterMode::Linear : gfx::FilterMode::Nearest;
+        // 1. 3-scale font atlases & samplers
+        const bool anyTtf = fontSet.body.isTtf || fontSet.heading.isTtf || fontSet.monoSmall.isTtf;
+        const gfx::FilterMode fontFilter = anyTtf ? gfx::FilterMode::Linear : gfx::FilterMode::Nearest;
         const auto fontSamplerResult = device.createSampler(gfx::SamplerDesc{
             .minFilter = fontFilter,
             .magFilter = fontFilter,
@@ -578,18 +613,58 @@ namespace {
         });
         if (!fontSamplerResult.has_value()) {
             base::logError("Editor", "Failed to create font sampler: {}", fontSamplerResult.error().format());
-            destroyEditorResources(device, resources);
             return false;
         }
         resources.fontSampler = fontSamplerResult.value();
 
-        const auto fontBindlessResult = device.registerBindlessTexture(resources.fontAtlas, resources.fontSampler);
-        if (!fontBindlessResult.has_value()) {
-            base::logError("Editor", "Failed to register font atlas bindless slot: {}", fontBindlessResult.error().format());
-            destroyEditorResources(device, resources);
-            return false;
+        constexpr std::array<std::string_view, 3> fontLabels{"Body", "Heading", "MonoSmall"};
+        const std::array<const aru::editor_app::LoadedFontAtlas*, 3> atlases{
+            &fontSet.body,
+            &fontSet.heading,
+            &fontSet.monoSmall
+        };
+        const base::Flags<gfx::ImageUsageFlag> fontUsage = base::Flags<gfx::ImageUsageFlag>{gfx::ImageUsageFlag::Sampled} | gfx::ImageUsageFlag::TransferDst;
+
+        for (size_t i = 0u; i < atlases.size(); ++i) {
+            const aru::editor_app::LoadedFontAtlas& atlas = *atlases[i];
+            base::logInfo(
+                "Editor",
+                "Font atlas [{}] loaded: font={} ({}x{}) px={:.1f} lineHeight={:.1f} ascent={:.1f}",
+                fontLabels[i],
+                atlas.isTtf ? "TTF" : "Bitmap8x16",
+                atlas.width,
+                atlas.height,
+                atlas.pixelHeight,
+                atlas.lineHeight,
+                atlas.ascent
+            );
+
+            const auto fontImgResult = device.createImage(gfx::ImageDesc{
+                .extent = gfx::Extent2D{.width = atlas.width, .height = atlas.height},
+                .format = gfx::Format::R8G8B8A8Unorm,
+                .usage  = fontUsage
+            });
+            if (!fontImgResult.has_value()) {
+                base::logError("Editor", "Failed to create font atlas [{}] image: {}", fontLabels[i], fontImgResult.error().format());
+                destroyEditorResources(device, resources);
+                return false;
+            }
+            resources.fontAtlases[i] = fontImgResult.value();
+
+            if (const auto uploadResult = device.uploadImageData(resources.fontAtlases[i], atlas.rgba8Pixels, gfx::ImageLayout::ShaderReadOnly); !uploadResult.has_value()) {
+                base::logError("Editor", "Failed to upload font atlas [{}] pixels: {}", fontLabels[i], uploadResult.error().format());
+                destroyEditorResources(device, resources);
+                return false;
+            }
+
+            const auto fontBindlessResult = device.registerBindlessTexture(resources.fontAtlases[i], resources.fontSampler);
+            if (!fontBindlessResult.has_value()) {
+                base::logError("Editor", "Failed to register font atlas [{}] bindless slot: {}", fontLabels[i], fontBindlessResult.error().format());
+                destroyEditorResources(device, resources);
+                return false;
+            }
+            resources.fontBindlessIndices[i] = fontBindlessResult.value();
         }
-        resources.fontBindlessIndex = fontBindlessResult.value();
 
         const auto viewportSamplerResult = device.createSampler(gfx::SamplerDesc{
             .minFilter = gfx::FilterMode::Linear,
@@ -961,10 +1036,10 @@ namespace {
     }
 
     void expandDrawCommands(
-        const aru::ui::handle::UiContext&       ui,
-        const EditorGpuResources&               resources,
-        const aru::editor_app::LoadedFontAtlas& fontAtlas,
-        std::vector<GpuUiPrimitive>&            outPrimitives
+        const aru::ui::handle::UiContext&     ui,
+        const EditorGpuResources&             resources,
+        const aru::editor_app::EditorFontSet& fontSet,
+        std::vector<GpuUiPrimitive>&          outPrimitives
     ) {
         outPrimitives.clear();
         const auto commands = ui.drawCommands();
@@ -993,8 +1068,65 @@ namespace {
                 continue;
             }
 
+            if (cmd.kind == aru::ui::DrawPrimitiveKind::GradientRoundedRect) {
+                if (cmd.bounds.width <= 0.0f || cmd.bounds.height <= 0.0f) {
+                    continue;
+                }
+                outPrimitives.push_back(GpuUiPrimitive{
+                    .bounds       = {cmd.bounds.x, cmd.bounds.y, cmd.bounds.width, cmd.bounds.height},
+                    .clipRect     = {cmd.clipRect.x, cmd.clipRect.y, cmd.clipRect.width, cmd.clipRect.height},
+                    .color        = {cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a},
+                    .p0p1         = {cmd.colorBottom.r, cmd.colorBottom.g, cmd.colorBottom.b, cmd.colorBottom.a},
+                    .p2p3         = {cmd.p0.x, cmd.p0.y, cmd.p1.x, cmd.p1.y},
+                    .kind         = static_cast<uint32_t>(aru::ui::DrawPrimitiveKind::GradientRoundedRect),
+                    .textureIndex = 0u,
+                    .cornerRadius = cmd.cornerRadius,
+                    .thickness    = cmd.thickness
+                });
+                continue;
+            }
+
+            if (cmd.kind == aru::ui::DrawPrimitiveKind::SoftShadow) {
+                if (cmd.bounds.width <= 0.0f || cmd.bounds.height <= 0.0f) {
+                    continue;
+                }
+                outPrimitives.push_back(GpuUiPrimitive{
+                    .bounds       = {cmd.bounds.x, cmd.bounds.y, cmd.bounds.width, cmd.bounds.height},
+                    .clipRect     = {cmd.clipRect.x, cmd.clipRect.y, cmd.clipRect.width, cmd.clipRect.height},
+                    .color        = {cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a},
+                    .p0p1         = {cmd.p0.x, cmd.p0.y, cmd.p1.x, cmd.p1.y},
+                    .p2p3         = {0.0f, 0.0f, 0.0f, 0.0f},
+                    .kind         = static_cast<uint32_t>(aru::ui::DrawPrimitiveKind::SoftShadow),
+                    .textureIndex = 0u,
+                    .cornerRadius = cmd.cornerRadius,
+                    .thickness    = cmd.thickness
+                });
+                continue;
+            }
+
+            if (cmd.kind == aru::ui::DrawPrimitiveKind::Icon) {
+                if (cmd.bounds.width <= 0.0f || cmd.bounds.height <= 0.0f) {
+                    continue;
+                }
+                outPrimitives.push_back(GpuUiPrimitive{
+                    .bounds       = {cmd.bounds.x, cmd.bounds.y, cmd.bounds.width, cmd.bounds.height},
+                    .clipRect     = {cmd.clipRect.x, cmd.clipRect.y, cmd.clipRect.width, cmd.clipRect.height},
+                    .color        = {cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a},
+                    .p0p1         = {0.0f, 0.0f, 0.0f, 0.0f},
+                    .p2p3         = {0.0f, 0.0f, 0.0f, 0.0f},
+                    .kind         = static_cast<uint32_t>(aru::ui::DrawPrimitiveKind::Icon),
+                    .textureIndex = static_cast<uint32_t>(cmd.iconId),
+                    .cornerRadius = cmd.cornerRadius,
+                    .thickness    = cmd.thickness
+                });
+                continue;
+            }
+
             if (cmd.kind == aru::ui::DrawPrimitiveKind::TextGlyph) {
-                const std::string_view text = ui.commandText(cmd);
+                const size_t                            atlasIdx     = fontStyleIndex(cmd.fontStyle);
+                const aru::editor_app::LoadedFontAtlas& fontAtlas    = selectFontAtlas(fontSet, cmd.fontStyle);
+                const uint32_t                          fontTexIndex = resources.fontBindlessIndices[atlasIdx];
+                const std::string_view                  text         = ui.commandText(cmd);
                 if (fontAtlas.isTtf) {
                     float cursorX   = cmd.bounds.x;
                     float baselineY = cmd.bounds.y + std::floor((cmd.bounds.height - fontAtlas.lineHeight) * 0.5f + fontAtlas.ascent);
@@ -1022,7 +1154,7 @@ namespace {
                                 .p0p1         = {g.u0, g.v0, g.u1, g.v1},
                                 .p2p3         = {0.0f, 0.0f, 0.0f, 0.0f},
                                 .kind         = static_cast<uint32_t>(aru::ui::DrawPrimitiveKind::TextGlyph),
-                                .textureIndex = resources.fontBindlessIndex,
+                                .textureIndex = fontTexIndex,
                                 .cornerRadius = 0.0f,
                                 .thickness    = 1.0f
                             });
@@ -1057,7 +1189,7 @@ namespace {
                         .p0p1         = {uv.u0, uv.v0, uv.u1, uv.v1},
                         .p2p3         = {0.0f, 0.0f, 0.0f, 0.0f},
                         .kind         = static_cast<uint32_t>(aru::ui::DrawPrimitiveKind::TextGlyph),
-                        .textureIndex = resources.fontBindlessIndex,
+                        .textureIndex = fontTexIndex,
                         .cornerRadius = 0.0f,
                         .thickness    = 1.0f
                     });
@@ -1589,7 +1721,7 @@ namespace {
         }
         win::handle::Window window = windowResult.value();
 
-        const aru::editor_app::LoadedFontAtlas fontAtlas = aru::editor_app::loadEditorFontAtlas(16.0f);
+        const aru::editor_app::EditorFontSet fontSet = aru::editor_app::loadEditorFontSet();
 
         auto uiContextResult = uiNs::createUiContext(uiNs::darkDefaultTheme());
         if (!uiContextResult.has_value()) {
@@ -1597,7 +1729,7 @@ namespace {
             return 1;
         }
         uiNs::handle::UiContext ui{*uiContextResult.value()};
-        applyFontMetrics(ui, fontAtlas);
+        applyFontMetrics(ui, fontSet);
 
         editor::EditorWorkspaceState workspace{};
         if (const auto initRes = editor::initEditorWorkspace(workspace); !initRes.has_value()) {
@@ -1667,7 +1799,7 @@ namespace {
             }
 
             EditorGpuResources resources{};
-            if (!initEditorResources(device, swapchain.format(), swapchain.extent(), fontAtlas, workspace, resources)) {
+            if (!initEditorResources(device, swapchain.format(), swapchain.extent(), fontSet, workspace, resources)) {
                 return 1;
             }
             base::logInfo("Editor", "Smoke icon texture status: hasIconTexture={}", workspace.hasIconTexture);
@@ -1734,7 +1866,7 @@ namespace {
                         : 0ull;
                     const editor::EditorBuildResult built = editor::buildEditorWorkspace(ui, workspace, static_cast<uint64_t>(resources.viewportBindlessIndex), stats, customSpriteId);
                     if (built.themeChanged) {
-                        applyFontMetrics(ui, fontAtlas);
+                        applyFontMetrics(ui, fontSet);
                     }
                     if (workspace.previewState == editor::PreviewState::Previewing) {
                         ui.requestContinuousRefresh();
@@ -1750,7 +1882,7 @@ namespace {
                     stats.drawCommands        = uiCmdCount;
                     stats.layoutNodes         = ui.layoutNodeCount();
 
-                    expandDrawCommands(ui, resources, fontAtlas, uiPrimitives);
+                    expandDrawCommands(ui, resources, fontSet, uiPrimitives);
                     const FrameOutcome outcome = renderEditorFrame(device, swapchain, graphicsQueue, presentQueue, frameTimeline, frameState, resources, workspace, sceneTime, uiPrimitives, uiCmdCount, needsRecreate);
                     if (outcome == FrameOutcome::Failed) {
                         return false;
@@ -2177,12 +2309,13 @@ namespace {
 
             if (ok) {
                 const gfx::MemoryStats finalStats = device.memoryStats();
+                const bool             anyFontTtf = fontSet.body.isTtf || fontSet.heading.isTtf || fontSet.monoSmall.isTtf;
                 base::logInfo(
                     "Editor",
                     "Phase 7C Editor smoke passed (gpu='{}', dimension={}, font={}, hasIconTexture={}, spriteExportOk={}, meshReloads={}, spriteReloads={}, entities={}, behaviorNodes={}, behaviorEdges={}, spriteCountTarget={}, frames={}, totalDrawCalls={}, wireframeSupported={}, images={}, samplers={}, pipelines={}, shaders={}, buffers={}, bindless={}, allocations={}, pendingDestructions={}, valErrors={}, valWarnings={})",
                     adapterInfo.name,
                     editor::viewportDimensionName(workspace.viewportDimension),
-                    fontAtlas.isTtf ? "TTF" : "Bitmap8x16",
+                    anyFontTtf ? "TTF" : "Bitmap8x16",
                     workspace.hasIconTexture,
                     spriteSmokeOk,
                     workspace.shaderStatuses[0].reloadCount,
@@ -2242,8 +2375,9 @@ namespace {
             return 1;
         }
         win::handle::Window window = windowResult.value();
+        applyEditorWindowIcon(window);
 
-        const aru::editor_app::LoadedFontAtlas fontAtlas = aru::editor_app::loadEditorFontAtlas(16.0f);
+        const aru::editor_app::EditorFontSet fontSet = aru::editor_app::loadEditorFontSet();
 
         auto uiContextResult = uiNs::createUiContext(uiNs::darkDefaultTheme());
         if (!uiContextResult.has_value()) {
@@ -2251,7 +2385,7 @@ namespace {
             return 1;
         }
         uiNs::handle::UiContext ui{*uiContextResult.value()};
-        applyFontMetrics(ui, fontAtlas);
+        applyFontMetrics(ui, fontSet);
 
         editor::EditorWorkspaceState workspace{};
         if (const auto initRes = editor::initEditorWorkspace(workspace); !initRes.has_value()) {
@@ -2332,7 +2466,7 @@ namespace {
             }
 
             EditorGpuResources resources{};
-            if (!initEditorResources(device, swapchain.format(), swapchain.extent(), fontAtlas, workspace, resources)) {
+            if (!initEditorResources(device, swapchain.format(), swapchain.extent(), fontSet, workspace, resources)) {
                 return 1;
             }
 
@@ -2568,10 +2702,73 @@ namespace {
 
                     prevLeftDown = leftDown;
                 }
-                if (built.themeChanged) {
-                    applyFontMetrics(ui, fontAtlas);
+                bool requestLaunchRuntime = built.requestLaunchRuntime;
+                bool requestStopRuntime   = built.requestStopRuntime;
+                bool themeChanged         = built.themeChanged;
+                {
+                    const win::InputState& in        = ui.input();
+                    const bool             ctrlDown  = in.isKeyDown(win::KeyCode::LeftControl) || in.isKeyDown(win::KeyCode::RightControl);
+                    const bool             shiftDown = in.isKeyDown(win::KeyCode::LeftShift) || in.isKeyDown(win::KeyCode::RightShift);
+
+                    if (ctrlDown && !shiftDown && in.isKeyPressed(win::KeyCode::Z)) {
+                        const bool prevDarkTheme = workspace.darkTheme;
+                        if (const auto undoRes = workspace.commandHistory.undo(); !undoRes.has_value()) {
+                            base::logWarn("Editor", "Ctrl+Z undo failed: {}", undoRes.error().format());
+                        }
+                        if (workspace.darkTheme != prevDarkTheme) {
+                            ui.setTheme(workspace.darkTheme ? uiNs::darkDefaultTheme() : uiNs::wireframeNeutralTheme());
+                            themeChanged = true;
+                        }
+                    }
+                    else if ((ctrlDown && in.isKeyPressed(win::KeyCode::Y)) || (ctrlDown && shiftDown && in.isKeyPressed(win::KeyCode::Z))) {
+                        const bool prevDarkTheme = workspace.darkTheme;
+                        if (const auto redoRes = workspace.commandHistory.redo(); !redoRes.has_value()) {
+                            base::logWarn("Editor", "Redo shortcut failed: {}", redoRes.error().format());
+                        }
+                        if (workspace.darkTheme != prevDarkTheme) {
+                            ui.setTheme(workspace.darkTheme ? uiNs::darkDefaultTheme() : uiNs::wireframeNeutralTheme());
+                            themeChanged = true;
+                        }
+                    }
+                    else if (ctrlDown && in.isKeyPressed(win::KeyCode::S)) {
+                        if (const auto saveRes = editor::saveActiveScene(workspace); !saveRes.has_value()) {
+                            base::logError("Editor", "Ctrl+S failed to save active scene '{}': {}", workspace.activeScenePath, saveRes.error().format());
+                        }
+                    }
+
+                    if (in.isKeyPressed(win::KeyCode::F5)) {
+                        if (workspace.runtimeGameRunning) {
+                            requestStopRuntime = true;
+                        }
+                        else {
+                            requestLaunchRuntime = true;
+                        }
+                    }
+
+                    if (!ctrlDown && !ui.focusedId().isValid() && workspace.previewState == editor::PreviewState::Editing) {
+                        if (in.isKeyPressed(win::KeyCode::Q)) {
+                            workspace.activeTransformTool = 0u;
+                        }
+                        else if (in.isKeyPressed(win::KeyCode::W)) {
+                            workspace.activeTransformTool = 1u;
+                        }
+                        else if (in.isKeyPressed(win::KeyCode::E)) {
+                            workspace.activeTransformTool = 2u;
+                        }
+                        else if (in.isKeyPressed(win::KeyCode::R)) {
+                            workspace.activeTransformTool = 3u;
+                        }
+                        else if (in.isKeyPressed(win::KeyCode::Delete) && workspace.scene.isAlive(workspace.selectedEntity)) {
+                            if (const auto delRes = editor::deleteEntity(workspace, workspace.selectedEntity); !delRes.has_value()) {
+                                base::logError("Editor", "Delete shortcut failed to delete entity: {}", delRes.error().format());
+                            }
+                        }
+                    }
                 }
-                if (built.requestLaunchRuntime) {
+                if (themeChanged) {
+                    applyFontMetrics(ui, fontSet);
+                }
+                if (requestLaunchRuntime) {
                     const auto saveRes = aru::engine::saveSceneFile(workspace.scene, playTempScenePath, workspace.sceneName);
                     if (!saveRes.has_value()) {
                         base::logError("Editor", "Failed to save temporary play scene '{}': {}", playTempScenePath, saveRes.error().format());
@@ -2587,7 +2784,7 @@ namespace {
                     }
                     workspace.runtimeGameRunning = runtimeLauncher.pollRunning();
                 }
-                if (built.requestStopRuntime) {
+                if (requestStopRuntime) {
                     runtimeLauncher.stop();
                     std::remove(playTempScenePath.c_str());
                     workspace.runtimeGameRunning = false;
@@ -2634,7 +2831,7 @@ namespace {
                 stats.drawCommands        = uiCmdCount;
                 stats.layoutNodes         = ui.layoutNodeCount();
 
-                expandDrawCommands(ui, resources, fontAtlas, uiPrimitives);
+                expandDrawCommands(ui, resources, fontSet, uiPrimitives);
                 const FrameOutcome outcome = renderEditorFrame(device, swapchain, graphicsQueue, presentQueue, frameTimeline, frameState, resources, workspace, sceneTime, uiPrimitives, uiCmdCount, needsRecreate);
                 if (outcome == FrameOutcome::Failed) {
                     exitCode = 1;

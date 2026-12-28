@@ -52,6 +52,321 @@ float roundedRectSdf(float2 p, float4 bounds, float radius) {
     return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
 }
 
+float roundedRectSdf4(float2 p, float4 bounds, float4 r) {
+    float2 halfSize = bounds.zw * 0.5;
+    float2 center   = bounds.xy + halfSize;
+    float2 rel      = p - center;
+    float  radius   = (rel.x > 0.0)
+        ? ((rel.y > 0.0) ? r.z : r.y)
+        : ((rel.y > 0.0) ? r.w : r.x);
+    radius = clamp(radius, 0.0, max(min(halfSize.x, halfSize.y), 0.0));
+    float2 q = abs(rel) - halfSize + radius;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
+}
+
+float sdRoundBox(float2 p, float2 b, float r) {
+    float2 d = abs(p) - b + r;
+    return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - r;
+}
+
+float sdTriangle(float2 p, float2 p0, float2 p1, float2 p2) {
+    float2 e0 = p1 - p0;
+    float2 e1 = p2 - p1;
+    float2 e2 = p0 - p2;
+    float2 v0 = p - p0;
+    float2 v1 = p - p1;
+    float2 v2 = p - p2;
+    float2 pq0 = v0 - e0 * clamp(dot(v0, e0) / max(dot(e0, e0), 1e-6), 0.0, 1.0);
+    float2 pq1 = v1 - e1 * clamp(dot(v1, e1) / max(dot(e1, e1), 1e-6), 0.0, 1.0);
+    float2 pq2 = v2 - e2 * clamp(dot(v2, e2) / max(dot(e2, e2), 1e-6), 0.0, 1.0);
+    float  s   = sign(e0.x * e2.y - e0.y * e2.x);
+    float2 d   = min(min(
+        float2(dot(pq0, pq0), s * (v0.x * e0.y - v0.y * e0.x)),
+        float2(dot(pq1, pq1), s * (v1.x * e1.y - v1.y * e1.x))),
+        float2(dot(pq2, pq2), s * (v2.x * e2.y - v2.y * e2.x)));
+    return -sqrt(d.x) * sign(d.y);
+}
+
+float sdArc(float2 p, float2 sc, float ra, float rb) {
+    p.x = abs(p.x);
+    return ((sc.y * p.x > sc.x * p.y) ? length(p - sc * ra) : abs(length(p) - ra)) - rb;
+}
+
+float evalIconSdfNav(uint id, float2 p, float stroke) {
+    float d = 1e9;
+    if (id == 1u) {
+        // Creator: 4-point spark diamond + small satellite spark
+        float star = min(distanceToSegment(p, float2(-0.08, -0.66), float2(-0.08, 0.80)),
+                         distanceToSegment(p, float2(-0.80, 0.08), float2(0.66, 0.08))) - stroke * 0.85;
+        float core = (abs(p.x + 0.08) + abs(p.y - 0.08) - 0.34) * 0.70710678;
+        float d2   = (abs(p.x - 0.52) + abs(p.y + 0.52) - 0.22) * 0.70710678;
+        d          = min(min(star, core), d2);
+    }
+    else if (id == 2u) {
+        // Builder: angle brackets < >
+        float l0 = distanceToSegment(p, float2(-0.34, -0.44), float2(-0.74, 0.0));
+        float l1 = distanceToSegment(p, float2(-0.74, 0.0), float2(-0.34, 0.44));
+        float r0 = distanceToSegment(p, float2(0.34, -0.44), float2(0.74, 0.0));
+        float r1 = distanceToSegment(p, float2(0.74, 0.0), float2(0.34, 0.44));
+        float sl = distanceToSegment(p, float2(-0.14, 0.52), float2(0.14, -0.52));
+        d        = min(min(min(l0, l1), min(r0, r1)), sl) - stroke;
+    }
+    else if (id == 3u) {
+        // Systems: gear / cog (6 teeth)
+        float ring = abs(length(p) - 0.46) - stroke;
+        float hub  = abs(length(p) - 0.16) - stroke * 0.85;
+        float t    = 1e9;
+        for (int i = 0; i < 6; ++i) {
+            float  ang = float(i) * 1.04719755;
+            float2 dir = float2(cos(ang), sin(ang));
+            t          = min(t, distanceToSegment(p, dir * 0.56, dir * 0.76) - stroke * 1.25);
+        }
+        d = min(min(ring, hub), t);
+    }
+    else if (id == 4u) {
+        // Select: cursor arrow
+        float body = sdTriangle(p, float2(-0.46, -0.74), float2(-0.46, 0.56), float2(0.46, 0.12));
+        float tail = distanceToSegment(p, float2(-0.10, 0.24), float2(0.28, 0.72)) - stroke * 1.1;
+        d          = min(body, tail);
+    }
+    else if (id == 5u) {
+        // Move: 4-way crosshair arrows
+        float cross = min(distanceToSegment(p, float2(-0.66, 0.0), float2(0.66, 0.0)),
+                          distanceToSegment(p, float2(0.0, -0.66), float2(0.0, 0.66)));
+        float tips  = min(min(
+            min(distanceToSegment(p, float2(-0.50, -0.20), float2(-0.72, 0.0)), distanceToSegment(p, float2(-0.50, 0.20), float2(-0.72, 0.0))),
+            min(distanceToSegment(p, float2(0.50, -0.20), float2(0.72, 0.0)), distanceToSegment(p, float2(0.50, 0.20), float2(0.72, 0.0)))),
+            min(
+            min(distanceToSegment(p, float2(-0.20, -0.50), float2(0.0, -0.72)), distanceToSegment(p, float2(0.20, -0.50), float2(0.0, -0.72))),
+            min(distanceToSegment(p, float2(-0.20, 0.50), float2(0.0, 0.72)), distanceToSegment(p, float2(0.20, 0.50), float2(0.0, 0.72)))));
+        d = min(cross, tips) - stroke * 0.9;
+    }
+    else if (id == 6u) {
+        // Rotate: 270-degree circular arc + clockwise arrowhead at top-right endpoint
+        float arc  = sdArc(p, float2(0.70710678, -0.70710678), 0.56, stroke);
+        float head = sdTriangle(p, float2(0.64, -0.14), float2(0.62, -0.56), float2(0.20, -0.46));
+        d          = min(arc, head);
+    }
+    else if (id == 7u) {
+        // Scale: diagonal expand box + corners
+        float box  = abs(sdRoundBox(p, float2(0.32, 0.32), 0.06)) - stroke * 0.8;
+        float diag = distanceToSegment(p, float2(-0.68, 0.68), float2(0.68, -0.68)) - stroke * 0.8;
+        float a0   = min(distanceToSegment(p, float2(0.36, -0.68), float2(0.68, -0.68)),
+                         distanceToSegment(p, float2(0.68, -0.68), float2(0.68, -0.36))) - stroke;
+        float a1   = min(distanceToSegment(p, float2(-0.68, 0.36), float2(-0.68, 0.68)),
+                         distanceToSegment(p, float2(-0.68, 0.68), float2(-0.36, 0.68))) - stroke;
+        d          = min(min(box, diag), min(a0, a1));
+    }
+    else if (id == 8u) {
+        // Play: right triangle
+        d = sdTriangle(p, float2(-0.42, -0.62), float2(-0.42, 0.62), float2(0.62, 0.0));
+    }
+    else if (id == 9u) {
+        // Pause: two vertical bars
+        d = min(sdRoundBox(p - float2(-0.34, 0.0), float2(0.17, 0.58), 0.06),
+                sdRoundBox(p - float2(0.34, 0.0), float2(0.17, 0.58), 0.06));
+    }
+    else if (id == 10u) {
+        // Stop: rounded square
+        d = sdRoundBox(p, float2(0.50, 0.50), 0.14);
+    }
+    return d;
+}
+
+float evalIconSdfScene(uint id, float2 p, float stroke) {
+    float d = 1e9;
+    if (id == 11u || id == 12u) {
+        // Undo (11) / Redo (12): right-bend semicircle + top stem + arrowhead
+        float2 q    = (id == 12u) ? float2(-p.x, p.y) : p;
+        float2 cq   = q - float2(0.12, 0.20);
+        float  arc  = sdArc(float2(cq.y, cq.x), float2(1.0, 0.0), 0.38, stroke);
+        float  stem = distanceToSegment(q, float2(-0.44, -0.18), float2(0.12, -0.18)) - stroke;
+        float  tail = distanceToSegment(q, float2(-0.24, 0.58), float2(0.12, 0.58)) - stroke;
+        float  head = sdTriangle(q, float2(-0.74, -0.18), float2(-0.34, -0.50), float2(-0.34, 0.14));
+        d           = min(min(arc, stem), min(tail, head));
+    }
+    else if (id == 13u || id == 14u) {
+        // Eye (13) / EyeOff (14): almond + pupil (+ slash)
+        float2 ap    = abs(p);
+        float  eyeUp = abs(length(float2(ap.x, ap.y + 0.62)) - 1.00) - stroke;
+        float  eyeDn = abs(length(float2(ap.x, ap.y - 0.62)) - 1.00) - stroke;
+        float  eye   = max(min(eyeUp, eyeDn), ap.x - 0.78);
+        float  pupil = length(p) - 0.24;
+        d            = min(eye, pupil);
+        if (id == 14u) {
+            d = min(d, distanceToSegment(p, float2(-0.72, -0.72), float2(0.72, 0.72)) - stroke * 1.05);
+        }
+    }
+    else if (id == 15u) {
+        // Search: magnifying glass
+        float ring   = abs(length(p - float2(-0.14, -0.14)) - 0.44) - stroke;
+        float handle = distanceToSegment(p, float2(0.18, 0.18), float2(0.70, 0.70)) - stroke * 1.1;
+        d            = min(ring, handle);
+    }
+    else if (id == 16u) {
+        // Cube: hexagon + inner Y
+        float2 h0 = float2(0.0, -0.74);
+        float2 h1 = float2(0.64, -0.37);
+        float2 h2 = float2(0.64, 0.37);
+        float2 h3 = float2(0.0, 0.74);
+        float2 h4 = float2(-0.64, 0.37);
+        float2 h5 = float2(-0.64, -0.37);
+        float  o  = min(min(distanceToSegment(p, h0, h1), distanceToSegment(p, h1, h2)),
+                        min(distanceToSegment(p, h2, h3), distanceToSegment(p, h3, h4)));
+        o         = min(o, min(distanceToSegment(p, h4, h5), distanceToSegment(p, h5, h0)));
+        float  y  = min(min(distanceToSegment(p, float2(0.0, 0.0), h5), distanceToSegment(p, float2(0.0, 0.0), h1)),
+                        distanceToSegment(p, float2(0.0, 0.0), h3));
+        d         = min(o, y) - stroke * 0.9;
+    }
+    else if (id == 17u) {
+        // Pyramid: triangle + center ridge
+        float2 top = float2(0.0, -0.70);
+        float2 bl  = float2(-0.72, 0.50);
+        float2 br  = float2(0.72, 0.50);
+        float2 bm  = float2(0.0, 0.72);
+        float  e   = min(min(distanceToSegment(p, top, bl), distanceToSegment(p, top, br)),
+                         min(distanceToSegment(p, bl, bm), distanceToSegment(p, bm, br)));
+        e          = min(e, distanceToSegment(p, top, bm));
+        d          = e - stroke * 0.95;
+    }
+    else if (id == 18u) {
+        // Sphere: circle + vertical meridian + horizontal equator
+        float outer = abs(length(p) - 0.70) - stroke;
+        float merV  = abs(length(float2(p.x * 2.15, p.y)) - 0.70) - stroke * 0.75;
+        float eqH   = abs(length(float2(p.x, p.y * 2.40)) - 0.70) - stroke * 0.75;
+        d           = min(outer, min(merV, eqH));
+    }
+    else if (id == 19u) {
+        // Camera: body + side trapezoid lens
+        float body = sdRoundBox(p - float2(-0.20, 0.0), float2(0.46, 0.36), 0.12);
+        float lens = sdTriangle(p, float2(0.18, 0.0), float2(0.76, -0.38), float2(0.76, 0.38));
+        d          = min(body, lens);
+    }
+    else if (id == 20u) {
+        // Light: sun/bulb core + 8 rays
+        float core = length(p) - 0.30;
+        float rays = 1e9;
+        for (int i = 0; i < 8; ++i) {
+            float  ang = float(i) * 0.78539816;
+            float2 dir = float2(cos(ang), sin(ang));
+            rays       = min(rays, distanceToSegment(p, dir * 0.50, dir * 0.78) - stroke * 0.9);
+        }
+        d = min(core, rays);
+    }
+    else if (id == 21u) {
+        // Sprite: rounded frame + mountains + sun dot
+        float frame = abs(sdRoundBox(p, float2(0.72, 0.56), 0.14)) - stroke * 0.9;
+        float mtn   = min(min(distanceToSegment(p, float2(-0.56, 0.34), float2(-0.18, -0.06)),
+                              distanceToSegment(p, float2(-0.18, -0.06), float2(0.12, 0.24))),
+                          min(distanceToSegment(p, float2(0.02, 0.16), float2(0.28, -0.10)),
+                              distanceToSegment(p, float2(0.28, -0.10), float2(0.58, 0.34)))) - stroke * 0.85;
+        float sun   = length(p - float2(-0.32, -0.24)) - 0.12;
+        d           = min(frame, min(mtn, sun));
+    }
+    return d;
+}
+
+float evalIconSdfTools(uint id, float2 p, float stroke) {
+    float d = 1e9;
+    if (id == 22u) {
+        // Settings: 8-tooth gear + inner ring
+        float ring = abs(length(p) - 0.48) - stroke * 1.1;
+        float hole = abs(length(p) - 0.22) - stroke * 0.85;
+        float t    = 1e9;
+        for (int i = 0; i < 8; ++i) {
+            float  ang = float(i) * 0.78539816;
+            float2 dir = float2(cos(ang), sin(ang));
+            t          = min(t, distanceToSegment(p, dir * 0.56, dir * 0.78) - stroke * 1.1);
+        }
+        d = min(min(ring, hole), t);
+    }
+    else if (id == 23u) {
+        // Palette: circle outline + color dots
+        float outer = abs(length(p) - 0.70) - stroke;
+        float d0    = length(p - float2(-0.30, -0.18)) - 0.13;
+        float d1    = length(p - float2(0.02, -0.36)) - 0.13;
+        float d2    = length(p - float2(0.32, -0.12)) - 0.13;
+        float d3    = abs(length(p - float2(0.18, 0.30)) - 0.16) - stroke * 0.8;
+        d           = min(outer, min(min(d0, d1), min(d2, d3)));
+    }
+    else if (id == 24u) {
+        // Refresh: two opposing 120-degree arcs + arrowheads
+        float a0 = sdArc(p, float2(0.8660254, 0.5), 0.56, stroke);
+        float a1 = sdArc(-p, float2(0.8660254, 0.5), 0.56, stroke);
+        float h0 = sdTriangle(p, float2(0.62, -0.06), float2(0.64, -0.44), float2(0.28, -0.32));
+        float h1 = sdTriangle(p, float2(-0.62, 0.06), float2(-0.64, 0.44), float2(-0.28, 0.32));
+        d        = min(min(a0, a1), min(h0, h1));
+    }
+    else if (id == 25u) {
+        // ChevronRight
+        d = min(distanceToSegment(p, float2(-0.24, -0.48), float2(0.28, 0.0)),
+                distanceToSegment(p, float2(0.28, 0.0), float2(-0.24, 0.48))) - stroke;
+    }
+    else if (id == 26u) {
+        // ChevronDown
+        d = min(distanceToSegment(p, float2(-0.48, -0.24), float2(0.0, 0.28)),
+                distanceToSegment(p, float2(0.0, 0.28), float2(0.48, -0.24))) - stroke;
+    }
+    else if (id == 27u) {
+        // Plus
+        d = min(distanceToSegment(p, float2(-0.58, 0.0), float2(0.58, 0.0)),
+                distanceToSegment(p, float2(0.0, -0.58), float2(0.0, 0.58))) - stroke;
+    }
+    else if (id == 28u) {
+        // Trash: lid + handle + bucket + inner ribs
+        float lid = distanceToSegment(p, float2(-0.62, -0.42), float2(0.62, -0.42));
+        float tab = min(distanceToSegment(p, float2(-0.22, -0.42), float2(-0.22, -0.64)),
+                        distanceToSegment(p, float2(0.22, -0.42), float2(0.22, -0.64)));
+        tab       = min(tab, distanceToSegment(p, float2(-0.22, -0.64), float2(0.22, -0.64)));
+        float bin = min(min(distanceToSegment(p, float2(-0.48, -0.26), float2(-0.38, 0.66)),
+                            distanceToSegment(p, float2(0.48, -0.26), float2(0.38, 0.66))),
+                        distanceToSegment(p, float2(-0.38, 0.66), float2(0.38, 0.66)));
+        float rib = min(distanceToSegment(p, float2(-0.14, -0.10), float2(-0.12, 0.48)),
+                        distanceToSegment(p, float2(0.14, -0.10), float2(0.12, 0.48)));
+        d         = min(min(lid, tab), min(bin, rib)) - stroke * 0.9;
+    }
+    else if (id == 29u) {
+        // Node: 3 connected circles
+        float2 n0 = float2(-0.52, 0.0);
+        float2 n1 = float2(0.48, -0.44);
+        float2 n2 = float2(0.48, 0.44);
+        float  e  = min(distanceToSegment(p, n0, n1), distanceToSegment(p, n0, n2)) - stroke * 0.85;
+        float  c  = min(length(p - n0), min(length(p - n1), length(p - n2))) - 0.22;
+        d         = min(e, c);
+    }
+    else if (id == 30u) {
+        // Layers: 3 stacked chevrons/diamond
+        float top = min(min(distanceToSegment(p, float2(0.0, -0.68), float2(0.70, -0.30)),
+                            distanceToSegment(p, float2(0.70, -0.30), float2(0.0, 0.08))),
+                        min(distanceToSegment(p, float2(0.0, 0.08), float2(-0.70, -0.30)),
+                            distanceToSegment(p, float2(-0.70, -0.30), float2(0.0, -0.68))));
+        float mid = min(distanceToSegment(p, float2(-0.70, 0.04), float2(0.0, 0.40)),
+                        distanceToSegment(p, float2(0.0, 0.40), float2(0.70, 0.04)));
+        float bot = min(distanceToSegment(p, float2(-0.70, 0.36), float2(0.0, 0.72)),
+                        distanceToSegment(p, float2(0.0, 0.72), float2(0.70, 0.36)));
+        d         = min(top, min(mid, bot)) - stroke * 0.9;
+    }
+    else if (id == 31u) {
+        // Check: checkmark
+        d = min(distanceToSegment(p, float2(-0.56, 0.04), float2(-0.14, 0.46)),
+                distanceToSegment(p, float2(-0.14, 0.46), float2(0.60, -0.44))) - stroke * 1.1;
+    }
+    return d;
+}
+
+float evalIconSdf(uint id, float2 p, float stroke) {
+    if (id >= 1u && id <= 10u) {
+        return evalIconSdfNav(id, p, stroke);
+    }
+    if (id >= 11u && id <= 21u) {
+        return evalIconSdfScene(id, p, stroke);
+    }
+    if (id >= 22u && id <= 31u) {
+        return evalIconSdfTools(id, p, stroke);
+    }
+    return 1e9;
+}
+
 [shader("vertex")]
 VsOut vsMain(uint vertexId : SV_VertexID) {
     uint           primIndex = vertexId / 6u;
@@ -82,6 +397,16 @@ VsOut vsMain(uint vertexId : SV_VertexID) {
         float  pad  = prim.thickness + 2.0;
         origin      = minP - pad;
         size        = (maxP - minP) + pad * 2.0;
+    }
+    else if (prim.kind == 8u) {
+        float2 offset = prim.p0p1.xy;
+        float  blur   = max(prim.p0p1.z, 1.0);
+        float  spread = prim.p0p1.w;
+        float  margin = blur + max(spread, 0.0) + 2.0;
+        float2 minP   = prim.bounds.xy + offset - margin;
+        float2 maxP   = prim.bounds.xy + prim.bounds.zw + offset + margin;
+        origin        = minP;
+        size          = maxP - minP;
     }
 
     float2 pixelPos = origin + cornerUv * size;
@@ -158,6 +483,44 @@ float4 fsMain(VsOut input) : SV_Target {
         float2 cell    = frac(rel / spacing + 0.5) - 0.5;
         float  dist    = length(cell * spacing) - radius;
         float  alpha   = 1.0 - smoothstep(-0.5, 0.5, dist);
+        return float4(prim.color.rgb, prim.color.a * alpha);
+    }
+
+    if (prim.kind == 7u) {
+        float4 radii = prim.p2p3;
+        if (dot(radii, radii) <= 1e-6) {
+            radii = float4(prim.cornerRadius, prim.cornerRadius, prim.cornerRadius, prim.cornerRadius);
+        }
+        float  t     = clamp((input.pixelPos.y - prim.bounds.y) / max(prim.bounds.w, 1.0), 0.0, 1.0);
+        float4 col   = lerp(prim.color, prim.p0p1, t);
+        float  d     = roundedRectSdf4(input.pixelPos, prim.bounds, radii);
+        float  alpha = 1.0 - smoothstep(-0.5, 0.5, d);
+        return float4(col.rgb, col.a * alpha);
+    }
+
+    if (prim.kind == 8u) {
+        float2 offset       = prim.p0p1.xy;
+        float  blur         = max(prim.p0p1.z, 1.0);
+        float  spread       = prim.p0p1.w;
+        float4 shadowBounds = float4(
+            prim.bounds.xy + offset - spread,
+            max(prim.bounds.zw + spread * 2.0, float2(0.0, 0.0))
+        );
+        float d     = roundedRectSdf(input.pixelPos, shadowBounds, prim.cornerRadius + max(spread, 0.0));
+        float alpha = 1.0 - smoothstep(-blur * 0.35, blur, d);
+        alpha *= alpha;
+        return float4(prim.color.rgb, prim.color.a * alpha);
+    }
+
+    if (prim.kind == 9u) {
+        float2 center  = prim.bounds.xy + prim.bounds.zw * 0.5;
+        float  s       = max(min(prim.bounds.z, prim.bounds.w), 1.0);
+        float  invHalf = 2.0 / s;
+        float2 p       = (input.pixelPos - center) * invHalf;
+        float  stroke  = clamp(max(prim.thickness, 1.2) * 0.5 * invHalf, 0.07, 0.22);
+        float  aa      = invHalf * 0.85;
+        float  d       = evalIconSdf(prim.textureIndex, p, stroke);
+        float  alpha   = 1.0 - smoothstep(-aa, aa, d);
         return float4(prim.color.rgb, prim.color.a * alpha);
     }
 

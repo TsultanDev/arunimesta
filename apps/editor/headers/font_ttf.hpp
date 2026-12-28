@@ -32,5 +32,12 @@ namespace aru::editor_app {
         std::array<float, 96>       asciiAdvances{};
     };
 
+    struct EditorFontSet {
+        LoadedFontAtlas body{};
+        LoadedFontAtlas heading{};
+        LoadedFontAtlas monoSmall{};
+    };
+
     [[nodiscard]] LoadedFontAtlas loadEditorFontAtlas(float pixelHeight = 16.0f);
+    [[nodiscard]] EditorFontSet   loadEditorFontSet();
 }
