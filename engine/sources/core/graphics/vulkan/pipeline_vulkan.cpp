@@ -46,6 +46,15 @@ namespace aru::graphics {
         static_assert(detail::toVkIndexType(static_cast<uint32_t>(IndexType::Uint16)) == VK_INDEX_TYPE_UINT16);
         static_assert(detail::toVkIndexType(static_cast<uint32_t>(IndexType::Uint32)) == VK_INDEX_TYPE_UINT32);
 
+        static_assert(detail::toVkCompareOp(static_cast<uint32_t>(CompareOp::Never)) == VK_COMPARE_OP_NEVER);
+        static_assert(detail::toVkCompareOp(static_cast<uint32_t>(CompareOp::Less)) == VK_COMPARE_OP_LESS);
+        static_assert(detail::toVkCompareOp(static_cast<uint32_t>(CompareOp::Equal)) == VK_COMPARE_OP_EQUAL);
+        static_assert(detail::toVkCompareOp(static_cast<uint32_t>(CompareOp::LessOrEqual)) == VK_COMPARE_OP_LESS_OR_EQUAL);
+        static_assert(detail::toVkCompareOp(static_cast<uint32_t>(CompareOp::Greater)) == VK_COMPARE_OP_GREATER);
+        static_assert(detail::toVkCompareOp(static_cast<uint32_t>(CompareOp::NotEqual)) == VK_COMPARE_OP_NOT_EQUAL);
+        static_assert(detail::toVkCompareOp(static_cast<uint32_t>(CompareOp::GreaterOrEqual)) == VK_COMPARE_OP_GREATER_OR_EQUAL);
+        static_assert(detail::toVkCompareOp(static_cast<uint32_t>(CompareOp::Always)) == VK_COMPARE_OP_ALWAYS);
+
         inline constexpr uint32_t validShaderStageMask = 0x00000007u;
 
         [[nodiscard]] constexpr bool isValidColorFormat(Format format) noexcept {
@@ -126,6 +135,22 @@ namespace aru::graphics {
                     return false;
             }
         }
+
+        [[nodiscard]] constexpr bool isValidCompareOp(CompareOp op) noexcept {
+            switch (op) {
+                case CompareOp::Never:
+                case CompareOp::Less:
+                case CompareOp::Equal:
+                case CompareOp::LessOrEqual:
+                case CompareOp::Greater:
+                case CompareOp::NotEqual:
+                case CompareOp::GreaterOrEqual:
+                case CompareOp::Always:
+                    return true;
+                default:
+                    return false;
+            }
+        }
     }
 
     aru::base::Result<PipelineHandle> handle::Device::createGraphicsPipeline(const GraphicsPipelineDesc& desc) {
@@ -194,6 +219,9 @@ namespace aru::graphics {
         }
         if (!isValidBlendMode(desc.blendMode)) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Unsupported blend mode");
+        }
+        if (!isValidCompareOp(desc.depthCompareOp)) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Unsupported depth compare operation");
         }
 
         std::vector<VkPushConstantRange> vkPushConstants{};
@@ -332,9 +360,9 @@ namespace aru::graphics {
             }
 
             depthStencilState.sType             = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-            depthStencilState.depthTestEnable   = VK_TRUE;
-            depthStencilState.depthWriteEnable  = VK_TRUE;
-            depthStencilState.depthCompareOp    = VK_COMPARE_OP_LESS_OR_EQUAL;
+            depthStencilState.depthTestEnable   = desc.depthTestEnable ? VK_TRUE : VK_FALSE;
+            depthStencilState.depthWriteEnable  = desc.depthWriteEnable ? VK_TRUE : VK_FALSE;
+            depthStencilState.depthCompareOp    = detail::toVkCompareOp(static_cast<uint32_t>(desc.depthCompareOp));
             depthStencilState.stencilTestEnable = VK_FALSE;
         }
 

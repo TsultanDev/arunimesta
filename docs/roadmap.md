@@ -20,8 +20,8 @@ Roadmap ini disusun untuk membangun **Arunimesta Engine** (2D/3D ringan/*stylize
 | **Phase 5C** | UI Vulkan Renderer & `apps/editor` Wireframe Shell | `aru.core:graphics.Image`, `aru.editor:*`, `apps/editor` (`aru_editor.exe`) | Build Debug/Release 0 error/0 warning, **44/44 unit tests PASS** (`windowing` 8/8, `graphics` 14/14, `editor` 2/2), `aru_editor.exe --smoke` exit `0`, 0 validation errors/warnings, **0 byte** tooling di `aru` | Selesai |
 | **Phase 5D** | Editor Visual Polish (`assets/UI.jpeg` Mockup, `stb_truetype` `.ttf`, & Menu Bar Popups) | Perluasan `aru.ui:*` (`DotGrid`, `TextMetrics` proporsional, `overlayDraws`, `MenuBar` popups, widget baru), `aru.editor:*`, `apps/editor` (`stb` header-only terisolasi) | Build Debug/Release 0 error/0 warning, **48/48 unit tests PASS** (`ui` 10/10, `editor` 3/3), `aru_editor.exe --smoke` exit `0` (`font=TTF`), 0 validation errors/warnings, **0 byte** `stb`/tooling di luar targetnya | Selesai |
 | **Phase 6A** | `aru.renderer` (*Live Render Graph*, `Camera2D`, `Texture2D` + `stb_image`, & 2D `SpriteBatch`) + integrasi *Systems Mode* | `aru.renderer:graph.RenderGraph`, `aru.renderer:render2d.{Camera2D,Texture2D,SpriteBatch}`, `shaders/sprite2d.slang` | Build Debug/Release 0 error/0 warning, **52/52 unit tests PASS** (`renderer` 4/4 — **1.024 sprite dalam 1 GPU draw call**), `aru_editor.exe --smoke` exit `0` (`frames=10`, `font=TTF`, `totalDrawCalls=3`), 0 validation errors/warnings | Selesai |
-| **Phase 6B** | Depth Buffer, Stylized 3D Renderer (`render3d.*`), Infinite 3D Floor Grid, & Axis Gizmo | `aru.renderer:render3d.*` (+ dukungan Depth Buffer di `aru.core:graphics.*`) | Scene 3D ringan/*stylized* dengan depth testing tanpa z-fighting, infinite 3D floor grid, & axis gizmo terintegrasi di *Viewport Slot* Editor, 0 validation errors | Berikutnya |
-| **Phase 7** | `aru.engine` (*Step-Loop*, Scene, *Visual Behavior*, *In-Engine Micro-Editors*) & Multi-Target (Linux + Web/WebGPU Profile) | `aru.engine:*`, backend Linux, profil Web/WASM + WebGPU | Demo game mini end-to-end dengan *micro-editor*, *step-loop*, & kesiapan profil Linux / WebGPU | Belum dimulai |
+| **Phase 6B** | Depth Buffer, Stylized 3D Renderer (`render3d.*`), Infinite 3D Floor Grid, & Axis Gizmo | `aru.renderer:render3d.{Camera3D,Mesh,Renderer3D}`, `shaders/{mesh3d,grid3d,gizmo3d}.slang` (+ dukungan Depth Buffer di `aru.core:graphics.*`) | Build Debug/Release 0 error/0 warning, **56/56 unit tests PASS** (`graphics` 15/15, `renderer` 7/7), 6/6 Slang shaders `spirv-val --target-env vulkan1.3` PASS, `aru_editor.exe --smoke` exit `0` (`dimension=3D`, `frames=14`, `totalDrawCalls=7`, `wireframeSupported=true`), `aru_sandbox.exe --smoke` exit `0`, 0 validation errors/warnings, 0 leaks | Selesai |
+| **Phase 7** | `aru.engine` (*Step-Loop*, Scene, *Visual Behavior*, *In-Engine Micro-Editors*) & Multi-Target (Linux + Web/WebGPU Profile) | `aru.engine:*`, backend Linux, profil Web/WASM + WebGPU | Demo game mini end-to-end dengan *micro-editor*, *step-loop*, & kesiapan profil Linux / WebGPU | Berikutnya |
 
 ---
 
@@ -209,17 +209,26 @@ Roadmap ini disusun untuk membangun **Arunimesta Engine** (2D/3D ringan/*stylize
 
 ---
 
-### Phase 6B — Depth Buffer, Stylized 3D Renderer (`render3d.*`), Infinite 3D Floor Grid, & Axis Gizmo — Berikutnya
-- **Ruang Lingkup:**
-  - Dukungan **Depth Buffer** (attachment depth, depth testing & write state) pada RHI `aru.core:graphics.*`.
-  - Partisi **`aru.renderer:render3d.*`** — `Camera3D`, mesh ringan, material & pencahayaan 3D *stylized*/indie (prioritas non-AAA).
-  - **Infinite 3D Floor Grid** (shader grid prosedural anti-aliased) dan **Axis Gizmo** (`X`/`Y`/`Z`) terintegrasi di *Viewport Slot* Editor dan terdaftar sebagai pass live di `RenderGraph`.
-- **Verifikasi:** Scene 3D ringan/*stylized* dengan depth testing tanpa z-fighting, perubahan pass dari UI tervalidasi aman, 0 Vulkan validation errors & 0 leaks.
-- **Evaluasi Dependensi:** Loader model 3D ringan (mis. `cgltf` / `fastgltf`) hanya ditambahkan setelah evaluasi dan persetujuan eksplisit pemilik proyek.
+### Phase 6B — Depth Buffer, Stylized 3D Renderer (`render3d.*`), Infinite 3D Floor Grid, & Axis Gizmo — Selesai
+- **Partisi Modul & Shader:**
+  - Perluasan RHI `aru.core:graphics.*`: `CompareOp`, `ClearDepthStencil`, `PipelineStageFlag::{EarlyFragmentTests,LateFragmentTests}`, `isDepthFormat()`, `isStencilFormat()`, validasi usage format depth `D32Sfloat`/`D24UnormS8Uint` pada `createImage()` (penolakan `uploadImageData()` untuk format depth; view `D24UnormS8Uint` dengan `Sampled | DepthStencilAttachment` bersifat depth-only), `GraphicsPipelineDesc::{depthTestEnable,depthWriteEnable,depthCompareOp}`, `DepthAttachmentDesc`, overload depth `beginRendering()`/`beginSwapchainRendering()`, transisi depth Sync2 pada `transitionImage()`, dan perbaikan urutan cek error `beginRendering()` (`InvalidHandle` → `InvalidArgument` → `InvalidState`).
+  - `aru.renderer:render3d.Camera3D` (`namespace aru::render3d`) — kamera orbit 3D *trivially copyable* (orbit/pan/zoom, basis ortonormal, proyeksi perspektif Vulkan NDC `[0, 1]` Y-flip).
+  - `aru.renderer:render3d.Mesh` (`namespace aru::render3d`) — `Vertex3D` (48B `alignas(16)`), `MeshData`, `GpuMesh`, builder prosedural bawaan (`makePyramidMesh`, `makeCubeMesh`, `makePlaneMesh`, `makeUvSphereMesh`), `uploadMesh()`, `destroyMesh()`.
+  - `aru.renderer:render3d.Renderer3D` (`namespace aru::render3d`) — *pinned data class* + `handle::Renderer3D`, pencahayaan *stylized* directional + hemisphere + Fresnel rim (`shaders/mesh3d.slang`), *infinite 3D floor grid* analitis `fwidth` (`shaders/grid3d.slang`, `depthWriteEnable = false`, tanpa `discard`), dan *3D transform gizmo* + *corner orientation triad* (`shaders/gizmo3d.slang`, `depthTestEnable = false`).
+- **Integrasi Editor & Kebijakan Dependensi:**
+  - **0 dependensi pihak ketiga baru** di Phase 6B (seluruh geometri 3D bersifat prosedural bawaan).
+  - `aru.editor` & `apps/editor`: `ViewportDimension` (`Mode3D` default, switcher `3D | 2D` di `ViewportHeader`), `cmdSetViewportDimension = 9u`, 5 pass live `RenderGraph` (`Scene3DPass`, `Grid3DPass`, `Gizmo3DPass`, `Sprite2DPass`, `UiComposite`), sinkronisasi `gridEnabled`/`gizmoEnabled` via `setPassEnabled()` + Undo/Redo, kontrol hover 3D (Right-drag Orbit, Middle-drag Pan, Scroll Zoom), dan item scene `Creator` (`Pyramid3D`, `PedestalCube`, `OrbitSphere`, `Camera`, `Light`).
+- **Deliverable:** Pembaruan [docs/api/graphics.md](api/graphics.md), [docs/api/renderer.md](api/renderer.md), [docs/api/editor.md](api/editor.md), [docs/roadmap.md](roadmap.md), dan [README.md](../README.md); pengujian depth pada [tests/core_graphics_tests.cpp](../tests/core_graphics_tests.cpp) dan 3 unit test 3D baru pada [tests/renderer_tests.cpp](../tests/renderer_tests.cpp).
+- **Verifikasi:**
+  - Build Debug & Release: **0 errors, 0 warnings**.
+  - **7/7 CTest suites, 56/56 unit tests PASS** (`base` 8/8, `windowing` 8/8, `graphics` 15/15, `math` 5/5, `renderer` 7/7, `ui` 10/10, `editor` 3/3).
+  - **6/6 Slang shaders** lulus `spirv-val --target-env vulkan1.3`.
+  - `aru_editor.exe --smoke`: exit **`0`** (**`dimension=3D, font=TTF, hasIconTexture=true, spriteCountTarget=1024, frames=14, totalDrawCalls=7, wireframeSupported=true, valErrors=0, valWarnings=0`**, **0 leaks**).
+  - `aru_sandbox.exe --smoke`: exit **`0`** (**0 validation errors/warnings**, **0 leaks**).
 
 ---
 
-### Phase 7 — `aru.engine`, *Visual Behavior*, *Micro-Editors* & Ekspansi Multi-Target — Belum dimulai
+### Phase 7 — `aru.engine`, *Visual Behavior*, *Micro-Editors* & Ekspansi Multi-Target — Berikutnya
 - **Partisi Modul & Fitur:**
   - `aru.engine:App` & ***Step-based Main Loop*** (`init`, `tick(dt)`, `render`, `shutdown`) + fixed-timestep simulation.
   - `aru.engine:Scene` — entity/component storage sederhana, hierarchy transform, dan integrasi *Visual Behavior* (*zero-syntax entry*) di atas *Node/Graph Canvas*.

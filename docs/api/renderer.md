@@ -1,11 +1,12 @@
 # Referensi API Renderer — `aru.renderer`
 
-Dokumen ini adalah referensi API resmi untuk primary module **`aru.renderer`** (target pustaka CMake **`aru_renderer`**). Seluruh deklarasi, nilai default, struktur data, enum, ukuran layout GPU, dan signature di bawah mengacu langsung pada implementasi aktual **Phase 6A**.
+Dokumen ini adalah referensi API resmi untuk primary module **`aru.renderer`** (target pustaka CMake **`aru_renderer`**). Seluruh deklarasi, nilai default, struktur data, enum, ukuran layout GPU, dan signature di bawah mengacu langsung pada implementasi aktual **Phase 6A–6B**.
 
 > **Konvensi & Isolasi Dependensi Utama:**
-> - Primary module adalah **`aru.renderer`** dengan dua subnamespace: **`aru::renderer`** (graf pass) dan **`aru::render2d`** (kamera, tekstur, & sprite batch 2D) — tanpa prefiks `core::`.
+> - Primary module adalah **`aru.renderer`** dengan tiga subnamespace: **`aru::renderer`** (graf pass), **`aru::render2d`** (kamera, tekstur, & sprite batch 2D), dan **`aru::render3d`** (kamera orbit, mesh prosedural, & renderer 3D *stylized*) — tanpa prefiks `core::`.
 > - **`aru.renderer` diekspor ulang oleh facade publik `aru`** ([engine/modules/aru.cppm](../../engine/modules/aru.cppm)) bersama `aru.core`. Target runtime **`aru`** dan **`aru_sandbox.exe`** tetap memiliki **0 byte** `aru_ui`, `aru_editor_lib`, maupun `stb_truetype`.
 > - **`stb_image.h` terisolasi penuh** di dalam satu translation unit implementasi ([engine/sources/renderer/stb_image_impl.cpp](../../engine/sources/renderer/stb_image_impl.cpp)) dengan *warning suppression* lokal (`-w` / `/w`) dan `stbi_set_flip_vertically_on_load(0)` — nol kebocoran header maupun simbol backend ke file `.cppm`.
+> - **Zero New Third-Party Dependencies di Phase 6B:** Seluruh geometri 3D (`makePyramidMesh`, `makeCubeMesh`, `makePlaneMesh`, `makeUvSphereMesh`), *infinite floor grid*, dan *transform gizmo* + *orientation triad* bersifat prosedural bawaan tanpa menambah dependensi eksternal baru.
 > - **Zero Exceptions & Zero Virtualism:** Seluruh operasi yang dapat gagal mengembalikan `aru::base::Result<T>` (`std::expected<T, Error>`), tanpa `throw`/`try`/`catch`, `virtual`, RTTI, maupun `std::function`.
 
 ---
@@ -16,11 +17,14 @@ Dokumen ini adalah referensi API resmi untuk primary module **`aru.renderer`** (
 
 | Modul / Partisi | File Interface (`.cppm`) | File Implementasi (`.cpp`) | Namespace | Isi Utama |
 | :--- | :--- | :--- | :--- | :--- |
-| `aru.renderer` | [engine/modules/renderer/lib.cppm](../../engine/modules/renderer/lib.cppm) | — (*facade*) | — | Me-re-export `:graph.RenderGraph`, `:render2d.Camera2D`, `:render2d.Texture2D`, `:render2d.SpriteBatch` |
+| `aru.renderer` | [engine/modules/renderer/lib.cppm](../../engine/modules/renderer/lib.cppm) | — (*facade*) | — | Me-re-export `:graph.RenderGraph`, `:render2d.{Camera2D,Texture2D,SpriteBatch}`, `:render3d.{Camera3D,Mesh,Renderer3D}` |
 | `aru.renderer:graph.RenderGraph` | [render_graph.cppm](../../engine/modules/renderer/graph/render_graph.cppm) | [render_graph.cpp](../../engine/sources/renderer/graph/render_graph.cpp) | `aru::renderer` | `RenderPassId`, `invalidRenderPassId`, `RenderPassKind`, `renderPassKindName()`, `RenderPassDesc`, `RenderPassInfo`, `RenderGraph` |
 | `aru.renderer:render2d.Camera2D` | [camera2d.cppm](../../engine/modules/renderer/render2d/camera2d.cppm) | — (*interface-only*) | `aru::render2d` | Value type trivially copyable `Camera2D` (proyeksi ortografis Vulkan, konversi koordinat, `pan`, `zoomAt`) |
 | `aru.renderer:render2d.Texture2D` | [texture2d.cppm](../../engine/modules/renderer/render2d/texture2d.cppm) | [texture2d.cpp](../../engine/sources/renderer/render2d/texture2d.cpp), [stb_image_impl.cpp](../../engine/sources/renderer/stb_image_impl.cpp) | `aru::render2d` | `DecodedImage`, `Texture2D`, `decodeImageFile()`, `decodeImageMemory()`, `makeCheckerboardImage()`, `createTexture2D()`, `loadTexture2D()`, `destroyTexture2D()` |
 | `aru.renderer:render2d.SpriteBatch` | [sprite_batch.cppm](../../engine/modules/renderer/render2d/sprite_batch.cppm) | [sprite_batch.cpp](../../engine/sources/renderer/render2d/sprite_batch.cpp) | `aru::render2d` | `SpriteDesc`, `SpriteBatchDesc`, *pinned data class* `SpriteBatch`, `SpriteBatchOwner`, `createSpriteBatch()`, `handle::SpriteBatch` |
+| `aru.renderer:render3d.Camera3D` | [camera3d.cppm](../../engine/modules/renderer/render3d/camera3d.cppm) | — (*interface-only*) | `aru::render3d` | Value type trivially copyable `Camera3D` (orbit/pan/zoom, basis `forward`/`right`/`up`, proyeksi perspektif Vulkan NDC `[0, 1]` Y-flip) |
+| `aru.renderer:render3d.Mesh` | [mesh.cppm](../../engine/modules/renderer/render3d/mesh.cppm) | [mesh.cpp](../../engine/sources/renderer/render3d/mesh.cpp) | `aru::render3d` | `Vertex3D` (48B, `alignas(16)`), `MeshData`, `GpuMesh`, builder prosedural (`makePyramidMesh`, `makeCubeMesh`, `makePlaneMesh`, `makeUvSphereMesh`), `uploadMesh()`, `destroyMesh()` |
+| `aru.renderer:render3d.Renderer3D` | [renderer3d.cppm](../../engine/modules/renderer/render3d/renderer3d.cppm) | [renderer3d.cpp](../../engine/sources/renderer/render3d/renderer3d.cpp) | `aru::render3d` | `SceneLighting3D`, `MeshDrawDesc`, `Grid3DDesc`, `Gizmo3DDesc`, `Renderer3DDesc`, *pinned data class* `Renderer3D`, `Renderer3DOwner`, `createRenderer3D()`, `handle::Renderer3D` |
 
 ### Grafik Impor Internal
 
@@ -28,21 +32,32 @@ Dokumen ini adalah referensi API resmi untuk primary module **`aru.renderer`** (
 flowchart LR
     Core["aru.core"]
     Graph[":graph.RenderGraph"]
-    Cam[":render2d.Camera2D"]
-    Tex[":render2d.Texture2D"]
-    Batch[":render2d.SpriteBatch"]
+    Cam2D[":render2d.Camera2D"]
+    Tex2D[":render2d.Texture2D"]
+    Batch2D[":render2d.SpriteBatch"]
+    Cam3D[":render3d.Camera3D"]
+    Mesh3D[":render3d.Mesh"]
+    Ren3D[":render3d.Renderer3D"]
     Facade["aru.renderer"]
     Aru["aru (runtime facade)"]
 
     Core --> Graph
-    Core --> Cam
-    Core --> Tex
-    Core --> Batch
-    Cam --> Batch
+    Core --> Cam2D
+    Core --> Tex2D
+    Core --> Batch2D
+    Core --> Cam3D
+    Core --> Mesh3D
+    Core --> Ren3D
+    Cam2D --> Batch2D
+    Cam3D --> Ren3D
+    Mesh3D --> Ren3D
     Graph --> Facade
-    Cam --> Facade
-    Tex --> Facade
-    Batch --> Facade
+    Cam2D --> Facade
+    Tex2D --> Facade
+    Batch2D --> Facade
+    Cam3D --> Facade
+    Mesh3D --> Facade
+    Ren3D --> Facade
     Facade --> Aru
 ```
 
@@ -298,7 +313,222 @@ Seluruh layout C++ terverifikasi `static_assert` persis cocok dengan struct Slan
 
 ---
 
-## 6. Contoh Penggunaan (`import aru;`) — 1.024 Sprite dalam 1 Draw Call
+## 6. `aru.renderer:render3d.Camera3D` *(Phase 6B)*
+
+Sumber: [camera3d.cppm](../../engine/modules/renderer/render3d/camera3d.cppm) · Namespace: `aru::render3d`
+
+Value type kamera orbit 3D yang **`std::is_trivially_copyable_v<Camera3D>`** dan bebas alokasi heap, dengan konvensi **Vulkan NDC** (kedalaman `[0, 1]` dan *Y-flip* aktif).
+
+```cpp
+struct Camera3D {
+    aru::math::Vec3 target{0.0f, 0.5f, 0.0f};
+    float           distance{5.8f};
+    float           yawRadians{0.62f};
+    float           pitchRadians{0.40f};
+    float           fovYRadians{0.78539816f};
+    float           nearPlane{0.1f};
+    float           farPlane{200.0f};
+    aru::math::Vec2 viewportSize{1280.0f, 720.0f};
+
+    static constexpr float minDistance = 0.8f;
+    static constexpr float maxDistance = 80.0f;
+    static constexpr float maxPitch    = 1.48f;
+
+    [[nodiscard]] float           safeDistance() const noexcept;
+    [[nodiscard]] float           aspectRatio() const noexcept;
+    [[nodiscard]] aru::math::Vec3 position() const noexcept;
+    [[nodiscard]] aru::math::Vec3 forward() const noexcept;
+    [[nodiscard]] aru::math::Vec3 right() const noexcept;
+    [[nodiscard]] aru::math::Vec3 up() const noexcept;
+    [[nodiscard]] aru::math::Mat4 viewMatrix() const noexcept;
+    [[nodiscard]] aru::math::Mat4 projectionMatrix() const noexcept;
+    [[nodiscard]] aru::math::Mat4 viewProjectionMatrix() const noexcept;
+    void                          orbit(float deltaYaw, float deltaPitch) noexcept;
+    void                          pan(float deltaRight, float deltaUp) noexcept;
+    void                          zoom(float factor) noexcept;
+    constexpr void                reset() noexcept;
+};
+```
+
+- `safeDistance()` mengembalikan `5.8f` bila non-finite, atau di-clamp dalam `[minDistance, maxDistance]` (`[0.8f, 80.0f]`).
+- `aspectRatio()` menjaga kedua komponen `viewportSize` minimal `1.0f`.
+- `forward()`, `right()`, `up()` membentuk basis ortonormal *right-handed* dengan fallback aman saat degenerasi.
+- `projectionMatrix()` memakai `aru::math::Mat4::perspective(safeFov, aspectRatio(), safeNear, safeFar, true)` (Vulkan NDC `[0, 1]`, `+Y` view → `-Y` NDC).
+- `orbit(deltaYaw, deltaPitch)` meng-clamp `pitchRadians` ke `[-maxPitch, maxPitch]` (`[-1.48f, 1.48f]`) dan mengabaikan input non-finite.
+- `pan(deltaRight, deltaUp)` menggeser `target` sepanjang `right() * deltaRight + up() * deltaUp`.
+- `zoom(factor)` mengabaikan `factor <= 0.0f` atau non-finite (NaN/Inf), lalu meng-clamp `distance` dalam `[0.8f, 80.0f]`.
+- `reset()` mengembalikan seluruh parameter orbit/perspektif ke default sambil mempertahankan `viewportSize`.
+
+---
+
+## 7. `aru.renderer:render3d.Mesh` *(Phase 6B)*
+
+Sumber: [mesh.cppm](../../engine/modules/renderer/render3d/mesh.cppm) · Implementasi: [mesh.cpp](../../engine/sources/renderer/render3d/mesh.cpp) · Namespace: `aru::render3d`
+
+Representasi mesh 3D prosedural bawaan (**tanpa dependensi eksternal baru**) yang diunggah ke memori `GpuOnly` dengan **Buffer Device Address (BDA)** pada vertex buffer dan index buffer `Uint32`.
+
+### Struktur Data
+
+```cpp
+struct alignas(16) Vertex3D {
+    aru::math::Vec4 posU{};     // xyz = position, w = u
+    aru::math::Vec4 normalV{};  // xyz = unit normal, w = v
+    aru::math::Vec4 color{};    // rgba vertex color
+};
+
+static_assert(sizeof(Vertex3D) == 48u);
+static_assert(std::is_trivially_copyable_v<Vertex3D>);
+
+struct MeshData {
+    std::vector<Vertex3D> vertices{};
+    std::vector<uint32_t> indices{};
+};
+
+struct GpuMesh {
+    aru::graphics::BufferHandle vertexBuffer{};
+    aru::graphics::BufferHandle indexBuffer{};
+    uint64_t                    vertexBufferAddress{0u};
+    uint32_t                    vertexCount{0u};
+    uint32_t                    indexCount{0u};
+
+    [[nodiscard]] bool isValid() const noexcept;
+};
+```
+
+### Builder Prosedural & Lifecycle GPU
+
+```cpp
+[[nodiscard]] MeshData makePyramidMesh(float baseSize = 1.4f, float height = 1.6f);
+[[nodiscard]] MeshData makeCubeMesh(float size = 1.0f, const aru::math::Vec4& color = {1.0f, 1.0f, 1.0f, 1.0f});
+[[nodiscard]] MeshData makePlaneMesh(float width = 4.0f, float depth = 4.0f, const aru::math::Vec4& color = {1.0f, 1.0f, 1.0f, 1.0f});
+[[nodiscard]] MeshData makeUvSphereMesh(float radius = 0.5f, uint32_t rings = 16u, uint32_t sectors = 24u, const aru::math::Vec4& color = {1.0f, 1.0f, 1.0f, 1.0f});
+
+[[nodiscard]] aru::base::Result<GpuMesh> uploadMesh(aru::graphics::handle::Device& device, const MeshData& data);
+void                                     destroyMesh(aru::graphics::handle::Device& device, GpuMesh& mesh) noexcept;
+```
+
+- Seluruh builder menghasilkan winding **CCW outward** dan normal satuan. `makePyramidMesh()` memiliki alas pada `y = 0.0f` dan puncak pada `y = height`; `makeCubeMesh()` terpusat di `(0, 0, 0)` dengan rentang `y ∈ [-size/2, +size/2]`; `makePlaneMesh()` terletak pada `y = 0.0f`; `makeUvSphereMesh()` membatasi `rings`/`sectors` minimal `3u`.
+- `uploadMesh()` memvalidasi `vertices`/`indices` tidak kosong (`InvalidArgument`), batas `uint32_t` dan seluruh indeks `< vertexCount` (`OutOfRange`), lalu membuat & mengunggah buffer `GpuOnly` (vertex buffer dengan `Vertex | DeviceAddress | TransferDst`, index buffer dengan `Index | TransferDst`). Bila tahap tengah gagal, buffer yang sudah dibuat langsung dibersihkan.
+- `destroyMesh()` menghancurkan kedua buffer dan mereset `mesh` ke `{}` (pastikan GPU sudah selesai memakai buffer terlebih dahulu).
+
+---
+
+## 8. `aru.renderer:render3d.Renderer3D` *(Phase 6B)*
+
+Sumber: [renderer3d.cppm](../../engine/modules/renderer/render3d/renderer3d.cppm) · Implementasi: [renderer3d.cpp](../../engine/sources/renderer/render3d/renderer3d.cpp) · Shader: [shaders/mesh3d.slang](../../shaders/mesh3d.slang), [shaders/grid3d.slang](../../shaders/grid3d.slang), [shaders/gizmo3d.slang](../../shaders/gizmo3d.slang) · Namespace: `aru::render3d`
+
+Renderer 3D ringan/*stylized* berbasis **BDA vertex pulling**, **depth buffer** (`D32Sfloat` / `D24UnormS8Uint`), **infinite analytical 3D floor grid**, dan **3D transform gizmo + corner orientation triad**.
+
+### Tipe Deskripsi & *Pinned Data Class*
+
+```cpp
+struct SceneLighting3D {
+    aru::math::Vec3 lightDirection{-0.45f, -0.82f, -0.35f};
+    float           lightIntensity{1.15f};
+    aru::math::Vec4 skyColor{0.34f, 0.44f, 0.62f, 1.0f};
+    aru::math::Vec4 groundColor{0.11f, 0.10f, 0.14f, 1.0f};
+};
+
+struct MeshDrawDesc {
+    aru::math::Mat4 modelMatrix{aru::math::Mat4::identity()};
+    aru::math::Vec4 baseColor{1.0f, 1.0f, 1.0f, 1.0f};
+    aru::math::Vec4 rimColor{0.40f, 0.72f, 1.0f, 0.45f};
+    float           rimPower{3.0f};
+};
+
+struct Grid3DDesc {
+    float gridSpacing{1.0f};
+    float majorInterval{5.0f};
+    float fadeDistance{36.0f};
+    float gridExtent{64.0f};
+    float axisWidth{1.6f};
+    float opacity{0.72f};
+};
+
+struct Gizmo3DDesc {
+    aru::math::Vec3 origin{0.0f, 0.0f, 0.0f};
+    float           worldScaleFactor{0.16f};
+    bool            drawWorldGizmo{true};
+    bool            drawCornerTriad{true};
+    float           cornerNdcX{0.82f};
+    float           cornerNdcY{-0.76f};
+    float           cornerHalfSize{0.13f};
+};
+
+struct Renderer3DDesc {
+    aru::graphics::Format     colorFormat{aru::graphics::Format::R8G8B8A8Unorm};
+    aru::graphics::Format     depthFormat{aru::graphics::Format::D32Sfloat};
+    std::span<const uint32_t> meshSpirvWords{};
+    std::span<const uint32_t> gridSpirvWords{};
+    std::span<const uint32_t> gizmoSpirvWords{};
+    uint32_t                  maxFramesInFlight{2u};
+    uint32_t                  initialDrawCapacity{256u};
+};
+
+using Renderer3DOwner = aru::base::Owner<Renderer3D>;
+
+[[nodiscard]] aru::base::Result<Renderer3DOwner> createRenderer3D(
+    aru::graphics::handle::Device& device,
+    const Renderer3DDesc&          desc
+);
+```
+
+- `Renderer3D` memenuhi konsep `aru::base::PinnedDataClass<Renderer3D>` (copy & move `= delete`, konstruktor `private`, destruktor `public noexcept`).
+- `handle::Renderer3D` memegang referensi non-owning `Renderer3D&` dan menyediakan seluruh API publik:
+
+```cpp
+namespace handle {
+    class Renderer3D {
+        public:
+        explicit Renderer3D(aru::render3d::Renderer3D& target) noexcept;
+
+        void                                      begin(const Camera3D& camera, const SceneLighting3D& lighting = {}) noexcept;
+        void                                      drawMesh(const GpuMesh& mesh, const MeshDrawDesc& drawDesc);
+        void                                      end() noexcept;
+        [[nodiscard]] aru::base::Result<void>     uploadFrameData(aru::graphics::handle::Device& device, uint32_t frameSlot);
+        [[nodiscard]] aru::base::Result<uint32_t> flushMeshes(
+            aru::graphics::handle::Device&              device,
+            const aru::graphics::handle::CommandBuffer& cmd,
+            uint32_t                                    frameSlot,
+            aru::graphics::Extent2D                     targetExtent,
+            bool                                        wireframe = false
+        );
+        [[nodiscard]] aru::base::Result<uint32_t> flushGrid(
+            const aru::graphics::handle::CommandBuffer& cmd,
+            uint32_t                                    frameSlot,
+            aru::graphics::Extent2D                     targetExtent,
+            const Grid3DDesc&                           gridDesc = {}
+        );
+        [[nodiscard]] aru::base::Result<uint32_t> flushGizmo(
+            const aru::graphics::handle::CommandBuffer& cmd,
+            uint32_t                                    frameSlot,
+            aru::graphics::Extent2D                     targetExtent,
+            const Gizmo3DDesc&                          gizmoDesc = {}
+        );
+        [[nodiscard]] bool                        isWireframeSupported() const noexcept;
+        [[nodiscard]] uint32_t                    queuedMeshCount() const noexcept;
+        [[nodiscard]] uint32_t                    lastMeshDrawCalls() const noexcept;
+        void                                      destroy(aru::graphics::handle::Device& device) noexcept;
+    };
+}
+```
+
+### Shader Slang, Pencahayaan, Grid, Gizmo & Layout GPU
+
+| Shader | Pipeline State Utama | Layout Data & Push Constant | Fitur Visual |
+| :--- | :--- | :--- | :--- |
+| [shaders/mesh3d.slang](../../shaders/mesh3d.slang) → `mesh3d.spv` | Solid (`PolygonMode::Fill`, `CullMode::Back`) & opsional Wireframe (`PolygonMode::Line`, `CullMode::None` bila `fillModeNonSolid` didukung); `BlendMode::Opaque`, `depthTestEnable = true`, `depthWriteEnable = true`, `CompareOp::LessOrEqual` | `GpuFrame3D` (**192B**), `GpuMeshDrawItem` (**144B**, kolom model & normal matrix eksplisit), `MeshPushConstants` (**32B**: `frameAddress`, `drawsAddress`, `verticesAddress`, `drawIndex`, `pad0`) | *Stylized* **directional wrapped + toon-banded diffuse**, **hemisphere ambient** (`groundColor ↔ skyColor`), dan **Fresnel rim light** (`rimColor`, `rimPower`) |
+| [shaders/grid3d.slang](../../shaders/grid3d.slang) → `grid3d.spv` | `CullMode::None`, `BlendMode::AlphaBlend`, **`depthTestEnable = true`, `depthWriteEnable = false`**, `CompareOp::LessOrEqual` | `GridPushConstants` (**32B**: `frameAddress`, `gridSpacing`, `majorInterval`, `fadeDistance`, `gridExtent`, `axisWidth`, `opacity`) | **Infinite 3D floor grid** analitis berbasis **`fwidth`** (garis minor, major, sumbu X merah & sumbu Z biru, *radial fade* + *grazing fade*), **tanpa `discard`** |
+| [shaders/gizmo3d.slang](../../shaders/gizmo3d.slang) → `gizmo3d.spv` | `CullMode::None`, `BlendMode::AlphaBlend`, **`depthTestEnable = false`, `depthWriteEnable = false`**, `CompareOp::Always` | `GizmoVertex` (**32B**, vertex buffer `GpuOnly` statis), `GizmoPushConstants` (**64B**: `frameAddress`, `verticesAddress`, `originAndScale`, `cornerRect`, `mode`, `pad0..2`) | **3D transform gizmo** di ruang dunia (`mode = 0u`, panah X/Y/Z, quad bidang XY/XZ/YZ, kubus origin) + **corner orientation triad** di ruang NDC (`mode = 1u`) |
+
+- **Pertumbuhan Dinamis Draw Buffer:** Bila `queuedMeshCount()` melebihi `capacityDraws` pada `frameSlot`, `flushMeshes()` menggandakan kapasitas buffer (`max(capacity * 2, drawCount)`, dibatasi `maxDrawCapacity = 1u << 22u`).
+- **Normal Matrix Aman:** `drawMesh()` menghitung matriks normal *inverse-transpose* kolom 3×3 menggunakan kofaktor dengan fallback aman bila determinan mendekati nol (`<= 1e-8f`).
+- **Empty / Zero-Extent Guard:** `flushMeshes()`, `flushGrid()`, dan `flushGizmo()` mengembalikan `0u` tanpa error saat `targetExtent` nol atau antrean kosong / kedua opsi gizmo nonaktif.
+- **Shutdown Bersih:** Panggil `renderer3d.destroy(device)` dan `destroyMesh(device, mesh)` setelah `device.waitIdle()`.
+
+---
+
+## 9. Contoh Penggunaan (`import aru;`) — 1.024 Sprite dalam 1 Draw Call
 
 Contoh berikut mengasumsikan `device`, `cmd` (sudah berada di dalam `beginRendering()`), `sampler`, `iconTexture`, dan `spriteSpirvWords` (`sprite2d.spv`) sudah aktif:
 
@@ -360,22 +590,25 @@ aru::base::Result<uint32_t> render1024Sprites(
 
 ---
 
-## 7. Status Verifikasi
+## 10. Status Verifikasi
 
-- **Unit test ([tests/renderer_tests.cpp](../../tests/renderer_tests.cpp), `aru_renderer_tests`):** **4/4 PASS**
+- **Unit test ([tests/renderer_tests.cpp](../../tests/renderer_tests.cpp), `aru_renderer_tests`):** **7/7 PASS**
   1. `renderer.RenderGraph lifecycle and pass stats` — registrasi, lookup ID/nama, `setPassEnabled()`, `setPassClearColor()`, reset `beginFrameStats()`, eksklusi pass nonaktif dari `totalDrawCalls()`/`totalPrimitives()`.
   2. `renderer.Camera2D ortho, screenToWorld, worldToScreen, pan, and zoomAt` — round-trip dengan rotasi+zoom, cek Vulkan NDC Y-down, `pan()`, `panByScreenDelta()`, `zoomAt()` tahan NaN/Inf/negatif & clamp `0.05f`.
   3. `renderer.Texture2D stb_image decode and procedural fallback` — decode `assets/icon.png` dari file & memori, error path kosong/hilang/korup, dan `makeCheckerboardImage(64, 64, 8)`.
   4. `renderer.SpriteBatch 1024 sprites in 1 GPU draw call` — kapasitas awal **`256`** tumbuh dinamis ke **`1024`**, campuran sprite bertekstur & solid dengan `sortLayer` acak dirender dalam **`1` GPU draw call**, `0` leaks (`images=0`, `samplers=0`, `bindless=0`, `pipelines=0`, `shaders=0`, `buffers=0`, `pending=0`, `allocations=0`), **0 Vulkan validation errors & warnings**.
-- **Static checks:** `static_assert(!std::is_polymorphic_v<...>)` pada seluruh tipe utama, `static_assert(aru::base::PinnedDataClass<aru::render2d::SpriteBatch>)`, `static_assert(std::is_trivially_copyable_v<aru::render2d::Camera2D>)`, serta `static_assert(sizeof(GpuSpriteInstance) == 80u)` & `static_assert(sizeof(SpritePushConstants) == 80u)`.
+  5. `renderer.Camera3D orbit, pan, zoom, and Vulkan NDC projection` — basis ortonormal, jarak `safeDistance()`, proyeksi perspektif Vulkan NDC `[0, 1]` Y-flip, clamp `orbit()`/`zoom()`, tahan NaN/Inf/negatif, dan `reset()`.
+  6. `renderer.Procedural 3D meshes winding, indices, and normals` — validasi indeks, jumlah kelipatan 3, panjang normal satuan, dan rentang tinggi/posisi untuk `pyramid`, `cube`, `plane`, dan `sphere`.
+  7. `renderer.Renderer3D meshes, grid, gizmo with D32Sfloat depth buffer` — upload & render 3 mesh (pertumbuhan buffer `2 → >=3`), mode solid + wireframe kondisional, `flushGrid()`, `flushGizmo()`, guard extent nol & antrean kosong, **0 leaks**, **0 Vulkan validation errors & warnings**.
+- **Static checks:** `static_assert(!std::is_polymorphic_v<...>)` pada seluruh tipe utama 2D/3D, `static_assert(aru::base::PinnedDataClass<aru::render2d::SpriteBatch>)`, `static_assert(aru::base::PinnedDataClass<aru::render3d::Renderer3D>)`, `static_assert(std::is_trivially_copyable_v<aru::render2d::Camera2D>)`, `static_assert(std::is_trivially_copyable_v<aru::render3d::Camera3D>)`, `static_assert(sizeof(GpuSpriteInstance) == 80u)`, `static_assert(sizeof(SpritePushConstants) == 80u)`, `static_assert(sizeof(Vertex3D) == 48u)`, `static_assert(sizeof(GpuFrame3D) == 192u)`, `static_assert(sizeof(GpuMeshDrawItem) == 144u)`, `static_assert(sizeof(GizmoVertex) == 32u)`, `static_assert(sizeof(MeshPushConstants) == 32u)`, `static_assert(sizeof(GridPushConstants) == 32u)`, dan `static_assert(sizeof(GizmoPushConstants) == 64u)`.
 
 ---
 
-## 8. Referensi Terkait
+## 11. Referensi Terkait
 
 - [AGENTS.md](../../AGENTS.md) — Konvensi modul, hybrid ownership, & aturan kerja
-- [Referensi API Math](math.md) — `aru::math::Vec2`, `Vec4`, & `Mat4::ortho`
-- [Referensi API Graphics](graphics.md) — `ImageHandle`, `SamplerHandle`, *bindless textures*, & BDA
-- [Referensi API Editor](editor.md) — Integrasi *live* `RenderGraph`, `Camera2D`, & `SpriteBatch` di `aru_editor.exe`
-- [Panduan Build](../building.md) — Target `aru_renderer`, `sprite2d.spv`, & integrasi bersama `FetchContent(stb)`
-- [Roadmap Phase 0–7](../roadmap.md) — Status Phase 6A & rencana Phase 6B
+- [Referensi API Math](math.md) — `aru::math::Vec2`, `Vec3`, `Vec4`, `Mat4::ortho`, & `Mat4::perspective`
+- [Referensi API Graphics](graphics.md) — `ImageHandle`, `SamplerHandle`, *depth buffer*, *bindless textures*, & BDA
+- [Referensi API Editor](editor.md) — Integrasi *live* `RenderGraph`, `Camera3D`, `Renderer3D`, `Camera2D`, & `SpriteBatch` di `aru_editor.exe`
+- [Panduan Build](../building.md) — Target `aru_renderer`, shader Slang (`sprite2d.spv`, `mesh3d.spv`, `grid3d.spv`, `gizmo3d.spv`), & integrasi `FetchContent(stb)`
+- [Roadmap Phase 0–7](../roadmap.md) — Status Phase 6A–6B & rencana Phase 7

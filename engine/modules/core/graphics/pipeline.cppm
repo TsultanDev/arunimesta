@@ -61,6 +61,9 @@ export namespace aru::graphics {
         FrontFace                          frontFace{FrontFace::CounterClockwise};
         BlendMode                          blendMode{BlendMode::Opaque};
         bool                               useBindlessTextures{false};
+        bool                               depthTestEnable{true};
+        bool                               depthWriteEnable{true};
+        CompareOp                          depthCompareOp{CompareOp::LessOrEqual};
     };
 }
 

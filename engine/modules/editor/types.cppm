@@ -47,6 +47,22 @@ export namespace aru::editor {
         }
     }
 
+    enum class ViewportDimension : uint32_t {
+        Mode3D = 0,
+        Mode2D = 1
+    };
+
+    [[nodiscard]] constexpr std::string_view viewportDimensionName(ViewportDimension dim) noexcept {
+        switch (dim) {
+            case ViewportDimension::Mode3D:
+                return "3D";
+            case ViewportDimension::Mode2D:
+                return "2D";
+            default:
+                return "Unknown";
+        }
+    }
+
     struct EditorFrameStats {
         float                     fps{0.0f};
         uint32_t                  drawCommands{0u};
@@ -65,22 +81,25 @@ export namespace aru::editor {
         aru::math::Vec2 position{};
     };
 
-    inline constexpr aru::ui::CommandTypeId cmdSetLayerMode     = 1u;
-    inline constexpr aru::ui::CommandTypeId cmdSetTargetProfile = 2u;
-    inline constexpr aru::ui::CommandTypeId cmdSetPlaying       = 3u;
-    inline constexpr aru::ui::CommandTypeId cmdSetTriangleSpeed = 4u;
-    inline constexpr aru::ui::CommandTypeId cmdSetTriangleScale = 5u;
-    inline constexpr aru::ui::CommandTypeId cmdSetDarkTheme     = 6u;
-    inline constexpr aru::ui::CommandTypeId cmdSetWireframe     = 7u;
-    inline constexpr aru::ui::CommandTypeId cmdSetPassEnabled   = 8u;
+    inline constexpr aru::ui::CommandTypeId cmdSetLayerMode         = 1u;
+    inline constexpr aru::ui::CommandTypeId cmdSetTargetProfile     = 2u;
+    inline constexpr aru::ui::CommandTypeId cmdSetPlaying           = 3u;
+    inline constexpr aru::ui::CommandTypeId cmdSetTriangleSpeed     = 4u;
+    inline constexpr aru::ui::CommandTypeId cmdSetTriangleScale     = 5u;
+    inline constexpr aru::ui::CommandTypeId cmdSetDarkTheme         = 6u;
+    inline constexpr aru::ui::CommandTypeId cmdSetWireframe         = 7u;
+    inline constexpr aru::ui::CommandTypeId cmdSetPassEnabled       = 8u;
+    inline constexpr aru::ui::CommandTypeId cmdSetViewportDimension = 9u;
 
     struct EditorWorkspaceState {
         EditorLayerMode              layerMode{EditorLayerMode::Creator};
         TargetBuildProfile           targetProfile{TargetBuildProfile::Portable};
+        ViewportDimension            viewportDimension{ViewportDimension::Mode3D};
         bool                         darkTheme{true};
         bool                         playing{true};
         bool                         wireframePipeline{false};
         bool                         gridEnabled{true};
+        bool                         gizmoEnabled{true};
         bool                         hasIconTexture{false};
         bool                         secPlaybackOpen{true};
         bool                         secTransformOpen{true};
@@ -96,12 +115,15 @@ export namespace aru::editor {
         uint32_t                     bottomTabIndex{0u};
         uint32_t                     inspectorTabIndex{0u};
         uint32_t                     activeTransformTool{0u};
-        std::array<bool, 4>          itemVisible{true, true, true, true};
+        std::array<bool, 5>          itemVisible{true, true, true, true, true};
         std::string                  sceneSearchFilter{};
         aru::renderer::RenderGraph   renderGraph{};
+        aru::render3d::Camera3D      camera3D{};
         aru::render2d::Camera2D      camera2D{};
+        aru::renderer::RenderPassId  scene3dPassId{aru::renderer::invalidRenderPassId};
+        aru::renderer::RenderPassId  grid3dPassId{aru::renderer::invalidRenderPassId};
+        aru::renderer::RenderPassId  gizmo3dPassId{aru::renderer::invalidRenderPassId};
         aru::renderer::RenderPassId  sprite2dPassId{aru::renderer::invalidRenderPassId};
-        aru::renderer::RenderPassId  trianglePassId{aru::renderer::invalidRenderPassId};
         aru::renderer::RenderPassId  uiPassId{aru::renderer::invalidRenderPassId};
         std::vector<EditorGraphNode> behaviorNodes{};
         std::vector<EditorGraphNode> renderGraphNodes{};

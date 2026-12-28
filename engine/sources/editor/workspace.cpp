@@ -315,6 +315,12 @@ namespace aru::editor {
             if (!state.renderGraph.setPassEnabled(data->passId, data->newEnabled)) {
                 return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Render pass not found.");
             }
+            if (data->passId == state.grid3dPassId) {
+                state.gridEnabled = data->newEnabled;
+            }
+            else if (data->passId == state.gizmo3dPassId) {
+                state.gizmoEnabled = data->newEnabled;
+            }
             const aru::renderer::RenderPassInfo* pass = state.renderGraph.findPass(data->passId);
             const std::string_view               name = (pass != nullptr) ? std::string_view{pass->name} : std::string_view{"<unknown>"};
             appendConsoleLog(state, std::format("[Editor] Pass '{}' -> {}", name, data->newEnabled ? "ON" : "OFF"));
@@ -334,9 +340,45 @@ namespace aru::editor {
             if (!state.renderGraph.setPassEnabled(data->passId, data->oldEnabled)) {
                 return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Render pass not found.");
             }
+            if (data->passId == state.grid3dPassId) {
+                state.gridEnabled = data->oldEnabled;
+            }
+            else if (data->passId == state.gizmo3dPassId) {
+                state.gizmoEnabled = data->oldEnabled;
+            }
             const aru::renderer::RenderPassInfo* pass = state.renderGraph.findPass(data->passId);
             const std::string_view               name = (pass != nullptr) ? std::string_view{pass->name} : std::string_view{"<unknown>"};
             appendConsoleLog(state, std::format("[Undo] Pass '{}' -> {}", name, data->oldEnabled ? "ON" : "OFF"));
+            return {};
+        }
+
+        [[nodiscard]] aru::base::Result<void> applyViewportDimension(void* userState, const aru::ui::CommandPayload& payload) {
+            const auto stateRes = validateState<ViewportDimension>(userState);
+            if (!stateRes.has_value()) {
+                return std::unexpected(stateRes.error());
+            }
+            const auto data = aru::ui::unpackCommandPayload<ValueTransition<ViewportDimension>>(payload);
+            if (!data.has_value()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Invalid viewport dimension command payload.");
+            }
+            EditorWorkspaceState& state = *stateRes.value();
+            state.viewportDimension     = data->newValue;
+            appendConsoleLog(state, std::format("[Editor] Viewport -> {}", viewportDimensionName(state.viewportDimension)));
+            return {};
+        }
+
+        [[nodiscard]] aru::base::Result<void> undoViewportDimension(void* userState, const aru::ui::CommandPayload& payload) {
+            const auto stateRes = validateState<ViewportDimension>(userState);
+            if (!stateRes.has_value()) {
+                return std::unexpected(stateRes.error());
+            }
+            const auto data = aru::ui::unpackCommandPayload<ValueTransition<ViewportDimension>>(payload);
+            if (!data.has_value()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Invalid viewport dimension command payload.");
+            }
+            EditorWorkspaceState& state = *stateRes.value();
+            state.viewportDimension     = data->oldValue;
+            appendConsoleLog(state, std::format("[Undo] Viewport -> {}", viewportDimensionName(state.viewportDimension)));
             return {};
         }
 
@@ -418,6 +460,10 @@ namespace aru::editor {
         }
 
         void buildAssetList(aru::ui::handle::UiContext& ui) {
+            aru::ui::label(ui, "shaders/mesh3d.slang    [Vertex + Fragment BDA]");
+            aru::ui::label(ui, "shaders/grid3d.slang    [Infinite Floor Grid]");
+            aru::ui::label(ui, "shaders/gizmo3d.slang   [Transform + Triad]");
+            aru::ui::label(ui, "shaders/sprite2d.slang  [Instanced + Bindless]");
             aru::ui::label(ui, "shaders/triangle.slang  [Vertex + Fragment]");
             aru::ui::label(ui, "shaders/ui.slang        [SDF + Bindless]");
             aru::ui::label(ui, "editor://font_atlas     [TTF 512x512 / fallback]");
@@ -425,7 +471,7 @@ namespace aru::editor {
     }
 
     aru::base::Result<void> initEditorWorkspace(EditorWorkspaceState& state) {
-        const std::array<aru::ui::CommandHandler, 8> handlers{
+        const std::array<aru::ui::CommandHandler, 9> handlers{
             aru::ui::CommandHandler{.typeId = cmdSetLayerMode, .apply = &applyLayerMode, .undo = &undoLayerMode, .userState = &state},
             aru::ui::CommandHandler{.typeId = cmdSetTargetProfile, .apply = &applyTargetProfile, .undo = &undoTargetProfile, .userState = &state},
             aru::ui::CommandHandler{.typeId = cmdSetPlaying, .apply = &applyPlaying, .undo = &undoPlaying, .userState = &state},
@@ -433,7 +479,8 @@ namespace aru::editor {
             aru::ui::CommandHandler{.typeId = cmdSetTriangleScale, .apply = &applyTriangleScale, .undo = &undoTriangleScale, .userState = &state},
             aru::ui::CommandHandler{.typeId = cmdSetDarkTheme, .apply = &applyDarkTheme, .undo = &undoDarkTheme, .userState = &state},
             aru::ui::CommandHandler{.typeId = cmdSetWireframe, .apply = &applyWireframe, .undo = &undoWireframe, .userState = &state},
-            aru::ui::CommandHandler{.typeId = cmdSetPassEnabled, .apply = &applyPassEnabled, .undo = &undoPassEnabled, .userState = &state}
+            aru::ui::CommandHandler{.typeId = cmdSetPassEnabled, .apply = &applyPassEnabled, .undo = &undoPassEnabled, .userState = &state},
+            aru::ui::CommandHandler{.typeId = cmdSetViewportDimension, .apply = &applyViewportDimension, .undo = &undoViewportDimension, .userState = &state}
         };
 
         for (const aru::ui::CommandHandler& handler : handlers) {
@@ -442,17 +489,33 @@ namespace aru::editor {
             }
         }
 
+        state.gridEnabled  = true;
+        state.gizmoEnabled = true;
         state.renderGraph.clear();
+        state.scene3dPassId = state.renderGraph.addPass(aru::renderer::RenderPassDesc{
+            .name       = "Scene3DPass",
+            .kind       = aru::renderer::RenderPassKind::Scene3D,
+            .enabled    = true,
+            .vulkanOnly = false,
+            .clearColor = {0.09f, 0.09f, 0.13f, 1.0f}
+        });
+        state.grid3dPassId = state.renderGraph.addPass(aru::renderer::RenderPassDesc{
+            .name       = "Grid3DPass",
+            .kind       = aru::renderer::RenderPassKind::Scene3D,
+            .enabled    = true,
+            .vulkanOnly = false,
+            .clearColor = {0.0f, 0.0f, 0.0f, 0.0f}
+        });
+        state.gizmo3dPassId = state.renderGraph.addPass(aru::renderer::RenderPassDesc{
+            .name       = "Gizmo3DPass",
+            .kind       = aru::renderer::RenderPassKind::Scene3D,
+            .enabled    = true,
+            .vulkanOnly = false,
+            .clearColor = {0.0f, 0.0f, 0.0f, 0.0f}
+        });
         state.sprite2dPassId = state.renderGraph.addPass(aru::renderer::RenderPassDesc{
             .name       = "Sprite2DPass",
             .kind       = aru::renderer::RenderPassKind::Scene2D,
-            .enabled    = true,
-            .vulkanOnly = false,
-            .clearColor = {0.06f, 0.08f, 0.12f, 1.0f}
-        });
-        state.trianglePassId = state.renderGraph.addPass(aru::renderer::RenderPassDesc{
-            .name       = "TrianglePass",
-            .kind       = aru::renderer::RenderPassKind::Custom,
             .enabled    = true,
             .vulkanOnly = false,
             .clearColor = {0.06f, 0.08f, 0.12f, 1.0f}
@@ -468,17 +531,19 @@ namespace aru::editor {
 
         state.behaviorNodes.clear();
         state.behaviorNodes.push_back(EditorGraphNode{.id = "behavior_play", .title = "When: Play", .position = {24.0f, 14.0f}});
-        state.behaviorNodes.push_back(EditorGraphNode{.id = "behavior_rotate", .title = "Rotate Triangle", .position = {244.0f, 10.0f}});
+        state.behaviorNodes.push_back(EditorGraphNode{.id = "behavior_rotate", .title = "Rotate Pyramid", .position = {244.0f, 10.0f}});
         state.behaviorNodes.push_back(EditorGraphNode{.id = "behavior_tint", .title = "Tint RGB", .position = {464.0f, 20.0f}});
 
         state.renderGraphNodes.clear();
-        state.renderGraphNodes.push_back(EditorGraphNode{.id = "rg_sprite2d", .title = "Sprite2DPass", .position = {24.0f, 14.0f}});
-        state.renderGraphNodes.push_back(EditorGraphNode{.id = "rg_triangle", .title = "TrianglePass", .position = {244.0f, 14.0f}});
-        state.renderGraphNodes.push_back(EditorGraphNode{.id = "rg_ui", .title = "UiComposite", .position = {464.0f, 14.0f}});
+        state.renderGraphNodes.push_back(EditorGraphNode{.id = "rg_scene3d", .title = "Scene3DPass", .position = {16.0f, 14.0f}});
+        state.renderGraphNodes.push_back(EditorGraphNode{.id = "rg_grid3d", .title = "Grid3DPass", .position = {200.0f, 14.0f}});
+        state.renderGraphNodes.push_back(EditorGraphNode{.id = "rg_gizmo3d", .title = "Gizmo3DPass", .position = {384.0f, 14.0f}});
+        state.renderGraphNodes.push_back(EditorGraphNode{.id = "rg_sprite2d", .title = "Sprite2DPass", .position = {568.0f, 14.0f}});
+        state.renderGraphNodes.push_back(EditorGraphNode{.id = "rg_ui", .title = "UiComposite", .position = {752.0f, 14.0f}});
 
         state.consoleLogs.clear();
         appendConsoleLog(state, "[Editor] Workspace initialized (Creator / Portable)");
-        appendConsoleLog(state, "[Shaders] Ready: triangle.slang, sprite2d.slang, ui.slang");
+        appendConsoleLog(state, "[Shaders] Ready: mesh3d.slang, grid3d.slang, gizmo3d.slang, sprite2d.slang, ui.slang");
         return {};
     }
 
@@ -586,6 +651,21 @@ namespace aru::editor {
         });
     }
 
+    aru::base::Result<void> setViewportDimension(EditorWorkspaceState& state, ViewportDimension dimension) {
+        if (state.viewportDimension == dimension) {
+            return {};
+        }
+        const ValueTransition<ViewportDimension> transition{
+            .oldValue = state.viewportDimension,
+            .newValue = dimension
+        };
+        return state.commandHistory.execute(aru::ui::Command{
+            .typeId  = cmdSetViewportDimension,
+            .label   = "SetViewportDimension",
+            .payload = aru::ui::packCommandPayload(transition)
+        });
+    }
+
     EditorBuildResult buildEditorWorkspace(
         aru::ui::handle::UiContext& ui,
         EditorWorkspaceState&       state,
@@ -634,14 +714,28 @@ namespace aru::editor {
                 static_cast<void>(setPlaying(state, !state.playing));
             }
             if (aru::ui::menuItem(ui, "Toggle Grid")) {
-                state.gridEnabled = !state.gridEnabled;
-                appendConsoleLog(state, state.gridEnabled ? "[Scene] Grid -> ON" : "[Scene] Grid -> OFF");
+                static_cast<void>(setPassEnabled(state, state.grid3dPassId, !state.gridEnabled));
             }
-            if (aru::ui::menuItem(ui, "Reset Camera2D")) {
-                state.camera2D.position        = {0.0f, 0.0f};
-                state.camera2D.zoom            = 1.0f;
-                state.camera2D.rotationRadians = 0.0f;
-                appendConsoleLog(state, "[Scene] Camera2D reset");
+            if (aru::ui::menuItem(ui, "Toggle Gizmo")) {
+                static_cast<void>(setPassEnabled(state, state.gizmo3dPassId, !state.gizmoEnabled));
+            }
+            if (aru::ui::menuItem(ui, "Switch 3D / 2D")) {
+                const ViewportDimension nextDim = (state.viewportDimension == ViewportDimension::Mode3D)
+                    ? ViewportDimension::Mode2D
+                    : ViewportDimension::Mode3D;
+                static_cast<void>(setViewportDimension(state, nextDim));
+            }
+            if (aru::ui::menuItem(ui, "Reset Camera")) {
+                if (state.viewportDimension == ViewportDimension::Mode3D) {
+                    state.camera3D.reset();
+                    appendConsoleLog(state, "[Scene] Camera3D reset");
+                }
+                else {
+                    state.camera2D.position        = {0.0f, 0.0f};
+                    state.camera2D.zoom            = 1.0f;
+                    state.camera2D.rotationRadians = 0.0f;
+                    appendConsoleLog(state, "[Scene] Camera2D reset");
+                }
             }
             aru::ui::endMenu(ui);
         }
@@ -674,7 +768,7 @@ namespace aru::editor {
         }
         if (aru::ui::beginMenu(ui, "Help")) {
             if (aru::ui::menuItem(ui, "About Arunimesta")) {
-                appendConsoleLog(state, "[Help] Arunimesta Engine — Editor Phase 5D");
+                appendConsoleLog(state, "[Help] Arunimesta Engine — Editor Phase 6B");
             }
             aru::ui::endMenu(ui);
         }
@@ -785,8 +879,8 @@ namespace aru::editor {
             .elevated       = false
         });
 
-        constexpr std::array<std::string_view, 3> creatorItems{"Triangle", "Camera", "Light"};
-        constexpr std::array<std::string_view, 3> builderItems{"SceneRoot", "TriangleNode", "UiOverlay"};
+        constexpr std::array<std::string_view, 5> creatorItems{"Pyramid3D", "PedestalCube", "OrbitSphere", "Camera", "Light"};
+        constexpr std::array<std::string_view, 3> builderItems{"SceneRoot", "PyramidNode", "UiOverlay"};
 
         if (state.layerMode == EditorLayerMode::Systems) {
             aru::ui::label(ui, "Passes & Resources");
@@ -847,7 +941,7 @@ namespace aru::editor {
 
             static_cast<void>(aru::ui::searchBox(ui, "SceneSearch", "Search scene...", state.sceneSearchFilter));
 
-            constexpr std::array<std::string_view, 4> rowScopes{"ItemRow0", "ItemRow1", "ItemRow2", "ItemRow3"};
+            constexpr std::array<std::string_view, 5> rowScopes{"ItemRow0", "ItemRow1", "ItemRow2", "ItemRow3", "ItemRow4"};
             for (uint32_t i = 0u; i < static_cast<uint32_t>(activeItems.size()); ++i) {
                 const std::string_view itemName = activeItems[i];
                 if (!containsCaseInsensitive(itemName, state.sceneSearchFilter)) {
@@ -912,7 +1006,36 @@ namespace aru::editor {
             .drawBorder     = true,
             .elevated       = false
         });
-        aru::ui::label(ui, std::format("2D/Triangle | Zoom: {:.2f}x | Grid [{}] | Sprites: {}", state.camera2D.safeZoom(), state.gridEnabled ? "On" : "Off", state.spriteCountTarget));
+        const bool is3D = (state.viewportDimension == ViewportDimension::Mode3D);
+        const bool is2D = (state.viewportDimension == ViewportDimension::Mode2D);
+        if (aru::ui::button(ui, "3D", aru::ui::ButtonDesc{.selected = is3D, .tone = is3D ? aru::ui::ButtonTone::Primary : aru::ui::ButtonTone::Default}).clicked) {
+            static_cast<void>(setViewportDimension(state, ViewportDimension::Mode3D));
+        }
+        if (aru::ui::button(ui, "2D", aru::ui::ButtonDesc{.selected = is2D, .tone = is2D ? aru::ui::ButtonTone::Primary : aru::ui::ButtonTone::Default}).clicked) {
+            static_cast<void>(setViewportDimension(state, ViewportDimension::Mode2D));
+        }
+        if (is3D) {
+            aru::ui::label(
+                ui,
+                std::format(
+                    "Perspective | Lit | {} | Grid [{}] | Gizmo [{}] | Dist: {:.1f}m",
+                    state.wireframePipeline ? "Wire" : "Shaded",
+                    state.gridEnabled ? "On" : "Off",
+                    state.gizmoEnabled ? "On" : "Off",
+                    state.camera3D.safeDistance()
+                )
+            );
+        }
+        else {
+            aru::ui::label(
+                ui,
+                std::format(
+                    "Ortho | Zoom: {:.2f}x | Sprites: {}",
+                    state.camera2D.safeZoom(),
+                    state.spriteCountTarget
+                )
+            );
+        }
         aru::ui::endPanel(ui);
 
         result.viewport = aru::ui::viewportSlot(ui, "MainViewport", viewportTextureId, aru::ui::SizeSpec::fill(), aru::ui::SizeSpec::fill());
@@ -946,11 +1069,24 @@ namespace aru::editor {
             if (aru::ui::collapsingHeader(ui, "Transform & Parameters", state.secTransformOpen)) {
                 static_cast<void>(aru::ui::sliderFloatRow(ui, "Speed", state.triangleSpeed, 0.0f, 3.0f, std::format("{:.2f}x", state.triangleSpeed)));
                 static_cast<void>(aru::ui::sliderFloatRow(ui, "Scale", state.triangleScale, 0.25f, 2.0f, std::format("{:.2f}x", state.triangleScale)));
-                float spriteCountF = static_cast<float>(state.spriteCountTarget);
-                if (aru::ui::sliderFloatRow(ui, "Sprites", spriteCountF, 1.0f, 1024.0f, std::format("{}", state.spriteCountTarget))) {
-                    state.spriteCountTarget = static_cast<uint32_t>(std::clamp(std::lround(spriteCountF), 1l, 1024l));
+                if (state.viewportDimension == ViewportDimension::Mode3D) {
+                    aru::ui::label(ui, std::format("Camera3D Dist: {:.1f}m", state.camera3D.safeDistance()));
+                    bool gizmoToggle = state.gizmoEnabled;
+                    if (aru::ui::toggle(ui, "Gizmo", gizmoToggle)) {
+                        static_cast<void>(setPassEnabled(state, state.gizmo3dPassId, gizmoToggle));
+                    }
+                    bool gridToggle = state.gridEnabled;
+                    if (aru::ui::toggle(ui, "Grid", gridToggle)) {
+                        static_cast<void>(setPassEnabled(state, state.grid3dPassId, gridToggle));
+                    }
                 }
-                aru::ui::label(ui, std::format("Camera2D Zoom: {:.2f}x", state.camera2D.safeZoom()));
+                else {
+                    float spriteCountF = static_cast<float>(state.spriteCountTarget);
+                    if (aru::ui::sliderFloatRow(ui, "Sprites", spriteCountF, 1.0f, 1024.0f, std::format("{}", state.spriteCountTarget))) {
+                        state.spriteCountTarget = static_cast<uint32_t>(std::clamp(std::lround(spriteCountF), 1l, 1024l));
+                    }
+                    aru::ui::label(ui, std::format("Camera2D Zoom: {:.2f}x", state.camera2D.safeZoom()));
+                }
             }
 
             if (state.layerMode == EditorLayerMode::Systems) {
@@ -991,9 +1127,11 @@ namespace aru::editor {
                 }
             }
             aru::ui::label(ui, std::format("Active Profile: {}", targetBuildProfileName(state.targetProfile)));
+            aru::ui::label(ui, std::format("Viewport Mode: {}", viewportDimensionName(state.viewportDimension)));
             aru::ui::label(ui, std::format("Wireframe Override: {}", state.wireframePipeline ? "On" : "Off"));
             aru::ui::label(ui, std::format("Hidden Overrides: {}", hiddenCount));
             aru::ui::label(ui, std::format("Viewport Grid: {}", state.gridEnabled ? "On" : "Off"));
+            aru::ui::label(ui, std::format("Viewport Gizmo: {}", state.gizmoEnabled ? "On" : "Off"));
         }
         aru::ui::endPanel(ui);
 
@@ -1037,8 +1175,12 @@ namespace aru::editor {
                 }
             }
             else if (state.bottomTabIndex == 1u) {
-                aru::ui::label(ui, "triangle.slang  [Vertex / Fragment]");
-                aru::ui::label(ui, "ui.slang        [SDF / Bindless]");
+                aru::ui::label(ui, "shaders/mesh3d.slang    [Vertex + Fragment BDA]");
+                aru::ui::label(ui, "shaders/grid3d.slang    [Infinite Floor Grid]");
+                aru::ui::label(ui, "shaders/gizmo3d.slang   [Transform + Triad]");
+                aru::ui::label(ui, "shaders/sprite2d.slang  [Instanced + Bindless]");
+                aru::ui::label(ui, "shaders/triangle.slang  [Vertex + Fragment]");
+                aru::ui::label(ui, "shaders/ui.slang        [SDF + Bindless]");
             }
             else {
                 buildAssetList(ui);

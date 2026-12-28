@@ -52,19 +52,6 @@ namespace {
     };
     static_assert(sizeof(UiPushConstants) == 16u);
 
-    struct alignas(16) TriangleVertex {
-        float position[4]{};
-        float color[4]{};
-    };
-    static_assert(sizeof(TriangleVertex) == 32u);
-
-    struct TrianglePushConstants {
-        uint64_t vertexBufferAddress{0u};
-        float    time{0.0f};
-        float    aspectRatio{1.0f};
-    };
-    static_assert(sizeof(TrianglePushConstants) == 16u);
-
     struct FrameSyncState {
         std::vector<aru::graphics::handle::CommandPool>     commandPools{};
         std::vector<aru::graphics::handle::CommandBuffer>   commandBuffers{};
@@ -80,20 +67,21 @@ namespace {
         uint32_t                                               fontBindlessIndex{aru::graphics::invalidBindlessIndex};
 
         aru::graphics::ImageHandle                             viewportImage{};
+        aru::graphics::ImageHandle                             viewportDepthImage{};
         aru::graphics::Extent2D                                viewportExtent{};
         aru::graphics::SamplerHandle                           viewportSampler{};
         uint32_t                                               viewportBindlessIndex{aru::graphics::invalidBindlessIndex};
 
-        aru::graphics::PipelineHandle                          trianglePipeline{};
-        aru::graphics::PipelineHandle                          wireframeTrianglePipeline{};
         aru::graphics::PipelineHandle                          uiPipeline{};
         aru::graphics::Format                                  uiPipelineFormat{aru::graphics::Format::Unknown};
 
+        aru::render3d::Renderer3DOwner                         renderer3dOwner{};
+        aru::render3d::GpuMesh                                 pyramidMesh{};
+        aru::render3d::GpuMesh                                 cubeMesh{};
+        aru::render3d::GpuMesh                                 sphereMesh{};
+
         aru::render2d::SpriteBatchOwner                        spriteBatchOwner{};
         aru::render2d::Texture2D                               iconTexture{};
-
-        std::array<aru::graphics::BufferHandle, maxFramesInFlight> triangleVertexBuffers{};
-        std::array<uint64_t, maxFramesInFlight>                    triangleVertexAddresses{0u, 0u};
 
         std::array<aru::graphics::BufferHandle, maxFramesInFlight> uiPrimitiveBuffers{};
         std::array<uint64_t, maxFramesInFlight>                    uiPrimitiveAddresses{0u, 0u};
@@ -167,40 +155,6 @@ namespace {
         return true;
     }
 
-    [[nodiscard]] aru::base::Result<aru::graphics::PipelineHandle> createTrianglePipeline(
-        aru::graphics::handle::Device& device,
-        aru::graphics::ShaderHandle    shader,
-        aru::graphics::Format          colorFormat,
-        aru::graphics::PolygonMode     polygonMode
-    ) {
-        namespace gfx = aru::graphics;
-
-        const std::array<gfx::Format, 1>            colorFormats{colorFormat};
-        const std::array<gfx::PushConstantRange, 1> pushConstants{
-            gfx::PushConstantRange{
-                .stages = gfx::ShaderStageFlag::Vertex,
-                .offset = 0u,
-                .size   = static_cast<uint32_t>(sizeof(TrianglePushConstants))
-            }
-        };
-
-        const gfx::GraphicsPipelineDesc desc{
-            .vertexStage            = gfx::ShaderStageDesc{.shader = shader, .stage = gfx::ShaderStageFlag::Vertex, .entryPoint = "vsMain"},
-            .fragmentStage          = gfx::ShaderStageDesc{.shader = shader, .stage = gfx::ShaderStageFlag::Fragment, .entryPoint = "fsMain"},
-            .colorAttachmentFormats = std::span{colorFormats},
-            .depthAttachmentFormat  = gfx::Format::Unknown,
-            .pushConstantRanges     = std::span{pushConstants},
-            .topology               = gfx::PrimitiveTopology::TriangleList,
-            .polygonMode            = polygonMode,
-            .cullMode               = gfx::CullMode::None,
-            .frontFace              = gfx::FrontFace::CounterClockwise,
-            .blendMode              = gfx::BlendMode::Opaque,
-            .useBindlessTextures    = false
-        };
-
-        return device.createGraphicsPipeline(desc);
-    }
-
     [[nodiscard]] aru::base::Result<aru::graphics::PipelineHandle> createUiPipeline(
         aru::graphics::handle::Device& device,
         aru::graphics::ShaderHandle    shader,
@@ -253,14 +207,27 @@ namespace {
             return false;
         }
 
+        const auto depthResult = device.createImage(gfx::ImageDesc{
+            .extent = extent,
+            .format = gfx::Format::D32Sfloat,
+            .usage  = base::Flags<gfx::ImageUsageFlag>{gfx::ImageUsageFlag::DepthStencilAttachment}
+        });
+        if (!depthResult.has_value()) {
+            base::logError("Editor", "Failed to create offscreen viewport depth image ({}x{}): {}", extent.width, extent.height, depthResult.error().format());
+            static_cast<void>(device.destroyImage(imgResult.value()));
+            return false;
+        }
+
         const auto slotResult = device.registerBindlessTexture(imgResult.value(), resources.viewportSampler);
         if (!slotResult.has_value()) {
             base::logError("Editor", "Failed to register offscreen viewport bindless texture: {}", slotResult.error().format());
+            static_cast<void>(device.destroyImage(depthResult.value()));
             static_cast<void>(device.destroyImage(imgResult.value()));
             return false;
         }
 
         resources.viewportImage         = imgResult.value();
+        resources.viewportDepthImage    = depthResult.value();
         resources.viewportExtent        = extent;
         resources.viewportBindlessIndex = slotResult.value();
         return true;
@@ -270,6 +237,10 @@ namespace {
         if (resources.viewportBindlessIndex != aru::graphics::invalidBindlessIndex) {
             static_cast<void>(device.unregisterBindlessTexture(resources.viewportBindlessIndex));
             resources.viewportBindlessIndex = aru::graphics::invalidBindlessIndex;
+        }
+        if (resources.viewportDepthImage.isValid()) {
+            static_cast<void>(device.destroyImage(resources.viewportDepthImage));
+            resources.viewportDepthImage = {};
         }
         if (resources.viewportImage.isValid()) {
             static_cast<void>(device.destroyImage(resources.viewportImage));
@@ -360,26 +331,21 @@ namespace {
                 resources.uiPrimitiveAddresses[i]  = 0u;
                 resources.uiPrimitiveCapacities[i] = 0u;
             }
-            if (resources.triangleVertexBuffers[i].isValid()) {
-                static_cast<void>(device.destroyBuffer(resources.triangleVertexBuffers[i]));
-                resources.triangleVertexBuffers[i]   = {};
-                resources.triangleVertexAddresses[i] = 0u;
-            }
         }
 
         if (resources.uiPipeline.isValid()) {
             static_cast<void>(device.destroyPipeline(resources.uiPipeline));
             resources.uiPipeline = {};
         }
-        if (resources.wireframeTrianglePipeline.isValid()) {
-            static_cast<void>(device.destroyPipeline(resources.wireframeTrianglePipeline));
-            resources.wireframeTrianglePipeline = {};
-        }
-        if (resources.trianglePipeline.isValid()) {
-            static_cast<void>(device.destroyPipeline(resources.trianglePipeline));
-            resources.trianglePipeline = {};
-        }
         resources.uiPipelineFormat = aru::graphics::Format::Unknown;
+
+        aru::render3d::destroyMesh(device, resources.sphereMesh);
+        aru::render3d::destroyMesh(device, resources.cubeMesh);
+        aru::render3d::destroyMesh(device, resources.pyramidMesh);
+        if (resources.renderer3dOwner) {
+            aru::render3d::handle::Renderer3D{*resources.renderer3dOwner}.destroy(device);
+            resources.renderer3dOwner.reset();
+        }
 
         if (resources.spriteBatchOwner) {
             aru::render2d::handle::SpriteBatch{*resources.spriteBatchOwner}.destroy(device);
@@ -541,32 +507,7 @@ namespace {
             return false;
         }
 
-        // 3. Triangle vertex buffers (per frame-in-flight so live scale slider never races GPU)
-        const base::Flags<gfx::BufferUsageFlag> vbUsage = base::Flags<gfx::BufferUsageFlag>{gfx::BufferUsageFlag::Vertex} | gfx::BufferUsageFlag::DeviceAddress;
-        for (uint32_t i = 0u; i < maxFramesInFlight; ++i) {
-            const auto vbResult = device.createBuffer(gfx::BufferDesc{
-                .size               = sizeof(TriangleVertex) * 3u,
-                .usage              = vbUsage,
-                .memoryUsage        = gfx::MemoryUsage::CpuToGpu,
-                .persistentlyMapped = true
-            });
-            if (!vbResult.has_value()) {
-                base::logError("Editor", "Failed to create triangle vertex buffer {}: {}", i, vbResult.error().format());
-                destroyEditorResources(device, resources);
-                return false;
-            }
-            resources.triangleVertexBuffers[i] = vbResult.value();
-
-            const auto infoResult = device.bufferInfo(vbResult.value());
-            if (!infoResult.has_value() || infoResult.value().deviceAddress == 0u) {
-                base::logError("Editor", "Failed to query device address for triangle vertex buffer {}", i);
-                destroyEditorResources(device, resources);
-                return false;
-            }
-            resources.triangleVertexAddresses[i] = infoResult.value().deviceAddress;
-        }
-
-        // 4. UI primitive buffers (per frame-in-flight)
+        // 3. UI primitive buffers (per frame-in-flight)
         for (uint32_t i = 0u; i < maxFramesInFlight; ++i) {
             if (!ensureUiPrimitiveCapacity(device, i, initialUiPrimitiveCapacity, resources)) {
                 destroyEditorResources(device, resources);
@@ -574,39 +515,7 @@ namespace {
             }
         }
 
-        // 5. Shaders & pipelines (destroy shader modules immediately after pipeline creation)
-        const std::vector<uint32_t> triSpirv = loadShaderSpirv("triangle.spv");
-        if (triSpirv.empty()) {
-            base::logError("Editor", "Failed to load compiled triangle.spv");
-            destroyEditorResources(device, resources);
-            return false;
-        }
-        const auto triShaderResult = device.createShader(gfx::ShaderDesc{.spirvWords = std::span{triSpirv}});
-        if (!triShaderResult.has_value()) {
-            base::logError("Editor", "Failed to create triangle shader module: {}", triShaderResult.error().format());
-            destroyEditorResources(device, resources);
-            return false;
-        }
-        const gfx::ShaderHandle triShader = triShaderResult.value();
-
-        const auto triPipeResult = createTrianglePipeline(device, triShader, gfx::Format::R8G8B8A8Unorm, gfx::PolygonMode::Fill);
-        if (!triPipeResult.has_value()) {
-            base::logError("Editor", "Failed to create triangle pipeline: {}", triPipeResult.error().format());
-            static_cast<void>(device.destroyShader(triShader));
-            destroyEditorResources(device, resources);
-            return false;
-        }
-        resources.trianglePipeline = triPipeResult.value();
-
-        const auto wirePipeResult = createTrianglePipeline(device, triShader, gfx::Format::R8G8B8A8Unorm, gfx::PolygonMode::Line);
-        if (wirePipeResult.has_value()) {
-            resources.wireframeTrianglePipeline = wirePipeResult.value();
-        }
-        else {
-            base::logWarn("Editor", "Wireframe triangle pipeline unavailable: {}", wirePipeResult.error().format());
-        }
-        static_cast<void>(device.destroyShader(triShader));
-
+        // 4. UI shader & pipeline (destroy shader module immediately after pipeline creation)
         const std::vector<uint32_t> uiSpirv = loadShaderSpirv("ui.spv");
         if (uiSpirv.empty()) {
             base::logError("Editor", "Failed to load compiled ui.spv");
@@ -630,6 +539,54 @@ namespace {
         }
         resources.uiPipeline       = uiPipeResult.value();
         resources.uiPipelineFormat = swapchainFormat;
+
+        // 5. Renderer3D & procedural 3D meshes
+        const std::vector<uint32_t> meshSpirv  = loadShaderSpirv("mesh3d.spv");
+        const std::vector<uint32_t> gridSpirv  = loadShaderSpirv("grid3d.spv");
+        const std::vector<uint32_t> gizmoSpirv = loadShaderSpirv("gizmo3d.spv");
+        if (meshSpirv.empty() || gridSpirv.empty() || gizmoSpirv.empty()) {
+            base::logError("Editor", "Failed to load compiled 3D shaders (mesh3d.spv, grid3d.spv, gizmo3d.spv)");
+            destroyEditorResources(device, resources);
+            return false;
+        }
+        auto renderer3dRes = aru::render3d::createRenderer3D(device, aru::render3d::Renderer3DDesc{
+            .colorFormat       = gfx::Format::R8G8B8A8Unorm,
+            .depthFormat       = gfx::Format::D32Sfloat,
+            .meshSpirvWords    = std::span{meshSpirv},
+            .gridSpirvWords    = std::span{gridSpirv},
+            .gizmoSpirvWords   = std::span{gizmoSpirv},
+            .maxFramesInFlight = maxFramesInFlight
+        });
+        if (!renderer3dRes.has_value()) {
+            base::logError("Editor", "Failed to create Renderer3D: {}", renderer3dRes.error().format());
+            destroyEditorResources(device, resources);
+            return false;
+        }
+        resources.renderer3dOwner = std::move(renderer3dRes.value());
+
+        auto pyramidRes = aru::render3d::uploadMesh(device, aru::render3d::makePyramidMesh(1.4f, 1.6f));
+        if (!pyramidRes.has_value()) {
+            base::logError("Editor", "Failed to upload pyramid mesh: {}", pyramidRes.error().format());
+            destroyEditorResources(device, resources);
+            return false;
+        }
+        resources.pyramidMesh = pyramidRes.value();
+
+        auto cubeRes = aru::render3d::uploadMesh(device, aru::render3d::makeCubeMesh(1.0f, {0.32f, 0.36f, 0.45f, 1.0f}));
+        if (!cubeRes.has_value()) {
+            base::logError("Editor", "Failed to upload pedestal cube mesh: {}", cubeRes.error().format());
+            destroyEditorResources(device, resources);
+            return false;
+        }
+        resources.cubeMesh = cubeRes.value();
+
+        auto sphereRes = aru::render3d::uploadMesh(device, aru::render3d::makeUvSphereMesh(0.32f, 16u, 24u, {0.95f, 0.68f, 0.28f, 1.0f}));
+        if (!sphereRes.has_value()) {
+            base::logError("Editor", "Failed to upload orbit sphere mesh: {}", sphereRes.error().format());
+            destroyEditorResources(device, resources);
+            return false;
+        }
+        resources.sphereMesh = sphereRes.value();
 
         // 6. Sprite2D icon texture & batch
         auto iconRes = loadEditorIconTexture(device, resources.viewportSampler, workspace.hasIconTexture);
@@ -840,7 +797,7 @@ namespace {
         FrameSyncState&                                 frameState,
         EditorGpuResources&                             resources,
         aru::editor::EditorWorkspaceState&              workspaceState,
-        float                                           triangleTime,
+        float                                           sceneTime,
         std::span<const GpuUiPrimitive>                 uiPrimitives,
         uint32_t                                        uiDrawCommandCount,
         bool&                                           needsRecreate
@@ -877,18 +834,6 @@ namespace {
         }
         const gfx::handle::BinarySemaphore renderFinished = renderFinishedResult.value();
 
-        // Upload live scaled triangle vertices into this frame's CpuToGpu buffer.
-        const float s = std::clamp(workspaceState.triangleScale, 0.1f, 4.0f);
-        const std::array<TriangleVertex, 3> triVertices{
-            TriangleVertex{.position = {0.0f * s, -0.58f * s, 0.0f, 1.0f}, .color = {1.0f, 0.15f, 0.2f, 1.0f}},
-            TriangleVertex{.position = {0.58f * s, 0.48f * s, 0.0f, 1.0f}, .color = {0.15f, 0.95f, 0.35f, 1.0f}},
-            TriangleVertex{.position = {-0.58f * s, 0.48f * s, 0.0f, 1.0f}, .color = {0.2f, 0.45f, 1.0f, 1.0f}}
-        };
-        if (const auto writeTriResult = device.writeBuffer(resources.triangleVertexBuffers[slot], 0u, std::as_bytes(std::span{triVertices})); !writeTriResult.has_value()) {
-            base::logError("Editor", "Failed to write triangle vertex buffer: {}", writeTriResult.error().format());
-            return FrameOutcome::Failed;
-        }
-
         // Upload UI primitive array into this frame's CpuToGpu buffer (grow if needed).
         const uint32_t primCount = static_cast<uint32_t>(uiPrimitives.size());
         if (primCount > 0u) {
@@ -914,119 +859,195 @@ namespace {
 
         // Pass 1: Render enabled RenderGraph scene passes into the offscreen viewport target.
         workspaceState.renderGraph.beginFrameStats();
-        const aru::renderer::RenderPassInfo* spritePass   = workspaceState.renderGraph.findPass(workspaceState.sprite2dPassId);
-        const aru::renderer::RenderPassInfo* trianglePass = workspaceState.renderGraph.findPass(workspaceState.trianglePassId);
+        const gfx::Extent2D vpExt = resources.viewportExtent;
 
         if (const auto b1 = cmd.transitionImage(resources.viewportImage, gfx::ImageLayout::Undefined, gfx::ImageLayout::ColorAttachment); !b1.has_value()) {
             base::logError("Editor", "Viewport transition Undefined -> ColorAttachment failed: {}", b1.error().format());
             return FrameOutcome::Failed;
         }
 
-        const gfx::ClearColor vpClear = (spritePass != nullptr)
-            ? spritePass->clearColor
-            : ((trianglePass != nullptr) ? trianglePass->clearColor : gfx::ClearColor{0.06f, 0.08f, 0.12f, 1.0f});
-        if (const auto r1 = cmd.beginRendering(resources.viewportImage, gfx::ColorAttachmentDesc{.loadOp = gfx::LoadOp::Clear, .storeOp = gfx::StoreOp::Store, .clearColor = vpClear}); !r1.has_value()) {
-            base::logError("Editor", "Offscreen beginRendering failed: {}", r1.error().format());
-            return FrameOutcome::Failed;
-        }
+        if (workspaceState.viewportDimension == aru::editor::ViewportDimension::Mode3D) {
+            const aru::renderer::RenderPassInfo* scene3dPass = workspaceState.renderGraph.findPass(workspaceState.scene3dPassId);
+            const aru::renderer::RenderPassInfo* grid3dPass  = workspaceState.renderGraph.findPass(workspaceState.grid3dPassId);
+            const aru::renderer::RenderPassInfo* gizmo3dPass = workspaceState.renderGraph.findPass(workspaceState.gizmo3dPassId);
 
-        const gfx::Extent2D vpExt    = resources.viewportExtent;
-        const float         vpAspect = (vpExt.height > 0u) ? (static_cast<float>(vpExt.width) / static_cast<float>(vpExt.height)) : 1.0f;
-
-        if (trianglePass != nullptr && trianglePass->enabled) {
-            cmd.setViewport(gfx::Viewport{0.0f, 0.0f, static_cast<float>(vpExt.width), static_cast<float>(vpExt.height), 0.0f, 1.0f});
-            cmd.setScissor(gfx::Rect2D{0, 0, vpExt.width, vpExt.height});
-
-            const gfx::PipelineHandle activeTriPipeline = (workspaceState.wireframePipeline && resources.wireframeTrianglePipeline.isValid())
-                ? resources.wireframeTrianglePipeline
-                : resources.trianglePipeline;
-
-            if (const auto bindTri = cmd.bindGraphicsPipeline(activeTriPipeline); !bindTri.has_value()) {
-                base::logError("Editor", "bindGraphicsPipeline (triangle) failed: {}", bindTri.error().format());
-                cmd.endRendering();
+            if (const auto bd = cmd.transitionImage(resources.viewportDepthImage, gfx::ImageLayout::Undefined, gfx::ImageLayout::DepthStencilAttachment); !bd.has_value()) {
+                base::logError("Editor", "Viewport depth transition Undefined -> DepthStencilAttachment failed: {}", bd.error().format());
                 return FrameOutcome::Failed;
             }
 
-            const TrianglePushConstants triPc{
-                .vertexBufferAddress = resources.triangleVertexAddresses[slot],
-                .time                = triangleTime,
-                .aspectRatio         = vpAspect
-            };
-            if (const auto pcTri = cmd.pushConstants(activeTriPipeline, gfx::ShaderStageFlag::Vertex, 0u, std::as_bytes(std::span{&triPc, 1u})); !pcTri.has_value()) {
-                base::logError("Editor", "pushConstants (triangle) failed: {}", pcTri.error().format());
-                cmd.endRendering();
+            const gfx::ClearColor vpClear = (scene3dPass != nullptr)
+                ? scene3dPass->clearColor
+                : gfx::ClearColor{0.09f, 0.09f, 0.13f, 1.0f};
+            if (const auto r1 = cmd.beginRendering(
+                    resources.viewportImage,
+                    gfx::ColorAttachmentDesc{.loadOp = gfx::LoadOp::Clear, .storeOp = gfx::StoreOp::Store, .clearColor = vpClear},
+                    resources.viewportDepthImage,
+                    gfx::DepthAttachmentDesc{.loadOp = gfx::LoadOp::Clear, .storeOp = gfx::StoreOp::DontCare, .clearValue = gfx::ClearDepthStencil{.depth = 1.0f, .stencil = 0u}}
+                ); !r1.has_value()) {
+                base::logError("Editor", "Offscreen 3D beginRendering failed: {}", r1.error().format());
                 return FrameOutcome::Failed;
             }
 
-            cmd.draw(3u);
-            workspaceState.renderGraph.recordPassStats(workspaceState.trianglePassId, 1u, 3u);
-        }
+            if (resources.renderer3dOwner) {
+                aru::render3d::Camera3D vpCamera = workspaceState.camera3D;
+                if (vpExt.width > 0u && vpExt.height > 0u) {
+                    vpCamera.viewportSize = {static_cast<float>(vpExt.width), static_cast<float>(vpExt.height)};
+                }
 
-        if (spritePass != nullptr && spritePass->enabled && resources.spriteBatchOwner) {
-            aru::render2d::Camera2D vpCamera = workspaceState.camera2D;
-            if (vpExt.width > 0u && vpExt.height > 0u) {
-                vpCamera.viewportSize = {static_cast<float>(vpExt.width), static_cast<float>(vpExt.height)};
+                aru::render3d::handle::Renderer3D renderer3d{*resources.renderer3dOwner};
+                renderer3d.begin(vpCamera);
+
+                if (scene3dPass != nullptr && scene3dPass->enabled) {
+                    const float triScale = std::clamp(workspaceState.triangleScale, 0.25f, 2.0f);
+
+                    if (workspaceState.itemVisible[1]) {
+                        renderer3d.drawMesh(resources.cubeMesh, aru::render3d::MeshDrawDesc{
+                            .modelMatrix = aru::math::Mat4::translate({0.0f, 0.2f, 0.0f}) * aru::math::Mat4::scale({1.8f, 0.4f, 1.8f}),
+                            .baseColor   = {0.85f, 0.90f, 1.0f, 1.0f},
+                            .rimColor    = {0.42f, 0.58f, 0.85f, 0.28f},
+                            .rimPower    = 3.5f
+                        });
+                    }
+
+                    if (workspaceState.itemVisible[0]) {
+                        renderer3d.drawMesh(resources.pyramidMesh, aru::render3d::MeshDrawDesc{
+                            .modelMatrix = aru::math::Mat4::translate({0.0f, 0.4f, 0.0f}) * aru::math::Mat4::rotateY(sceneTime * 0.75f) * aru::math::Mat4::scale({triScale, triScale, triScale}),
+                            .baseColor   = {1.0f, 1.0f, 1.0f, 1.0f},
+                            .rimColor    = {0.40f, 0.72f, 1.0f, 0.45f},
+                            .rimPower    = 3.0f
+                        });
+                    }
+
+                    if (workspaceState.itemVisible[2]) {
+                        const float orbitAngle = sceneTime * 0.9f;
+                        const float orbitY     = 1.05f + 0.35f * std::sin(sceneTime * 1.6f);
+                        renderer3d.drawMesh(resources.sphereMesh, aru::render3d::MeshDrawDesc{
+                            .modelMatrix = aru::math::Mat4::translate({std::cos(orbitAngle) * 1.55f, orbitY, std::sin(orbitAngle) * 1.55f}),
+                            .baseColor   = {1.0f, 0.95f, 0.86f, 1.0f},
+                            .rimColor    = {1.0f, 0.78f, 0.36f, 0.55f},
+                            .rimPower    = 2.6f
+                        });
+                    }
+                }
+
+                renderer3d.end();
+                if (const auto uploadRes = renderer3d.uploadFrameData(device, slot); !uploadRes.has_value()) {
+                    base::logError("Editor", "Renderer3D::uploadFrameData failed: {}", uploadRes.error().format());
+                    cmd.endRendering();
+                    return FrameOutcome::Failed;
+                }
+
+                if (scene3dPass != nullptr && scene3dPass->enabled) {
+                    const bool useWireframe = workspaceState.wireframePipeline && renderer3d.isWireframeSupported();
+                    const auto meshDrawsRes = renderer3d.flushMeshes(device, cmd, slot, vpExt, useWireframe);
+                    if (!meshDrawsRes.has_value()) {
+                        base::logError("Editor", "Renderer3D::flushMeshes failed: {}", meshDrawsRes.error().format());
+                        cmd.endRendering();
+                        return FrameOutcome::Failed;
+                    }
+                    workspaceState.renderGraph.recordPassStats(workspaceState.scene3dPassId, meshDrawsRes.value(), renderer3d.queuedMeshCount());
+                }
+
+                if (grid3dPass != nullptr && grid3dPass->enabled) {
+                    const auto gridDrawsRes = renderer3d.flushGrid(cmd, slot, vpExt);
+                    if (!gridDrawsRes.has_value()) {
+                        base::logError("Editor", "Renderer3D::flushGrid failed: {}", gridDrawsRes.error().format());
+                        cmd.endRendering();
+                        return FrameOutcome::Failed;
+                    }
+                    workspaceState.renderGraph.recordPassStats(workspaceState.grid3dPassId, gridDrawsRes.value(), 2u);
+                }
+
+                if (gizmo3dPass != nullptr && gizmo3dPass->enabled) {
+                    const auto gizmoDrawsRes = renderer3d.flushGizmo(cmd, slot, vpExt);
+                    if (!gizmoDrawsRes.has_value()) {
+                        base::logError("Editor", "Renderer3D::flushGizmo failed: {}", gizmoDrawsRes.error().format());
+                        cmd.endRendering();
+                        return FrameOutcome::Failed;
+                    }
+                    workspaceState.renderGraph.recordPassStats(workspaceState.gizmo3dPassId, gizmoDrawsRes.value(), 2u);
+                }
             }
 
-            aru::render2d::handle::SpriteBatch spriteBatch{*resources.spriteBatchOwner};
-            spriteBatch.begin(vpCamera);
+            cmd.endRendering();
+        }
+        else {
+            const aru::renderer::RenderPassInfo* spritePass  = workspaceState.renderGraph.findPass(workspaceState.sprite2dPassId);
+            const gfx::ClearColor                spriteClear = (spritePass != nullptr)
+                ? spritePass->clearColor
+                : gfx::ClearColor{0.06f, 0.08f, 0.12f, 1.0f};
+            if (const auto r1 = cmd.beginRendering(resources.viewportImage, gfx::ColorAttachmentDesc{.loadOp = gfx::LoadOp::Clear, .storeOp = gfx::StoreOp::Store, .clearColor = spriteClear}); !r1.has_value()) {
+                base::logError("Editor", "Offscreen 2D beginRendering failed: {}", r1.error().format());
+                return FrameOutcome::Failed;
+            }
 
-            const uint32_t targetCount = std::max(1u, workspaceState.spriteCountTarget);
-            const float    triScale    = std::clamp(workspaceState.triangleScale, 0.25f, 2.0f);
+            if (spritePass != nullptr && spritePass->enabled && resources.spriteBatchOwner) {
+                aru::render2d::Camera2D vpCamera = workspaceState.camera2D;
+                if (vpExt.width > 0u && vpExt.height > 0u) {
+                    vpCamera.viewportSize = {static_cast<float>(vpExt.width), static_cast<float>(vpExt.height)};
+                }
 
-            spriteBatch.drawSprite(aru::render2d::SpriteDesc{
-                .position             = {0.0f, 0.0f},
-                .size                 = {160.0f * triScale, 160.0f * triScale},
-                .origin               = {0.5f, 0.5f},
-                .rotationRadians      = triangleTime * 0.65f,
-                .uvMin                = {0.0f, 0.0f},
-                .uvMax                = {1.0f, 1.0f},
-                .color                = {1.0f, 1.0f, 1.0f, 1.0f},
-                .bindlessTextureIndex = resources.iconTexture.bindlessIndex,
-                .sortLayer            = 2.0f
-            });
+                aru::render2d::handle::SpriteBatch spriteBatch{*resources.spriteBatchOwner};
+                spriteBatch.begin(vpCamera);
 
-            constexpr float twoPi      = 6.283185307f;
-            const uint32_t  extraCount = targetCount - 1u;
-            for (uint32_t i = 1u; i < targetCount; ++i) {
-                const float           t       = static_cast<float>(i - 1u) / static_cast<float>(std::max(1u, extraCount));
-                const float           angle   = t * twoPi * 4.0f + triangleTime * (0.4f + 0.2f * t);
-                const float           radius  = 110.0f + t * 240.0f;
-                const float           sSize   = 18.0f + 14.0f * (1.0f - t);
-                const bool            useIcon = ((i % 3u) == 0u);
-                const aru::math::Vec4 tint    = useIcon
-                    ? aru::math::Vec4{1.0f, 1.0f, 1.0f, 0.90f}
-                    : aru::math::Vec4{
-                        0.35f + 0.65f * (0.5f + 0.5f * std::sin(angle)),
-                        0.35f + 0.65f * (0.5f + 0.5f * std::sin(angle + 2.0943951f)),
-                        0.35f + 0.65f * (0.5f + 0.5f * std::sin(angle + 4.1887902f)),
-                        0.85f
-                    };
+                const uint32_t targetCount = std::max(1u, workspaceState.spriteCountTarget);
+                const float    triScale    = std::clamp(workspaceState.triangleScale, 0.25f, 2.0f);
 
                 spriteBatch.drawSprite(aru::render2d::SpriteDesc{
-                    .position             = {std::cos(angle) * radius, std::sin(angle) * radius},
-                    .size                 = {sSize, sSize},
+                    .position             = {0.0f, 0.0f},
+                    .size                 = {160.0f * triScale, 160.0f * triScale},
                     .origin               = {0.5f, 0.5f},
-                    .rotationRadians      = -angle,
+                    .rotationRadians      = sceneTime * 0.65f,
                     .uvMin                = {0.0f, 0.0f},
                     .uvMax                = {1.0f, 1.0f},
-                    .color                = tint,
-                    .bindlessTextureIndex = useIcon ? resources.iconTexture.bindlessIndex : 0u,
-                    .sortLayer            = useIcon ? 1.0f : t * 0.9f
+                    .color                = {1.0f, 1.0f, 1.0f, 1.0f},
+                    .bindlessTextureIndex = resources.iconTexture.bindlessIndex,
+                    .sortLayer            = 2.0f
                 });
+
+                constexpr float twoPi      = 6.283185307f;
+                const uint32_t  extraCount = targetCount - 1u;
+                for (uint32_t i = 1u; i < targetCount; ++i) {
+                    const float           t       = static_cast<float>(i - 1u) / static_cast<float>(std::max(1u, extraCount));
+                    const float           angle   = t * twoPi * 4.0f + sceneTime * (0.4f + 0.2f * t);
+                    const float           radius  = 110.0f + t * 240.0f;
+                    const float           sSize   = 18.0f + 14.0f * (1.0f - t);
+                    const bool            useIcon = ((i % 3u) == 0u);
+                    const aru::math::Vec4 tint    = useIcon
+                        ? aru::math::Vec4{1.0f, 1.0f, 1.0f, 0.90f}
+                        : aru::math::Vec4{
+                            0.35f + 0.65f * (0.5f + 0.5f * std::sin(angle)),
+                            0.35f + 0.65f * (0.5f + 0.5f * std::sin(angle + 2.0943951f)),
+                            0.35f + 0.65f * (0.5f + 0.5f * std::sin(angle + 4.1887902f)),
+                            0.85f
+                        };
+
+                    spriteBatch.drawSprite(aru::render2d::SpriteDesc{
+                        .position             = {std::cos(angle) * radius, std::sin(angle) * radius},
+                        .size                 = {sSize, sSize},
+                        .origin               = {0.5f, 0.5f},
+                        .rotationRadians      = -angle,
+                        .uvMin                = {0.0f, 0.0f},
+                        .uvMax                = {1.0f, 1.0f},
+                        .color                = tint,
+                        .bindlessTextureIndex = useIcon ? resources.iconTexture.bindlessIndex : 0u,
+                        .sortLayer            = useIcon ? 1.0f : t * 0.9f
+                    });
+                }
+
+                spriteBatch.end();
+                const auto drawsRes = spriteBatch.flush(device, cmd, slot, vpExt);
+                if (!drawsRes.has_value()) {
+                    base::logError("Editor", "SpriteBatch::flush failed: {}", drawsRes.error().format());
+                    cmd.endRendering();
+                    return FrameOutcome::Failed;
+                }
+                workspaceState.renderGraph.recordPassStats(workspaceState.sprite2dPassId, drawsRes.value(), spriteBatch.spriteCount());
             }
 
-            spriteBatch.end();
-            const auto drawsRes = spriteBatch.flush(device, cmd, slot, vpExt);
-            if (!drawsRes.has_value()) {
-                base::logError("Editor", "SpriteBatch::flush failed: {}", drawsRes.error().format());
-                cmd.endRendering();
-                return FrameOutcome::Failed;
-            }
-            workspaceState.renderGraph.recordPassStats(workspaceState.sprite2dPassId, drawsRes.value(), spriteBatch.spriteCount());
+            cmd.endRendering();
         }
-
-        cmd.endRendering();
 
         if (const auto b2 = cmd.transitionImage(resources.viewportImage, gfx::ImageLayout::ColorAttachment, gfx::ImageLayout::ShaderReadOnly); !b2.has_value()) {
             base::logError("Editor", "Viewport transition ColorAttachment -> ShaderReadOnly failed: {}", b2.error().format());
@@ -1286,12 +1307,11 @@ namespace {
                 return 1;
             }
             base::logInfo("Editor", "Smoke icon texture status: hasIconTexture={}", workspace.hasIconTexture);
-            workspace.spriteCountTarget = 1024u;
 
             std::vector<GpuUiPrimitive> uiPrimitives{};
             aru::math::Rect             lastViewportBounds{};
             editor::EditorFrameStats    stats{};
-            float                       triangleTime    = 0.0f;
+            float                       sceneTime       = 0.0f;
             bool                        needsRecreate   = false;
             uint32_t                    framesCompleted = 0u;
 
@@ -1325,7 +1345,7 @@ namespace {
 
                     constexpr float dt = 1.0f / 60.0f;
                     if (workspace.playing) {
-                        triangleTime += dt * workspace.triangleSpeed;
+                        sceneTime += dt * workspace.triangleSpeed;
                     }
 
                     const gfx::Extent2D swapExt = swapchain.extent();
@@ -1354,7 +1374,7 @@ namespace {
                     stats.layoutNodes         = ui.layoutNodeCount();
 
                     expandDrawCommands(ui, resources, fontAtlas, uiPrimitives);
-                    const FrameOutcome outcome = renderEditorFrame(device, swapchain, graphicsQueue, presentQueue, frameTimeline, frameState, resources, workspace, triangleTime, uiPrimitives, uiCmdCount, needsRecreate);
+                    const FrameOutcome outcome = renderEditorFrame(device, swapchain, graphicsQueue, presentQueue, frameTimeline, frameState, resources, workspace, sceneTime, uiPrimitives, uiCmdCount, needsRecreate);
                     if (outcome == FrameOutcome::Failed) {
                         return false;
                     }
@@ -1368,26 +1388,32 @@ namespace {
             };
 
             bool ok = true;
+            const bool wireframeSupported = resources.renderer3dOwner && aru::render3d::handle::Renderer3D{*resources.renderer3dOwner}.isWireframeSupported();
 
-            // 2 frames in Creator mode
+            if (workspace.viewportDimension != editor::ViewportDimension::Mode3D) {
+                base::logError("Editor", "Expected default viewport dimension to be Mode3D");
+                ok = false;
+            }
+
+            // 2 frames in Creator mode (Mode3D)
             ok = ok && runFrames(2u);
 
-            // 2 frames in Builder mode
+            // 2 frames in Builder mode (Mode3D)
             if (ok && !editor::setLayerMode(workspace, editor::EditorLayerMode::Builder).has_value()) {
                 base::logError("Editor", "Failed to switch to Builder mode");
                 ok = false;
             }
             ok = ok && runFrames(2u);
 
-            // 2 frames in Systems mode exercising theme toggle, undo/redo, target profile, and wireframe pipeline
+            // 2 frames in Systems mode (Mode3D) exercising theme toggle, undo/redo, target profile, and wireframe pipeline
             if (ok && !editor::setLayerMode(workspace, editor::EditorLayerMode::Systems).has_value()) {
                 base::logError("Editor", "Failed to switch to Systems mode");
                 ok = false;
             }
             if (ok) {
-                const auto wireRes = editor::setDarkTheme(workspace, false);
-                const auto undoRes = workspace.commandHistory.undo();
-                const auto redoRes = workspace.commandHistory.redo();
+                const auto wireRes    = editor::setDarkTheme(workspace, false);
+                const auto undoRes    = workspace.commandHistory.undo();
+                const auto redoRes    = workspace.commandHistory.redo();
                 const auto restoreRes = workspace.commandHistory.undo();
                 if (!wireRes.has_value() || !undoRes.has_value() || !undoRes.value() ||
                     !redoRes.has_value() || !redoRes.value() || !restoreRes.has_value() || !restoreRes.value() ||
@@ -1400,7 +1426,7 @@ namespace {
                 base::logError("Editor", "Failed to switch target profile to DedicatedVulkan");
                 ok = false;
             }
-            if (ok && resources.wireframeTrianglePipeline.isValid()) {
+            if (ok && wireframeSupported) {
                 if (!editor::setWireframe(workspace, true).has_value()) {
                     base::logError("Editor", "Failed to enable wireframe pipeline in smoke mode");
                     ok = false;
@@ -1408,7 +1434,44 @@ namespace {
             }
             ok = ok && runFrames(2u);
 
-            // Toggle Sprite2DPass disabled via CommandHistory (1 frame), then undo (1 frame)
+            // Toggle Grid3DPass OFF (1 frame), then Undo (1 frame)
+            if (ok) {
+                const auto  disableGridRes   = editor::setPassEnabled(workspace, workspace.grid3dPassId, false);
+                const auto* gridAfterDisable = workspace.renderGraph.findPass(workspace.grid3dPassId);
+                if (!disableGridRes.has_value() || gridAfterDisable == nullptr || gridAfterDisable->enabled || workspace.gridEnabled) {
+                    base::logError("Editor", "Failed to disable Grid3DPass via setPassEnabled");
+                    ok = false;
+                }
+                else {
+                    ok = runFrames(1u);
+                }
+            }
+            if (ok) {
+                const auto  undoGridRes   = workspace.commandHistory.undo();
+                const auto* gridAfterUndo = workspace.renderGraph.findPass(workspace.grid3dPassId);
+                if (!undoGridRes.has_value() || !undoGridRes.value() || gridAfterUndo == nullptr || !gridAfterUndo->enabled || !workspace.gridEnabled) {
+                    base::logError("Editor", "Failed to re-enable Grid3DPass via CommandHistory::undo");
+                    ok = false;
+                }
+                else {
+                    ok = runFrames(1u);
+                }
+            }
+
+            // Switch to Mode2D, set spriteCountTarget = 1024u, run 2 frames
+            if (ok) {
+                const auto dim2dRes = editor::setViewportDimension(workspace, editor::ViewportDimension::Mode2D);
+                if (!dim2dRes.has_value() || workspace.viewportDimension != editor::ViewportDimension::Mode2D) {
+                    base::logError("Editor", "Failed to switch viewport dimension to Mode2D");
+                    ok = false;
+                }
+                else {
+                    workspace.spriteCountTarget = 1024u;
+                    ok                          = runFrames(2u);
+                }
+            }
+
+            // Toggle Sprite2DPass OFF via CommandHistory (1 frame), then undo (1 frame)
             if (ok) {
                 const auto  disableRes       = editor::setPassEnabled(workspace, workspace.sprite2dPassId, false);
                 const auto* passAfterDisable = workspace.renderGraph.findPass(workspace.sprite2dPassId);
@@ -1432,7 +1495,14 @@ namespace {
                 }
             }
 
-            // Explicit swapchain recreate + 2 more frames
+            // Switch back to Mode3D, explicit swapchain recreate + 2 more frames
+            if (ok) {
+                const auto dim3dRes = editor::setViewportDimension(workspace, editor::ViewportDimension::Mode3D);
+                if (!dim3dRes.has_value() || workspace.viewportDimension != editor::ViewportDimension::Mode3D) {
+                    base::logError("Editor", "Failed to switch viewport dimension back to Mode3D");
+                    ok = false;
+                }
+            }
             if (ok) {
                 swapDesc.desiredExtent = gfx::Extent2D{.width = window.extent().width, .height = window.extent().height};
                 if (const auto recRes = swapchain.recreate(swapDesc); !recRes.has_value()) {
@@ -1449,7 +1519,6 @@ namespace {
             }
 
             static_cast<void>(device.waitIdle());
-            const bool wireframeSupported = resources.wireframeTrianglePipeline.isValid();
             destroyEditorResources(device, resources);
 
             if (!verifyCleanShutdown(device, instance)) {
@@ -1460,8 +1529,9 @@ namespace {
                 const gfx::MemoryStats finalStats = device.memoryStats();
                 base::logInfo(
                     "Editor",
-                    "Phase 6A Editor smoke passed (gpu='{}', font={}, hasIconTexture={}, spriteCountTarget={}, frames={}, totalDrawCalls={}, wireframeSupported={}, images={}, samplers={}, pipelines={}, shaders={}, buffers={}, bindless={}, allocations={}, valErrors={}, valWarnings={})",
+                    "Phase 6B Editor smoke passed (gpu='{}', dimension={}, font={}, hasIconTexture={}, spriteCountTarget={}, frames={}, totalDrawCalls={}, wireframeSupported={}, images={}, samplers={}, pipelines={}, shaders={}, buffers={}, bindless={}, allocations={}, valErrors={}, valWarnings={})",
                     adapterInfo.name,
+                    editor::viewportDimensionName(workspace.viewportDimension),
                     fontAtlas.isTtf ? "TTF" : "Bitmap8x16",
                     workspace.hasIconTexture,
                     workspace.spriteCountTarget,
@@ -1505,7 +1575,7 @@ namespace {
 
         const base::Flags<win::WindowFlag> windowFlags = win::WindowFlag::Resizable | (win::WindowFlag::Visible | (win::WindowFlag::Centered | base::Flags<win::WindowFlag>{win::WindowFlag::HighDpi}));
         const win::WindowDesc              winDesc{
-            .title  = "Arunimesta Editor — Phase 5D",
+            .title  = "Arunimesta Editor — Phase 6B",
             .extent = win::WindowExtent{.width = 1280u, .height = 720u},
             .flags  = windowFlags
         };
@@ -1603,7 +1673,7 @@ namespace {
             std::vector<GpuUiPrimitive> uiPrimitives{};
             aru::math::Rect             lastViewportBounds{};
             editor::EditorFrameStats    stats{};
-            float                       triangleTime  = 0.0f;
+            float                       sceneTime     = 0.0f;
             bool                        needsRecreate = false;
             auto                        lastTime      = std::chrono::steady_clock::now();
 
@@ -1658,7 +1728,7 @@ namespace {
                 lastTime                 = now;
 
                 if (workspace.playing) {
-                    triangleTime += deltaSeconds * workspace.triangleSpeed;
+                    sceneTime += deltaSeconds * workspace.triangleSpeed;
                 }
 
                 const gfx::Extent2D swapExt = swapchain.extent();
@@ -1672,7 +1742,9 @@ namespace {
                 stats.lastHint           = ui.refreshHint();
 
                 if (resources.viewportExtent.width > 0u && resources.viewportExtent.height > 0u) {
-                    workspace.camera2D.viewportSize = {static_cast<float>(resources.viewportExtent.width), static_cast<float>(resources.viewportExtent.height)};
+                    const aru::math::Vec2 vpSize{static_cast<float>(resources.viewportExtent.width), static_cast<float>(resources.viewportExtent.height)};
+                    workspace.camera2D.viewportSize = vpSize;
+                    workspace.camera3D.viewportSize = vpSize;
                 }
 
                 ui.feedEvents(context.events());
@@ -1681,14 +1753,32 @@ namespace {
                 if (built.viewport.hovered) {
                     const win::InputState& in      = ui.input();
                     const float            scrollY = in.scrollDeltaY();
-                    if (scrollY != 0.0f) {
-                        workspace.camera2D.zoomAt((scrollY > 0.0f) ? 1.12f : 0.89f, built.viewport.localMousePos);
-                    }
-                    if (in.isMouseButtonDown(win::MouseButton::Right) || in.isMouseButtonDown(win::MouseButton::Middle)) {
+                    if (workspace.viewportDimension == editor::ViewportDimension::Mode3D) {
+                        if (scrollY != 0.0f) {
+                            workspace.camera3D.zoom((scrollY > 0.0f) ? 0.90f : 1.11f);
+                        }
                         const float dx = static_cast<float>(in.mouseDeltaX());
                         const float dy = static_cast<float>(in.mouseDeltaY());
                         if (dx != 0.0f || dy != 0.0f) {
-                            workspace.camera2D.panByScreenDelta({dx, dy});
+                            if (in.isMouseButtonDown(win::MouseButton::Right)) {
+                                workspace.camera3D.orbit(-dx * 0.006f, -dy * 0.006f);
+                            }
+                            else if (in.isMouseButtonDown(win::MouseButton::Middle)) {
+                                const float panScale = workspace.camera3D.safeDistance() * 0.0018f;
+                                workspace.camera3D.pan(-dx * panScale, dy * panScale);
+                            }
+                        }
+                    }
+                    else {
+                        if (scrollY != 0.0f) {
+                            workspace.camera2D.zoomAt((scrollY > 0.0f) ? 1.12f : 0.89f, built.viewport.localMousePos);
+                        }
+                        if (in.isMouseButtonDown(win::MouseButton::Right) || in.isMouseButtonDown(win::MouseButton::Middle)) {
+                            const float dx = static_cast<float>(in.mouseDeltaX());
+                            const float dy = static_cast<float>(in.mouseDeltaY());
+                            if (dx != 0.0f || dy != 0.0f) {
+                                workspace.camera2D.panByScreenDelta({dx, dy});
+                            }
                         }
                     }
                 }
@@ -1709,7 +1799,7 @@ namespace {
                 stats.layoutNodes         = ui.layoutNodeCount();
 
                 expandDrawCommands(ui, resources, fontAtlas, uiPrimitives);
-                const FrameOutcome outcome = renderEditorFrame(device, swapchain, graphicsQueue, presentQueue, frameTimeline, frameState, resources, workspace, triangleTime, uiPrimitives, uiCmdCount, needsRecreate);
+                const FrameOutcome outcome = renderEditorFrame(device, swapchain, graphicsQueue, presentQueue, frameTimeline, frameState, resources, workspace, sceneTime, uiPrimitives, uiCmdCount, needsRecreate);
                 if (outcome == FrameOutcome::Failed) {
                     exitCode = 1;
                     break;

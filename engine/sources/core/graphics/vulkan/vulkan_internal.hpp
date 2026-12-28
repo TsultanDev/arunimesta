@@ -265,9 +265,45 @@ namespace aru::graphics::detail {
             case 2u:
             case 3u:
             case 4u:
+            case 5u:
+            case 6u:
                 return 4u;
             default:
                 return 0u;
+        }
+    }
+
+    [[nodiscard]] constexpr VkImageAspectFlags depthStencilAspectMask(uint32_t formatValue, bool includeStencil) noexcept {
+        if (formatValue == 5u) {
+            return VK_IMAGE_ASPECT_DEPTH_BIT;
+        }
+        if (formatValue == 6u) {
+            return includeStencil
+                ? static_cast<VkImageAspectFlags>(VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)
+                : static_cast<VkImageAspectFlags>(VK_IMAGE_ASPECT_DEPTH_BIT);
+        }
+        return VK_IMAGE_ASPECT_COLOR_BIT;
+    }
+
+    [[nodiscard]] constexpr VkCompareOp toVkCompareOp(uint32_t compareOpValue) noexcept {
+        switch (compareOpValue) {
+            case 0u:
+                return VK_COMPARE_OP_NEVER;
+            case 1u:
+                return VK_COMPARE_OP_LESS;
+            case 2u:
+                return VK_COMPARE_OP_EQUAL;
+            case 3u:
+                return VK_COMPARE_OP_LESS_OR_EQUAL;
+            case 4u:
+                return VK_COMPARE_OP_GREATER;
+            case 5u:
+                return VK_COMPARE_OP_NOT_EQUAL;
+            case 6u:
+                return VK_COMPARE_OP_GREATER_OR_EQUAL;
+            case 7u:
+            default:
+                return VK_COMPARE_OP_ALWAYS;
         }
     }
 
@@ -411,6 +447,12 @@ namespace aru::graphics::detail {
         }
         if ((stageBits & 0x00000080u) != 0u) {
             vkStages |= VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+        }
+        if ((stageBits & 0x00000100u) != 0u) {
+            vkStages |= VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT;
+        }
+        if ((stageBits & 0x00000200u) != 0u) {
+            vkStages |= VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
         }
         return vkStages;
     }

@@ -32,6 +32,8 @@ namespace aru::graphics {
         static_assert(detail::imageFormatBytesPerPixel(static_cast<uint32_t>(Format::R8G8B8A8Srgb)) == 4u);
         static_assert(detail::imageFormatBytesPerPixel(static_cast<uint32_t>(Format::B8G8R8A8Unorm)) == 4u);
         static_assert(detail::imageFormatBytesPerPixel(static_cast<uint32_t>(Format::B8G8R8A8Srgb)) == 4u);
+        static_assert(detail::imageFormatBytesPerPixel(static_cast<uint32_t>(Format::D32Sfloat)) == 4u);
+        static_assert(detail::imageFormatBytesPerPixel(static_cast<uint32_t>(Format::D24UnormS8Uint)) == 4u);
         static_assert(detail::imageFormatBytesPerPixel(static_cast<uint32_t>(Format::Unknown)) == 0u);
 
         inline constexpr uint32_t validImageUsageMask = 0x0000003Fu;
@@ -154,14 +156,27 @@ namespace aru::graphics {
         if (desc.extent.width == 0u || desc.extent.height == 0u) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Image extent width and height must be greater than zero");
         }
-        if (!isValidColorImageFormat(desc.format)) {
-            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Image format must be a supported RGBA8/BGRA8 color format");
+        const bool isColor = isValidColorImageFormat(desc.format);
+        const bool isDepth = isDepthFormat(desc.format);
+        if (!isColor && !isDepth) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Image format must be a supported RGBA8/BGRA8 color or D32/D24S8 depth format");
         }
         if (desc.usage.empty()) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Image usage flags must not be empty");
         }
         if ((desc.usage.bits() & ~validImageUsageMask) != 0u) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Image usage contains unsupported flag bits");
+        }
+        if (isDepth) {
+            if (!desc.usage.has(ImageUsageFlag::DepthStencilAttachment)) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Depth format images must include ImageUsageFlag::DepthStencilAttachment");
+            }
+            if (desc.usage.has(ImageUsageFlag::ColorAttachment)) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Depth format images cannot include ImageUsageFlag::ColorAttachment");
+            }
+        }
+        else if (desc.usage.has(ImageUsageFlag::DepthStencilAttachment)) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Color format images cannot include ImageUsageFlag::DepthStencilAttachment");
         }
 
         const VkFormat vkFormat = detail::toVkFormat(static_cast<uint32_t>(desc.format));
@@ -212,7 +227,10 @@ namespace aru::graphics {
                 VK_COMPONENT_SWIZZLE_IDENTITY,
                 VK_COMPONENT_SWIZZLE_IDENTITY
             };
-            viewCreateInfo.subresourceRange.aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT;
+            const bool includeStencil                  = !desc.usage.has(ImageUsageFlag::Sampled);
+            viewCreateInfo.subresourceRange.aspectMask = isDepth
+                ? detail::depthStencilAspectMask(static_cast<uint32_t>(desc.format), includeStencil)
+                : static_cast<VkImageAspectFlags>(VK_IMAGE_ASPECT_COLOR_BIT);
             viewCreateInfo.subresourceRange.baseMipLevel   = 0u;
             viewCreateInfo.subresourceRange.levelCount     = 1u;
             viewCreateInfo.subresourceRange.baseArrayLayer = 0u;
@@ -322,6 +340,9 @@ namespace aru::graphics {
         const ImageRecord* dstRecord = baseDevice.imagePool.get(dstImage);
         if (dstRecord == nullptr || dstRecord->nativeImage == 0u) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Destination image handle is invalid or expired");
+        }
+        if (isDepthFormat(dstRecord->info.format)) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "uploadImageData does not support depth/stencil image formats");
         }
         if (!dstRecord->info.usage.has(ImageUsageFlag::TransferDst)) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Destination image must be created with ImageUsageFlag::TransferDst");

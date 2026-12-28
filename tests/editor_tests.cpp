@@ -63,6 +63,7 @@ static_assert(!std::is_polymorphic_v<ed::EditorWorkspaceState>);
 static_assert(!std::is_polymorphic_v<ed::EditorFrameStats>);
 static_assert(!std::is_polymorphic_v<ed::EditorGraphNode>);
 static_assert(!std::is_polymorphic_v<ed::EditorBuildResult>);
+static_assert(!std::is_polymorphic_v<ed::ViewportDimension>);
 
 ARU_TEST("editor.initEditorWorkspace and CommandHistory Undo/Redo") {
     ed::EditorWorkspaceState state{};
@@ -75,17 +76,25 @@ ARU_TEST("editor.initEditorWorkspace and CommandHistory Undo/Redo") {
     // Verify initial state and seeded node graphs
     ARU_EXPECT_EQ(state.layerMode, ed::EditorLayerMode::Creator);
     ARU_EXPECT_EQ(state.targetProfile, ed::TargetBuildProfile::Portable);
+    ARU_EXPECT_EQ(state.viewportDimension, ed::ViewportDimension::Mode3D);
     ARU_EXPECT(state.darkTheme);
     ARU_EXPECT(state.playing);
     ARU_EXPECT(!state.wireframePipeline);
+    ARU_EXPECT(state.gizmoEnabled);
+    ARU_EXPECT(state.gridEnabled);
+    ARU_EXPECT_EQ(state.itemVisible.size(), static_cast<size_t>(5u));
     ARU_EXPECT_EQ(state.behaviorNodes.size(), static_cast<size_t>(3u));
-    ARU_EXPECT_EQ(state.renderGraphNodes.size(), static_cast<size_t>(3u));
-    ARU_EXPECT_EQ(state.renderGraph.passCount(), static_cast<size_t>(3u));
+    ARU_EXPECT_EQ(state.renderGraphNodes.size(), static_cast<size_t>(5u));
+    ARU_EXPECT_EQ(state.renderGraph.passCount(), static_cast<size_t>(5u));
+    const auto* pScene3d  = state.renderGraph.findPassByName("Scene3DPass");
+    const auto* pGrid3d   = state.renderGraph.findPassByName("Grid3DPass");
+    const auto* pGizmo3d  = state.renderGraph.findPassByName("Gizmo3DPass");
     const auto* pSprite2d = state.renderGraph.findPassByName("Sprite2DPass");
-    const auto* pTriangle = state.renderGraph.findPassByName("TrianglePass");
     const auto* pUi       = state.renderGraph.findPassByName("UiComposite");
+    ARU_EXPECT(pScene3d != nullptr && pScene3d->id == state.scene3dPassId && pScene3d->enabled);
+    ARU_EXPECT(pGrid3d != nullptr && pGrid3d->id == state.grid3dPassId && pGrid3d->enabled);
+    ARU_EXPECT(pGizmo3d != nullptr && pGizmo3d->id == state.gizmo3dPassId && pGizmo3d->enabled);
     ARU_EXPECT(pSprite2d != nullptr && pSprite2d->id == state.sprite2dPassId && pSprite2d->enabled);
-    ARU_EXPECT(pTriangle != nullptr && pTriangle->id == state.trianglePassId && pTriangle->enabled);
     ARU_EXPECT(pUi != nullptr && pUi->id == state.uiPassId && pUi->enabled);
     ARU_EXPECT_EQ(state.commandHistory.undoCount(), static_cast<size_t>(0u));
     ARU_EXPECT_EQ(state.commandHistory.redoCount(), static_cast<size_t>(0u));
@@ -192,6 +201,37 @@ ARU_TEST("editor.initEditorWorkspace and CommandHistory Undo/Redo") {
     ARU_EXPECT(rPass.has_value() && rPass.value());
     const auto* pAfterRedo = state.renderGraph.findPass(state.sprite2dPassId);
     ARU_EXPECT(pAfterRedo != nullptr && !pAfterRedo->enabled);
+
+    // Viewport dimension (Mode3D -> Mode2D) Undo/Redo
+    ARU_EXPECT(ed::setViewportDimension(state, ed::ViewportDimension::Mode2D).has_value());
+    ARU_EXPECT_EQ(state.viewportDimension, ed::ViewportDimension::Mode2D);
+    const auto uDim = state.commandHistory.undo();
+    ARU_EXPECT(uDim.has_value() && uDim.value());
+    ARU_EXPECT_EQ(state.viewportDimension, ed::ViewportDimension::Mode3D);
+    const auto rDim = state.commandHistory.redo();
+    ARU_EXPECT(rDim.has_value() && rDim.value());
+    ARU_EXPECT_EQ(state.viewportDimension, ed::ViewportDimension::Mode2D);
+
+    // Pass enable/disable synchronization with gridEnabled and gizmoEnabled (+ Undo/Redo)
+    ARU_EXPECT(ed::setPassEnabled(state, state.grid3dPassId, false).has_value());
+    ARU_EXPECT(!state.gridEnabled);
+    const auto* pGridOff = state.renderGraph.findPass(state.grid3dPassId);
+    ARU_EXPECT(pGridOff != nullptr && !pGridOff->enabled);
+    const auto uGrid = state.commandHistory.undo();
+    ARU_EXPECT(uGrid.has_value() && uGrid.value());
+    ARU_EXPECT(state.gridEnabled);
+    const auto* pGridOn = state.renderGraph.findPass(state.grid3dPassId);
+    ARU_EXPECT(pGridOn != nullptr && pGridOn->enabled);
+
+    ARU_EXPECT(ed::setPassEnabled(state, state.gizmo3dPassId, false).has_value());
+    ARU_EXPECT(!state.gizmoEnabled);
+    const auto* pGizmoOff = state.renderGraph.findPass(state.gizmo3dPassId);
+    ARU_EXPECT(pGizmoOff != nullptr && !pGizmoOff->enabled);
+    const auto uGizmo = state.commandHistory.undo();
+    ARU_EXPECT(uGizmo.has_value() && uGizmo.value());
+    ARU_EXPECT(state.gizmoEnabled);
+    const auto* pGizmoOn = state.renderGraph.findPass(state.gizmo3dPassId);
+    ARU_EXPECT(pGizmoOn != nullptr && pGizmoOn->enabled);
 }
 
 ARU_TEST("editor.buildEditorWorkspace 3 modes and DrawCommands") {
@@ -234,6 +274,8 @@ ARU_TEST("editor.buildEditorWorkspace 3 modes and DrawCommands") {
     ARU_EXPECT(hasViewportTextureCommand(uiCtx, viewportTexId));
     ARU_EXPECT(countDrawCommandsOfKind(uiCtx, ui::DrawPrimitiveKind::DotGrid) >= static_cast<size_t>(1u));
     ARU_EXPECT(countDrawCommandsOfKind(uiCtx, ui::DrawPrimitiveKind::BezierEdge) >= static_cast<size_t>(2u));
+    ARU_EXPECT(hasTextContaining(uiCtx, "Dist:"));
+    ARU_EXPECT(hasTextContaining(uiCtx, "Gizmo [On]"));
     ARU_EXPECT(hasTextContaining(uiCtx, "GPU Draws: 2"));
     ARU_EXPECT(hasTextContaining(uiCtx, "UI Prims:"));
     ARU_EXPECT_EQ(uiCtx.theme().bgCanvas, ui::darkDefaultTheme().bgCanvas);
@@ -259,11 +301,27 @@ ARU_TEST("editor.buildEditorWorkspace 3 modes and DrawCommands") {
     ARU_EXPECT(!systemsBuild.themeChanged);
     ARU_EXPECT(hasViewportTextureCommand(uiCtx, viewportTexId));
     ARU_EXPECT(countDrawCommandsOfKind(uiCtx, ui::DrawPrimitiveKind::DotGrid) >= static_cast<size_t>(1u));
-    ARU_EXPECT(countDrawCommandsOfKind(uiCtx, ui::DrawPrimitiveKind::BezierEdge) >= static_cast<size_t>(2u));
+    ARU_EXPECT(countDrawCommandsOfKind(uiCtx, ui::DrawPrimitiveKind::BezierEdge) >= static_cast<size_t>(4u));
     ARU_EXPECT(hasTextContaining(uiCtx, "[Vulkan-only]"));
+    ARU_EXPECT(hasTextContaining(uiCtx, "Scene3DPass [ON]"));
+    ARU_EXPECT(hasTextContaining(uiCtx, "Grid3DPass [ON]"));
+    ARU_EXPECT(hasTextContaining(uiCtx, "Gizmo3DPass [ON]"));
     ARU_EXPECT(hasTextContaining(uiCtx, "Sprite2DPass [ON]"));
-    ARU_EXPECT(hasTextContaining(uiCtx, "TrianglePass [ON]"));
     ARU_EXPECT(hasTextContaining(uiCtx, "UiComposite [ON]"));
+    ARU_EXPECT(hasTextContaining(uiCtx, "Dist:"));
+    ARU_EXPECT(hasTextContaining(uiCtx, "Gizmo [On]"));
+
+    // Switch viewport to 2D mode -> Viewport Header shows Ortho / Sprites
+    ARU_EXPECT(ed::setViewportDimension(state, ed::ViewportDimension::Mode2D).has_value());
+    uiCtx.beginFrame(viewport, 1.0f / 60.0f);
+    static_cast<void>(ed::buildEditorWorkspace(uiCtx, state, viewportTexId, stats));
+    uiCtx.endFrame();
+    ARU_EXPECT(hasTextContaining(uiCtx, "Ortho"));
+    ARU_EXPECT(hasTextContaining(uiCtx, "Sprites:"));
+    ARU_EXPECT(!hasTextContaining(uiCtx, "Gizmo [On]"));
+    const auto undoDim = state.commandHistory.undo();
+    ARU_EXPECT(undoDim.has_value() && undoDim.value());
+    ARU_EXPECT_EQ(state.viewportDimension, ed::ViewportDimension::Mode3D);
 
     ARU_EXPECT(ed::setPassEnabled(state, state.sprite2dPassId, false).has_value());
     uiCtx.beginFrame(viewport, 1.0f / 60.0f);
@@ -340,7 +398,9 @@ ARU_TEST("editor.sceneSearchFilter and File Exit menu flow") {
     if (!leftRect || !fileRect) {
         return;
     }
-    ARU_EXPECT(hasExactTextInRect(uiCtx, "Triangle", *leftRect));
+    ARU_EXPECT(hasExactTextInRect(uiCtx, "Pyramid3D", *leftRect));
+    ARU_EXPECT(hasExactTextInRect(uiCtx, "PedestalCube", *leftRect));
+    ARU_EXPECT(hasExactTextInRect(uiCtx, "OrbitSphere", *leftRect));
     ARU_EXPECT(hasExactTextInRect(uiCtx, "Camera", *leftRect));
     ARU_EXPECT(hasExactTextInRect(uiCtx, "Light", *leftRect));
 
@@ -348,7 +408,9 @@ ARU_TEST("editor.sceneSearchFilter and File Exit menu flow") {
     state.sceneSearchFilter = "cam";
     ARU_EXPECT(!runFrame({}).requestExit);
     ARU_EXPECT(hasExactTextInRect(uiCtx, "Camera", *leftRect));
-    ARU_EXPECT(!hasExactTextInRect(uiCtx, "Triangle", *leftRect));
+    ARU_EXPECT(!hasExactTextInRect(uiCtx, "Pyramid3D", *leftRect));
+    ARU_EXPECT(!hasExactTextInRect(uiCtx, "PedestalCube", *leftRect));
+    ARU_EXPECT(!hasExactTextInRect(uiCtx, "OrbitSphere", *leftRect));
     ARU_EXPECT(!hasExactTextInRect(uiCtx, "Light", *leftRect));
     state.sceneSearchFilter.clear();
 

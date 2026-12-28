@@ -3368,6 +3368,355 @@ ARU_TEST("graphics.Image, Sampler, and Bindless Offscreen Rendering") {
     }
 }
 
+ARU_TEST("graphics.Depth attachment, image transitions, and pipeline state") {
+    const std::vector<uint32_t> triSpirv = loadTriangleSpirv();
+    ARU_EXPECT(!triSpirv.empty());
+    if (triSpirv.empty()) {
+        return;
+    }
+
+    static_assert(gfx::isDepthFormat(gfx::Format::D32Sfloat));
+    static_assert(!gfx::isStencilFormat(gfx::Format::D32Sfloat));
+    static_assert(gfx::isDepthFormat(gfx::Format::D24UnormS8Uint));
+    static_assert(gfx::isStencilFormat(gfx::Format::D24UnormS8Uint));
+    static_assert(!gfx::isDepthFormat(gfx::Format::R8G8B8A8Unorm));
+    static_assert(!gfx::isStencilFormat(gfx::Format::R8G8B8A8Unorm));
+
+    auto ctxResult = win::createContext();
+    ARU_EXPECT(ctxResult.has_value());
+    if (!ctxResult.has_value()) {
+        return;
+    }
+
+    win::ContextOwner    ctxOwner = std::move(ctxResult.value());
+    win::handle::Context ctx{*ctxOwner};
+
+    auto winResult = ctx.createWindow(win::WindowDesc{
+        .title  = "ArunimestaGraphicsDepthTestHidden",
+        .extent = win::WindowExtent{256u, 256u},
+        .flags  = base::Flags<win::WindowFlag>{win::WindowFlag::Resizable}
+    });
+    ARU_EXPECT(winResult.has_value());
+    if (!winResult.has_value()) {
+        return;
+    }
+    win::handle::Window window = winResult.value();
+
+    // Inner scope guarantees InstanceOwner is destroyed BEFORE ContextOwner.
+    {
+        auto instResult = gfx::createInstance(gfx::InstanceDesc{
+            .applicationName         = "ArunimestaGraphicsDepthTests",
+            .validation              = gfx::ValidationMode::Enabled,
+            .requireValidation       = false,
+            .enableSurfaceExtensions = true
+        });
+        ARU_EXPECT(instResult.has_value());
+        if (!instResult.has_value()) {
+            return;
+        }
+        gfx::InstanceOwner    instOwner = std::move(instResult.value());
+        gfx::handle::Instance inst{*instOwner};
+
+        auto surfaceResult = inst.createSurface(window.nativeSurfaceHandle());
+        ARU_EXPECT(surfaceResult.has_value());
+        if (!surfaceResult.has_value()) {
+            return;
+        }
+        gfx::handle::Surface surface = surfaceResult.value();
+
+        const auto adapterResult = inst.selectBestAdapter(gfx::AdapterPreference::HighPerformance, &surface);
+        ARU_EXPECT(adapterResult.has_value());
+        if (!adapterResult.has_value()) {
+            return;
+        }
+
+        auto deviceResult = inst.createDevice(gfx::DeviceDesc{
+            .adapterIndex                  = adapterResult->info().adapterIndex,
+            .enableApi14IfSupported        = true,
+            .requestDedicatedTransferQueue = true,
+            .requestDedicatedComputeQueue  = true
+        }, &surface);
+        ARU_EXPECT(deviceResult.has_value());
+        if (!deviceResult.has_value()) {
+            return;
+        }
+        gfx::handle::Device device = deviceResult.value();
+
+        const auto gfxQueueResult = device.graphicsQueue();
+        ARU_EXPECT(gfxQueueResult.has_value());
+        if (!gfxQueueResult.has_value()) {
+            return;
+        }
+        gfx::handle::Queue graphicsQueue = gfxQueueResult.value();
+
+        // Validation error paths on createImage()
+        const auto colorWithDepthUsage = device.createImage(gfx::ImageDesc{
+            .extent = gfx::Extent2D{128u, 128u},
+            .format = gfx::Format::R8G8B8A8Unorm,
+            .usage  = base::Flags<gfx::ImageUsageFlag>{gfx::ImageUsageFlag::DepthStencilAttachment}
+        });
+        ARU_EXPECT(!colorWithDepthUsage.has_value());
+        if (!colorWithDepthUsage.has_value()) {
+            ARU_EXPECT_EQ(colorWithDepthUsage.error().code, base::ErrorCode::InvalidArgument);
+        }
+
+        const auto depthWithColorUsage = device.createImage(gfx::ImageDesc{
+            .extent = gfx::Extent2D{128u, 128u},
+            .format = gfx::Format::D32Sfloat,
+            .usage  = base::Flags<gfx::ImageUsageFlag>{gfx::ImageUsageFlag::ColorAttachment}
+        });
+        ARU_EXPECT(!depthWithColorUsage.has_value());
+        if (!depthWithColorUsage.has_value()) {
+            ARU_EXPECT_EQ(depthWithColorUsage.error().code, base::ErrorCode::InvalidArgument);
+        }
+
+        const auto depthWithoutDsUsage = device.createImage(gfx::ImageDesc{
+            .extent = gfx::Extent2D{128u, 128u},
+            .format = gfx::Format::D32Sfloat,
+            .usage  = base::Flags<gfx::ImageUsageFlag>{gfx::ImageUsageFlag::Sampled}
+        });
+        ARU_EXPECT(!depthWithoutDsUsage.has_value());
+        if (!depthWithoutDsUsage.has_value()) {
+            ARU_EXPECT_EQ(depthWithoutDsUsage.error().code, base::ErrorCode::InvalidArgument);
+        }
+
+        // Create D32Sfloat depth attachment image
+        constexpr gfx::Extent2D extent{128u, 128u};
+        const auto              depth32Result = device.createImage(gfx::ImageDesc{
+            .extent = extent,
+            .format = gfx::Format::D32Sfloat,
+            .usage  = base::Flags<gfx::ImageUsageFlag>{gfx::ImageUsageFlag::DepthStencilAttachment}
+        });
+        ARU_EXPECT(depth32Result.has_value());
+        if (!depth32Result.has_value()) {
+            return;
+        }
+        const gfx::ImageHandle depth32 = depth32Result.value();
+        ARU_EXPECT(device.isImageAlive(depth32));
+        const auto depth32Info = device.imageInfo(depth32);
+        ARU_EXPECT(depth32Info.has_value());
+        if (depth32Info.has_value()) {
+            ARU_EXPECT(gfx::isDepthFormat(depth32Info->format));
+            ARU_EXPECT(!gfx::isStencilFormat(depth32Info->format));
+            ARU_EXPECT_EQ(depth32Info->bytesPerPixel, uint32_t{4u});
+        }
+
+        // uploadImageData() on depth image must fail with InvalidArgument
+        const std::array<std::byte, 4> dummyPixel{};
+        const auto                     uploadDepthResult = device.uploadImageData(depth32, std::span{dummyPixel});
+        ARU_EXPECT(!uploadDepthResult.has_value());
+        if (!uploadDepthResult.has_value()) {
+            ARU_EXPECT_EQ(uploadDepthResult.error().code, base::ErrorCode::InvalidArgument);
+        }
+
+        // Create D24UnormS8Uint depth-stencil image (and sampled+depth view creation test)
+        const auto depth24s8Result = device.createImage(gfx::ImageDesc{
+            .extent = extent,
+            .format = gfx::Format::D24UnormS8Uint,
+            .usage  = base::Flags<gfx::ImageUsageFlag>{gfx::ImageUsageFlag::DepthStencilAttachment}
+        });
+        gfx::ImageHandle depth24s8{};
+        if (depth24s8Result.has_value()) {
+            depth24s8 = depth24s8Result.value();
+            ARU_EXPECT(device.isImageAlive(depth24s8));
+            const auto info24 = device.imageInfo(depth24s8);
+            ARU_EXPECT(info24.has_value());
+            if (info24.has_value()) {
+                ARU_EXPECT(gfx::isDepthFormat(info24->format));
+                ARU_EXPECT(gfx::isStencilFormat(info24->format));
+                ARU_EXPECT_EQ(info24->bytesPerPixel, uint32_t{4u});
+            }
+        }
+        else {
+            std::println("  [info] D24UnormS8Uint attachment creation skipped: {}", depth24s8Result.error().message);
+        }
+
+        const auto depth24s8SampledResult = device.createImage(gfx::ImageDesc{
+            .extent = extent,
+            .format = gfx::Format::D24UnormS8Uint,
+            .usage  = base::Flags<gfx::ImageUsageFlag>{gfx::ImageUsageFlag::Sampled} | gfx::ImageUsageFlag::DepthStencilAttachment
+        });
+        if (depth24s8SampledResult.has_value()) {
+            ARU_EXPECT(device.isImageAlive(depth24s8SampledResult.value()));
+            ARU_EXPECT(device.destroyImage(depth24s8SampledResult.value()));
+        }
+        else {
+            std::println("  [info] D24UnormS8Uint Sampled|DepthStencil view creation skipped: {}", depth24s8SampledResult.error().message);
+        }
+
+        // Matching color target, mismatched depth target, and transfer-only color target
+        const auto colorResult = device.createImage(gfx::ImageDesc{
+            .extent = extent,
+            .format = gfx::Format::R8G8B8A8Unorm,
+            .usage  = base::Flags<gfx::ImageUsageFlag>{gfx::ImageUsageFlag::ColorAttachment} | gfx::ImageUsageFlag::Sampled
+        });
+        const auto mismatchDepthResult = device.createImage(gfx::ImageDesc{
+            .extent = gfx::Extent2D{64u, 64u},
+            .format = gfx::Format::D32Sfloat,
+            .usage  = base::Flags<gfx::ImageUsageFlag>{gfx::ImageUsageFlag::DepthStencilAttachment}
+        });
+        const auto transferOnlyColorResult = device.createImage(gfx::ImageDesc{
+            .extent = extent,
+            .format = gfx::Format::R8G8B8A8Unorm,
+            .usage  = base::Flags<gfx::ImageUsageFlag>{gfx::ImageUsageFlag::TransferDst}
+        });
+
+        ARU_EXPECT(colorResult.has_value());
+        ARU_EXPECT(mismatchDepthResult.has_value());
+        ARU_EXPECT(transferOnlyColorResult.has_value());
+
+        if (colorResult.has_value() && mismatchDepthResult.has_value() && transferOnlyColorResult.has_value()) {
+            const gfx::ImageHandle colorImg        = colorResult.value();
+            const gfx::ImageHandle mismatchDepth   = mismatchDepthResult.value();
+            const gfx::ImageHandle transferOnlyImg = transferOnlyColorResult.value();
+
+            auto poolRes = device.createCommandPool();
+            auto semRes  = device.createTimelineSemaphore(0u);
+            ARU_EXPECT(poolRes.has_value() && semRes.has_value());
+            if (poolRes.has_value() && semRes.has_value()) {
+                gfx::handle::CommandPool       pool     = poolRes.value();
+                gfx::handle::TimelineSemaphore timeline = semRes.value();
+                auto                           cmdRes   = pool.allocateCommandBuffer();
+                ARU_EXPECT(cmdRes.has_value());
+                if (cmdRes.has_value()) {
+                    const gfx::handle::CommandBuffer cmd = cmdRes.value();
+                    ARU_EXPECT(cmd.begin(gfx::CommandBufferUsageFlag::OneTimeSubmit).has_value());
+
+                    const gfx::ColorAttachmentDesc colorDesc{
+                        .loadOp     = gfx::LoadOp::Clear,
+                        .storeOp    = gfx::StoreOp::Store,
+                        .clearColor = {0.1f, 0.2f, 0.3f, 1.0f}
+                    };
+                    const gfx::DepthAttachmentDesc depthDesc{
+                        .loadOp     = gfx::LoadOp::Clear,
+                        .storeOp    = gfx::StoreOp::DontCare,
+                        .clearValue = {.depth = 1.0f, .stencil = 0u}
+                    };
+
+                    // beginRendering validation checks before any valid render pass begins
+                    const auto transferOnlyErr = cmd.beginRendering(transferOnlyImg, colorDesc);
+                    ARU_EXPECT(!transferOnlyErr.has_value());
+                    if (!transferOnlyErr.has_value()) {
+                        ARU_EXPECT_EQ(transferOnlyErr.error().code, base::ErrorCode::InvalidArgument);
+                    }
+
+                    const auto nonDepthErr = cmd.beginRendering(colorImg, colorDesc, colorImg, depthDesc);
+                    ARU_EXPECT(!nonDepthErr.has_value());
+                    if (!nonDepthErr.has_value()) {
+                        ARU_EXPECT_EQ(nonDepthErr.error().code, base::ErrorCode::InvalidArgument);
+                    }
+
+                    const auto invalidDepthErr = cmd.beginRendering(colorImg, colorDesc, gfx::ImageHandle{}, depthDesc);
+                    ARU_EXPECT(!invalidDepthErr.has_value());
+                    if (!invalidDepthErr.has_value()) {
+                        ARU_EXPECT_EQ(invalidDepthErr.error().code, base::ErrorCode::InvalidHandle);
+                    }
+
+                    const auto mismatchExtentErr = cmd.beginRendering(colorImg, colorDesc, mismatchDepth, depthDesc);
+                    ARU_EXPECT(!mismatchExtentErr.has_value());
+                    if (!mismatchExtentErr.has_value()) {
+                        ARU_EXPECT_EQ(mismatchExtentErr.error().code, base::ErrorCode::InvalidArgument);
+                    }
+
+                    // Valid transitions and dynamic rendering with D32Sfloat depth attachment
+                    ARU_EXPECT(cmd.transitionImage(colorImg, gfx::ImageLayout::Undefined, gfx::ImageLayout::ColorAttachment).has_value());
+                    ARU_EXPECT(cmd.transitionImage(depth32, gfx::ImageLayout::Undefined, gfx::ImageLayout::DepthStencilAttachment).has_value());
+                    ARU_EXPECT(cmd.beginRendering(colorImg, colorDesc, depth32, depthDesc).has_value());
+                    cmd.endRendering();
+
+                    // Optional D24UnormS8Uint depth-stencil dynamic rendering pass
+                    if (depth24s8.isValid()) {
+                        ARU_EXPECT(cmd.transitionImage(depth24s8, gfx::ImageLayout::Undefined, gfx::ImageLayout::DepthStencilAttachment).has_value());
+                        ARU_EXPECT(cmd.beginRendering(colorImg, gfx::ColorAttachmentDesc{
+                            .loadOp     = gfx::LoadOp::Load,
+                            .storeOp    = gfx::StoreOp::Store,
+                            .clearColor = {0.0f, 0.0f, 0.0f, 1.0f}
+                        }, depth24s8, depthDesc).has_value());
+                        cmd.endRendering();
+                    }
+
+                    ARU_EXPECT(cmd.end().has_value());
+
+                    const std::array<gfx::handle::CommandBuffer, 1> cmdSpan{cmd};
+                    const std::array<gfx::TimelineSemaphoreOp, 1>   signalTimeline{
+                        gfx::TimelineSemaphoreOp{
+                            .semaphore = timeline,
+                            .value     = 1u,
+                            .stage     = gfx::PipelineStageFlag::AllCommands
+                        }
+                    };
+                    ARU_EXPECT(graphicsQueue.submit(gfx::QueueSubmitDesc{
+                        .commandBuffers           = std::span{cmdSpan},
+                        .signalTimelineSemaphores = std::span{signalTimeline}
+                    }).has_value());
+                    ARU_EXPECT(timeline.wait(1u).has_value());
+                }
+
+                ARU_EXPECT(device.waitIdle().has_value());
+                ARU_EXPECT(device.destroyCommandPool(pool.id()));
+                ARU_EXPECT(device.destroyTimelineSemaphore(timeline.id()));
+            }
+        }
+
+        // Graphics pipeline with depthAttachmentFormat = D32Sfloat, depthTestEnable = true, depthWriteEnable = false, CompareOp::Less
+        const auto triShaderResult = device.createShader(gfx::ShaderDesc{.spirvWords = std::span{triSpirv}});
+        ARU_EXPECT(triShaderResult.has_value());
+        if (triShaderResult.has_value()) {
+            const std::array<gfx::Format, 1>            colorFormats{gfx::Format::R8G8B8A8Unorm};
+            const std::array<gfx::PushConstantRange, 1> triPcRanges{
+                gfx::PushConstantRange{
+                    .stages = gfx::ShaderStageFlag::Vertex,
+                    .offset = 0u,
+                    .size   = static_cast<uint32_t>(sizeof(TrianglePushConstants))
+                }
+            };
+            const auto depthPipeResult = device.createGraphicsPipeline(gfx::GraphicsPipelineDesc{
+                .vertexStage            = gfx::ShaderStageDesc{.shader = triShaderResult.value(), .stage = gfx::ShaderStageFlag::Vertex, .entryPoint = "vsMain"},
+                .fragmentStage          = gfx::ShaderStageDesc{.shader = triShaderResult.value(), .stage = gfx::ShaderStageFlag::Fragment, .entryPoint = "fsMain"},
+                .colorAttachmentFormats = std::span{colorFormats},
+                .depthAttachmentFormat  = gfx::Format::D32Sfloat,
+                .pushConstantRanges     = std::span{triPcRanges},
+                .topology               = gfx::PrimitiveTopology::TriangleList,
+                .polygonMode            = gfx::PolygonMode::Fill,
+                .cullMode               = gfx::CullMode::Back,
+                .frontFace              = gfx::FrontFace::CounterClockwise,
+                .blendMode              = gfx::BlendMode::Opaque,
+                .useBindlessTextures    = false,
+                .depthTestEnable        = true,
+                .depthWriteEnable       = false,
+                .depthCompareOp         = gfx::CompareOp::Less
+            });
+            ARU_EXPECT(device.destroyShader(triShaderResult.value()));
+            ARU_EXPECT(depthPipeResult.has_value());
+            if (depthPipeResult.has_value()) {
+                ARU_EXPECT(device.destroyPipeline(depthPipeResult.value()));
+            }
+        }
+
+        if (transferOnlyColorResult.has_value()) {
+            ARU_EXPECT(device.destroyImage(transferOnlyColorResult.value()));
+        }
+        if (mismatchDepthResult.has_value()) {
+            ARU_EXPECT(device.destroyImage(mismatchDepthResult.value()));
+        }
+        if (colorResult.has_value()) {
+            ARU_EXPECT(device.destroyImage(colorResult.value()));
+        }
+        if (depth24s8.isValid()) {
+            ARU_EXPECT(device.destroyImage(depth24s8));
+        }
+        ARU_EXPECT(device.destroyImage(depth32));
+
+        ARU_EXPECT_EQ(device.imageCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.pipelineCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.shaderCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.memoryStats().allocationCount, uint64_t{0u});
+        ARU_EXPECT_EQ(inst.validationErrorCount(), uint64_t{0u});
+        ARU_EXPECT_EQ(inst.validationWarningCount(), uint64_t{0u});
+    }
+}
+
 int main() {
     return aru::test::runAllTests();
 }

@@ -112,11 +112,16 @@ target_sources(aru_renderer
             "modules/renderer/render2d/camera2d.cppm"
             "modules/renderer/render2d/texture2d.cppm"
             "modules/renderer/render2d/sprite_batch.cppm"
+            "modules/renderer/render3d/camera3d.cppm"
+            "modules/renderer/render3d/mesh.cppm"
+            "modules/renderer/render3d/renderer3d.cppm"
     PRIVATE
         "sources/renderer/graph/render_graph.cpp"
         "sources/renderer/stb_image_impl.cpp"
         "sources/renderer/render2d/texture2d.cpp"
         "sources/renderer/render2d/sprite_batch.cpp"
+        "sources/renderer/render3d/mesh.cpp"
+        "sources/renderer/render3d/renderer3d.cpp"
 )
 
 if(MSVC OR CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")

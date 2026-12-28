@@ -148,10 +148,36 @@ export namespace aru::graphics {
         Host                  = 0x00000020,
         VertexShader          = 0x00000040,
         FragmentShader        = 0x00000080,
+        EarlyFragmentTests    = 0x00000100,
+        LateFragmentTests     = 0x00000200,
         FlagMax               = 0xFFFFFFFF
     };
 
     using PipelineStageFlagBits = uint32_t;
+
+    enum class CompareOp : uint32_t {
+        Never          = 0,
+        Less           = 1,
+        Equal          = 2,
+        LessOrEqual    = 3,
+        Greater        = 4,
+        NotEqual       = 5,
+        GreaterOrEqual = 6,
+        Always         = 7
+    };
+
+    struct ClearDepthStencil {
+        float    depth{1.0f};
+        uint32_t stencil{0u};
+    };
+
+    [[nodiscard]] constexpr bool isDepthFormat(Format format) noexcept {
+        return (format == Format::D32Sfloat) || (format == Format::D24UnormS8Uint);
+    }
+
+    [[nodiscard]] constexpr bool isStencilFormat(Format format) noexcept {
+        return format == Format::D24UnormS8Uint;
+    }
 
     enum class ShaderStageFlag : uint32_t {
         None        = 0x00000000,

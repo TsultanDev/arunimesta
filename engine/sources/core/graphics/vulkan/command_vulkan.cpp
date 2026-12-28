@@ -41,6 +41,8 @@ namespace aru::graphics {
 
         static_assert(detail::toVkPipelineStageFlags2(static_cast<uint32_t>(PipelineStageFlag::VertexShader)) == VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT);
         static_assert(detail::toVkPipelineStageFlags2(static_cast<uint32_t>(PipelineStageFlag::FragmentShader)) == VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
+        static_assert(detail::toVkPipelineStageFlags2(static_cast<uint32_t>(PipelineStageFlag::EarlyFragmentTests)) == VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT);
+        static_assert(detail::toVkPipelineStageFlags2(static_cast<uint32_t>(PipelineStageFlag::LateFragmentTests)) == VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT);
 
         inline constexpr uint32_t validShaderStageMask = 0x00000007u;
 
@@ -57,6 +59,44 @@ namespace aru::graphics {
 
         [[nodiscard]] constexpr bool isRangeWithin(uint64_t totalSize, uint64_t offset, uint64_t length) noexcept {
             return (offset <= totalSize) && (length <= (totalSize - offset));
+        }
+
+        [[nodiscard]] aru::base::Result<void> buildDepthAttachmentInfo(
+            const ImageRecord*         depthRecord,
+            const DepthAttachmentDesc& depthAttachment,
+            VkExtent2D                 colorExtent,
+            VkRenderingAttachmentInfo& outDepthInfo,
+            bool&                      outHasStencil
+        ) {
+            if (depthRecord == nullptr) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Depth target image handle is invalid or expired");
+            }
+            if (!isDepthFormat(depthRecord->info.format)) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Depth target image must use a depth format");
+            }
+            if (!depthRecord->info.usage.has(ImageUsageFlag::DepthStencilAttachment)) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Depth target image must be created with ImageUsageFlag::DepthStencilAttachment");
+            }
+            if (depthRecord->nativeView == 0u) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Depth target image does not have a valid image view");
+            }
+            if (depthRecord->info.extent.width != colorExtent.width || depthRecord->info.extent.height != colorExtent.height) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Depth target extent must match color target extent");
+            }
+
+            outDepthInfo                           = VkRenderingAttachmentInfo{};
+            outDepthInfo.sType                     = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+            outDepthInfo.imageView                 = detail::uint64ToHandle<VkImageView>(depthRecord->nativeView);
+            outDepthInfo.imageLayout               = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+            outDepthInfo.resolveMode               = VK_RESOLVE_MODE_NONE;
+            outDepthInfo.loadOp                    = detail::toVkLoadOp(static_cast<uint32_t>(depthAttachment.loadOp));
+            outDepthInfo.storeOp                   = detail::toVkStoreOp(static_cast<uint32_t>(depthAttachment.storeOp));
+            outDepthInfo.clearValue.depthStencil   = VkClearDepthStencilValue{
+                .depth   = depthAttachment.clearValue.depth,
+                .stencil = depthAttachment.clearValue.stencil
+            };
+            outHasStencil = isStencilFormat(depthRecord->info.format);
+            return {};
         }
 
         [[nodiscard]] constexpr VkAccessFlags2 accessMaskForStages(aru::base::Flags<PipelineStageFlag> stages, bool isDestination) noexcept {
@@ -319,6 +359,26 @@ namespace aru::graphics {
             dstStage  = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
             dstAccess = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
         }
+        else if (oldLayout == ImageLayout::Undefined && newLayout == ImageLayout::DepthStencilAttachment) {
+            srcStage  = VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT;
+            srcAccess = VK_ACCESS_2_NONE;
+            dstStage  = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
+            dstAccess = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        }
+        else if (oldLayout == ImageLayout::DepthStencilAttachment && newLayout == ImageLayout::ShaderReadOnly) {
+            srcStage  = VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
+            srcAccess = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+            dstStage  = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+            dstAccess = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+        }
+        else if (oldLayout == ImageLayout::ShaderReadOnly && newLayout == ImageLayout::DepthStencilAttachment) {
+            srcStage  = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+            srcAccess = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+            dstStage  = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
+            dstAccess = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        }
+
+        const bool isDepth = isDepthFormat(record->info.format);
 
         VkImageMemoryBarrier2 barrier{};
         barrier.sType                           = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
@@ -331,7 +391,9 @@ namespace aru::graphics {
         barrier.srcQueueFamilyIndex             = VK_QUEUE_FAMILY_IGNORED;
         barrier.dstQueueFamilyIndex             = VK_QUEUE_FAMILY_IGNORED;
         barrier.image                           = detail::uint64ToHandle<VkImage>(record->nativeImage);
-        barrier.subresourceRange.aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT;
+        barrier.subresourceRange.aspectMask     = isDepth
+            ? detail::depthStencilAspectMask(static_cast<uint32_t>(record->info.format), true)
+            : static_cast<VkImageAspectFlags>(VK_IMAGE_ASPECT_COLOR_BIT);
         barrier.subresourceRange.baseMipLevel   = 0u;
         barrier.subresourceRange.levelCount     = 1u;
         barrier.subresourceRange.baseArrayLayer = 0u;
@@ -487,6 +549,69 @@ namespace aru::graphics {
         return {};
     }
 
+    aru::base::Result<void> handle::CommandBuffer::beginSwapchainRendering(
+        const handle::Swapchain&   swapchain,
+        uint32_t                   imageIndex,
+        const ColorAttachmentDesc& colorAttachment,
+        ImageHandle                depthTarget,
+        const DepthAttachmentDesc& depthAttachment
+    ) const {
+        if (!isValid()) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandBuffer handle is not valid");
+        }
+        if (!swapchain.isValid()) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Swapchain handle is not valid");
+        }
+        if (swapchain.baseSwapchain.ownerDeviceState != baseBuffer.ownerDeviceState) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Swapchain does not belong to the same device as the command buffer");
+        }
+
+        auto* deviceState    = static_cast<detail::DeviceNativeState*>(baseBuffer.ownerDeviceState);
+        auto* swapchainState = static_cast<detail::SwapchainNativeState*>(swapchain.baseSwapchain.nativeState);
+        if (deviceState->ownerDevicePtr == nullptr || deviceState->dispatch.cmdBeginRendering == nullptr) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Device pointer or vkCmdBeginRendering is not initialized");
+        }
+        if (imageIndex >= swapchainState->imageViews.size()) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Swapchain image view index is out of range");
+        }
+
+        auto*                     ownerDevice = static_cast<aru::graphics::Device*>(deviceState->ownerDevicePtr);
+        const ImageRecord*        depthRecord = ownerDevice->imagePool.get(depthTarget);
+        VkRenderingAttachmentInfo depthInfo{};
+        bool                      hasStencil  = false;
+        auto                      depthResult = buildDepthAttachmentInfo(depthRecord, depthAttachment, swapchainState->extent, depthInfo, hasStencil);
+        if (!depthResult) {
+            return depthResult;
+        }
+
+        VkRenderingAttachmentInfo attachmentInfo{};
+        attachmentInfo.sType       = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+        attachmentInfo.imageView   = swapchainState->imageViews[imageIndex];
+        attachmentInfo.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        attachmentInfo.resolveMode = VK_RESOLVE_MODE_NONE;
+        attachmentInfo.loadOp      = detail::toVkLoadOp(static_cast<uint32_t>(colorAttachment.loadOp));
+        attachmentInfo.storeOp     = detail::toVkStoreOp(static_cast<uint32_t>(colorAttachment.storeOp));
+
+        attachmentInfo.clearValue.color.float32[0] = colorAttachment.clearColor.r;
+        attachmentInfo.clearValue.color.float32[1] = colorAttachment.clearColor.g;
+        attachmentInfo.clearValue.color.float32[2] = colorAttachment.clearColor.b;
+        attachmentInfo.clearValue.color.float32[3] = colorAttachment.clearColor.a;
+
+        VkRenderingInfo renderingInfo{};
+        renderingInfo.sType                = VK_STRUCTURE_TYPE_RENDERING_INFO;
+        renderingInfo.renderArea.offset    = VkOffset2D{0, 0};
+        renderingInfo.renderArea.extent    = swapchainState->extent;
+        renderingInfo.layerCount           = 1u;
+        renderingInfo.viewMask             = 0u;
+        renderingInfo.colorAttachmentCount = 1u;
+        renderingInfo.pColorAttachments    = &attachmentInfo;
+        renderingInfo.pDepthAttachment     = &depthInfo;
+        renderingInfo.pStencilAttachment   = hasStencil ? &depthInfo : nullptr;
+
+        deviceState->dispatch.cmdBeginRendering(static_cast<VkCommandBuffer>(baseBuffer.nativeHandle), &renderingInfo);
+        return {};
+    }
+
     aru::base::Result<void> handle::CommandBuffer::beginRendering(ImageHandle colorTarget, const ColorAttachmentDesc& colorAttachment) const {
         if (!isValid()) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandBuffer handle is not valid");
@@ -499,11 +624,14 @@ namespace aru::graphics {
 
         auto*              ownerDevice = static_cast<aru::graphics::Device*>(deviceState->ownerDevicePtr);
         const ImageRecord* record      = ownerDevice->imagePool.get(colorTarget);
-        if (record == nullptr || record->nativeView == 0u) {
+        if (record == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Color target image handle is invalid or expired");
         }
         if (!record->info.usage.has(ImageUsageFlag::ColorAttachment)) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Color target image must be created with ImageUsageFlag::ColorAttachment");
+        }
+        if (record->nativeView == 0u) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Color target image does not have a valid image view");
         }
 
         VkRenderingAttachmentInfo attachmentInfo{};
@@ -527,6 +655,70 @@ namespace aru::graphics {
         renderingInfo.viewMask             = 0u;
         renderingInfo.colorAttachmentCount = 1u;
         renderingInfo.pColorAttachments    = &attachmentInfo;
+
+        deviceState->dispatch.cmdBeginRendering(static_cast<VkCommandBuffer>(baseBuffer.nativeHandle), &renderingInfo);
+        return {};
+    }
+
+    aru::base::Result<void> handle::CommandBuffer::beginRendering(
+        ImageHandle                colorTarget,
+        const ColorAttachmentDesc& colorAttachment,
+        ImageHandle                depthTarget,
+        const DepthAttachmentDesc& depthAttachment
+    ) const {
+        if (!isValid()) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandBuffer handle is not valid");
+        }
+
+        auto* deviceState = static_cast<detail::DeviceNativeState*>(baseBuffer.ownerDeviceState);
+        if (deviceState->ownerDevicePtr == nullptr || deviceState->dispatch.cmdBeginRendering == nullptr) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Device pointer or vkCmdBeginRendering is not initialized");
+        }
+
+        auto*              ownerDevice = static_cast<aru::graphics::Device*>(deviceState->ownerDevicePtr);
+        const ImageRecord* record      = ownerDevice->imagePool.get(colorTarget);
+        if (record == nullptr) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Color target image handle is invalid or expired");
+        }
+        if (!record->info.usage.has(ImageUsageFlag::ColorAttachment)) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Color target image must be created with ImageUsageFlag::ColorAttachment");
+        }
+        if (record->nativeView == 0u) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Color target image does not have a valid image view");
+        }
+
+        const VkExtent2D          colorExtent{record->info.extent.width, record->info.extent.height};
+        const ImageRecord*        depthRecord = ownerDevice->imagePool.get(depthTarget);
+        VkRenderingAttachmentInfo depthInfo{};
+        bool                      hasStencil  = false;
+        auto                      depthResult = buildDepthAttachmentInfo(depthRecord, depthAttachment, colorExtent, depthInfo, hasStencil);
+        if (!depthResult) {
+            return depthResult;
+        }
+
+        VkRenderingAttachmentInfo attachmentInfo{};
+        attachmentInfo.sType       = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+        attachmentInfo.imageView   = detail::uint64ToHandle<VkImageView>(record->nativeView);
+        attachmentInfo.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        attachmentInfo.resolveMode = VK_RESOLVE_MODE_NONE;
+        attachmentInfo.loadOp      = detail::toVkLoadOp(static_cast<uint32_t>(colorAttachment.loadOp));
+        attachmentInfo.storeOp     = detail::toVkStoreOp(static_cast<uint32_t>(colorAttachment.storeOp));
+
+        attachmentInfo.clearValue.color.float32[0] = colorAttachment.clearColor.r;
+        attachmentInfo.clearValue.color.float32[1] = colorAttachment.clearColor.g;
+        attachmentInfo.clearValue.color.float32[2] = colorAttachment.clearColor.b;
+        attachmentInfo.clearValue.color.float32[3] = colorAttachment.clearColor.a;
+
+        VkRenderingInfo renderingInfo{};
+        renderingInfo.sType                = VK_STRUCTURE_TYPE_RENDERING_INFO;
+        renderingInfo.renderArea.offset    = VkOffset2D{0, 0};
+        renderingInfo.renderArea.extent    = colorExtent;
+        renderingInfo.layerCount           = 1u;
+        renderingInfo.viewMask             = 0u;
+        renderingInfo.colorAttachmentCount = 1u;
+        renderingInfo.pColorAttachments    = &attachmentInfo;
+        renderingInfo.pDepthAttachment     = &depthInfo;
+        renderingInfo.pStencilAttachment   = hasStencil ? &depthInfo : nullptr;
 
         deviceState->dispatch.cmdBeginRendering(static_cast<VkCommandBuffer>(baseBuffer.nativeHandle), &renderingInfo);
         return {};

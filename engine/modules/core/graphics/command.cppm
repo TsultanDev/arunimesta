@@ -49,6 +49,12 @@ export namespace aru::graphics {
         ClearColor clearColor{0.0f, 0.0f, 0.0f, 1.0f};
     };
 
+    struct DepthAttachmentDesc {
+        LoadOp            loadOp{LoadOp::Clear};
+        StoreOp           storeOp{StoreOp::DontCare};
+        ClearDepthStencil clearValue{};
+    };
+
     namespace handle {
         class Device;
         class Queue;
@@ -140,7 +146,9 @@ export namespace aru::graphics {
             [[nodiscard]] aru::base::Result<void> copyBuffer(BufferHandle srcBuffer, BufferHandle dstBuffer, const BufferCopyRegion& region) const;
             [[nodiscard]] aru::base::Result<void> bufferBarrier(BufferHandle buffer, aru::base::Flags<PipelineStageFlag> srcStage, aru::base::Flags<PipelineStageFlag> dstStage) const;
             [[nodiscard]] aru::base::Result<void> beginSwapchainRendering(const handle::Swapchain& swapchain, uint32_t imageIndex, const ColorAttachmentDesc& colorAttachment) const;
+            [[nodiscard]] aru::base::Result<void> beginSwapchainRendering(const handle::Swapchain& swapchain, uint32_t imageIndex, const ColorAttachmentDesc& colorAttachment, ImageHandle depthTarget, const DepthAttachmentDesc& depthAttachment) const;
             [[nodiscard]] aru::base::Result<void> beginRendering(ImageHandle colorTarget, const ColorAttachmentDesc& colorAttachment) const;
+            [[nodiscard]] aru::base::Result<void> beginRendering(ImageHandle colorTarget, const ColorAttachmentDesc& colorAttachment, ImageHandle depthTarget, const DepthAttachmentDesc& depthAttachment) const;
             void                                  endRendering() const noexcept;
             void                                  setViewport(const Viewport& viewport) const noexcept;
             void                                  setScissor(const Rect2D& scissor) const noexcept;
