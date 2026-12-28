@@ -62,6 +62,7 @@ export namespace aru::render2d {
 
     class SpriteBatch {
         aru::graphics::PipelineHandle         pipeline{};
+        aru::graphics::Format                 colorFormat{aru::graphics::Format::Unknown};
         std::vector<SpriteInstanceBufferSlot> instanceBuffers{};
         std::vector<SpriteDesc>               sprites{};
         std::vector<GpuSpriteInstance>        gpuInstances{};
@@ -102,6 +103,12 @@ export namespace aru::render2d {
             void                                   drawSprite(const SpriteDesc& sprite);
             void                                   end();
             [[nodiscard]] aru::base::Result<uint32_t> flush(aru::graphics::handle::Device& device, const aru::graphics::handle::CommandBuffer& cmd, uint32_t frameSlot, aru::graphics::Extent2D targetExtent);
+            [[nodiscard]] aru::base::Result<void>     reloadPipeline(
+                aru::graphics::handle::Device&                  device,
+                std::span<const uint32_t>                       shaderSpirvWords,
+                const aru::graphics::handle::TimelineSemaphore& retireTimeline,
+                uint64_t                                        retireValue
+            );
             [[nodiscard]] uint32_t                 spriteCount() const noexcept;
             [[nodiscard]] uint32_t                 lastDrawCallCount() const noexcept;
             void                                   destroy(aru::graphics::handle::Device& device) noexcept;

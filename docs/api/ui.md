@@ -1,6 +1,6 @@
 # Referensi API UI — `aru.ui` (*Headless Core*)
 
-Dokumen ini adalah referensi API resmi untuk primary module **`aru.ui`** beserta keenam partisinya. Seluruh deklarasi, nilai default, struct, enum, dan signature di bawah mengacu langsung pada implementasi aktual **Phase 5B–7B**.
+Dokumen ini adalah referensi API resmi untuk primary module **`aru.ui`** beserta keenam partisinya. Seluruh deklarasi, nilai default, struct, enum, dan signature di bawah mengacu langsung pada implementasi aktual **Phase 5B–7C**.
 
 > **Isolasi Tooling & Konvensi Utama:**
 > - Primary module adalah **`aru.ui`** dengan namespace **`aru::ui`**, dan target CMake **`aru_ui`**.
@@ -22,7 +22,7 @@ Dokumen ini adalah referensi API resmi untuk primary module **`aru.ui`** beserta
 | `aru.ui:Layout` | [layout.cppm](../../engine/modules/ui/layout.cppm) | [layout.cpp](../../engine/sources/ui/layout.cpp) | `LayoutDirection`, `SizeMode`, `SizeSpec`, `LayoutAlign`, `LayoutNodeDesc`, `LayoutNode`, `LayoutTree` (*2-pass solver* & *water-fill*) |
 | `aru.ui:Command` | [command.cppm](../../engine/modules/ui/command.cppm) | [command.cpp](../../engine/sources/ui/command.cpp) | `CommandTypeId`, `maxCommandPayloadBytes`, `CommandPayload`, `packCommandPayload()`, `unpackCommandPayload()`, `Command`, `CommandApplyFn`, `CommandUndoFn`, `CommandHandler`, `CommandHistory` |
 | `aru.ui:Context` | [context.cppm](../../engine/modules/ui/context.cppm) | [context.cpp](../../engine/sources/ui/context.cpp) | `ActiveMenuPopup`, `UiContext` (`overlayDraws`, `closeMenuAtEndOfFrame`), `UiContextOwner`, `createUiContext()`, `handle::UiContext` (`textInputCodepoints()`) |
-| `aru.ui:Widgets` | [widgets.cppm](../../engine/modules/ui/widgets.cppm) | [widgets.cpp](../../engine/sources/ui/widgets.cpp) | `PanelDesc`, `ButtonTone`, `ButtonDesc`, `ButtonResult`, `ViewportSlotResult`, `GraphCanvasDesc`, `GraphNodeDesc`, `GraphNodeResult`, `beginPanel()`/`endPanel()`, `label()`, `separatorVertical()`/`separatorHorizontal()`/`spacer()`, `beginMenuBar()`/`endMenuBar()`/`beginMenu()`/`menuItem()`/`menuSeparator()`/`endMenu()`, `collapsingHeader()`, `searchBox()`, `button()`, `toggle()`, `sliderFloat()`, `sliderFloatRow()`, `splitter()`, `tabBar()`, `viewportSlot()`, `beginGraphCanvas()`/`graphNode()`/`graphEdge()`/`endGraphCanvas()` |
+| `aru.ui:Widgets` | [widgets.cppm](../../engine/modules/ui/widgets.cppm) | [widgets.cpp](../../engine/sources/ui/widgets.cpp) | `PanelDesc`, `ButtonTone`, `ButtonDesc`, `ButtonResult`, `ViewportSlotResult`, `PixelCanvasResult`, `GraphCanvasDesc`, `GraphNodeDesc`, `GraphNodeResult`, `beginPanel()`/`endPanel()`, `label()`, `separatorVertical()`/`separatorHorizontal()`/`spacer()`, `beginMenuBar()`/`endMenuBar()`/`beginMenu()`/`menuItem()`/`menuSeparator()`/`endMenu()`, `collapsingHeader()`, `searchBox()`, `button()`, `toggle()`, `sliderFloat()`, `sliderFloatRow()`, `splitter()`, `tabBar()`, `viewportSlot()`, `pixelCanvas()`, `beginGraphCanvas()`/`graphNode()`/`graphEdge()`/`endGraphCanvas()` |
 
 ### Grafik Impor Internal
 
@@ -545,6 +545,17 @@ struct ViewportSlotResult {
     aru::math::Vec2 localMousePos{};
 };
 
+struct PixelCanvasResult {
+    aru::math::Rect bounds{};
+    bool            hovered{false};
+    bool            pressed{false};
+    bool            held{false};
+    bool            released{false};
+    uint32_t        pixelX{0u};
+    uint32_t        pixelY{0u};
+    bool            pixelValid{false};
+};
+
 struct GraphCanvasDesc {
     aru::math::Vec2 defaultPan{};
     float           defaultZoom{1.0f};
@@ -606,6 +617,16 @@ bool tabBar(handle::UiContext& ui, std::string_view id, std::span<const std::str
     SizeSpec           height = SizeSpec::fill()
 );
 
+[[nodiscard]] PixelCanvasResult pixelCanvas(
+    handle::UiContext& ui,
+    std::string_view   id,
+    uint64_t           textureHandleId,
+    uint32_t           gridWidth,
+    uint32_t           gridHeight,
+    SizeSpec           width  = SizeSpec::fixed(160.0f),
+    SizeSpec           height = SizeSpec::fixed(160.0f)
+);
+
 void beginGraphCanvas(handle::UiContext& ui, std::string_view id, const GraphCanvasDesc& desc = {});
 [[nodiscard]] GraphNodeResult graphNode(
     handle::UiContext& ui,
@@ -640,6 +661,7 @@ void endGraphCanvas(handle::UiContext& ui);
 - **`splitter`:** Menyimpan *retained* `ratio` di `UiContext` (di-*clamp* ke `[minRatio, maxRatio]`); rasio dihitung relatif terhadap ukuran `parentRect` yang ter-cache (fallback `viewport`).
 - **`tabBar`:** Menyimpan *retained* `activeIndex` di `UiContext`; setiap tab diberi ID `combineWidgetId(id, index + 1u)`, mendukung aktivasi mouse maupun `Enter`/`Space` saat fokus, serta menggambar garis dasar `borderSubtle` dan **bottom accent bar `2px` (`theme().accentPrimary`)** pada tab aktif.
 - **`viewportSlot`:** Mendaftarkan area `DrawPrimitiveKind::ViewportTexture` dengan `resourceHandleId = textureHandleId` serta mengembalikan `localMousePos` relatif terhadap sudut kiri-atas slot.
+- **`pixelCanvas` *(Phase 7C)*:** Kanvas piksel **100% GPU-agnostic** untuk *micro-editor* berbasis grid (`gridWidth × gridHeight`). Menggambar latar `theme.bgCanvas`, memancarkan `DrawPrimitiveKind::ViewportTexture` (`p0 = {0, 0}`, `p1 = {1, 1}`, `resourceHandleId = textureHandleId`) bila `textureHandleId != 0u`, border fokus/hover, serta **border sel hover** (`theme.accentHover`, terklip ke `nodeIdx`) ketika `hovered && pixelValid`. Memetakan posisi mouse lokal ke koordinat integer `(pixelX, pixelY)` yang di-clamp aman (tahan NaN/Inf) dan mengembalikan flag siklus interaksi `pressed`/`held`/`released` agar pemanggil dapat menggabungkan satu sapuan drag menjadi satu transaksi Undo.
 - **`beginGraphCanvas` / `graphNode` / `graphEdge` / `endGraphCanvas`:**
   - `beginGraphCanvas` memancarkan primitif latar **`DrawPrimitiveKind::DotGrid`** (`p0 = state.pan`, `p1 = {20.0f * state.zoom, 1.25f}`, `color = theme.borderSubtle`).
   - *Zoom* via scroll wheel di-*clamp* ke `[0.25f, 4.0f]`.
@@ -739,7 +761,7 @@ int main() {
 
 ## 9. Status Verifikasi
 
-Unit test [tests/ui_tests.cpp](../../tests/ui_tests.cpp) (`aru_ui_tests`) terverifikasi **11/11 PASS** (100% ***headless*** tanpa window maupun GPU):
+Unit test [tests/ui_tests.cpp](../../tests/ui_tests.cpp) (`aru_ui_tests`) terverifikasi **12/12 PASS** (100% ***headless*** tanpa window maupun GPU):
 
 1. `ui.WidgetId and TextMetrics`
 2. `ui.TextMetrics proportional measurement`
@@ -752,6 +774,7 @@ Unit test [tests/ui_tests.cpp](../../tests/ui_tests.cpp) (`aru_ui_tests`) terver
 9. `ui.MenuBar popup overlay, Z-order, click-through guard, and dismissal`
 10. `ui.CollapsingHeader, SearchBox, SliderFloatRow, DotGrid, and colored GraphNode`
 11. `ui.graphNode subtitle and clicked edge` *(Phase 7B)*
+12. `ui.pixelCanvas coordinate mapping, drag, and hover border` *(Phase 7C)*
 
 Seluruh tipe utama diverifikasi dengan `static_assert`: `PinnedDataClass<UiContext>` serta `!std::is_polymorphic_v<...>` pada `WidgetId`, `Color`, `UiDrawCommand`, `TextMetrics`, `ThemeTokens`, `SizeSpec`, `LayoutNodeDesc`, `LayoutNode`, `LayoutTree`, `CommandPayload`, `Command`, `CommandHandler`, `CommandHistory`, `UiContext`, dan `handle::UiContext`.
 

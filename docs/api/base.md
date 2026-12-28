@@ -504,7 +504,7 @@ int main() {
 }
 ```
 
-Contoh lengkap yang terkompilasi dan diuji pada repo dapat dilihat di [apps/sandbox/main.cpp](../../apps/sandbox/main.cpp) dan [tests/core_base_tests.cpp](../../tests/core_base_tests.cpp).
+Contoh lengkap yang terkompilasi dan diuji pada repo dapat dilihat di [apps/sandbox/sources/main.cpp](../../apps/sandbox/sources/main.cpp) dan [tests/core_base_tests.cpp](../../tests/core_base_tests.cpp).
 
 ---
 

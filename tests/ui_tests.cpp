@@ -1071,6 +1071,118 @@ ARU_TEST("ui.graphNode subtitle and clicked edge") {
     ARU_EXPECT(!nodeRes.clicked);
 }
 
+ARU_TEST("ui.pixelCanvas coordinate mapping, drag, and hover border") {
+    auto ownerResult = createUiContext(darkDefaultTheme());
+    ARU_EXPECT(ownerResult.has_value());
+    if (!ownerResult.has_value()) {
+        return;
+    }
+    UiContextOwner             owner = std::move(ownerResult.value());
+    aru::ui::handle::UiContext ui{*owner};
+
+    const Rect        viewport{0.0f, 0.0f, 400.0f, 300.0f};
+    uint64_t          textureId = 777u;
+    PixelCanvasResult canvasRes{};
+
+    const auto buildFrame = [&](std::span<const Event> events) {
+        ui.feedEvents(events);
+        ui.beginFrame(viewport, 0.016f);
+        canvasRes = pixelCanvas(ui, "TestPixelCanvas", textureId, 16u, 16u, SizeSpec::fixed(160.0f), SizeSpec::fixed(160.0f));
+        ui.endFrame();
+    };
+
+    // Frame 1: cache bounds and verify ViewportTexture emitted with resourceHandleId == 777u.
+    buildFrame({});
+    const auto cachedRect = ui.findWidgetRect(makeWidgetId("TestPixelCanvas"));
+    ARU_EXPECT(cachedRect.has_value());
+    if (!cachedRect.has_value()) {
+        return;
+    }
+    ARU_EXPECT(approxRect(*cachedRect, Rect{0.0f, 0.0f, 160.0f, 160.0f}));
+
+    bool foundViewportTex = false;
+    for (const UiDrawCommand& cmd : ui.drawCommands()) {
+        if (cmd.kind == DrawPrimitiveKind::ViewportTexture && cmd.resourceHandleId == 777u) {
+            foundViewportTex = true;
+            ARU_EXPECT(approxRect(cmd.bounds, *cachedRect));
+            break;
+        }
+    }
+    ARU_EXPECT(foundViewportTex);
+
+    // Hover inside cell (3, 5): cell size = 10x10 => center at (35, 55).
+    const std::array<Event, 1> hoverCell{{
+        {.type = EventType::MouseMoved, .mouseX = 35, .mouseY = 55}
+    }};
+    buildFrame(hoverCell);
+    ARU_EXPECT(canvasRes.hovered);
+    ARU_EXPECT(canvasRes.pixelValid);
+    ARU_EXPECT_EQ(canvasRes.pixelX, 3u);
+    ARU_EXPECT_EQ(canvasRes.pixelY, 5u);
+    ARU_EXPECT(!canvasRes.pressed);
+    ARU_EXPECT(!canvasRes.held);
+    ARU_EXPECT(!canvasRes.released);
+
+    bool foundHoverBorder = false;
+    const Rect expectedCellRect{30.0f, 50.0f, 10.0f, 10.0f};
+    for (const UiDrawCommand& cmd : ui.drawCommands()) {
+        if (cmd.kind == DrawPrimitiveKind::Border &&
+            cmd.color == ui.theme().accentHover &&
+            approxRect(cmd.bounds, expectedCellRect)) {
+            foundHoverBorder = true;
+            break;
+        }
+    }
+    ARU_EXPECT(foundHoverBorder);
+
+    // Left-press inside cell (3, 5).
+    const std::array<Event, 1> pressLeft{{
+        {.type = EventType::MouseButtonDown, .mouseButton = MouseButton::Left}
+    }};
+    buildFrame(pressLeft);
+    ARU_EXPECT(canvasRes.pressed);
+    ARU_EXPECT(canvasRes.held);
+    ARU_EXPECT(canvasRes.pixelValid);
+    ARU_EXPECT_EQ(canvasRes.pixelX, 3u);
+    ARU_EXPECT_EQ(canvasRes.pixelY, 5u);
+
+    // Drag outside right/bottom edge while held -> clamped to (15, 15).
+    const std::array<Event, 1> dragOutside{{
+        {.type = EventType::MouseMoved, .mouseX = 240, .mouseY = 260}
+    }};
+    buildFrame(dragOutside);
+    ARU_EXPECT(!canvasRes.hovered);
+    ARU_EXPECT(!canvasRes.pressed);
+    ARU_EXPECT(canvasRes.held);
+    ARU_EXPECT(!canvasRes.released);
+    ARU_EXPECT(canvasRes.pixelValid);
+    ARU_EXPECT_EQ(canvasRes.pixelX, 15u);
+    ARU_EXPECT_EQ(canvasRes.pixelY, 15u);
+
+    // Release outside -> released == true, remains valid at clamped (15, 15).
+    const std::array<Event, 1> releaseLeft{{
+        {.type = EventType::MouseButtonUp, .mouseButton = MouseButton::Left}
+    }};
+    buildFrame(releaseLeft);
+    ARU_EXPECT(canvasRes.released);
+    ARU_EXPECT(!canvasRes.held);
+    ARU_EXPECT(canvasRes.pixelValid);
+    ARU_EXPECT_EQ(canvasRes.pixelX, 15u);
+    ARU_EXPECT_EQ(canvasRes.pixelY, 15u);
+
+    // Verify textureHandleId == 0u omits ViewportTexture cleanly.
+    textureId = 0u;
+    buildFrame({});
+    bool foundAnyViewportTex = false;
+    for (const UiDrawCommand& cmd : ui.drawCommands()) {
+        if (cmd.kind == DrawPrimitiveKind::ViewportTexture) {
+            foundAnyViewportTex = true;
+            break;
+        }
+    }
+    ARU_EXPECT(!foundAnyViewportTex);
+}
+
 int main() {
     return aru::test::runAllTests();
 }

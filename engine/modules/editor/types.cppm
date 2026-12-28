@@ -1,4 +1,5 @@
 module;
+#include <array>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -10,6 +11,7 @@ import aru.core;
 import aru.renderer;
 import aru.engine;
 import aru.ui;
+import :SpriteMicroEditor;
 
 export namespace aru::editor {
     enum class EditorLayerMode : uint32_t {
@@ -118,6 +120,8 @@ export namespace aru::editor {
     inline constexpr aru::ui::CommandTypeId cmdConnectBehaviorNodes    = 16u;
     inline constexpr aru::ui::CommandTypeId cmdDisconnectBehaviorNodes = 17u;
     inline constexpr aru::ui::CommandTypeId cmdUpdateBehaviorNode      = 18u;
+    inline constexpr aru::ui::CommandTypeId cmdPaintSpriteStroke       = 19u;
+    inline constexpr aru::ui::CommandTypeId cmdSetEntityMaterial       = 20u;
 
     struct EntityTransformRecord {
         uint64_t                        entityUid{0u};
@@ -160,6 +164,33 @@ export namespace aru::editor {
         aru::engine::BehaviorNode newNode{};
     };
 
+    struct SpriteStrokeRecord {
+        uint32_t              oldWidth{16u};
+        uint32_t              oldHeight{16u};
+        std::vector<uint32_t> oldPixels{};
+        uint32_t              newWidth{16u};
+        uint32_t              newHeight{16u};
+        std::vector<uint32_t> newPixels{};
+    };
+
+    struct EntityMaterialRecord {
+        uint64_t        entityUid{0u};
+        aru::math::Vec4 oldColor{};
+        aru::math::Vec4 oldRimColor{};
+        float           oldRimPower{3.0f};
+        aru::math::Vec4 newColor{};
+        aru::math::Vec4 newRimColor{};
+        float           newRimPower{3.0f};
+    };
+
+    struct ShaderHotReloadEntry {
+        std::string name{};
+        std::string status{"Ready"};
+        std::string lastDiagnostic{};
+        bool        ok{true};
+        uint32_t    reloadCount{0u};
+    };
+
     struct EditorWorkspaceState {
         EditorLayerMode                         layerMode{EditorLayerMode::Creator};
         TargetBuildProfile                      targetProfile{TargetBuildProfile::Portable};
@@ -175,8 +206,11 @@ export namespace aru::editor {
         bool                                    hasIconTexture{false};
         bool                                    secPlaybackOpen{true};
         bool                                    secTransformOpen{true};
+        bool                                    secMaterialOpen{true};
         bool                                    secGraphicsOpen{true};
         bool                                    secBehaviorOpen{true};
+        bool                                    spriteStrokeActive{false};
+        bool                                    autoWatchShaders{false};
         float                                   triangleSpeed{1.0f};
         float                                   triangleScale{1.0f};
         float                                   leftSplitRatio{0.22f};
@@ -191,10 +225,16 @@ export namespace aru::editor {
         uint32_t                                draggingGizmoAxis{0u};
         uint32_t                                selectedBehaviorNodeId{0u};
         uint32_t                                pendingLinkFromNodeId{0u};
+        uint32_t                                spriteStrokeStartW{16u};
+        uint32_t                                spriteStrokeStartH{16u};
         float                                   gizmoDragStartParam{0.0f};
         aru::engine::TransformComponent         gizmoDragStartTransform{};
         aru::engine::Scene                      scene{};
         aru::engine::EntityId                   selectedEntity{};
+        SpritePixelCanvas                       spriteCanvas{};
+        std::string                             spriteExportPath{"sprite_custom.png"};
+        std::vector<uint32_t>                   spriteStrokeStartPixels{};
+        std::array<ShaderHotReloadEntry, 5>     shaderStatuses{};
         std::string                             sceneName{"Default Showcase"};
         std::string                             activeScenePath{"scene_default.arucsn"};
         std::string                             previewSnapshotArucsn{};
@@ -205,6 +245,8 @@ export namespace aru::editor {
         std::vector<BehaviorNodeSnapshotRecord> behaviorNodeUndoRecords{};
         std::vector<BehaviorEdgeRecord>         behaviorEdgeUndoRecords{};
         std::vector<BehaviorNodeEditRecord>     behaviorEditUndoRecords{};
+        std::vector<SpriteStrokeRecord>         spriteUndoRecords{};
+        std::vector<EntityMaterialRecord>       materialUndoRecords{};
         std::string                             sceneSearchFilter{};
         aru::renderer::RenderGraph              renderGraph{};
         aru::render3d::Camera3D                 camera3D{};

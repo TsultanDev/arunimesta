@@ -95,7 +95,7 @@ Kata **`core`** hanya dipakai untuk **folder** (`engine/modules/core/`, `engine/
 | `aru.renderer` | `aru.renderer:render3d.MeshPass` | `aru::render3d` | Renderer 3D (menghindari identifier angka `3d`) |
 | `aru.engine` | `aru.engine:App`, `:Scene`, `:Serializer`, `:Asset` | `aru::engine` | *Step-based loop* (`StepApp`/`FixedStepClock`), Sparse-Set ECS (`Scene`), serializer `ARUCSN 1`, `AssetRegistry` — **Phase 7A live** |
 | `aru.ui` *(opsional)* | `aru.ui:Context` | `aru::ui` | Tooling UI *headless* (state, layout, widget, `ThemeTokens`, `UiDrawList`) — **di luar facade `aru`** |
-| `aru.editor` *(opsional)* | `aru.editor:Types`, `:ViewportInteraction`, `:Workspace` | `aru::editor` | *Modular Workspace Shell* (`Creator`/`Builder`/`Systems`, ray-picking & gizmo 3D/2D, *Command Bus*, Undo/Redo ECS) — **di luar facade `aru`** |
+| `aru.editor` *(opsional)* | `aru.editor:Types`, `:SpriteMicroEditor`, `:ViewportInteraction`, `:Workspace` | `aru::editor` | *Modular Workspace Shell* (`Creator`/`Builder`/`Systems`, *Sprite Micro-Editor*, ray-picking & gizmo 3D/2D, *Command Bus*, Undo/Redo ECS & material) — **di luar facade `aru`** |
 | `aru` | `export module aru;` | — | Facade runtime live yang hanya me-re-export `aru.core`, `aru.renderer`, `aru.engine` (**0 byte** `aru.ui`/`aru.editor`) |
 
 ### Alur Factory → Product Tanpa Siklus Impor
@@ -310,7 +310,7 @@ Referensi API lengkap tersedia di [docs/api/windowing.md](api/windowing.md).
 - **Dynamic Function Loader:** Memuat `vulkan-1.dll` (Windows) / `libvulkan.so.1` (Linux) lewat `aru::windowing::DynLib`, lalu me-resolve fungsi global, instance, dan device tanpa menautkan `vulkan-1.lib`.
 - **Dynamic Rendering (Vulkan 1.3):** Tanpa `VkRenderPass` dan `VkFramebuffer` legacy; pass rendering dideklarasikan langsung saat recording command buffer.
 - **Synchronization2 (Vulkan 1.3):** Menggunakan pipeline barrier2 dan `vkQueueSubmit2` agar transisi layout dan dependency memory lebih jelas serta minim bug.
-- **Timeline Semaphores:** Pelacakan kemajuan GPU lintas frame untuk *frames-in-flight* dan *deferred destruction* resource GPU.
+- **Timeline Semaphores:** Pelacakan kemajuan GPU lintas frame untuk *frames-in-flight*, *deferred destruction* resource GPU, serta *safe pipeline hot-swap* via `deferDestroyPipeline` (pipeline baru dikompilasi penuh terlebih dahulu; pipeline lama dipensiunkan setelah nilai timeline tercapai dan tetap utuh bila kompilasi gagal).
 - **Buffer Device Address & Descriptor Indexing / Bindless (bertahap Phase 4–5):** Mengurangi overhead binding descriptor saat jumlah sprite/mesh meningkat.
 - **Validation Layers (Debug Build):** Aktif otomatis pada konfigurasi Debug jika tersedia di Vulkan SDK; target kualitas wajib **0 validation errors**.
 
@@ -351,10 +351,15 @@ arunimesta/
 │       ├── renderer.md             # Referensi API aru.renderer (RenderGraph, render2d, render3d)
 │       ├── engine.md               # Referensi API aru.engine (App, Scene, Serializer, Asset — Phase 7A)
 │       ├── ui.md                   # Referensi API aru.ui (opsional, headless)
-│       └── editor.md               # Referensi API aru.editor (Types, ViewportInteraction, Workspace)
+│       └── editor.md               # Referensi API aru.editor (Types, SpriteMicroEditor, ViewportInteraction, Workspace)
 ├── engine/                         # Library runtime (`aru.core`, `aru.renderer`, `aru.engine`, `aru`) + tooling opsional (`aru.ui`, `aru.editor`)
 │   ├── CMakeLists.txt
-│   ├── modules/
+│   ├── headers/                    # Header internal privat non-publik (isolasi OS/GPU/third-party)
+│   │   ├── core/
+│   │   │   ├── windowing/win32/    # win32_internal.hpp
+│   │   │   └── graphics/vulkan/    # vulkan_internal.hpp, vma_internal.hpp
+│   │   └── renderer/               # stb_image_bridge.hpp
+│   ├── modules/                    # Module interface units (.cppm)
 │   │   ├── aru.cppm                # export module aru; (facade runtime publik: aru.core, aru.renderer, aru.engine — 0 byte tooling)
 │   │   ├── core/
 │   │   │   ├── lib.cppm            # export module aru.core;
@@ -363,24 +368,28 @@ arunimesta/
 │   │   │   ├── windowing/          # aru.core:windowing.*
 │   │   │   └── graphics/           # aru.core:graphics.*
 │   │   ├── renderer/               # aru.renderer:*
-│   │   ├── engine/                 # aru.engine:* (App, Scene, Serializer, Asset)
+│   │   ├── engine/                 # aru.engine:* (App, Behavior, Scene, Serializer, Asset)
 │   │   ├── ui/                     # (opsional) aru.ui:* — di luar facade aru
-│   │   └── editor/                 # (opsional) aru.editor:* (Types, ViewportInteraction, Workspace) — di luar facade aru
+│   │   └── editor/                 # (opsional) aru.editor:* (Types, SpriteMicroEditor, ViewportInteraction, Workspace) — di luar facade aru
 │   └── sources/                    # Implementation units (.cpp)
 │       ├── core/
 │       │   ├── base/
-│       │   ├── math/
 │       │   ├── windowing/
 │       │   │   └── win32/          # Backend Win32 Unicode (...W)
 │       │   └── graphics/
 │       │       └── vulkan/         # Backend Vulkan 1.3/1.4 & VMA
-│       ├── renderer/               # Implementasi aru.renderer
-│       ├── engine/                 # Implementasi aru.engine (app, scene, serializer, asset)
+│       ├── renderer/               # Implementasi aru.renderer & stb_image_impl.cpp
+│       ├── engine/                 # Implementasi aru.engine (app, behavior, scene, serializer, asset)
 │       ├── ui/                     # (opsional) Implementasi aru.ui
-│       └── editor/                 # (opsional) Implementasi aru.editor (viewport_interaction, workspace)
+│       └── editor/                 # (opsional) Implementasi aru.editor (sprite_micro_editor, viewport_interaction, workspace)
 ├── apps/
-│   ├── sandbox/                    # Executable demo & smoke test runtime
-│   └── editor/                     # (Phase 5C+) aru_editor.exe — host GUI Editor
+│   ├── sandbox/                    # Executable demo & smoke test runtime (0 byte tooling)
+│   │   ├── CMakeLists.txt
+│   │   └── sources/                # main.cpp
+│   └── editor/                     # aru_editor.exe — host GUI Editor
+│       ├── CMakeLists.txt
+│       ├── headers/                # font_ttf.hpp, font8x16.hpp, png_exporter.hpp, process_launcher.hpp, shader_compiler.hpp
+│       └── sources/                # main.cpp, stb_truetype_impl.cpp, stb_image_write_impl.cpp
 ├── tests/                          # Automated unit tests
 ├── shaders/                        # Source shader Slang (.slang -> SPIR-V / multi-target)
 └── assets/                         # Aset & logo proyek
@@ -403,4 +412,4 @@ arunimesta/
 - [api/renderer.md](api/renderer.md) — Referensi API `aru.renderer` (`RenderGraph`, `render2d.*`, `render3d.*`)
 - [api/engine.md](api/engine.md) — Referensi API `aru.engine` (`App`, `Scene`, `Serializer`, `Asset` — Phase 7A)
 - [api/ui.md](api/ui.md) — Referensi API `aru.ui` (opsional, *headless*)
-- [api/editor.md](api/editor.md) — Referensi API `aru.editor` (`Types`, `ViewportInteraction`, `Workspace`)
+- [api/editor.md](api/editor.md) — Referensi API `aru.editor` (`Types`, `SpriteMicroEditor`, `ViewportInteraction`, `Workspace`)

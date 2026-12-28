@@ -1,6 +1,6 @@
 # Blueprint Alur Aplikasi — Arunimesta Engine
 
-Dokumen ini menetapkan alur aplikasi resmi (**Opsi 1 *Flow-First*** + **Opsi C *Hybrid Execution***) untuk **Arunimesta Engine** dan **`aru_editor.exe`** sejak **Phase 7B**. Seluruh simbol, nama tombol, menu, path sementara, dan mekanisme isolasi proses di bawah mengacu langsung pada implementasi aktual di `aru.engine`, `aru.editor`, [apps/editor/main.cpp](../apps/editor/main.cpp), [apps/editor/process_launcher.hpp](../apps/editor/process_launcher.hpp), dan [apps/sandbox/main.cpp](../apps/sandbox/main.cpp).
+Dokumen ini menetapkan alur aplikasi resmi (**Opsi 1 *Flow-First*** + **Opsi C *Hybrid Execution***) untuk **Arunimesta Engine** dan **`aru_editor.exe`** sejak **Phase 7B** (diperluas pada **Phase 7C**). Seluruh simbol, nama tombol, menu, path sementara, dan mekanisme isolasi proses di bawah mengacu langsung pada implementasi aktual di `aru.engine`, `aru.editor`, [apps/editor/sources/main.cpp](../apps/editor/sources/main.cpp), [apps/editor/headers/process_launcher.hpp](../apps/editor/headers/process_launcher.hpp), [apps/editor/headers/shader_compiler.hpp](../apps/editor/headers/shader_compiler.hpp), dan [apps/sandbox/sources/main.cpp](../apps/sandbox/sources/main.cpp).
 
 ---
 
@@ -47,7 +47,7 @@ Arunimesta memilih strategi eksekusi berdasarkan lapisan agar tetap ringan tanpa
 | Lapisan / Fitur | Model Eksekusi | Waktu Kompilasi Ulang | Implikasi Performa & Keamanan |
 | :--- | :--- | :--- | :--- |
 | **Core, RHI Vulkan, `aru.renderer`, `aru.engine`, ECS** | **Compiled Native C++23 Modules** | Saat build CMake/Ninja | Zero exceptions, zero `virtual`/RTTI/`std::function`, *cache-friendly* Sparse-Set ECS |
-| **Shader GPU (`.slang`)** | **Compiled ke SPIR-V 1.6** (`slangc` via `aru_shaders`) | Saat build (target *Shader Hot-Reload* di Phase 7C) | Divalidasi `spirv-val --target-env vulkan1.3`; aman diganti lewat *deferred destruction* |
+| **Shader GPU (`.slang`)** | **Compiled ke SPIR-V 1.6** (`slangc` via `aru_shaders` & *live hot-reload*) | Saat build atau *hot-reload* langsung di editor (**Phase 7C**) | Divalidasi `spirv-val --target-env vulkan1.3`; `slangc` → `AssetRegistry` → `deferDestroyPipeline()` berbasis `TimelineSemaphore` menjaga pipeline lama tetap utuh bila kompilasi gagal |
 | **`Visual Behavior` (`BehaviorGraph`)** | ***Data-Driven Evaluator*** (`evaluateBehaviorStep()`, zero-virtualism) | **0 ms** (langsung aktif di `Preview` maupun `Play Scene`) | Dievaluasi lewat `switch` di atas `BehaviorNodeKind` + BFS pada DAG bebas siklus; mendukung Undo/Redo & serialisasi `.arucsn` |
 | **Gameplay Khusus (`Builder` / `Systems`)** | **Compiled C++23 Modules** menautkan `aru` | Build proyek game C++23 | Akses penuh tanpa batas ke `aru.core`, `aru.renderer`, dan `aru.engine` (*No Ceiling*) |
 
@@ -95,14 +95,18 @@ Arunimesta menjaga satu jendela editor yang sama namun menyesuaikan panel untuk 
 
 ---
 
-## 6. Milestone Alur Berikutnya
+## 6. Fitur *Authoring* & Iterasi Cepat (**Implemented in Phase 7C**)
 
-Setelah alur inti **Opsi 1 + Opsi C** stabil di Phase 7B, peningkatan berikutnya direncanakan bertahap sesuai [roadmap.md](roadmap.md):
+Alur **Opsi 1 + Opsi C** kini diperkaya langsung di dalam `aru_editor.exe` tanpa restart aplikasi:
+
+- ***Sprite Micro-Editor* (`Creator -> Sprite Micro-Editor`):** *Implemented in Phase 7C.* Kanvas piksel *headless* (`aru.editor:SpriteMicroEditor`, widget `aru::ui::pixelCanvas()`) mendukung ukuran **`8×8`**, **`16×16`**, dan **`32×32`**, palet 12 warna, tool `Brush`, `Erase`, `MirrorX`, `Fill`, dan `Clear` dengan Undo/Redo per sapuan (`cmdPaintSpriteStroke = 19u`), **sinkronisasi langsung ke tekstur GPU bindless** (`Use 2D`), serta **ekspor PNG** (`Export PNG` via [apps/editor/headers/png_exporter.hpp](../apps/editor/headers/png_exporter.hpp) & `stb_image_write_impl.cpp` yang terisolasi ketat di `apps/editor`).
+- ***3D Material Authoring* (`Inspector -> Material`):** *Implemented in Phase 7C.* Menyunting warna dasar (`White`/`Cyan`/`Gold`/`Coral`/`Green`/`Slate`) dan `Rim Power` (`0.5..8.0`) untuk `MeshRendererComponent` dengan Undo/Redo (`cmdSetEntityMaterial = 20u`) dan integrasi *dirty flag* (`*`).
+- ***Live Shader Hot-Reload* (`Builder -> Shaders` & `Assets -> Reload Shaders`):** *Implemented in Phase 7C.* Mendukung reload manual (**`Reload Shaders`**) maupun pemantauan otomatis (**`Auto-Watch`**, interval polling `0.5s`) menggunakan alur **`slangc` → `AssetRegistry::loadSync()` → `reloadPipelines()` / `reloadPipeline()` → `deferDestroyPipeline()`** (`TimelineSemaphore`). Pipeline baru dikompilasi penuh terlebih dahulu; bila gagal, diagnostik tersanitasi ditampilkan di `Builder -> Shaders` sementara pipeline lama tetap berjalan aman.
+
+### Milestone Alur Berikutnya
 
 - **`Project Hub`:** Layar pembuka ringkas untuk memilih, membuat, atau membuka proyek `.arucsn`/folder aset sebelum masuk ke ruang kerja editor.
-- ***In-Engine Micro-Editors* (Phase 7C):** Editor kecil pasang-lepas (seperti *Sprite Micro-Editor* `8×8`/`16×16` dan blockout/material sederhana) langsung di dock bawah.
-- ***Live Shader Hot-Reload* (Phase 7C):** Watcher file `.slang` yang mengompilasi ulang SPIR-V dan mengganti pipeline secara aman menggunakan *deferred destruction* berbasis `TimelineSemaphore`.
-- ***UI Visual Polish Pass* (setelah alur inti matang):** Penyempurnaan kenyamanan visual, shortcut keyboard tambahan, dan konsistensi tipografi/ikon setelah seluruh alur kerja utama terverifikasi stabil.
+- ***UI Visual Polish Pass* (opsional, Phase 7D+):** Penyempurnaan kenyamanan visual, shortcut keyboard tambahan, dan konsistensi tipografi/ikon setelah demo game mini berjalan stabil.
 
 ---
 
@@ -116,5 +120,5 @@ Setelah alur inti **Opsi 1 + Opsi C** stabil di Phase 7B, peningkatan berikutnya
 - [Referensi API Editor](api/editor.md) — `PreviewState`, `RuntimeProcessLauncher`, & command `cmdAddBehaviorNode`..`cmdUpdateBehaviorNode`
 - [Referensi API UI](api/ui.md) — `GraphNodeDesc::subtitle` & `GraphNodeResult::clicked`
 - [Panduan Build](building.md) — Target `aru_editor`, `aru_sandbox`, & `ARU_RUNTIME_EXECUTABLE`
-- [Roadmap Phase 0–7](roadmap.md) — Status Phase 7B & rencana Phase 7C–7D
+- [Roadmap Phase 0–7](roadmap.md) — Status Phase 7C & rencana Phase 7D
 - [README.md](../README.md) — Ringkasan proyek & perintah cepat

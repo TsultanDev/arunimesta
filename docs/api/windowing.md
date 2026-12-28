@@ -26,7 +26,7 @@ Seluruh lima partisi di bawah diekspor ulang oleh [engine/modules/core/lib.cppm]
 | `aru.core:windowing.Context` | `aru::windowing` | [context.cppm](../../engine/modules/core/windowing/context.cppm) | [context_win32.cpp](../../engine/sources/core/windowing/win32/context_win32.cpp) | `Context`, `ContextOwner`, `createContext()`, `handle::Context` |
 
 Helper privat khusus backend Win32 (hanya di-`#include` pada Global Module Fragment di `win32/*.cpp`, **tidak** diekspor ke modul mana pun):
-- [engine/sources/core/windowing/win32/win32_internal.hpp](../../engine/sources/core/windowing/win32/win32_internal.hpp) — mendefinisikan `UNICODE`, `_UNICODE`, `WIN32_LEAN_AND_MEAN`, `NOMINMAX`, meng-include `<windows.h>`, menyediakan `aru::windowing::win32::utf8ToWide(std::string_view)`, serta mendeklarasikan prosedur jendela `extern "C" aruWin32WindowProc`.
+- [engine/headers/core/windowing/win32/win32_internal.hpp](../../engine/headers/core/windowing/win32/win32_internal.hpp) — mendefinisikan `UNICODE`, `_UNICODE`, `WIN32_LEAN_AND_MEAN`, `NOMINMAX`, meng-include `<windows.h>`, menyediakan `aru::windowing::win32::utf8ToWide(std::string_view)`, serta mendeklarasikan prosedur jendela `extern "C" aruWin32WindowProc`.
 
 Pada [engine/CMakeLists.txt](../../engine/CMakeLists.txt), seluruh `win32/*.cpp` dipilih secara *compile/link-time* di dalam blok `if(WIN32)` dan ditautkan ke pustaka sistem `PRIVATE user32`.
 
@@ -697,7 +697,7 @@ int main() {
 }
 ```
 
-Contoh lengkap yang dikompilasi dan diuji pada repositori tersedia di [apps/sandbox/main.cpp](../../apps/sandbox/main.cpp) dan [tests/core_windowing_tests.cpp](../../tests/core_windowing_tests.cpp).
+Contoh lengkap yang dikompilasi dan diuji pada repositori tersedia di [apps/sandbox/sources/main.cpp](../../apps/sandbox/sources/main.cpp) dan [tests/core_windowing_tests.cpp](../../tests/core_windowing_tests.cpp).
 
 ---
 

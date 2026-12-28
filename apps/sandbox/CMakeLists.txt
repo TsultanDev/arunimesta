@@ -1,5 +1,5 @@
 add_executable(aru_sandbox
-    "main.cpp"
+    "sources/main.cpp"
 )
 
 add_dependencies(aru_sandbox aru_shaders)

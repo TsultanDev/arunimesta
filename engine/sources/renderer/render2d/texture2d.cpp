@@ -9,7 +9,7 @@ module;
 #include <string_view>
 #include <utility>
 
-#include "../stb_image_bridge.hpp"
+#include "stb_image_bridge.hpp"
 
 module aru.renderer;
 

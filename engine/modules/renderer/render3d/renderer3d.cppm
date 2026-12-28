@@ -116,6 +116,12 @@ export namespace aru::render3d {
         uint32_t                  initialDrawCapacity{256u};
     };
 
+    struct Renderer3DReloadDesc {
+        std::span<const uint32_t> meshSpirvWords{};
+        std::span<const uint32_t> gridSpirvWords{};
+        std::span<const uint32_t> gizmoSpirvWords{};
+    };
+
     namespace handle {
         class Renderer3D;
     }
@@ -130,6 +136,8 @@ export namespace aru::render3d {
         aru::graphics::PipelineHandle wireframeMeshPipeline{};
         aru::graphics::PipelineHandle gridPipeline{};
         aru::graphics::PipelineHandle gizmoPipeline{};
+        aru::graphics::Format         colorFormat{aru::graphics::Format::Unknown};
+        aru::graphics::Format         depthFormat{aru::graphics::Format::Unknown};
         aru::graphics::BufferHandle   gizmoVertexBuffer{};
         uint64_t                      gizmoVertexBufferAddress{0u};
         uint32_t                      gizmoVertexCount{0u};
@@ -177,6 +185,12 @@ export namespace aru::render3d {
             [[nodiscard]] aru::base::Result<uint32_t> flushMeshes(aru::graphics::handle::Device& device, const aru::graphics::handle::CommandBuffer& cmd, uint32_t frameSlot, aru::graphics::Extent2D targetExtent, bool wireframe = false);
             [[nodiscard]] aru::base::Result<uint32_t> flushGrid(const aru::graphics::handle::CommandBuffer& cmd, uint32_t frameSlot, aru::graphics::Extent2D targetExtent, const Grid3DDesc& gridDesc = {});
             [[nodiscard]] aru::base::Result<uint32_t> flushGizmo(const aru::graphics::handle::CommandBuffer& cmd, uint32_t frameSlot, aru::graphics::Extent2D targetExtent, const Gizmo3DDesc& gizmoDesc = {});
+            [[nodiscard]] aru::base::Result<void>     reloadPipelines(
+                aru::graphics::handle::Device&                  device,
+                const Renderer3DReloadDesc&                     desc,
+                const aru::graphics::handle::TimelineSemaphore& retireTimeline,
+                uint64_t                                        retireValue
+            );
             [[nodiscard]] bool                        isWireframeSupported() const noexcept;
             [[nodiscard]] uint32_t                    queuedMeshCount() const noexcept;
             [[nodiscard]] uint32_t                    lastMeshDrawCalls() const noexcept;

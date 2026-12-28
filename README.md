@@ -8,7 +8,7 @@
 <img src="https://img.shields.io/badge/CMake-3.28%2B-064F8C.svg" alt="CMake 3.28+">
 <img src="https://img.shields.io/badge/Vulkan-1.3%2F1.4-AC162C.svg" alt="Vulkan 1.3/1.4">
 <img src="https://img.shields.io/badge/Platform-Windows%20x64-lightgrey.svg" alt="Windows x64">
-<img src="https://img.shields.io/badge/Status-Phase%207B-brightgreen.svg" alt="Phase 7B">
+<img src="https://img.shields.io/badge/Status-Phase%207C-brightgreen.svg" alt="Phase 7C">
 
 </div>
 
@@ -33,7 +33,8 @@ Arsitektur runtime memakai primary module `aru.core` (partisi `aru.core:<subname
 - **Phase 6B (Selesai):** Dukungan **Depth Buffer** (`D32Sfloat`/`D24UnormS8Uint`, `CompareOp`, `ClearDepthStencil`, `DepthAttachmentDesc`, overload depth `beginRendering()`/`beginSwapchainRendering()`, transisi depth Sync2, state depth pipeline), partisi **`aru.renderer:render3d.*`** (`Camera3D`, mesh prosedural `Mesh`/`GpuMesh`, dan **Stylized 3D Renderer** `Renderer3D`), **Infinite 3D Floor Grid** analitis `fwidth` (tanpa `discard`), **3D Transform Gizmo + Corner Orientation Triad**, **6 Slang shaders** (`triangle`, `ui`, `sprite2d`, `mesh3d`, `grid3d`, `gizmo3d` — seluruhnya lulus `spirv-val --target-env vulkan1.3`), serta **default 3D viewport** dengan switcher **`3D | 2D`** dan **5 pass live** `RenderGraph` di `aru_editor.exe` (**0 dependensi pihak ketiga baru**). **7/7 CTest suites — 56/56 unit tests PASS** (`base` 8/8, `windowing` 8/8, `graphics` 15/15, `math` 5/5, `renderer` 7/7, `ui` 10/10, `editor` 3/3); `aru_editor.exe --smoke` exit `0` (`dimension=3D, font=TTF, hasIconTexture=true, spriteCountTarget=1024, frames=14, totalDrawCalls=7, wireframeSupported=true`, **0** validation errors/warnings, **0** leaks); `aru_sandbox.exe --smoke` exit `0` (**0** validation errors/warnings, **0** leaks); Debug & Release 0 error / 0 warning.
 - **Phase 7A (Selesai):** Primary module **`aru.engine`** (target **`aru_engine`**, diekspor ulang oleh facade **`aru`** bersama `aru.core` dan `aru.renderer`; **0 byte** `aru.ui`/`aru.editor`/`stb_truetype`) — `:App` (*step-based loop* `StepApp` + `FixedStepClock`), `:Scene` (Sparse-Set ECS `ComponentPool<T>`, 6 komponen, hierarki anti-siklus `64`/`worldMatrix` `32`, `seedDefaultShowcaseScene()` 6 entitas), `:Serializer` (format teks transaksional **`ARUCSN 1`** / `.arucsn`), dan `:Asset` (`AssetRegistry` siap sinkron/asinkron); perluasan `aru.renderer` (`Ray3D`, `Camera3D::screenPointToRay()`, `Gizmo3DDesc::highlightedAxis` + highlight kuning di `gizmo3d.slang`); partisi **`aru.editor:ViewportInteraction`** (*ray-picking* klik kiri 3D/2D & *drag* gizmo sumbu X/Y/Z untuk `Sel`/`Mov`/`Rot`/`Scl` dengan satu commit Undo), menu `File` (`New Scene`, `Save/Open Scene .arucsn`), baris `+Cube`/`+Pyr`/`+Sph`/`Del`, serta migrasi penuh `EditorWorkspaceState` ke ECS (**0 dependensi pihak ketiga baru**). **8/8 CTest suites — 63/63 unit tests PASS** (`base` 8/8, `windowing` 8/8, `graphics` 15/15, `math` 5/5, `renderer` 8/8, `engine` 4/4, `ui` 10/10, `editor` 5/5); **6/6 Slang shaders** lulus `spirv-val --target-env vulkan1.3`; `aru_editor.exe --smoke` exit `0` (`dimension=3D, font=TTF, hasIconTexture=true, entities=6, spriteCountTarget=1024, frames=14, totalDrawCalls=7, wireframeSupported=true`, **0** validation errors/warnings, **0** leaks); `aru_sandbox.exe --smoke` exit `0` (**0** validation errors/warnings, **0** leaks); Debug & Release 0 error / 0 warning.
 - **Phase 7B (Selesai):** Partisi **`aru.engine:Behavior`** (`BehaviorNodeKind`, `BehaviorGraph` DAG bebas siklus, `evaluateBehaviorStep()` di `scene.cppm`, default `6` entitas / `7` node / `4` edge), bagian `.arucsn` `[behavior_node <id>]` & `[behavior_edge]` (kompatibel mundur 100% dengan Phase 7A) + parsing float *locale-independent* `std::from_chars`, `GraphNodeDesc::subtitle` & `GraphNodeResult::clicked`, serta **Alur Aplikasi Opsi 1 + Opsi C Hybrid** ([docs/app-flow.md](docs/app-flow.md)): default **`Editing`** beku (~0% idle di `Auto`), **`Play Scene` / `Stop Game`** meluncurkan jendela standalone **`aru_sandbox.exe --scene`** (*crash-isolated*, **0 byte** tooling), **`Preview / Pause / Stop`** dengan snapshot & restore otomatis in-memory, live *Visual Behavior* Undo/Redo (`cmdAddBehaviorNode`..`cmdUpdateBehaviorNode`, **17 handler aktif**), dan *dirty flag* (`*`). **8/8 CTest suites — 67/67 unit tests PASS** (`base` 8/8, `windowing` 8/8, `graphics` 15/15, `math` 5/5, `renderer` 8/8, `engine` 6/6, `ui` 11/11, `editor` 6/6); **6/6 Slang shaders** lulus `spirv-val --target-env vulkan1.3`; **8/8 smoke runs** exit `0` (**`aru_editor.exe --smoke`**: `entities=6, behaviorNodes=7, behaviorEdges=4, spriteCountTarget=1024, frames=19, totalDrawCalls=7, wireframeSupported=true`; **0** validation errors/warnings, **0** leaks, **0** dependensi pihak ketiga baru); Debug & Release 0 error / 0 warning.
-- **Phase 7C–7D (Berikutnya):** *In-Engine Micro-Editors*, *Live Shader Hot-Reload*, & opsi *UI Visual Polish Pass* (`7C`), serta Demo Game Mini *end-to-end* & Multi-Target Linux / WebGPU (`7D`).
+- **Phase 7C (Selesai):** *Sprite Micro-Editor* (`aru.editor:SpriteMicroEditor`, widget *headless* `aru::ui::pixelCanvas()`, ukuran `8×8`/`16×16`/`32×32`, palet 12 warna, `Brush`/`Erase`/`MirrorX`/`Fill`/`Clear`, sinkronisasi GPU live `Use 2D`, ekspor PNG via `stb_image_write_impl.cpp` terisolasi di `apps/editor`, Undo/Redo `cmdPaintSpriteStroke = 19u`), *3D Material Authoring* (`Inspector -> Material`, 6 swatch + `Rim Power`, Undo/Redo `cmdSetEntityMaterial = 20u`), *Live Shader Hot-Reload* (`Builder -> Shaders` `Reload Shaders` + `Auto-Watch` `0.5s`, `Assets -> Reload Shaders`, `slangc` → `AssetRegistry` → `reloadPipelines()`/`reloadPipeline()` → `deferDestroyPipeline()` berbasis `TimelineSemaphore`), **19 handler perintah aktif**, serta pemisahan ketat direktori **`headers/` | `modules/` | `sources/`** di seluruh `engine/` dan `apps/`. **8/8 CTest suites — 71/71 unit tests PASS** (`base` 8, `windowing` 8, `graphics` 15, `math` 5, `renderer` 9, `engine` 7, `ui` 12, `editor` 7); **`6/6` Slang shaders** lulus `spirv-val --target-env vulkan1.3`; **`6/6` smoke runs** exit `0` (**`aru_editor.exe --smoke`**: `spriteExportOk=true, meshReloads=1, spriteReloads=1, frames=21, totalDrawCalls=7, pendingDestructions=0`); **0** validation errors/warnings, **0** leaks, **0** repo dependensi pihak ketiga baru; Debug & Release 0 error / 0 warning.
+- **Phase 7D (Berikutnya):** Demo Game Mini *end-to-end*, Multi-Target Linux / WebGPU, & opsi *UI Visual Polish Pass*.
 
 ## Build, Test, dan Run
 
@@ -47,7 +48,7 @@ cmake --build --preset build-debug
 ctest --preset test-debug
 .\build\gcc-x64-debug\apps\sandbox\aru_sandbox.exe          # mode interaktif sandbox
 .\build\gcc-x64-debug\apps\sandbox\aru_sandbox.exe --smoke  # smoke check sandbox headless/CI
-.\build\gcc-x64-debug\apps\editor\aru_editor.exe            # mode interaktif editor (ECS + RenderGraph + Gizmo 3D)
+.\build\gcc-x64-debug\apps\editor\aru_editor.exe            # mode interaktif editor (ECS + Sprite Micro-Editor + Hot-Reload)
 .\build\gcc-x64-debug\apps\editor\aru_editor.exe --smoke    # smoke check editor headless/CI
 ```
 
@@ -77,17 +78,17 @@ ctest --preset msvc-test-debug
 
 - [AGENTS.md](AGENTS.md) — Protokol orkestrasi & aturan kerja
 - [Visi Produk](docs/vision.md) — 4 pilar keunikan Arunimesta, *Progressive Disclosure*, & strategi multi-target
-- [Alur Aplikasi](docs/app-flow.md) — Blueprint Opsi 1 *Flow-First* + Opsi C *Hybrid* (`Editing`, `Preview/Pause/Stop`, & `Play Scene` standalone)
+- [Alur Aplikasi](docs/app-flow.md) — Blueprint Opsi 1 *Flow-First* + Opsi C *Hybrid* (`Editing`, `Preview/Pause/Stop`, `Play Scene`, *Sprite Micro-Editor*, & *Live Shader Hot-Reload*)
 - [Arsitektur `aru.ui` & `aru.editor`](docs/ui-editor-architecture.md) — Cetak biru *Custom Zero-Virtualism UI*, wireframe 3 mode, & `ThemeTokens`
 - [Panduan Build](docs/building.md) — Prasyarat, preset CMake, target, & troubleshooting
 - [Referensi API Base](docs/api/base.md) — Dokumentasi lengkap `aru.core:base.*` & facade `aru`
 - [Referensi API Math](docs/api/math.md) — Dokumentasi lengkap `aru.core:math.*` (Phase 5B)
 - [Referensi API Windowing](docs/api/windowing.md) — Dokumentasi lengkap `aru.core:windowing.*`
 - [Referensi API Graphics](docs/api/graphics.md) — Dokumentasi lengkap `aru.core:graphics.*` (Phase 3A–6B)
-- [Referensi API Renderer](docs/api/renderer.md) — Dokumentasi lengkap `aru.renderer` (`RenderGraph`, `render2d.*`, `render3d.*`)
+- [Referensi API Renderer](docs/api/renderer.md) — Dokumentasi lengkap `aru.renderer` (`RenderGraph`, `render2d.*`, `render3d.*`, *pipeline hot-reload*)
 - [Referensi API Engine](docs/api/engine.md) — Dokumentasi lengkap `aru.engine` (`App`, `Scene`, `ARUCSN 1`, `Asset`)
-- [Referensi API UI](docs/api/ui.md) — Dokumentasi lengkap `aru.ui` (*headless core*, terpisah dari `aru`)
-- [Referensi API Editor](docs/api/editor.md) — Dokumentasi lengkap `aru.editor` & `apps/editor` (`aru_editor.exe`)
+- [Referensi API UI](docs/api/ui.md) — Dokumentasi lengkap `aru.ui` (*headless core*, `pixelCanvas()`, terpisah dari `aru`)
+- [Referensi API Editor](docs/api/editor.md) — Dokumentasi lengkap `aru.editor` (`SpriteMicroEditor`, `ViewportInteraction`, `Workspace`) & `apps/editor` (`aru_editor.exe`)
 - [Arsitektur Besar](docs/architecture.md)
 - [Roadmap Phase 0–7](docs/roadmap.md)
 - [Coding Style](docs/coding-style.md)

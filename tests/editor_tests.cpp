@@ -993,6 +993,321 @@ ARU_TEST("editor.OpsiC preview lifecycle, behavior Undo/Redo, dirty flag, and To
     }
 }
 
+ARU_TEST("editor.SpriteMicroEditor, material Undo/Redo, and shader hot-reload UI") {
+    // 1. SpritePixelCanvas standalone operations
+    {
+        ed::SpritePixelCanvas canvas{};
+        canvas.resetDefaultArt(16u);
+        ARU_EXPECT_EQ(canvas.width, 16u);
+        ARU_EXPECT_EQ(canvas.height, 16u);
+        ARU_EXPECT_EQ(canvas.byteSpan().size(), static_cast<size_t>(16u * 16u * 4u));
+        ARU_EXPECT(canvas.gpuDirty);
+
+        const uint32_t distinctColor = ed::packRgba8(255u, 40u, 120u, 255u);
+        canvas.gpuDirty              = false;
+        const uint64_t revBeforeSet  = canvas.revision;
+        ARU_EXPECT(canvas.setPixel(2u, 3u, distinctColor));
+        ARU_EXPECT(canvas.gpuDirty);
+        ARU_EXPECT_EQ(canvas.revision, revBeforeSet + 1u);
+        ARU_EXPECT_EQ(canvas.getPixel(2u, 3u), distinctColor);
+
+        // Identical color returns false without bumping revision or setting gpuDirty.
+        canvas.gpuDirty = false;
+        ARU_EXPECT(!canvas.setPixel(2u, 3u, distinctColor));
+        ARU_EXPECT(!canvas.gpuDirty);
+        ARU_EXPECT_EQ(canvas.revision, revBeforeSet + 1u);
+
+        // MirrorX mirrors width - 1 - x.
+        const uint32_t mirrorColor = ed::packRgba8(10u, 220u, 190u, 255u);
+        canvas.mirrorX             = true;
+        canvas.gpuDirty            = false;
+        ARU_EXPECT(canvas.setPixel(1u, 4u, mirrorColor));
+        ARU_EXPECT_EQ(canvas.getPixel(1u, 4u), mirrorColor);
+        ARU_EXPECT_EQ(canvas.getPixel(14u, 4u), mirrorColor);
+        canvas.mirrorX = false;
+
+        // fill() and clearTransparent().
+        const uint32_t fillColor = ed::packRgba8(55u, 66u, 77u, 255u);
+        canvas.fill(fillColor);
+        ARU_EXPECT_EQ(canvas.getPixel(0u, 0u), fillColor);
+        ARU_EXPECT_EQ(canvas.getPixel(15u, 15u), fillColor);
+        canvas.clearTransparent();
+        ARU_EXPECT_EQ(canvas.getPixel(0u, 0u), uint32_t{0u});
+        ARU_EXPECT_EQ(canvas.getPixel(15u, 15u), uint32_t{0u});
+
+        // resize(8u) and resize(32u) preserve top-left overlap.
+        const uint32_t markerA = ed::packRgba8(200u, 150u, 10u, 255u);
+        const uint32_t markerB = ed::packRgba8(20u, 180u, 240u, 255u);
+        ARU_EXPECT(canvas.setPixel(0u, 0u, markerA));
+        ARU_EXPECT(canvas.setPixel(7u, 7u, markerB));
+        ARU_EXPECT(canvas.setPixel(12u, 12u, distinctColor));
+
+        canvas.resize(8u);
+        ARU_EXPECT_EQ(canvas.width, 8u);
+        ARU_EXPECT_EQ(canvas.height, 8u);
+        ARU_EXPECT_EQ(canvas.byteSpan().size(), static_cast<size_t>(8u * 8u * 4u));
+        ARU_EXPECT_EQ(canvas.getPixel(0u, 0u), markerA);
+        ARU_EXPECT_EQ(canvas.getPixel(7u, 7u), markerB);
+
+        canvas.resize(32u);
+        ARU_EXPECT_EQ(canvas.width, 32u);
+        ARU_EXPECT_EQ(canvas.height, 32u);
+        ARU_EXPECT_EQ(canvas.byteSpan().size(), static_cast<size_t>(32u * 32u * 4u));
+        ARU_EXPECT_EQ(canvas.getPixel(0u, 0u), markerA);
+        ARU_EXPECT_EQ(canvas.getPixel(7u, 7u), markerB);
+        ARU_EXPECT_EQ(canvas.getPixel(12u, 12u), uint32_t{0u});
+    }
+
+    ed::EditorWorkspaceState state{};
+    ARU_EXPECT(ed::initEditorWorkspace(state).has_value());
+
+    // 2. commitSpriteStroke() Undo/Redo across paint and resize.
+    {
+        state.spriteCanvas.resetDefaultArt(16u);
+        const auto     origPixels = state.spriteCanvas.pixels;
+        const uint32_t oldPixel   = state.spriteCanvas.getPixel(3u, 2u);
+        const uint32_t newPixel   = ed::packRgba8(255u, 12u, 88u, 255u);
+        ARU_EXPECT(oldPixel != newPixel);
+
+        // No-op stroke does not push to CommandHistory.
+        const size_t undoBeforeNoop = state.commandHistory.undoCount();
+        ARU_EXPECT(ed::commitSpriteStroke(state, 16u, 16u, origPixels).has_value());
+        ARU_EXPECT_EQ(state.commandHistory.undoCount(), undoBeforeNoop);
+
+        // Paint stroke Undo/Redo.
+        ARU_EXPECT(state.spriteCanvas.setPixel(3u, 2u, newPixel));
+        ARU_EXPECT(ed::commitSpriteStroke(state, 16u, 16u, origPixels).has_value());
+        ARU_EXPECT_EQ(state.commandHistory.undoCount(), undoBeforeNoop + 1u);
+        ARU_EXPECT(state.commandHistory.undo().value_or(false));
+        ARU_EXPECT_EQ(state.spriteCanvas.getPixel(3u, 2u), oldPixel);
+        ARU_EXPECT(state.commandHistory.redo().value_or(false));
+        ARU_EXPECT_EQ(state.spriteCanvas.getPixel(3u, 2u), newPixel);
+
+        // Resize stroke: 16x16 -> 8x8 -> Undo (16x16) -> Redo (8x8).
+        const auto pixels16 = state.spriteCanvas.pixels;
+        state.spriteCanvas.resize(8u);
+        ARU_EXPECT(ed::commitSpriteStroke(state, 16u, 16u, pixels16).has_value());
+        ARU_EXPECT_EQ(state.spriteCanvas.width, 8u);
+        ARU_EXPECT_EQ(state.spriteCanvas.height, 8u);
+
+        ARU_EXPECT(state.commandHistory.undo().value_or(false));
+        ARU_EXPECT_EQ(state.spriteCanvas.width, 16u);
+        ARU_EXPECT_EQ(state.spriteCanvas.height, 16u);
+        ARU_EXPECT_EQ(state.spriteCanvas.getPixel(3u, 2u), newPixel);
+
+        ARU_EXPECT(state.commandHistory.redo().value_or(false));
+        ARU_EXPECT_EQ(state.spriteCanvas.width, 8u);
+        ARU_EXPECT_EQ(state.spriteCanvas.height, 8u);
+        ARU_EXPECT_EQ(state.spriteCanvas.getPixel(3u, 2u), newPixel);
+    }
+
+    // 3. setEntityMaterial() Undo/Redo on Pyramid3D + no-op skip + invalid entity error.
+    {
+        const engine::EntityId pyramid = state.scene.findEntityByName("Pyramid3D");
+        ARU_EXPECT(pyramid.isValid());
+        const auto* meshPtr = state.scene.meshRenderers().get(pyramid);
+        ARU_EXPECT(meshPtr != nullptr);
+        if (pyramid.isValid() && meshPtr != nullptr) {
+            const math::Vec4 oldColor    = meshPtr->color;
+            const math::Vec4 oldRimColor = meshPtr->rimColor;
+            const float      oldRimPower = meshPtr->rimPower;
+
+            const auto badEnt = ed::setEntityMaterial(
+                state,
+                engine::EntityId{},
+                oldColor,
+                oldRimColor,
+                oldRimPower,
+                {1.0f, 0.0f, 0.0f, 1.0f},
+                oldRimColor,
+                oldRimPower
+            );
+            ARU_EXPECT(!badEnt.has_value());
+            if (!badEnt.has_value()) {
+                ARU_EXPECT_EQ(badEnt.error().code, aru::base::ErrorCode::InvalidHandle);
+            }
+
+            // No-op skip.
+            const size_t undoBeforeMatNoop = state.commandHistory.undoCount();
+            ARU_EXPECT(ed::setEntityMaterial(
+                state,
+                pyramid,
+                oldColor,
+                oldRimColor,
+                oldRimPower,
+                oldColor,
+                oldRimColor,
+                oldRimPower
+            ).has_value());
+            ARU_EXPECT_EQ(state.commandHistory.undoCount(), undoBeforeMatNoop);
+
+            // Real edit + Undo/Redo.
+            const math::Vec4 newColor{0.92f, 0.38f, 0.28f, 1.0f};
+            const math::Vec4 newRimColor{1.0f, 0.90f, 0.30f, 0.85f};
+            const float      newRimPower = 5.5f;
+            ARU_EXPECT(ed::setEntityMaterial(
+                state,
+                pyramid,
+                oldColor,
+                oldRimColor,
+                oldRimPower,
+                newColor,
+                newRimColor,
+                newRimPower
+            ).has_value());
+            ARU_EXPECT_EQ(state.commandHistory.undoCount(), undoBeforeMatNoop + 1u);
+            const auto* afterEdit = state.scene.meshRenderers().get(pyramid);
+            ARU_EXPECT(approxEq(afterEdit->color.x, newColor.x));
+            ARU_EXPECT(approxEq(afterEdit->rimColor.y, newRimColor.y));
+            ARU_EXPECT(approxEq(afterEdit->rimPower, newRimPower));
+
+            ARU_EXPECT(state.commandHistory.undo().value_or(false));
+            const auto* afterUndo = state.scene.meshRenderers().get(pyramid);
+            ARU_EXPECT(approxEq(afterUndo->color.x, oldColor.x));
+            ARU_EXPECT(approxEq(afterUndo->rimColor.y, oldRimColor.y));
+            ARU_EXPECT(approxEq(afterUndo->rimPower, oldRimPower));
+
+            ARU_EXPECT(state.commandHistory.redo().value_or(false));
+            const auto* afterRedo = state.scene.meshRenderers().get(pyramid);
+            ARU_EXPECT(approxEq(afterRedo->color.x, newColor.x));
+            ARU_EXPECT(approxEq(afterRedo->rimColor.y, newRimColor.y));
+            ARU_EXPECT(approxEq(afterRedo->rimPower, newRimPower));
+        }
+    }
+
+    // 4. recordShaderReloadResult() updates matching entry & truncates diagnostic.
+    {
+        ed::recordShaderReloadResult(state, "mesh3d.slang", true, "compiled\n  cleanly");
+        ARU_EXPECT(state.shaderStatuses[0].ok);
+        ARU_EXPECT_EQ(state.shaderStatuses[0].status, std::string_view{"OK"});
+        ARU_EXPECT_EQ(state.shaderStatuses[0].reloadCount, uint32_t{1u});
+        ARU_EXPECT_EQ(state.shaderStatuses[0].lastDiagnostic, std::string_view{"compiled cleanly"});
+
+        const std::string longDiag(180u, 'E');
+        ed::recordShaderReloadResult(state, "grid3d.slang", false, longDiag);
+        ARU_EXPECT(!state.shaderStatuses[1].ok);
+        ARU_EXPECT_EQ(state.shaderStatuses[1].status, std::string_view{"ERR"});
+        ARU_EXPECT_EQ(state.shaderStatuses[1].reloadCount, uint32_t{0u});
+        ARU_EXPECT_EQ(state.shaderStatuses[1].lastDiagnostic.size(), static_cast<size_t>(123u));
+        ARU_EXPECT(state.shaderStatuses[1].lastDiagnostic.ends_with("..."));
+    }
+
+    // 5. UI flow: Assets -> Reload Shaders, Builder -> Shaders, Creator -> Sprite Micro-Editor.
+    constexpr uint64_t viewportTexId     = 42u;
+    constexpr uint64_t customSpriteTexId = 555u;
+    const math::Rect   viewport{0.0f, 0.0f, 1280.0f, 720.0f};
+    const ed::EditorFrameStats stats{.gpuDrawCalls = 2u};
+
+    const auto findTextRect = [](const ui::handle::UiContext& ctx, std::string_view exactText, math::Rect& outRect) -> bool {
+        for (const ui::UiDrawCommand& cmd : ctx.drawCommands()) {
+            if (cmd.kind == ui::DrawPrimitiveKind::TextGlyph && ctx.commandText(cmd) == exactText) {
+                outRect = cmd.bounds;
+                return true;
+            }
+        }
+        return false;
+    };
+
+    // 5a. Assets -> Reload Shaders menu flow + Creator -> Sprite Micro-Editor tab.
+    {
+        auto uiOwnerRes = ui::createUiContext(ui::darkDefaultTheme());
+        ARU_EXPECT(uiOwnerRes.has_value());
+        if (!uiOwnerRes.has_value()) {
+            return;
+        }
+        ui::UiContextOwner    uiOwner = std::move(uiOwnerRes.value());
+        ui::handle::UiContext uiCtx{*uiOwner};
+
+        state.layerMode      = ed::EditorLayerMode::Creator;
+        state.bottomTabIndex = 2u; // Sprite Micro-Editor
+
+        const auto runFrame = [&](std::span<const aru::windowing::Event> events) -> ed::EditorBuildResult {
+            uiCtx.feedEvents(events);
+            uiCtx.beginFrame(viewport, 1.0f / 60.0f);
+            const ed::EditorBuildResult res = ed::buildEditorWorkspace(uiCtx, state, viewportTexId, stats, customSpriteTexId);
+            uiCtx.endFrame();
+            return res;
+        };
+
+        // Frame 1: cache rects and confirm Sprite Micro-Editor displays "Export PNG" and ViewportTexture for customSpriteTexId.
+        const ed::EditorBuildResult frame1 = runFrame({});
+        ARU_EXPECT(!frame1.requestReloadShaders);
+        ARU_EXPECT(!frame1.requestExportSpritePng);
+        ARU_EXPECT(hasTextContaining(uiCtx, "Export PNG"));
+        ARU_EXPECT(hasViewportTextureCommand(uiCtx, customSpriteTexId));
+
+        // Click "Export PNG" -> requestExportSpritePng == true.
+        math::Rect exportRect{};
+        ARU_EXPECT(findTextRect(uiCtx, "Export PNG", exportRect));
+        if (!exportRect.empty()) {
+            const math::Vec2 c = exportRect.center();
+            const std::array<aru::windowing::Event, 2> pressExport{{
+                {.type = aru::windowing::EventType::MouseMoved, .mouseX = static_cast<int32_t>(c.x), .mouseY = static_cast<int32_t>(c.y)},
+                {.type = aru::windowing::EventType::MouseButtonDown, .mouseButton = aru::windowing::MouseButton::Left}
+            }};
+            static_cast<void>(runFrame(pressExport));
+            const std::array<aru::windowing::Event, 1> relExport{{
+                {.type = aru::windowing::EventType::MouseButtonUp, .mouseButton = aru::windowing::MouseButton::Left}
+            }};
+            const ed::EditorBuildResult exportRes = runFrame(relExport);
+            ARU_EXPECT(exportRes.requestExportSpritePng);
+        }
+
+        // Open Assets menu -> click "Reload Shaders" -> requestReloadShaders == true.
+        const auto assetsRect = uiCtx.findWidgetRect(ui::makeWidgetId("Assets", ui::makeWidgetId("MainMenuBar")));
+        ARU_EXPECT(assetsRect.has_value() && !assetsRect->empty());
+        if (assetsRect.has_value()) {
+            const math::Vec2 ac = assetsRect->center();
+            const std::array<aru::windowing::Event, 2> openAssets{{
+                {.type = aru::windowing::EventType::MouseMoved, .mouseX = static_cast<int32_t>(ac.x), .mouseY = static_cast<int32_t>(ac.y)},
+                {.type = aru::windowing::EventType::MouseButtonDown, .mouseButton = aru::windowing::MouseButton::Left}
+            }};
+            static_cast<void>(runFrame(openAssets));
+            math::Rect reloadItemRect{};
+            const bool foundReloadItem = findTextRect(uiCtx, "Reload Shaders", reloadItemRect);
+            ARU_EXPECT(foundReloadItem);
+            if (foundReloadItem) {
+                const std::array<aru::windowing::Event, 1> relMouse{{
+                    {.type = aru::windowing::EventType::MouseButtonUp, .mouseButton = aru::windowing::MouseButton::Left}
+                }};
+                static_cast<void>(runFrame(relMouse));
+                const math::Vec2 rc = reloadItemRect.center();
+                const std::array<aru::windowing::Event, 2> clickReload{{
+                    {.type = aru::windowing::EventType::MouseMoved, .mouseX = static_cast<int32_t>(rc.x), .mouseY = static_cast<int32_t>(rc.y)},
+                    {.type = aru::windowing::EventType::MouseButtonDown, .mouseButton = aru::windowing::MouseButton::Left}
+                }};
+                const ed::EditorBuildResult reloadMenuRes = runFrame(clickReload);
+                ARU_EXPECT(reloadMenuRes.requestReloadShaders);
+            }
+        }
+    }
+
+    // 5b. Builder -> Shaders tab displays "Reload Shaders", "Auto-Watch", and status lines ("[OK]", "[ERR]").
+    {
+        auto uiOwnerRes = ui::createUiContext(ui::darkDefaultTheme());
+        ARU_EXPECT(uiOwnerRes.has_value());
+        if (!uiOwnerRes.has_value()) {
+            return;
+        }
+        ui::UiContextOwner    uiOwner = std::move(uiOwnerRes.value());
+        ui::handle::UiContext uiCtx{*uiOwner};
+
+        state.layerMode      = ed::EditorLayerMode::Builder;
+        state.bottomTabIndex = 1u; // Shaders
+
+        uiCtx.beginFrame(viewport, 1.0f / 60.0f);
+        static_cast<void>(ed::buildEditorWorkspace(uiCtx, state, viewportTexId, stats, customSpriteTexId));
+        uiCtx.endFrame();
+
+        ARU_EXPECT(hasTextContaining(uiCtx, "Reload Shaders"));
+        ARU_EXPECT(hasTextContaining(uiCtx, "Auto-Watch"));
+        ARU_EXPECT(hasTextContaining(uiCtx, "[OK]"));
+        ARU_EXPECT(hasTextContaining(uiCtx, "[ERR]"));
+        ARU_EXPECT(hasTextContaining(uiCtx, "mesh3d.slang"));
+        ARU_EXPECT(hasTextContaining(uiCtx, "grid3d.slang"));
+    }
+}
+
 int main() {
     return aru::test::runAllTests();
 }

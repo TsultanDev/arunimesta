@@ -1,6 +1,6 @@
 # Referensi API Editor — `aru.editor` & `apps/editor` (`aru_editor.exe`)
 
-Dokumen ini adalah referensi API resmi untuk primary module **`aru.editor`** beserta ringkasan executable shell **`apps/editor` (`aru_editor.exe`)**. Seluruh deklarasi, nilai default, struct, enum, konstanta, dan signature di bawah mengacu langsung pada implementasi aktual **Phase 5C–7B**.
+Dokumen ini adalah referensi API resmi untuk primary module **`aru.editor`** beserta ringkasan executable shell **`apps/editor` (`aru_editor.exe`)**. Seluruh deklarasi, nilai default, struct, enum, konstanta, dan signature di bawah mengacu langsung pada implementasi aktual **Phase 5C–7C**.
 
 > **Isolasi Tooling & Konvensi Utama:**
 > - Primary module adalah **`aru.editor`** dengan namespace **`aru::editor`**, target pustaka CMake **`aru_editor_lib`**, dan executable **`aru_editor`** (`aru_editor.exe`).
@@ -16,10 +16,11 @@ Dokumen ini adalah referensi API resmi untuk primary module **`aru.editor`** bes
 
 | Modul / Partisi | File Interface (`.cppm`) | File Implementasi (`.cpp`) | Isi Utama |
 | :--- | :--- | :--- | :--- |
-| `aru.editor` | [engine/modules/editor/lib.cppm](../../engine/modules/editor/lib.cppm) | — (*facade*) | Me-re-export `:Types`, `:ViewportInteraction`, dan `:Workspace` |
-| `aru.editor:Types` | [types.cppm](../../engine/modules/editor/types.cppm) | — (*interface-only*) | `EditorLayerMode`, `TargetBuildProfile`, `ViewportDimension`, `PreviewState` + `previewStateName()`, `EditorFrameStats`, `EditorGraphNode`, `cmdSetLayerMode`..`cmdUpdateBehaviorNode`, record undo ECS & *Visual Behavior*, `EditorWorkspaceState` |
+| `aru.editor` | [engine/modules/editor/lib.cppm](../../engine/modules/editor/lib.cppm) | — (*facade*) | Me-re-export `:Types`, `:SpriteMicroEditor`, `:ViewportInteraction`, dan `:Workspace` |
+| `aru.editor:Types` | [types.cppm](../../engine/modules/editor/types.cppm) | — (*interface-only*) | `EditorLayerMode`, `TargetBuildProfile`, `ViewportDimension`, `PreviewState` + `previewStateName()`, `EditorFrameStats`, `EditorGraphNode`, `cmdSetLayerMode`..`cmdSetEntityMaterial`, record undo ECS, *Visual Behavior*, sprite, & material, `ShaderHotReloadEntry`, `EditorWorkspaceState` |
+| `aru.editor:SpriteMicroEditor` | [sprite_micro_editor.cppm](../../engine/modules/editor/sprite_micro_editor.cppm) | [sprite_micro_editor.cpp](../../engine/sources/editor/sprite_micro_editor.cpp) | `spritePaletteColorCount = 12u`, `packRgba8()`, `SpritePixelCanvas` (`8×8`/`16×16`/`32×32`, palet 12 warna, `MirrorX`, `Fill`, `Clear`) |
 | `aru.editor:ViewportInteraction` | [viewport_interaction.cppm](../../engine/modules/editor/viewport_interaction.cppm) | [viewport_interaction.cpp](../../engine/sources/editor/viewport_interaction.cpp) | `GizmoAxis`, `gizmoAxisDirection()`, `pickEntity3D()`, `pickEntity2D()`, `hitTestGizmoAxis()`, `projectRayOntoAxis()` |
-| `aru.editor:Workspace` | [workspace.cppm](../../engine/modules/editor/workspace.cppm) | [workspace.cpp](../../engine/sources/editor/workspace.cpp) | `EditorBuildResult` (`requestLaunchRuntime`, `requestStopRuntime`), `initEditorWorkspace()`, `startPreview()`, `pausePreview()`, `stopPreview()`, `addBehaviorNode()`..`updateBehaviorNode()`, `setLayerMode()`..`setViewportDimension()`, `addPrimitiveEntity()`, `deleteEntity()`, `setEntityTransform()`, `setEntityVisible()`, `saveActiveScene()`, `loadActiveScene()`, `buildEditorWorkspace()` |
+| `aru.editor:Workspace` | [workspace.cppm](../../engine/modules/editor/workspace.cppm) | [workspace.cpp](../../engine/sources/editor/workspace.cpp) | `EditorBuildResult` (`requestLaunchRuntime`, `requestStopRuntime`, `requestReloadShaders`, `requestExportSpritePng`), `initEditorWorkspace()`, `startPreview()`, `pausePreview()`, `stopPreview()`, `addBehaviorNode()`..`updateBehaviorNode()`, `setLayerMode()`..`setViewportDimension()`, `addPrimitiveEntity()`, `deleteEntity()`, `setEntityTransform()`, `setEntityVisible()`, `commitSpriteStroke()`, `setEntityMaterial()`, `recordShaderReloadResult()`, `saveActiveScene()`, `loadActiveScene()`, `buildEditorWorkspace()` |
 
 ### Grafik Impor Internal
 
@@ -30,13 +31,16 @@ flowchart LR
     Engine["aru.engine"]
     Ui["aru.ui"]
     Types[":Types"]
+    Sprite[":SpriteMicroEditor"]
     Viewport[":ViewportInteraction"]
     Workspace[":Workspace"]
 
+    Core --> Sprite
     Core --> Types
     Renderer --> Types
     Engine --> Types
     Ui --> Types
+    Sprite --> Types
     Core --> Viewport
     Renderer --> Viewport
     Engine --> Viewport
@@ -63,7 +67,7 @@ import aru.core;
 
 ## 2. `aru.editor:Types`
 
-Sumber: [engine/modules/editor/types.cppm](../../engine/modules/editor/types.cppm) · Namespace: `aru::editor` · Impor internal: `aru.core`, `aru.renderer`, `aru.engine`, `aru.ui`
+Sumber: [engine/modules/editor/types.cppm](../../engine/modules/editor/types.cppm) · Namespace: `aru::editor` · Impor internal: `aru.core`, `aru.renderer`, `aru.engine`, `aru.ui`, `:SpriteMicroEditor`
 
 ### Enum Mode Lapisan, Profil Target, & Dimensi Viewport
 
@@ -147,6 +151,8 @@ inline constexpr aru::ui::CommandTypeId cmdRemoveBehaviorNode      = 15u;
 inline constexpr aru::ui::CommandTypeId cmdConnectBehaviorNodes    = 16u;
 inline constexpr aru::ui::CommandTypeId cmdDisconnectBehaviorNodes = 17u;
 inline constexpr aru::ui::CommandTypeId cmdUpdateBehaviorNode      = 18u;
+inline constexpr aru::ui::CommandTypeId cmdPaintSpriteStroke       = 19u;
+inline constexpr aru::ui::CommandTypeId cmdSetEntityMaterial       = 20u;
 
 struct EntityTransformRecord {
     uint64_t                        entityUid{0u};
@@ -188,6 +194,33 @@ struct BehaviorNodeEditRecord {
     aru::engine::BehaviorNode oldNode{};
     aru::engine::BehaviorNode newNode{};
 };
+
+struct SpriteStrokeRecord {
+    uint32_t              oldWidth{16u};
+    uint32_t              oldHeight{16u};
+    std::vector<uint32_t> oldPixels{};
+    uint32_t              newWidth{16u};
+    uint32_t              newHeight{16u};
+    std::vector<uint32_t> newPixels{};
+};
+
+struct EntityMaterialRecord {
+    uint64_t        entityUid{0u};
+    aru::math::Vec4 oldColor{};
+    aru::math::Vec4 oldRimColor{};
+    float           oldRimPower{3.0f};
+    aru::math::Vec4 newColor{};
+    aru::math::Vec4 newRimColor{};
+    float           newRimPower{3.0f};
+};
+
+struct ShaderHotReloadEntry {
+    std::string name{};
+    std::string status{"Ready"};
+    std::string lastDiagnostic{};
+    bool        ok{true};
+    uint32_t    reloadCount{0u};
+};
 ```
 
 ### `EditorWorkspaceState`
@@ -208,8 +241,11 @@ struct EditorWorkspaceState {
     bool                                    hasIconTexture{false};
     bool                                    secPlaybackOpen{true};
     bool                                    secTransformOpen{true};
+    bool                                    secMaterialOpen{true};
     bool                                    secGraphicsOpen{true};
     bool                                    secBehaviorOpen{true};
+    bool                                    spriteStrokeActive{false};
+    bool                                    autoWatchShaders{false};
     float                                   triangleSpeed{1.0f};
     float                                   triangleScale{1.0f};
     float                                   leftSplitRatio{0.22f};
@@ -224,10 +260,16 @@ struct EditorWorkspaceState {
     uint32_t                                draggingGizmoAxis{0u};
     uint32_t                                selectedBehaviorNodeId{0u};
     uint32_t                                pendingLinkFromNodeId{0u};
+    uint32_t                                spriteStrokeStartW{16u};
+    uint32_t                                spriteStrokeStartH{16u};
     float                                   gizmoDragStartParam{0.0f};
     aru::engine::TransformComponent         gizmoDragStartTransform{};
     aru::engine::Scene                      scene{};
     aru::engine::EntityId                   selectedEntity{};
+    SpritePixelCanvas                       spriteCanvas{};
+    std::string                             spriteExportPath{"sprite_custom.png"};
+    std::vector<uint32_t>                   spriteStrokeStartPixels{};
+    std::array<ShaderHotReloadEntry, 5>     shaderStatuses{};
     std::string                             sceneName{"Default Showcase"};
     std::string                             activeScenePath{"scene_default.arucsn"};
     std::string                             previewSnapshotArucsn{};
@@ -238,6 +280,8 @@ struct EditorWorkspaceState {
     std::vector<BehaviorNodeSnapshotRecord> behaviorNodeUndoRecords{};
     std::vector<BehaviorEdgeRecord>         behaviorEdgeUndoRecords{};
     std::vector<BehaviorNodeEditRecord>     behaviorEditUndoRecords{};
+    std::vector<SpriteStrokeRecord>         spriteUndoRecords{};
+    std::vector<EntityMaterialRecord>       materialUndoRecords{};
     std::string                             sceneSearchFilter{};
     aru::renderer::RenderGraph              renderGraph{};
     aru::render3d::Camera3D                 camera3D{};
@@ -256,8 +300,12 @@ struct EditorWorkspaceState {
 - **State Opsi C Hybrid & *Visual Behavior* (Phase 7B):**
   - `previewState` bernilai default **`PreviewState::Editing`** (viewport beku); `previewSnapshotArucsn` menyimpan snapshot `.arucsn` in-memory selama `Previewing`/`Paused` untuk dipulihkan persis saat `stopPreview()`.
   - `sceneDirty` menandai perubahan belum tersimpan **hanya ketika mutasi terjadi di mode `Editing`** (ditampilkan sebagai `*` di `ViewportHeader`).
-  - `runtimeGameRunning` melacak status proses eksternal `aru_sandbox.exe --scene` yang dikelola oleh `apps/editor/process_launcher.hpp`.
+  - `runtimeGameRunning` melacak status proses eksternal `aru_sandbox.exe --scene` yang dikelola oleh [apps/editor/headers/process_launcher.hpp](../../apps/editor/headers/process_launcher.hpp).
   - Node dan edge *Visual Behavior* tidak lagi memakai vector tiruan `behaviorNodes`, melainkan langsung hidup di `state.scene.behaviorGraph()` dengan 3 arena record undo (`behaviorNodeUndoRecords`, `behaviorEdgeUndoRecords`, `behaviorEditUndoRecords`).
+- **State *Sprite Micro-Editor*, *Material* & *Shader Hot-Reload* (Phase 7C):**
+  - `spriteCanvas` (`SpritePixelCanvas`, default `16×16` ikon kristal/bintang prosedural) menyimpan `gpuDirty` & `revision` untuk sinkronisasi langsung ke tekstur GPU bindless, ditambah `spriteExportPath` (`"sprite_custom.png"` default) dan `spriteUndoRecords` untuk Undo/Redo per sapuan.
+  - `materialUndoRecords` menyimpan perubahan `color`, `rimColor`, dan `rimPower` pada `MeshRendererComponent`.
+  - `shaderStatuses` (`std::array<ShaderHotReloadEntry, 5>`) melacak status reload (`"Ready"` / `"OK"` / `"ERR"`), cuplikan diagnostik tersanitasi (maks. `120` karakter), dan `reloadCount` untuk `mesh3d.slang`, `grid3d.slang`, `gizmo3d.slang`, `sprite2d.slang`, dan `ui.slang`, sedangkan `autoWatchShaders` mengaktifkan polling file otomatis (default `false`).
 
 - **Migrasi ECS Phase 7A:** Array statis `itemVisible` dan `selectedItemIndex` telah digantikan oleh `aru::engine::Scene scene`, `aru::engine::EntityId selectedEntity`, `sceneName`, `activeScenePath`, `stepClock` (`aru::engine::FixedStepClock`), serta 3 arena record undo (`transformUndoRecords`, `visibilityUndoRecords`, `entityUndoRecords`) yang dirujuk oleh payload indeks ringan di `CommandHistory` berbasis UID stabil (`entityUid`).
 - **State Interaksi Gizmo:** `hoveredGizmoAxis`, `draggingGizmoAxis`, `gizmoDragStartParam`, dan `gizmoDragStartTransform` menyimpan status *hover/drag* sumbu `0 = None, 1 = X, 2 = Y, 3 = Z`.
@@ -268,7 +316,49 @@ struct EditorWorkspaceState {
 
 ---
 
-## 3. `aru.editor:ViewportInteraction` *(Phase 7A)*
+## 3. `aru.editor:SpriteMicroEditor` *(Phase 7C)*
+
+Sumber: [sprite_micro_editor.cppm](../../engine/modules/editor/sprite_micro_editor.cppm) · Implementasi: [sprite_micro_editor.cpp](../../engine/sources/editor/sprite_micro_editor.cpp) · Namespace: `aru::editor`
+
+Model data kanvas piksel *headless* bebas backend GPU untuk mengedit sprite `8×8`, `16×16`, atau `32×32` langsung di dalam editor.
+
+```cpp
+inline constexpr size_t spritePaletteColorCount = 12u;
+
+[[nodiscard]] constexpr uint32_t packRgba8(uint8_t r, uint8_t g, uint8_t b, uint8_t a = 255u) noexcept;
+
+struct SpritePixelCanvas {
+    uint32_t              width{16u};
+    uint32_t              height{16u};
+    std::vector<uint32_t> pixels{};
+    uint32_t              selectedColorIndex{0u};
+    bool                  eraserMode{false};
+    bool                  mirrorX{false};
+    bool                  useInViewport{true};
+    bool                  gpuDirty{true};
+    uint64_t              revision{1u};
+
+    void resetDefaultArt(uint32_t size = 16u);
+    void resize(uint32_t newSize);
+    bool setPixel(uint32_t x, uint32_t y, uint32_t rgba) noexcept;
+    [[nodiscard]] uint32_t getPixel(uint32_t x, uint32_t y) const noexcept;
+    void fill(uint32_t rgba) noexcept;
+    void clearTransparent() noexcept;
+    [[nodiscard]] uint32_t activeColorRgba() const noexcept;
+    [[nodiscard]] std::span<const std::byte> byteSpan() const noexcept;
+    [[nodiscard]] static std::span<const uint32_t> palette() noexcept;
+    [[nodiscard]] static std::string_view paletteName(size_t index) noexcept;
+};
+```
+
+- `palette()` menyediakan **12 warna** bernama: `Cyn`, `Blu`, `Gld`, `Crl`, `Emr`, `Vlt`, `Wht`, `Gry`, `Slt`, `Nvy`, `Blk`, dan `Clr` (transparan `RGBA(0, 0, 0, 0)`).
+- `resize()` menormalisasi ukuran ke `8u`, `16u`, atau `32u`, menyalin piksel kiri-atas yang muat ke buffer baru, dan menyetel `gpuDirty = true` + menaikkan `revision`.
+- `setPixel()` mendukung `mirrorX` (mencerminkan otomatis ke `width - 1u - x`), menolak koordinat di luar batas tanpa crash, dan hanya menaikkan `revision` / `gpuDirty` bila piksel benar-benar berubah.
+- `activeColorRgba()` mengembalikan `0u` ketika `eraserMode == true`, atau warna palet terpilih.
+
+---
+
+## 4. `aru.editor:ViewportInteraction` *(Phase 7A)*
 
 Sumber: [viewport_interaction.cppm](../../engine/modules/editor/viewport_interaction.cppm) · Implementasi: [viewport_interaction.cpp](../../engine/sources/editor/viewport_interaction.cpp) · Namespace: `aru::editor`
 
@@ -314,7 +404,7 @@ enum class GizmoAxis : uint32_t {
 
 ---
 
-## 4. `aru.editor:Workspace`
+## 5. `aru.editor:Workspace`
 
 Sumber: [engine/modules/editor/workspace.cppm](../../engine/modules/editor/workspace.cppm) · Implementasi: [engine/sources/editor/workspace.cpp](../../engine/sources/editor/workspace.cpp) · Namespace: `aru::editor`
 
@@ -327,6 +417,8 @@ struct EditorBuildResult {
     bool                        requestExit{false};
     bool                        requestLaunchRuntime{false};
     bool                        requestStopRuntime{false};
+    bool                        requestReloadShaders{false};
+    bool                        requestExportSpritePng{false};
 };
 ```
 
@@ -364,6 +456,28 @@ void                                      pausePreview(EditorWorkspaceState& sta
     const aru::engine::TransformComponent& newTransform
 );
 [[nodiscard]] aru::base::Result<void>     setEntityVisible(EditorWorkspaceState& state, aru::engine::EntityId entity, bool visible);
+[[nodiscard]] aru::base::Result<void>     commitSpriteStroke(
+    EditorWorkspaceState&     state,
+    uint32_t                  oldWidth,
+    uint32_t                  oldHeight,
+    std::span<const uint32_t> oldPixels
+);
+[[nodiscard]] aru::base::Result<void>     setEntityMaterial(
+    EditorWorkspaceState&  state,
+    aru::engine::EntityId  entity,
+    const aru::math::Vec4& oldColor,
+    const aru::math::Vec4& oldRimColor,
+    float                  oldRimPower,
+    const aru::math::Vec4& newColor,
+    const aru::math::Vec4& newRimColor,
+    float                  newRimPower
+);
+void                                      recordShaderReloadResult(
+    EditorWorkspaceState& state,
+    std::string_view      shaderName,
+    bool                  ok,
+    std::string_view      diagnostic
+);
 [[nodiscard]] aru::base::Result<void>     saveActiveScene(EditorWorkspaceState& state, std::string_view pathOverride = {});
 [[nodiscard]] aru::base::Result<void>     loadActiveScene(EditorWorkspaceState& state, std::string_view pathOverride = {});
 
@@ -371,13 +485,14 @@ EditorBuildResult buildEditorWorkspace(
     aru::ui::handle::UiContext& ui,
     EditorWorkspaceState&       state,
     uint64_t                    viewportTextureId,
-    const EditorFrameStats&     stats
+    const EditorFrameStats&     stats,
+    uint64_t                    customSpriteTextureId = 0u
 );
 ```
 
 ### Kontrak Lifetime `initEditorWorkspace()` (PENTING)
 
-> **Alamat Stabil Wajib:** `initEditorWorkspace(EditorWorkspaceState& state)` mendaftarkan **17 handler perintah aktif** (`cmdSetLayerMode`, `cmdSetTargetProfile`, `cmdSetTriangleSpeed`..`cmdUpdateBehaviorNode`; konstanta legacy `cmdSetPlaying = 3u` tidak didaftarkan) ke `state.commandHistory` dengan menyimpan **`&state` sebagai `aru::ui::CommandHandler::userState`**. Oleh karena itu, **`state` wajib tetap berada di alamat memori yang stabil** setelah `initEditorWorkspace(state)` dipanggil (jangan di-`std::move` atau disalin ke lokasi baru yang menghancurkan instance lama).
+> **Alamat Stabil Wajib:** `initEditorWorkspace(EditorWorkspaceState& state)` mendaftarkan **19 handler perintah aktif** (`cmdSetLayerMode`, `cmdSetTargetProfile`, `cmdSetTriangleSpeed`..`cmdSetEntityMaterial`; konstanta legacy `cmdSetPlaying = 3u` tidak didaftarkan) ke `state.commandHistory` dengan menyimpan **`&state` sebagai `aru::ui::CommandHandler::userState`**. Oleh karena itu, **`state` wajib tetap berada di alamat memori yang stabil** setelah `initEditorWorkspace(state)` dipanggil (jangan di-`std::move` atau disalin ke lokasi baru yang menghancurkan instance lama).
 
 ### Perilaku Preview Opsi C, Dispatcher, Mutasi ECS/*Visual Behavior* & Persistensi `.arucsn`
 
@@ -398,6 +513,10 @@ EditorBuildResult buildEditorWorkspace(
   - `deleteEntity(state, entity)` menolak entitas mati/invalid (`InvalidHandle`), menyimpan snapshot penuh ke `entityUndoRecords`, lalu mengeksekusi `cmdDeleteEntity` (Undo memulihkan entitas beserta UID & komponennya).
   - `setEntityTransform(state, entity, oldTransform, newTransform)` mengabaikan *no-op* bila transform identik, menyimpan `EntityTransformRecord` ke `transformUndoRecords`, lalu mengeksekusi `cmdSetEntityTransform`.
   - `setEntityVisible(state, entity, visible)` menolak entitas tanpa `MeshRendererComponent`/`SpriteRendererComponent` (`InvalidState`), menyimpan `EntityVisibilityRecord` ke `visibilityUndoRecords`, lalu mengeksekusi `cmdSetEntityVisible`.
+- **Mutasi *Sprite Micro-Editor*, Material & Pelacakan Hot-Reload (Phase 7C):**
+  - `commitSpriteStroke(state, oldWidth, oldHeight, oldPixels)` mengabaikan *no-op* bila dimensi dan seluruh piksel identik; selain itu mencatat `SpriteStrokeRecord` ke `spriteUndoRecords` dan mengeksekusi **`cmdPaintSpriteStroke = 19u`** (Undo/Redo memulihkan dimensi + piksel serta menyetel `gpuDirty = true` + menaikkan `revision`).
+  - `setEntityMaterial(state, entity, oldColor, oldRimColor, oldRimPower, newColor, newRimColor, newRimPower)` memvalidasi entitas hidup dan memiliki `MeshRendererComponent`, mengabaikan *no-op*, mencatat `EntityMaterialRecord` ke `materialUndoRecords`, dan mengeksekusi **`cmdSetEntityMaterial = 20u`** (menandai `sceneDirty = true` saat di mode `Editing`).
+  - `recordShaderReloadResult(state, shaderName, ok, diagnostic)` memperbarui entri yang cocok di `state.shaderStatuses`, menyetel `status` ke `"OK"`/`"ERR"`, menyimpan cuplikan diagnostik tersanitasi (maks. `120` karakter), menaikkan `reloadCount` saat sukses, serta mencatat log `[Shader]` ke `consoleLogs`.
 - **Persistensi Scene (`saveActiveScene()` / `loadActiveScene()`):**
   - Memakai `pathOverride` bila tidak kosong (sekaligus memperbarui `state.activeScenePath` bila berhasil), atau `state.activeScenePath` (`"scene_default.arucsn"` default). `saveActiveScene()` mereset `sceneDirty = false` bila berhasil.
   - `loadActiveScene()` membaca ke `Scene` sementara terlebih dahulu (*transactional*), lalu `state.scene.swap(loadedScene)`, membersihkan riwayat undo & state drag gizmo, mereset `previewState` ke `Editing`, menyetel `sceneDirty = false`, dan memilih entitas default (`Pyramid3D` bila ada atau entitas pertama).
@@ -408,10 +527,10 @@ EditorBuildResult buildEditorWorkspace(
    - `File`: **`New Scene`**, **`Save Scene (.arucsn)`**, **`Open Scene (.arucsn)`**, `Reset Layout`, `Exit` (`Ctrl+Q` → `requestExit = true`).
    - `Edit`: `Undo` (`Ctrl+Z`), `Redo` (`Ctrl+Y`), `Toggle Theme`.
    - `Scene`: **`Play Scene (Window)`** (`requestLaunchRuntime = true`), **`Preview / Pause`** (`Space`), **`Stop Preview`**, `Toggle Grid`, `Toggle Gizmo`, `Switch 3D / 2D`, `Reset Camera`.
-   - `Assets`: `Reload Shaders (Stub)`.
+   - `Assets`: **`Reload Shaders`** (`result.requestReloadShaders = true`).
    - `Project`: `Profile: Portable`, `Profile: Dedicated Vulkan`.
    - `Window`: `Creator Mode`, `Builder Mode`, `Systems Mode`.
-   - `Help`: `About Arunimesta` (`Phase 7B`).
+   - `Help`: `About Arunimesta` (`Phase 7C`).
 2. **Grouped Toolbar (Row 2, `TopBar`, `36px`):** `Creator | Builder | Systems`, `Portable | Vulkan`, **`Sel | Mov | Rot | Scl`**, **`Play Scene`** / **`Stop Game`**, **`Preview | Pause | Stop`**, `Undo | Redo`, `Theme`, dan kebijakan refresh `Auto | 60Hz | Uncapped`.
 3. **Middle Area:**
    - **Panel Kiri:**
@@ -419,14 +538,14 @@ EditorBuildResult buildEditorWorkspace(
      - Pada mode `Systems` (`Passes & Resources`): daftar 5 pass live `state.renderGraph` dengan status `[ON]`/`[OFF]`, filter `"Search passes..."`, dan toggle `setPassEnabled()`.
    - **Viewport Column:** `ViewportHeader` (`26px`, switcher **`3D | 2D`** + `[EDIT|PREVIEW|PAUSED] <sceneName>[*]` + status kamera/grid/gizmo/sprites) + `MainViewport` `viewportSlot`.
    - **Panel Kanan (`Properties`):** tab **`Inspector | Overrides`**.
-     - `Inspector`: nama & UID entitas terpilih, toggle `Visible`, `State & Playback` (`State`, toggle `Preview`), `Transform` (`Pos X/Y/Z`, `Rot Y`, `Scale` → `setEntityTransform()`), label `Mesh: <kind>`, slider `Intensity` untuk `LightComponent`, seksi **`Behavior Node`** (bila node dipilih: `Enabled`, tombol toggle **`Mode: Hold` / `Mode: Press`** untuk beralih antara `OnKeyHeld` & `OnKeyPressed` dan siklus `Key:` `Space`/`W`/`A`/`S`/`D` untuk trigger tombol, `Target` + `Bind Selected`, & `Param A` → dicatat via `updateBehaviorNode()` Undo/Redo), kontrol `Camera3D`/`Gizmo`/`Grid` (`Mode3D`) atau `Sprites` `1..1024` & `Camera2D Zoom` (`Mode2D`), plus `Graphics Pass` di mode `Systems`.
+     - `Inspector`: nama & UID entitas terpilih, toggle `Visible`, `State & Playback` (`State`, toggle `Preview`), `Transform` (`Pos X/Y/Z`, `Rot Y`, `Scale` → `setEntityTransform()`), label `Mesh: <kind>`, seksi **`Material`** (6 swatch warna: `White`/`Cyan`/`Gold`/`Coral`/`Green`/`Slate` + slider `Rim Power` `0.5..8.0` → `setEntityMaterial()` Undo/Redo), slider `Intensity` untuk `LightComponent`, seksi **`Behavior Node`** (bila node dipilih: `Enabled`, tombol toggle **`Mode: Hold` / `Mode: Press`** untuk beralih antara `OnKeyHeld` & `OnKeyPressed` dan siklus `Key:` `Space`/`W`/`A`/`S`/`D` untuk trigger tombol, `Target` + `Bind Selected`, & `Param A` → dicatat via `updateBehaviorNode()` Undo/Redo), kontrol `Camera3D`/`Gizmo`/`Grid` (`Mode3D`) atau `Sprites` `1..1024` & `Camera2D Zoom` (`Mode2D`), plus `Graphics Pass` di mode `Systems`.
      - `Overrides`: menampilkan `Active Profile`, `Viewport Mode`, `Wireframe Override`, **`Scene: <activeScenePath>`**, **`Hidden Entities: <n>`**, `Viewport Grid`, dan `Viewport Gizmo`.
-4. **Bottom Dock:** tab kontekstual `Creator` (**`Visual Behavior`** dengan action bar `Preview | Pause | Stop | +Tick | +Hold | +Press | +Rot | +Mov | +Clr | +Vis | Link | Unlink | Del` — **`+Hold`** menambah `OnKeyHeld` dan **`+Press`** menambah `OnKeyPressed` — + `BehaviorCanvas` live ber-header warna & `subtitle`, `Assets`, `Sprite Micro-Editor`), `Builder` (`Console / Logs`, `Shaders`, `Assets`), dan `Systems` (`Render Graph`, `Memory Budget`).
+4. **Bottom Dock:** tab kontekstual `Creator` (**`Visual Behavior`** dengan action bar `Preview | Pause | Stop | +Tick | +Hold | +Press | +Rot | +Mov | +Clr | +Vis | Link | Unlink | Del` — **`+Hold`** menambah `OnKeyHeld` dan **`+Press`** menambah `OnKeyPressed` — + `BehaviorCanvas` live ber-header warna & `subtitle`, `Assets`, **`Sprite Micro-Editor`** dengan tombol ukuran `8x8` / `16x16` / `32x32`, tool `Brush` / `Erase` / `MirrorX` / `Fill` / `Clear`, toggle `Use 2D`, `Export PNG` → `requestExportSpritePng`, kanvas `pixelCanvas()` memakai `customSpriteTextureId`, dan palet 12 warna), `Builder` (`Console / Logs`, **`Shaders`** dengan tombol `Reload Shaders` → `requestReloadShaders`, toggle `Auto-Watch`, dan daftar status 5 shader, `Assets`), dan `Systems` (`Render Graph`, `Memory Budget`).
 5. **Status Bar (`24px`):** `Mode`, `Profile`, `Hint`, `FPS`, `GPU Draws` (`stats.gpuDrawCalls`), `UI Prims` (`stats.drawCommands`), dan `ValErr`.
 
 ---
 
-## 5. Contoh Penggunaan *Headless* C++23
+## 6. Contoh Penggunaan *Headless* C++23
 
 ```cpp
 #include <cstdint>
@@ -458,12 +577,14 @@ int main() {
 
 ---
 
-## 6. Ringkasan Executable `apps/editor` (`aru_editor.exe`)
+## 7. Ringkasan Executable `apps/editor` (`aru_editor.exe`)
 
-Sumber: [apps/editor/main.cpp](../../apps/editor/main.cpp), [apps/editor/process_launcher.hpp](../../apps/editor/process_launcher.hpp), [apps/editor/font_ttf.hpp](../../apps/editor/font_ttf.hpp), [apps/editor/stb_truetype_impl.cpp](../../apps/editor/stb_truetype_impl.cpp), [apps/editor/font8x16.hpp](../../apps/editor/font8x16.hpp), [apps/editor/CMakeLists.txt](../../apps/editor/CMakeLists.txt) · Target CMake: **`aru_editor`** (bergantung pada `aru_shaders` dan `aru_sandbox`, definisi `ARU_SHADERS_DIR`, `ARU_ASSETS_DIR`, & `ARU_RUNTIME_EXECUTABLE`, link `PRIVATE aru_editor_lib aru_ui aru_core`).
+Sumber (pemisahan tegas `headers/` | `sources/`): [apps/editor/sources/main.cpp](../../apps/editor/sources/main.cpp), [apps/editor/headers/process_launcher.hpp](../../apps/editor/headers/process_launcher.hpp), [apps/editor/headers/shader_compiler.hpp](../../apps/editor/headers/shader_compiler.hpp), [apps/editor/headers/png_exporter.hpp](../../apps/editor/headers/png_exporter.hpp), [apps/editor/headers/font_ttf.hpp](../../apps/editor/headers/font_ttf.hpp), [apps/editor/headers/font8x16.hpp](../../apps/editor/headers/font8x16.hpp), [apps/editor/sources/stb_truetype_impl.cpp](../../apps/editor/sources/stb_truetype_impl.cpp), [apps/editor/sources/stb_image_write_impl.cpp](../../apps/editor/sources/stb_image_write_impl.cpp), [apps/editor/CMakeLists.txt](../../apps/editor/CMakeLists.txt) · Target CMake: **`aru_editor`** (bergantung pada `aru_shaders` dan `aru_sandbox`, definisi `ARU_SHADERS_DIR`, `ARU_SHADERS_SOURCE_DIR`, `ARU_SLANGC_EXECUTABLE`, `ARU_ASSETS_DIR`, & `ARU_RUNTIME_EXECUTABLE`, link `PRIVATE aru_editor_lib aru_ui aru_core`).
 
-- **Peluncur Proses Runtime (`RuntimeProcessLauncher`):** Header [apps/editor/process_launcher.hpp](../../apps/editor/process_launcher.hpp) meluncurkan **`aru_sandbox.exe --scene "<path.arucsn>"`** (Win32 `CreateProcessW`, polling `WaitForSingleObject(..., 0u)`, stop via `TerminateProcess`) ketika `built.requestLaunchRuntime == true` — terlebih dahulu menyimpan `workspace.scene` ke **`%TEMP%\aru_editor_play.arucsn`** (fallback `aru_editor_play.arucsn`). Saat `built.requestStopRuntime == true`, proses dihentikan dan file sementara dihapus.
-- **Font Atlas Proporsional `stb_truetype` `.ttf` & Fallback `font8x16.hpp`:** Atlas RGBA8 `512×512` 2×2 oversampled (`stb_truetype_impl.cpp` terisolasi `-w`/`/w`), fallback bitmap `128×96`. **0 byte `stb_truetype`** di luar `aru_editor`.
+- **Peluncur Proses Runtime (`RuntimeProcessLauncher`):** Header [apps/editor/headers/process_launcher.hpp](../../apps/editor/headers/process_launcher.hpp) meluncurkan **`aru_sandbox.exe --scene "<path.arucsn>"`** (Win32 `CreateProcessW`, polling `WaitForSingleObject(..., 0u)`, stop via `TerminateProcess`) ketika `built.requestLaunchRuntime == true` — terlebih dahulu menyimpan `workspace.scene` ke **`%TEMP%\aru_editor_play.arucsn`** (fallback `aru_editor_play.arucsn`). Saat `built.requestStopRuntime == true`, proses dihentikan dan file sementara dihapus.
+- **Kompiler Hot-Reload Shader (`shader_compiler.hpp`):** Header [apps/editor/headers/shader_compiler.hpp](../../apps/editor/headers/shader_compiler.hpp) menyediakan `queryFileTimestamp()` (`GetFileAttributesExW`) dan `compileSlangShader()` (`CreateProcessW` memanggil `slangc -target spirv -profile spirv_1_6 -emit-spirv-directly -fvk-use-entrypoint-name` + pipe capture diagnostik → `aru::engine::AssetRegistry::loadSync()` → verifikasi magic SPIR-V `0x07230203u`). Ketika `built.requestReloadShaders == true` atau saat `workspace.autoWatchShaders == true` (polling setiap **`0.5s`**), `reloadEditorShaders()` mengganti pipeline aman via `Renderer3D::reloadPipelines()`, `SpriteBatch::reloadPipeline()`, dan `deferDestroyPipeline()` (`TimelineSemaphore`) lalu mencatat hasil lewat `recordShaderReloadResult()`.
+- **Ekspor PNG Terisolasi (`png_exporter.hpp` & `stb_image_write_impl.cpp`):** Header [apps/editor/headers/png_exporter.hpp](../../apps/editor/headers/png_exporter.hpp) mendeklarasikan `writeRgba8PngFile()`, diimplementasikan oleh [apps/editor/sources/stb_image_write_impl.cpp](../../apps/editor/sources/stb_image_write_impl.cpp) (`-w`/`/w`, **0 byte** di luar `aru_editor`). Dipicu oleh `built.requestExportSpritePng == true` untuk menulis `workspace.spriteExportPath`.
+- **Font Atlas Proporsional `stb_truetype` `.ttf` & Fallback `font8x16.hpp`:** Atlas RGBA8 `512×512` 2×2 oversampled (`stb_truetype_impl.cpp` terisolasi `-w`/`/w`), fallback bitmap `128×96`. **0 byte `stb_truetype`** maupun **`stb_image_write`** di luar `aru_editor`.
 - **Simulasi `Preview` Berbasis `FixedStepClock` & `BehaviorGraph` (`stepBehaviorSimulation`):** Di mode `Editing` dan `Paused`, viewport **beku** (0 evaluasi node perilaku) dan `previewInputLatch.clear()` dijalankan. Hanya saat `workspace.previewState == PreviewState::Previewing`, `stepBehaviorSimulation()` memanggil `previewInputLatch.latchFromInputState(ui.input())` setiap frame (termasuk frame `0` sub-step pada >60 Hz), memajukan `workspace.stepClock`, lalu pada tiap sub-step memanggil `aru::engine::evaluateBehaviorStep()` diikuti `justEnteredPreview = false` dan `previewInputLatch.clearPressed()` agar *edge* `OnKeyPressed` dikonsumsi tepat satu kali.
 - **Pipeline 2-Pass Berbasis `RenderGraph` & ECS Live:**
   1. **Pass 1 (*Offscreen Viewport*):**
@@ -477,26 +598,27 @@ Sumber: [apps/editor/main.cpp](../../apps/editor/main.cpp), [apps/editor/process
   - **Right-drag:** Orbit kamera 3D (`camera3D.orbit(...)`) / Pan kamera 2D (`camera2D.panByScreenDelta(...)`).
   - **Middle-drag:** Pan kamera 3D (`camera3D.pan(...)`) / Pan kamera 2D (`camera2D.panByScreenDelta(...)`).
   - **Scroll wheel:** Zoom kamera 3D (`0.90f`/`1.11f`) / Zoom menuju kursor 2D (`camera2D.zoomAt(...)`).
-- **Judul Window & Kebijakan Refresh:** `"Arunimesta Editor — Phase 7B"` (`1280×720`), mendukung `Auto` (`waitEvents(250u)` saat `ui.refreshHint() == Idle` dan tidak sedang `Previewing` maupun menyeret gizmo; `requestContinuousRefresh()` aktif saat `previewState == Previewing` atau `draggingGizmoAxis != 0u`), `PowerSaver` (~60 Hz), dan `Uncapped`.
-- **Mode Verifikasi `--smoke`:** Membuka window tersembunyi `640×360`, merender **19 frame** lintas mode `Creator`/`Builder`/`Systems`, `Mode3D`/`Mode2D`, + 1× `swapchain.recreate()`, sekaligus menguji **mutasi ECS + Undo/Redo**, **`pickEntity3D()`**, **siklus `startPreview()` → `pausePreview()` → `stopPreview()` auto-restore**, **validasi & Undo/Redo `BehaviorGraph`**, serta **round-trip `.arucsn`** di `%TEMP%`. Ringkasan log terverifikasi: **`entities=6, behaviorNodes=7, behaviorEdges=4, spriteCountTarget=1024, frames=19, totalDrawCalls=7, wireframeSupported=true`**, **0 Vulkan validation errors**, **0 warnings**, **0 leaks**.
+- **Judul Window & Kebijakan Refresh:** `"Arunimesta Editor — Phase 7C"` (`1280×720`), mendukung `Auto` (`waitEvents(250u)` saat `ui.refreshHint() == Idle` dan tidak sedang `Previewing` maupun menyeret gizmo; `requestContinuousRefresh()` aktif saat `previewState == Previewing` atau `draggingGizmoAxis != 0u`), `PowerSaver` (~60 Hz), dan `Uncapped`.
+- **Mode Verifikasi `--smoke`:** Membuka window tersembunyi `640×360`, merender **21 frame** lintas mode `Creator`/`Builder`/`Systems`, `Mode3D`/`Mode2D`, + 1× `swapchain.recreate()`, sekaligus menguji **mutasi ECS + Undo/Redo**, **`pickEntity3D()`**, **siklus `startPreview()` → `pausePreview()` → `stopPreview()` auto-restore**, **validasi & Undo/Redo `BehaviorGraph`**, **round-trip `.arucsn`**, **`SpritePixelCanvas` + `commitSpriteStroke()` Undo/Redo + GPU upload + ekspor PNG**, **`setEntityMaterial()` Undo/Redo**, serta **live shader hot-reload `mesh3d.slang` & `sprite2d.slang`** diikuti `collectDeferredDestructions()`. Ringkasan log terverifikasi: **`spriteExportOk=true, meshReloads=1, spriteReloads=1, entities=6, behaviorNodes=7, behaviorEdges=4, spriteCountTarget=1024, frames=21, totalDrawCalls=7, wireframeSupported=true, pendingDestructions=0`**, **0 Vulkan validation errors**, **0 warnings**, **0 leaks**.
 
 ---
 
-## 7. Status Verifikasi
+## 8. Status Verifikasi
 
-- **Unit test *headless* ([tests/editor_tests.cpp](../../tests/editor_tests.cpp), `aru_editor_tests`):** **6/6 PASS** tanpa window maupun GPU:
+- **Unit test *headless* ([tests/editor_tests.cpp](../../tests/editor_tests.cpp), `aru_editor_tests`):** **7/7 PASS** tanpa window maupun GPU:
   1. `editor.initEditorWorkspace and CommandHistory Undo/Redo` — mencakup 5 pass *live* `RenderGraph`, `setPassEnabled()` + sinkronisasi `gridEnabled`/`gizmoEnabled`, dan `setViewportDimension()` Undo/Redo.
   2. `editor.ECS entity mutations Undo/Redo and scene persistence` *(Phase 7A)* — `addPrimitiveEntity()`, `deleteEntity()` (restore UID & komponen), `setEntityTransform()`, `setEntityVisible()`, serta `saveActiveScene()`/`loadActiveScene()`.
   3. `editor.ViewportInteraction 3D/2D picking and gizmo math` *(Phase 7A)* — `gizmoAxisDirection()`, `pickEntity3D()`, `pickEntity2D()`, `hitTestGizmoAxis()`, dan `projectRayOntoAxis()`.
   4. `editor.buildEditorWorkspace 3 modes and DrawCommands` — switcher `3D | 2D`, daftar entitas `Creator`, baris `+Cube`/`+Pyr`/`+Sph`/`Del`, status pass `[ON]`/`[OFF]`, `DotGrid`, `BezierEdge`, dan toggle tema.
   5. `editor.sceneSearchFilter and File Exit menu flow` — filter `SceneSearch` dan item menu `File -> Exit`.
   6. `editor.OpsiC preview lifecycle, behavior Undo/Redo, dirty flag, and TopBar launch` *(Phase 7B)* — default `Editing`, snapshot/restore `Preview`/`Pause`/`Stop`, Undo/Redo `BehaviorGraph` (`add`/`remove`/`connect`/`disconnect`/`update`), *dirty flag* (`*`), dan sinyal `requestLaunchRuntime`/`requestStopRuntime`.
-- **Smoke test runtime (`aru_editor.exe --smoke`):** Exit code **`0`**, **`dimension=3D, font=TTF, hasIconTexture=true, entities=6, behaviorNodes=7, behaviorEdges=4, spriteCountTarget=1024, frames=19, totalDrawCalls=7, wireframeSupported=true`**, **0 Vulkan validation errors**, **0 warnings**, **0 leaks** (`images=0`, `samplers=0`, `pipelines=0`, `shaders=0`, `buffers=0`, `bindless=0`, `allocations=0`).
+  7. `editor.SpriteMicroEditor, material Undo/Redo, and shader hot-reload UI` *(Phase 7C)* — `SpritePixelCanvas` (`resize`, `MirrorX`, `Fill`, `Clear`, `byteSpan`), `commitSpriteStroke()` Undo/Redo, `setEntityMaterial()` Undo/Redo, `recordShaderReloadResult()`, sinyal `requestReloadShaders` & `requestExportSpritePng`, serta tab `Sprite Micro-Editor`, seksi `Material`, dan tab `Builder -> Shaders`.
+- **Smoke test runtime (`aru_editor.exe --smoke`):** Exit code **`0`**, **`dimension=3D, font=TTF, hasIconTexture=true, spriteExportOk=true, meshReloads=1, spriteReloads=1, entities=6, behaviorNodes=7, behaviorEdges=4, spriteCountTarget=1024, frames=21, totalDrawCalls=7, wireframeSupported=true, pendingDestructions=0`**, **0 Vulkan validation errors**, **0 warnings**, **0 leaks** (`images=0`, `samplers=0`, `pipelines=0`, `shaders=0`, `buffers=0`, `bindless=0`, `allocations=0`, `pendingDestructions=0`).
 - **Static checks:** `static_assert(!std::is_polymorphic_v<...>)` pada `EditorWorkspaceState`, `EditorFrameStats`, `EditorGraphNode`, dan `EditorBuildResult`.
 
 ---
 
-## 8. Referensi Terkait
+## 9. Referensi Terkait
 
 - [AGENTS.md](../../AGENTS.md) — Konvensi modul, hybrid ownership, & aturan kerja
 - [Blueprint Alur Aplikasi](../app-flow.md) — Alur resmi Opsi 1 *Flow-First* + Opsi C *Hybrid*

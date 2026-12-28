@@ -75,34 +75,21 @@ namespace {
             .capacitySprites = spriteCapacity
         };
     }
-}
 
-namespace aru::render2d {
-    SpriteBatch::~SpriteBatch() noexcept = default;
-
-    aru::base::Result<SpriteBatchOwner> createSpriteBatch(
+    [[nodiscard]] aru::base::Result<aru::graphics::PipelineHandle> createSpriteBatchPipeline(
         aru::graphics::handle::Device& device,
-        const SpriteBatchDesc&         desc
+        aru::graphics::Format          colorFormat,
+        std::span<const uint32_t>      shaderSpirvWords
     ) {
-        if (desc.shaderSpirvWords.empty()) {
-            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "SpriteBatch shader SPIR-V must not be empty.");
-        }
-        if (desc.maxFramesInFlight == 0u) {
-            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "SpriteBatch maxFramesInFlight must be at least 1.");
-        }
-        if (desc.colorFormat == aru::graphics::Format::Unknown) {
-            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "SpriteBatch colorFormat must not be Unknown.");
-        }
-
         auto shaderResult = device.createShader(aru::graphics::ShaderDesc{
-            .spirvWords = desc.shaderSpirvWords
+            .spirvWords = shaderSpirvWords
         });
         if (!shaderResult) {
             return std::unexpected(std::move(shaderResult.error()));
         }
         const aru::graphics::ShaderHandle shader = *shaderResult;
 
-        const std::array<aru::graphics::Format, 1> colorFormats{desc.colorFormat};
+        const std::array<aru::graphics::Format, 1> colorFormats{colorFormat};
         const std::array<aru::graphics::PushConstantRange, 1> pushRanges{
             aru::graphics::PushConstantRange{
                 .stages = aru::graphics::ShaderStageFlag::Vertex,
@@ -134,6 +121,28 @@ namespace aru::render2d {
 
         auto pipelineResult = device.createGraphicsPipeline(pipeDesc);
         static_cast<void>(device.destroyShader(shader));
+        return pipelineResult;
+    }
+}
+
+namespace aru::render2d {
+    SpriteBatch::~SpriteBatch() noexcept = default;
+
+    aru::base::Result<SpriteBatchOwner> createSpriteBatch(
+        aru::graphics::handle::Device& device,
+        const SpriteBatchDesc&         desc
+    ) {
+        if (desc.shaderSpirvWords.empty()) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "SpriteBatch shader SPIR-V must not be empty.");
+        }
+        if (desc.maxFramesInFlight == 0u) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "SpriteBatch maxFramesInFlight must be at least 1.");
+        }
+        if (desc.colorFormat == aru::graphics::Format::Unknown) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "SpriteBatch colorFormat must not be Unknown.");
+        }
+
+        auto pipelineResult = createSpriteBatchPipeline(device, desc.colorFormat, desc.shaderSpirvWords);
         if (!pipelineResult) {
             return std::unexpected(std::move(pipelineResult.error()));
         }
@@ -146,6 +155,7 @@ namespace aru::render2d {
 
         SpriteBatchOwner owner = aru::base::adoptOwner(rawBatch);
         owner->pipeline        = *pipelineResult;
+        owner->colorFormat     = desc.colorFormat;
 
         const uint32_t initialCapacity = std::clamp(desc.initialSpriteCapacity, 1u, maxSpriteCount);
         owner->instanceBuffers.reserve(desc.maxFramesInFlight);
@@ -326,6 +336,40 @@ namespace aru::render2d {
             cmd.draw(count * 6u);
             batch.lastDrawCalls = 1u;
             return 1u;
+        }
+
+        aru::base::Result<void> SpriteBatch::reloadPipeline(
+            aru::graphics::handle::Device&                  device,
+            std::span<const uint32_t>                       shaderSpirvWords,
+            const aru::graphics::handle::TimelineSemaphore& retireTimeline,
+            uint64_t                                        retireValue
+        ) {
+            if (shaderSpirvWords.empty()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "SpriteBatch reload shader SPIR-V must not be empty.");
+            }
+            if (batch.colorFormat == aru::graphics::Format::Unknown) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "SpriteBatch colorFormat must not be Unknown.");
+            }
+            if (!retireTimeline.isValid()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "SpriteBatch reload requires a valid retireTimeline.");
+            }
+
+            auto pipelineResult = createSpriteBatchPipeline(device, batch.colorFormat, shaderSpirvWords);
+            if (!pipelineResult) {
+                return std::unexpected(std::move(pipelineResult.error()));
+            }
+            const aru::graphics::PipelineHandle newPipeline = *pipelineResult;
+
+            if (batch.pipeline.isValid()) {
+                auto deferResult = device.deferDestroyPipeline(batch.pipeline, retireTimeline, retireValue);
+                if (!deferResult) {
+                    static_cast<void>(device.destroyPipeline(newPipeline));
+                    return std::unexpected(std::move(deferResult.error()));
+                }
+            }
+
+            batch.pipeline = newPipeline;
+            return {};
         }
 
         uint32_t SpriteBatch::spriteCount() const noexcept {

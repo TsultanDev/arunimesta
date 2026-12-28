@@ -52,6 +52,17 @@ export namespace aru::ui {
         aru::math::Vec2 localMousePos{};
     };
 
+    struct PixelCanvasResult {
+        aru::math::Rect bounds{};
+        bool            hovered{false};
+        bool            pressed{false};
+        bool            held{false};
+        bool            released{false};
+        uint32_t        pixelX{0u};
+        uint32_t        pixelY{0u};
+        bool            pixelValid{false};
+    };
+
     struct GraphCanvasDesc {
         aru::math::Vec2 defaultPan{};
         float           defaultZoom{1.0f};
@@ -107,6 +118,16 @@ export namespace aru::ui {
         uint64_t           textureHandleId,
         SizeSpec           width  = SizeSpec::fill(),
         SizeSpec           height = SizeSpec::fill()
+    );
+
+    [[nodiscard]] PixelCanvasResult pixelCanvas(
+        handle::UiContext& ui,
+        std::string_view   id,
+        uint64_t           textureHandleId,
+        uint32_t           gridWidth,
+        uint32_t           gridHeight,
+        SizeSpec           width  = SizeSpec::fixed(160.0f),
+        SizeSpec           height = SizeSpec::fixed(160.0f)
     );
 
     void beginGraphCanvas(handle::UiContext& ui, std::string_view id, const GraphCanvasDesc& desc = {});

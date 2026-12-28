@@ -1471,6 +1471,127 @@ namespace aru::ui {
         return {cachedRect, hovered, focused, localMouse};
     }
 
+    PixelCanvasResult pixelCanvas(
+        handle::UiContext& ui,
+        std::string_view   idText,
+        uint64_t           textureHandleId,
+        uint32_t           gridWidth,
+        uint32_t           gridHeight,
+        SizeSpec           width,
+        SizeSpec           height
+    ) {
+        UiContext&                        ctx   = UiContextAccess::raw(ui);
+        const ThemeTokens&                theme = ui.theme();
+        const aru::windowing::InputState& in    = UiContextAccess::input(ctx);
+        const WidgetId                    id    = UiContextAccess::makeId(ui, idText);
+
+        UiContextAccess::registerFocusable(ui, id);
+
+        LayoutNodeDesc layoutDesc{};
+        layoutDesc.id            = id;
+        layoutDesc.direction     = LayoutDirection::Column;
+        layoutDesc.width         = width;
+        layoutDesc.height        = height;
+        layoutDesc.clipsChildren = true;
+
+        const uint32_t nodeIdx = UiContextAccess::layout(ctx).addLeaf(layoutDesc);
+
+        aru::math::Rect cachedRect{};
+        const bool      hovered = UiContextAccess::hitTestWidget(ui, id, cachedRect);
+
+        bool pressed = false;
+        if (hovered && in.isMouseButtonPressed(aru::windowing::MouseButton::Left)) {
+            UiContextAccess::activeId(ctx)  = id;
+            UiContextAccess::focusedId(ctx) = id;
+            pressed                         = true;
+        }
+
+        const bool isActive = (UiContextAccess::activeId(ctx) == id);
+        const bool held     = isActive && in.isMouseButtonDown(aru::windowing::MouseButton::Left);
+        bool       released = false;
+
+        if (isActive && in.isMouseButtonReleased(aru::windowing::MouseButton::Left)) {
+            released                       = true;
+            UiContextAccess::activeId(ctx) = {};
+        }
+
+        const bool focused      = (UiContextAccess::focusedId(ctx) == id);
+        const bool hasValidGrid = cachedRect.width > 0.0f && cachedRect.height > 0.0f && gridWidth > 0u && gridHeight > 0u;
+        const bool pixelValid   = hasValidGrid && UiContextAccess::hasMousePosition(ctx) && (hovered || pressed || held || released);
+
+        uint32_t pixelX = 0u;
+        uint32_t pixelY = 0u;
+        if (pixelValid) {
+            const aru::math::Vec2 m     = UiContextAccess::mousePos(ui);
+            const float           normX = (m.x - cachedRect.x) / cachedRect.width;
+            const float           normY = (m.y - cachedRect.y) / cachedRect.height;
+
+            const auto clampIndex = [](float norm, uint32_t gridSize) noexcept -> uint32_t {
+                if (!std::isfinite(norm)) {
+                    return 0u;
+                }
+                const float scaled = std::floor(norm * static_cast<float>(gridSize));
+                if (scaled <= 0.0f) {
+                    return 0u;
+                }
+                const uint32_t maxIdx = gridSize - 1u;
+                if (scaled >= static_cast<float>(maxIdx)) {
+                    return maxIdx;
+                }
+                return static_cast<uint32_t>(scaled);
+            };
+
+            pixelX = clampIndex(normX, gridWidth);
+            pixelY = clampIndex(normY, gridHeight);
+        }
+
+        DeferredDrawItem bg{};
+        bg.kind            = DrawPrimitiveKind::Rect;
+        bg.layoutNodeIndex = nodeIdx;
+        bg.color           = theme.bgCanvas;
+        UiContextAccess::emitDraw(ui, bg);
+
+        if (textureHandleId != 0u) {
+            DeferredDrawItem tex{};
+            tex.kind             = DrawPrimitiveKind::ViewportTexture;
+            tex.layoutNodeIndex  = nodeIdx;
+            tex.color            = {1.0f, 1.0f, 1.0f, 1.0f};
+            tex.p0               = {0.0f, 0.0f};
+            tex.p1               = {1.0f, 1.0f};
+            tex.resourceHandleId = textureHandleId;
+            UiContextAccess::emitDraw(ui, tex);
+        }
+
+        DeferredDrawItem border{};
+        border.kind            = DrawPrimitiveKind::Border;
+        border.layoutNodeIndex = nodeIdx;
+        border.color           = focused ? theme.borderFocus : (hovered ? theme.borderStrong : theme.borderSubtle);
+        border.thickness       = focused ? theme.strokeFocus : theme.strokeThin;
+        UiContextAccess::emitDraw(ui, border);
+
+        if (hovered && pixelValid) {
+            const float cellW = cachedRect.width / static_cast<float>(gridWidth);
+            const float cellH = cachedRect.height / static_cast<float>(gridHeight);
+
+            DeferredDrawItem hoverBorder{};
+            hoverBorder.kind              = DrawPrimitiveKind::Border;
+            hoverBorder.layoutNodeIndex   = nodeIdx;
+            hoverBorder.clipNodeIndex     = nodeIdx;
+            hoverBorder.useExplicitBounds = true;
+            hoverBorder.explicitBounds    = {
+                cachedRect.x + static_cast<float>(pixelX) * cellW,
+                cachedRect.y + static_cast<float>(pixelY) * cellH,
+                cellW,
+                cellH
+            };
+            hoverBorder.color             = theme.accentHover;
+            hoverBorder.thickness         = theme.strokeThin;
+            UiContextAccess::emitDraw(ui, hoverBorder);
+        }
+
+        return {cachedRect, hovered, pressed, held, released, pixelX, pixelY, pixelValid};
+    }
+
     void beginGraphCanvas(handle::UiContext& ui, std::string_view idText, const GraphCanvasDesc& desc) {
         UiContext&                        ctx   = UiContextAccess::raw(ui);
         const ThemeTokens&                theme = ui.theme();

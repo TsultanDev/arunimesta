@@ -1,5 +1,6 @@
 #include "font8x16.hpp"
 #include "font_ttf.hpp"
+#include "png_exporter.hpp"
 
 #include <algorithm>
 #include <array>
@@ -24,6 +25,7 @@ import aru.ui;
 import aru.editor;
 
 #include "process_launcher.hpp"
+#include "shader_compiler.hpp"
 
 namespace {
     inline constexpr uint32_t maxFramesInFlight          = 2u;
@@ -87,11 +89,105 @@ namespace {
 
         aru::render2d::SpriteBatchOwner                        spriteBatchOwner{};
         aru::render2d::Texture2D                               iconTexture{};
+        aru::graphics::SamplerHandle                           customSpriteSampler{};
+        aru::render2d::Texture2D                               customSpriteTexture{};
 
         std::array<aru::graphics::BufferHandle, maxFramesInFlight> uiPrimitiveBuffers{};
         std::array<uint64_t, maxFramesInFlight>                    uiPrimitiveAddresses{0u, 0u};
         std::array<size_t, maxFramesInFlight>                      uiPrimitiveCapacities{0u, 0u};
     };
+
+    struct ShaderWatchSpec {
+        std::string_view name{};
+        bool             usesBindless{false};
+    };
+
+    inline constexpr std::array<ShaderWatchSpec, 5> kEditorShaderSpecs{
+        ShaderWatchSpec{.name = "mesh3d.slang", .usesBindless = false},
+        ShaderWatchSpec{.name = "grid3d.slang", .usesBindless = false},
+        ShaderWatchSpec{.name = "gizmo3d.slang", .usesBindless = false},
+        ShaderWatchSpec{.name = "sprite2d.slang", .usesBindless = true},
+        ShaderWatchSpec{.name = "ui.slang", .usesBindless = true}
+    };
+
+    [[nodiscard]] std::string_view slangcExecutablePath() noexcept {
+#if defined(ARU_SLANGC_EXECUTABLE)
+        return ARU_SLANGC_EXECUTABLE;
+#else
+        return "slangc";
+#endif
+    }
+
+    [[nodiscard]] std::string shaderSourcePath(std::string_view fileName) {
+#if defined(ARU_SHADERS_SOURCE_DIR)
+        return std::string{ARU_SHADERS_SOURCE_DIR} + "/" + std::string{fileName};
+#else
+        return std::string{"shaders/"} + std::string{fileName};
+#endif
+    }
+
+    [[nodiscard]] std::string tempShaderSpvPath(std::string_view fileName) {
+        const char*       tempEnv = std::getenv("TEMP");
+        const std::string baseDir = (tempEnv != nullptr && tempEnv[0] != '\0') ? std::string{tempEnv} : std::string{"."};
+        return baseDir + "/aru_hot_" + std::string{fileName} + ".spv";
+    }
+
+    [[nodiscard]] bool syncCustomSpriteTexture(
+        aru::graphics::handle::Device&  device,
+        aru::editor::SpritePixelCanvas& canvas,
+        EditorGpuResources&             resources
+    ) {
+        namespace base     = aru::base;
+        namespace gfx      = aru::graphics;
+        namespace render2d = aru::render2d;
+
+        if (!resources.customSpriteSampler.isValid() || canvas.width == 0u || canvas.height == 0u) {
+            return false;
+        }
+        const std::span<const std::byte> bytes = canvas.byteSpan();
+        const size_t expectedBytes = static_cast<size_t>(canvas.width) * static_cast<size_t>(canvas.height) * 4u;
+        if (bytes.size() != expectedBytes) {
+            return false;
+        }
+
+        const bool needRecreate = !resources.customSpriteTexture.isValid() ||
+            resources.customSpriteTexture.extent.width != canvas.width ||
+            resources.customSpriteTexture.extent.height != canvas.height;
+        if (needRecreate) {
+            if (const auto waitRes = device.waitIdle(); !waitRes.has_value()) {
+                base::logError("Editor", "device.waitIdle failed before custom sprite recreate: {}", waitRes.error().format());
+                return false;
+            }
+            render2d::destroyTexture2D(device, resources.customSpriteTexture);
+
+            render2d::DecodedImage decoded{};
+            decoded.width  = canvas.width;
+            decoded.height = canvas.height;
+            decoded.rgba8Pixels.assign(bytes.begin(), bytes.end());
+
+            auto texRes = render2d::createTexture2D(device, resources.customSpriteSampler, decoded);
+            if (!texRes.has_value()) {
+                base::logError("Editor", "Failed to create custom sprite texture ({}x{}): {}", canvas.width, canvas.height, texRes.error().format());
+                return false;
+            }
+            resources.customSpriteTexture = texRes.value();
+            canvas.gpuDirty               = false;
+            return true;
+        }
+
+        if (canvas.gpuDirty) {
+            if (const auto waitRes = device.waitIdle(); !waitRes.has_value()) {
+                base::logError("Editor", "device.waitIdle failed before custom sprite upload: {}", waitRes.error().format());
+                return false;
+            }
+            if (const auto uploadRes = device.uploadImageData(resources.customSpriteTexture.image, bytes, gfx::ImageLayout::ShaderReadOnly); !uploadRes.has_value()) {
+                base::logError("Editor", "Failed to upload custom sprite pixels: {}", uploadRes.error().format());
+                return false;
+            }
+            canvas.gpuDirty = false;
+        }
+        return true;
+    }
 
     [[nodiscard]] std::vector<uint32_t> readSpirvFile(std::string_view path) {
         std::ifstream file{std::string{path}, std::ios::binary | std::ios::ate};
@@ -357,6 +453,11 @@ namespace {
             aru::render2d::handle::SpriteBatch{*resources.spriteBatchOwner}.destroy(device);
             resources.spriteBatchOwner.reset();
         }
+        aru::render2d::destroyTexture2D(device, resources.customSpriteTexture);
+        if (resources.customSpriteSampler.isValid()) {
+            static_cast<void>(device.destroySampler(resources.customSpriteSampler));
+            resources.customSpriteSampler = {};
+        }
         aru::render2d::destroyTexture2D(device, resources.iconTexture);
 
         destroyViewportTarget(device, resources);
@@ -602,7 +703,7 @@ namespace {
         }
         resources.planeMesh = planeRes.value();
 
-        // 6. Sprite2D icon texture & batch
+        // 6. Sprite2D icon texture, custom micro-editor sprite texture & batch
         auto iconRes = loadEditorIconTexture(device, resources.viewportSampler, workspace.hasIconTexture);
         if (!iconRes.has_value()) {
             base::logError("Editor", "Failed to create editor icon texture: {}", iconRes.error().format());
@@ -610,6 +711,24 @@ namespace {
             return false;
         }
         resources.iconTexture = iconRes.value();
+
+        const auto customSpriteSamplerResult = device.createSampler(gfx::SamplerDesc{
+            .minFilter = gfx::FilterMode::Nearest,
+            .magFilter = gfx::FilterMode::Nearest,
+            .addressU  = gfx::AddressMode::ClampToEdge,
+            .addressV  = gfx::AddressMode::ClampToEdge
+        });
+        if (!customSpriteSamplerResult.has_value()) {
+            base::logError("Editor", "Failed to create custom sprite sampler: {}", customSpriteSamplerResult.error().format());
+            destroyEditorResources(device, resources);
+            return false;
+        }
+        resources.customSpriteSampler = customSpriteSamplerResult.value();
+
+        if (!syncCustomSpriteTexture(device, workspace.spriteCanvas, resources)) {
+            destroyEditorResources(device, resources);
+            return false;
+        }
 
         const std::vector<uint32_t> spriteSpirv = loadShaderSpirv("sprite2d.spv");
         if (spriteSpirv.empty()) {
@@ -672,6 +791,173 @@ namespace {
         resources.uiPipeline       = uiPipeResult.value();
         resources.uiPipelineFormat = newFormat;
         return true;
+    }
+
+    [[nodiscard]] aru::base::Result<void> reloadUiPipeline(
+        aru::graphics::handle::Device&                  device,
+        std::span<const uint32_t>                       uiSpirvWords,
+        aru::graphics::Format                           colorFormat,
+        const aru::graphics::handle::TimelineSemaphore& retireTimeline,
+        uint64_t                                        retireValue,
+        EditorGpuResources&                             resources
+    ) {
+        namespace gfx = aru::graphics;
+        if (uiSpirvWords.empty()) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "UI SPIR-V words must not be empty.");
+        }
+
+        const auto shaderRes = device.createShader(gfx::ShaderDesc{.spirvWords = uiSpirvWords});
+        if (!shaderRes.has_value()) {
+            return std::unexpected(shaderRes.error());
+        }
+        const auto pipeRes = createUiPipeline(device, shaderRes.value(), colorFormat);
+        static_cast<void>(device.destroyShader(shaderRes.value()));
+        if (!pipeRes.has_value()) {
+            return std::unexpected(pipeRes.error());
+        }
+
+        const gfx::PipelineHandle oldPipe = resources.uiPipeline;
+        if (oldPipe.isValid()) {
+            if (const auto deferRes = device.deferDestroyPipeline(oldPipe, retireTimeline, retireValue); !deferRes.has_value()) {
+                static_cast<void>(device.destroyPipeline(pipeRes.value()));
+                return deferRes;
+            }
+        }
+        resources.uiPipeline       = pipeRes.value();
+        resources.uiPipelineFormat = colorFormat;
+        return {};
+    }
+
+    [[nodiscard]] bool reloadEditorShaders(
+        aru::graphics::handle::Device&                  device,
+        const aru::graphics::handle::TimelineSemaphore& frameTimeline,
+        uint64_t                                        retireValue,
+        EditorGpuResources&                             resources,
+        aru::editor::EditorWorkspaceState&              workspace,
+        aru::engine::AssetRegistry&                     assetRegistry,
+        int                                             shaderFilterIndex
+    ) {
+        namespace base = aru::base;
+
+        const std::string_view slangcPath = slangcExecutablePath();
+        bool                   allOk      = true;
+
+        const auto shouldCompile = [&](int idx) noexcept -> bool {
+            return shaderFilterIndex < 0 || shaderFilterIndex == idx;
+        };
+
+        // 3D shaders (mesh3d, grid3d, gizmo3d)
+        std::array<aru::editor_app::ShaderCompileOutput, 3> compiled3d{};
+        std::array<bool, 3>                                 attempted3d{false, false, false};
+        bool                                                any3dOk = false;
+        for (int i = 0; i < 3; ++i) {
+            if (!shouldCompile(i)) {
+                continue;
+            }
+            attempted3d[static_cast<size_t>(i)] = true;
+            const ShaderWatchSpec& spec         = kEditorShaderSpecs[static_cast<size_t>(i)];
+            const std::string      srcPath      = shaderSourcePath(spec.name);
+            const std::string      tmpSpv       = tempShaderSpvPath(spec.name);
+            compiled3d[static_cast<size_t>(i)]  = aru::editor_app::compileSlangShader(slangcPath, srcPath, tmpSpv, spec.usesBindless, assetRegistry);
+            if (compiled3d[static_cast<size_t>(i)].ok) {
+                any3dOk = true;
+            }
+            else {
+                allOk = false;
+                aru::editor::recordShaderReloadResult(workspace, spec.name, false, compiled3d[static_cast<size_t>(i)].diagnostics);
+            }
+        }
+
+        if (any3dOk) {
+            if (!resources.renderer3dOwner) {
+                allOk = false;
+                for (int i = 0; i < 3; ++i) {
+                    if (attempted3d[static_cast<size_t>(i)] && compiled3d[static_cast<size_t>(i)].ok) {
+                        aru::editor::recordShaderReloadResult(workspace, kEditorShaderSpecs[static_cast<size_t>(i)].name, false, "Renderer3D is not initialized.");
+                    }
+                }
+            }
+            else {
+                const aru::render3d::Renderer3DReloadDesc reloadDesc{
+                    .meshSpirvWords  = compiled3d[0].ok ? std::span<const uint32_t>{compiled3d[0].spirvWords} : std::span<const uint32_t>{},
+                    .gridSpirvWords  = compiled3d[1].ok ? std::span<const uint32_t>{compiled3d[1].spirvWords} : std::span<const uint32_t>{},
+                    .gizmoSpirvWords = compiled3d[2].ok ? std::span<const uint32_t>{compiled3d[2].spirvWords} : std::span<const uint32_t>{}
+                };
+                const auto reloadRes = aru::render3d::handle::Renderer3D{*resources.renderer3dOwner}.reloadPipelines(device, reloadDesc, frameTimeline, retireValue);
+                if (!reloadRes.has_value()) {
+                    allOk = false;
+                    const std::string errText = reloadRes.error().format();
+                    for (int i = 0; i < 3; ++i) {
+                        if (attempted3d[static_cast<size_t>(i)] && compiled3d[static_cast<size_t>(i)].ok) {
+                            aru::editor::recordShaderReloadResult(workspace, kEditorShaderSpecs[static_cast<size_t>(i)].name, false, errText);
+                        }
+                    }
+                }
+                else {
+                    for (int i = 0; i < 3; ++i) {
+                        if (attempted3d[static_cast<size_t>(i)] && compiled3d[static_cast<size_t>(i)].ok) {
+                            aru::editor::recordShaderReloadResult(workspace, kEditorShaderSpecs[static_cast<size_t>(i)].name, true, compiled3d[static_cast<size_t>(i)].diagnostics);
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2D sprite shader (sprite2d.slang)
+        if (shouldCompile(3)) {
+            const ShaderWatchSpec&               spec    = kEditorShaderSpecs[3];
+            const std::string                    srcPath = shaderSourcePath(spec.name);
+            const std::string                    tmpSpv  = tempShaderSpvPath(spec.name);
+            aru::editor_app::ShaderCompileOutput out     = aru::editor_app::compileSlangShader(slangcPath, srcPath, tmpSpv, spec.usesBindless, assetRegistry);
+            if (!out.ok) {
+                allOk = false;
+                aru::editor::recordShaderReloadResult(workspace, spec.name, false, out.diagnostics);
+            }
+            else if (!resources.spriteBatchOwner) {
+                allOk = false;
+                aru::editor::recordShaderReloadResult(workspace, spec.name, false, "SpriteBatch is not initialized.");
+            }
+            else {
+                const auto reloadRes = aru::render2d::handle::SpriteBatch{*resources.spriteBatchOwner}.reloadPipeline(device, out.spirvWords, frameTimeline, retireValue);
+                if (!reloadRes.has_value()) {
+                    allOk = false;
+                    aru::editor::recordShaderReloadResult(workspace, spec.name, false, reloadRes.error().format());
+                }
+                else {
+                    aru::editor::recordShaderReloadResult(workspace, spec.name, true, out.diagnostics);
+                }
+            }
+        }
+
+        // UI shader (ui.slang)
+        if (shouldCompile(4)) {
+            const ShaderWatchSpec&               spec    = kEditorShaderSpecs[4];
+            const std::string                    srcPath = shaderSourcePath(spec.name);
+            const std::string                    tmpSpv  = tempShaderSpvPath(spec.name);
+            aru::editor_app::ShaderCompileOutput out     = aru::editor_app::compileSlangShader(slangcPath, srcPath, tmpSpv, spec.usesBindless, assetRegistry);
+            if (!out.ok) {
+                allOk = false;
+                aru::editor::recordShaderReloadResult(workspace, spec.name, false, out.diagnostics);
+            }
+            else {
+                const auto reloadRes = reloadUiPipeline(device, out.spirvWords, resources.uiPipelineFormat, frameTimeline, retireValue, resources);
+                if (!reloadRes.has_value()) {
+                    allOk = false;
+                    aru::editor::recordShaderReloadResult(workspace, spec.name, false, reloadRes.error().format());
+                }
+                else {
+                    aru::editor::recordShaderReloadResult(workspace, spec.name, true, out.diagnostics);
+                }
+            }
+        }
+
+        if (allOk) {
+            base::logInfo("Editor", "Shader hot-reload succeeded (filter={})", shaderFilterIndex);
+        }
+        else {
+            base::logWarn("Editor", "Shader hot-reload finished with errors (filter={})", shaderFilterIndex);
+        }
+        return allOk;
     }
 
     void expandDrawCommands(
@@ -785,7 +1071,7 @@ namespace {
             }
 
             const uint32_t texIndex = (cmd.kind == aru::ui::DrawPrimitiveKind::ViewportTexture)
-                ? resources.viewportBindlessIndex
+                ? ((cmd.resourceHandleId != 0u) ? static_cast<uint32_t>(cmd.resourceHandleId) : resources.viewportBindlessIndex)
                 : static_cast<uint32_t>(cmd.resourceHandleId);
 
             outPrimitives.push_back(GpuUiPrimitive{
@@ -874,6 +1160,7 @@ namespace {
                 return FrameOutcome::Failed;
             }
         }
+        static_cast<void>(device.collectDeferredDestructions());
 
         auto acquireResult = swapchain.acquireNextImage(frameState.acquireSemaphores[slot]);
         if (!acquireResult.has_value()) {
@@ -1057,8 +1344,11 @@ namespace {
                 aru::render2d::handle::SpriteBatch spriteBatch{*resources.spriteBatchOwner};
                 spriteBatch.begin(vpCamera);
 
-                const uint32_t targetCount    = std::max(1u, workspaceState.spriteCountTarget);
-                uint32_t       emittedSprites = 0u;
+                const uint32_t activeIconBindless = (workspaceState.spriteCanvas.useInViewport && resources.customSpriteTexture.isValid())
+                    ? resources.customSpriteTexture.bindlessIndex
+                    : resources.iconTexture.bindlessIndex;
+                const uint32_t targetCount        = std::max(1u, workspaceState.spriteCountTarget);
+                uint32_t       emittedSprites     = 0u;
                 for (const aru::engine::EntityId entity : workspaceState.scene.entities()) {
                     const aru::engine::SpriteRendererComponent* sp = workspaceState.scene.spriteRenderers().get(entity);
                     if (sp == nullptr || !sp->visible) {
@@ -1073,7 +1363,7 @@ namespace {
                         .uvMin                = {0.0f, 0.0f},
                         .uvMax                = {1.0f, 1.0f},
                         .color                = sp->color,
-                        .bindlessTextureIndex = sp->useIconTexture ? resources.iconTexture.bindlessIndex : 0u,
+                        .bindlessTextureIndex = sp->useIconTexture ? activeIconBindless : 0u,
                         .sortLayer            = sp->sortLayer
                     });
                     ++emittedSprites;
@@ -1105,7 +1395,7 @@ namespace {
                         .uvMin                = {0.0f, 0.0f},
                         .uvMax                = {1.0f, 1.0f},
                         .color                = tint,
-                        .bindlessTextureIndex = useIcon ? resources.iconTexture.bindlessIndex : 0u,
+                        .bindlessTextureIndex = useIcon ? activeIconBindless : 0u,
                         .sortLayer            = useIcon ? 1.0f : t * 0.9f
                     });
                 }
@@ -1386,6 +1676,7 @@ namespace {
             aru::math::Rect                 lastViewportBounds{};
             editor::EditorFrameStats        stats{};
             aru::engine::BehaviorInputState previewInputLatch{};
+            aru::engine::AssetRegistry      assetRegistry{};
             bool                            needsRecreate   = false;
             uint32_t                        framesCompleted = 0u;
 
@@ -1438,7 +1729,10 @@ namespace {
                     stats.lastHint           = ui.refreshHint();
 
                     ui.beginFrame(aru::math::Rect{0.0f, 0.0f, static_cast<float>(swapExt.width), static_cast<float>(swapExt.height)}, dt);
-                    const editor::EditorBuildResult built = editor::buildEditorWorkspace(ui, workspace, static_cast<uint64_t>(resources.viewportBindlessIndex), stats);
+                    const uint64_t customSpriteId = resources.customSpriteTexture.isValid()
+                        ? static_cast<uint64_t>(resources.customSpriteTexture.bindlessIndex)
+                        : 0ull;
+                    const editor::EditorBuildResult built = editor::buildEditorWorkspace(ui, workspace, static_cast<uint64_t>(resources.viewportBindlessIndex), stats, customSpriteId);
                     if (built.themeChanged) {
                         applyFontMetrics(ui, fontAtlas);
                     }
@@ -1446,6 +1740,10 @@ namespace {
                         ui.requestContinuousRefresh();
                     }
                     ui.endFrame();
+
+                    if (!syncCustomSpriteTexture(device, workspace.spriteCanvas, resources)) {
+                        return false;
+                    }
 
                     lastViewportBounds = built.viewport.bounds;
                     const uint32_t uiCmdCount = static_cast<uint32_t>(ui.drawCommands().size());
@@ -1766,7 +2064,111 @@ namespace {
                 }
             }
 
+            // Test SpritePixelCanvas paint + commitSpriteStroke Undo/Redo + GPU upload + PNG export
+            bool spriteSmokeOk = false;
+            if (ok) {
+                const uint32_t              oldW      = workspace.spriteCanvas.width;
+                const uint32_t              oldH      = workspace.spriteCanvas.height;
+                const std::vector<uint32_t> oldPixels = workspace.spriteCanvas.pixels;
+                const uint32_t              origPx    = workspace.spriteCanvas.getPixel(0u, 0u);
+                const uint32_t              paintPx   = editor::packRgba8(255u, 0u, 255u, 255u);
+                const bool                  wasMirror = workspace.spriteCanvas.mirrorX;
+                workspace.spriteCanvas.mirrorX        = false;
+                static_cast<void>(workspace.spriteCanvas.setPixel(0u, 0u, paintPx));
+                const auto commitRes = editor::commitSpriteStroke(workspace, oldW, oldH, oldPixels);
+                const bool syncOk1   = syncCustomSpriteTexture(device, workspace.spriteCanvas, resources);
+                const auto undoSpr   = workspace.commandHistory.undo();
+                const bool undoOk    = (workspace.spriteCanvas.getPixel(0u, 0u) == origPx);
+                const auto redoSpr   = workspace.commandHistory.redo();
+                const bool redoOk    = (workspace.spriteCanvas.getPixel(0u, 0u) == paintPx);
+
+                const char*       tempDir     = std::getenv("TEMP");
+                const std::string pngTempPath = std::string{(tempDir != nullptr && tempDir[0] != '\0') ? tempDir : "."} + "\\aru_smoke_sprite.png";
+                const bool        pngWriteOk  = aru::editor_app::writeRgba8PngFile(
+                    pngTempPath.c_str(),
+                    workspace.spriteCanvas.width,
+                    workspace.spriteCanvas.height,
+                    workspace.spriteCanvas.pixels.data()
+                );
+                std::streampos pngSize = 0;
+                if (pngWriteOk) {
+                    std::ifstream checkFile{pngTempPath, std::ios::binary | std::ios::ate};
+                    if (checkFile.is_open()) {
+                        pngSize = checkFile.tellg();
+                    }
+                }
+                std::remove(pngTempPath.c_str());
+
+                const auto restoreSpr = workspace.commandHistory.undo();
+                const bool syncOk2    = syncCustomSpriteTexture(device, workspace.spriteCanvas, resources);
+                workspace.spriteCanvas.mirrorX = wasMirror;
+
+                spriteSmokeOk = commitRes.has_value() && syncOk1 && syncOk2 &&
+                    undoSpr.has_value() && undoSpr.value() && undoOk &&
+                    redoSpr.has_value() && redoSpr.value() && redoOk &&
+                    restoreSpr.has_value() && restoreSpr.value() &&
+                    pngWriteOk && pngSize > 0;
+                if (!spriteSmokeOk) {
+                    base::logError("Editor", "Sprite Micro-Editor / PNG export smoke verification failed (pngWrite={}, pngSize={})", pngWriteOk, static_cast<int64_t>(pngSize));
+                    ok = false;
+                }
+            }
+
+            // Test setEntityMaterial Undo/Redo
+            if (ok) {
+                const aru::engine::EntityId               pyramid = workspace.scene.findEntityByName("Pyramid3D");
+                const aru::engine::MeshRendererComponent* mesh    = workspace.scene.meshRenderers().get(pyramid);
+                if (mesh == nullptr) {
+                    base::logError("Editor", "Pyramid3D missing MeshRendererComponent for material smoke test");
+                    ok = false;
+                }
+                else {
+                    const aru::math::Vec4 oldColor    = mesh->color;
+                    const aru::math::Vec4 oldRimColor = mesh->rimColor;
+                    const float           oldRimPower = mesh->rimPower;
+                    const aru::math::Vec4 newColor{0.96f, 0.74f, 0.22f, 1.0f};
+                    constexpr float       newRimPower = 5.5f;
+
+                    const auto matRes     = editor::setEntityMaterial(workspace, pyramid, oldColor, oldRimColor, oldRimPower, newColor, oldRimColor, newRimPower);
+                    const bool appliedOk  = (mesh->color.x == newColor.x && mesh->rimPower == newRimPower);
+                    const auto undoMat    = workspace.commandHistory.undo();
+                    const bool undoMatOk  = (mesh->color.x == oldColor.x && mesh->rimPower == oldRimPower);
+                    const auto redoMat    = workspace.commandHistory.redo();
+                    const bool redoMatOk  = (mesh->color.x == newColor.x && mesh->rimPower == newRimPower);
+                    const auto restoreMat = workspace.commandHistory.undo();
+                    const bool restMatOk  = (mesh->color.x == oldColor.x && mesh->rimPower == oldRimPower);
+                    if (!matRes.has_value() || !appliedOk ||
+                        !undoMat.has_value() || !undoMat.value() || !undoMatOk ||
+                        !redoMat.has_value() || !redoMat.value() || !redoMatOk ||
+                        !restoreMat.has_value() || !restoreMat.value() || !restMatOk) {
+                        base::logError("Editor", "setEntityMaterial undo/redo smoke verification failed");
+                        ok = false;
+                    }
+                }
+            }
+
+            // Test live Shader Hot-Reload on mesh3d.slang (0) and sprite2d.slang (3)
+            if (ok) {
+                const uint64_t retireValue = (frameState.nextTimelineValue > 1u) ? (frameState.nextTimelineValue - 1u) : 0u;
+                const bool     meshReload  = reloadEditorShaders(device, frameTimeline, retireValue, resources, workspace, assetRegistry, 0);
+                const bool     sprReload   = reloadEditorShaders(device, frameTimeline, retireValue, resources, workspace, assetRegistry, 3);
+                if (!meshReload || !sprReload ||
+                    workspace.shaderStatuses[0].reloadCount < 1u ||
+                    workspace.shaderStatuses[3].reloadCount < 1u) {
+                    base::logError("Editor", "Live shader hot-reload smoke verification failed (mesh={}, sprite={})", meshReload, sprReload);
+                    ok = false;
+                }
+                else {
+                    ok = runFrames(2u);
+                }
+            }
+
             static_cast<void>(device.waitIdle());
+            static_cast<void>(device.collectDeferredDestructions());
+            if (device.pendingDestructionCount() != 0u) {
+                base::logError("Editor", "Pending deferred destructions leaked: {}", device.pendingDestructionCount());
+                ok = false;
+            }
             destroyEditorResources(device, resources);
 
             if (!verifyCleanShutdown(device, instance)) {
@@ -1777,11 +2179,14 @@ namespace {
                 const gfx::MemoryStats finalStats = device.memoryStats();
                 base::logInfo(
                     "Editor",
-                    "Phase 7B Editor smoke passed (gpu='{}', dimension={}, font={}, hasIconTexture={}, entities={}, behaviorNodes={}, behaviorEdges={}, spriteCountTarget={}, frames={}, totalDrawCalls={}, wireframeSupported={}, images={}, samplers={}, pipelines={}, shaders={}, buffers={}, bindless={}, allocations={}, valErrors={}, valWarnings={})",
+                    "Phase 7C Editor smoke passed (gpu='{}', dimension={}, font={}, hasIconTexture={}, spriteExportOk={}, meshReloads={}, spriteReloads={}, entities={}, behaviorNodes={}, behaviorEdges={}, spriteCountTarget={}, frames={}, totalDrawCalls={}, wireframeSupported={}, images={}, samplers={}, pipelines={}, shaders={}, buffers={}, bindless={}, allocations={}, pendingDestructions={}, valErrors={}, valWarnings={})",
                     adapterInfo.name,
                     editor::viewportDimensionName(workspace.viewportDimension),
                     fontAtlas.isTtf ? "TTF" : "Bitmap8x16",
                     workspace.hasIconTexture,
+                    spriteSmokeOk,
+                    workspace.shaderStatuses[0].reloadCount,
+                    workspace.shaderStatuses[3].reloadCount,
                     workspace.scene.entityCount(),
                     workspace.scene.behaviorGraph().nodeCount(),
                     workspace.scene.behaviorGraph().edgeCount(),
@@ -1796,6 +2201,7 @@ namespace {
                     device.bufferCount(),
                     device.bindlessTextureCount(),
                     finalStats.allocationCount,
+                    device.pendingDestructionCount(),
                     instance.validationErrorCount(),
                     instance.validationWarningCount()
                 );
@@ -1826,7 +2232,7 @@ namespace {
 
         const base::Flags<win::WindowFlag> windowFlags = win::WindowFlag::Resizable | (win::WindowFlag::Visible | (win::WindowFlag::Centered | base::Flags<win::WindowFlag>{win::WindowFlag::HighDpi}));
         const win::WindowDesc              winDesc{
-            .title  = "Arunimesta Editor — Phase 7B",
+            .title  = "Arunimesta Editor — Phase 7C",
             .extent = win::WindowExtent{.width = 1280u, .height = 720u},
             .flags  = windowFlags
         };
@@ -1936,9 +2342,15 @@ namespace {
             aru::math::Rect                 lastViewportBounds{};
             editor::EditorFrameStats        stats{};
             aru::engine::BehaviorInputState previewInputLatch{};
-            bool                            needsRecreate = false;
-            bool                            prevLeftDown  = false;
-            auto                            lastTime      = std::chrono::steady_clock::now();
+            aru::engine::AssetRegistry      assetRegistry{};
+            std::array<uint64_t, 5>         shaderTimestamps{};
+            for (size_t i = 0u; i < kEditorShaderSpecs.size(); ++i) {
+                shaderTimestamps[i] = aru::editor_app::queryFileTimestamp(shaderSourcePath(kEditorShaderSpecs[i].name));
+            }
+            auto                            lastShaderPoll = std::chrono::steady_clock::now();
+            bool                            needsRecreate  = false;
+            bool                            prevLeftDown   = false;
+            auto                            lastTime       = std::chrono::steady_clock::now();
 
             while (!window.shouldClose()) {
                 const auto frameStart = std::chrono::steady_clock::now();
@@ -2013,8 +2425,26 @@ namespace {
                     workspace.camera3D.viewportSize = vpSize;
                 }
 
+                if (workspace.autoWatchShaders) {
+                    const auto watchNow = std::chrono::steady_clock::now();
+                    if (std::chrono::duration<float>(watchNow - lastShaderPoll).count() >= 0.5f) {
+                        lastShaderPoll             = watchNow;
+                        const uint64_t retireValue = (frameState.nextTimelineValue > 1u) ? (frameState.nextTimelineValue - 1u) : 0u;
+                        for (size_t i = 0u; i < kEditorShaderSpecs.size(); ++i) {
+                            const uint64_t currentTs = aru::editor_app::queryFileTimestamp(shaderSourcePath(kEditorShaderSpecs[i].name));
+                            if (currentTs != 0u && currentTs != shaderTimestamps[i]) {
+                                shaderTimestamps[i] = currentTs;
+                                static_cast<void>(reloadEditorShaders(device, frameTimeline, retireValue, resources, workspace, assetRegistry, static_cast<int>(i)));
+                            }
+                        }
+                    }
+                }
+
                 ui.beginFrame(aru::math::Rect{0.0f, 0.0f, static_cast<float>(swapExt.width), static_cast<float>(swapExt.height)}, deltaSeconds);
-                const editor::EditorBuildResult built = editor::buildEditorWorkspace(ui, workspace, static_cast<uint64_t>(resources.viewportBindlessIndex), stats);
+                const uint64_t customSpriteId = resources.customSpriteTexture.isValid()
+                    ? static_cast<uint64_t>(resources.customSpriteTexture.bindlessIndex)
+                    : 0ull;
+                const editor::EditorBuildResult built = editor::buildEditorWorkspace(ui, workspace, static_cast<uint64_t>(resources.viewportBindlessIndex), stats, customSpriteId);
                 {
                     const win::InputState& in           = ui.input();
                     const bool             leftDown     = in.isMouseButtonDown(win::MouseButton::Left);
@@ -2163,6 +2593,28 @@ namespace {
                     workspace.runtimeGameRunning = false;
                     base::logInfo("Editor", "Stopped standalone runtime");
                 }
+                if (built.requestReloadShaders) {
+                    const uint64_t retireValue = (frameState.nextTimelineValue > 1u) ? (frameState.nextTimelineValue - 1u) : 0u;
+                    static_cast<void>(reloadEditorShaders(device, frameTimeline, retireValue, resources, workspace, assetRegistry, -1));
+                    for (size_t i = 0u; i < kEditorShaderSpecs.size(); ++i) {
+                        shaderTimestamps[i] = aru::editor_app::queryFileTimestamp(shaderSourcePath(kEditorShaderSpecs[i].name));
+                    }
+                    lastShaderPoll = std::chrono::steady_clock::now();
+                }
+                if (built.requestExportSpritePng) {
+                    const bool exported = aru::editor_app::writeRgba8PngFile(
+                        workspace.spriteExportPath.c_str(),
+                        workspace.spriteCanvas.width,
+                        workspace.spriteCanvas.height,
+                        workspace.spriteCanvas.pixels.data()
+                    );
+                    if (exported) {
+                        base::logInfo("Editor", "Exported custom sprite PNG -> '{}' ({}x{})", workspace.spriteExportPath, workspace.spriteCanvas.width, workspace.spriteCanvas.height);
+                    }
+                    else {
+                        base::logError("Editor", "Failed to export custom sprite PNG -> '{}'", workspace.spriteExportPath);
+                    }
+                }
                 if (built.requestExit) {
                     window.requestClose();
                 }
@@ -2171,6 +2623,11 @@ namespace {
                     ui.requestContinuousRefresh();
                 }
                 ui.endFrame();
+
+                if (!syncCustomSpriteTexture(device, workspace.spriteCanvas, resources)) {
+                    exitCode = 1;
+                    break;
+                }
 
                 lastViewportBounds        = built.viewport.bounds;
                 const uint32_t uiCmdCount = static_cast<uint32_t>(ui.drawCommands().size());
@@ -2191,6 +2648,7 @@ namespace {
             }
 
             static_cast<void>(device.waitIdle());
+            static_cast<void>(device.collectDeferredDestructions());
             destroyEditorResources(device, resources);
 
             if (!verifyCleanShutdown(device, instance)) {

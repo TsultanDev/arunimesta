@@ -1,6 +1,6 @@
 # Referensi API Renderer — `aru.renderer`
 
-Dokumen ini adalah referensi API resmi untuk primary module **`aru.renderer`** (target pustaka CMake **`aru_renderer`**). Seluruh deklarasi, nilai default, struktur data, enum, ukuran layout GPU, dan signature di bawah mengacu langsung pada implementasi aktual **Phase 6A–6B**.
+Dokumen ini adalah referensi API resmi untuk primary module **`aru.renderer`** (target pustaka CMake **`aru_renderer`**). Seluruh deklarasi, nilai default, struktur data, enum, ukuran layout GPU, dan signature di bawah mengacu langsung pada implementasi aktual **Phase 6A–7C**.
 
 > **Konvensi & Isolasi Dependensi Utama:**
 > - Primary module adalah **`aru.renderer`** dengan tiga subnamespace: **`aru::renderer`** (graf pass), **`aru::render2d`** (kamera, tekstur, & sprite batch 2D), dan **`aru::render3d`** (kamera orbit, mesh prosedural, & renderer 3D *stylized*) — tanpa prefiks `core::`.
@@ -24,7 +24,7 @@ Dokumen ini adalah referensi API resmi untuk primary module **`aru.renderer`** (
 | `aru.renderer:render2d.SpriteBatch` | [sprite_batch.cppm](../../engine/modules/renderer/render2d/sprite_batch.cppm) | [sprite_batch.cpp](../../engine/sources/renderer/render2d/sprite_batch.cpp) | `aru::render2d` | `SpriteDesc`, `SpriteBatchDesc`, *pinned data class* `SpriteBatch`, `SpriteBatchOwner`, `createSpriteBatch()`, `handle::SpriteBatch` |
 | `aru.renderer:render3d.Camera3D` | [camera3d.cppm](../../engine/modules/renderer/render3d/camera3d.cppm) | — (*interface-only*) | `aru::render3d` | Value types trivially copyable `Ray3D` & `Camera3D` (orbit/pan/zoom, basis `forward`/`right`/`up`, proyeksi perspektif Vulkan NDC `[0, 1]` Y-flip, `screenPointToRay()`) |
 | `aru.renderer:render3d.Mesh` | [mesh.cppm](../../engine/modules/renderer/render3d/mesh.cppm) | [mesh.cpp](../../engine/sources/renderer/render3d/mesh.cpp) | `aru::render3d` | `Vertex3D` (48B, `alignas(16)`), `MeshData`, `GpuMesh`, builder prosedural (`makePyramidMesh`, `makeCubeMesh`, `makePlaneMesh`, `makeUvSphereMesh`), `uploadMesh()`, `destroyMesh()` |
-| `aru.renderer:render3d.Renderer3D` | [renderer3d.cppm](../../engine/modules/renderer/render3d/renderer3d.cppm) | [renderer3d.cpp](../../engine/sources/renderer/render3d/renderer3d.cpp) | `aru::render3d` | `SceneLighting3D`, `MeshDrawDesc`, `Grid3DDesc`, `Gizmo3DDesc`, `Renderer3DDesc`, *pinned data class* `Renderer3D`, `Renderer3DOwner`, `createRenderer3D()`, `handle::Renderer3D` |
+| `aru.renderer:render3d.Renderer3D` | [renderer3d.cppm](../../engine/modules/renderer/render3d/renderer3d.cppm) | [renderer3d.cpp](../../engine/sources/renderer/render3d/renderer3d.cpp) | `aru::render3d` | `SceneLighting3D`, `MeshDrawDesc`, `Grid3DDesc`, `Gizmo3DDesc`, `Renderer3DDesc`, `Renderer3DReloadDesc`, *pinned data class* `Renderer3D`, `Renderer3DOwner`, `createRenderer3D()`, `handle::Renderer3D` |
 
 ### Grafik Impor Internal
 
@@ -179,7 +179,7 @@ struct Camera2D {
 
 ## 4. `aru.renderer:render2d.Texture2D`
 
-Sumber: [texture2d.cppm](../../engine/modules/renderer/render2d/texture2d.cppm) · Implementasi: [texture2d.cpp](../../engine/sources/renderer/render2d/texture2d.cpp), [stb_image_bridge.hpp](../../engine/sources/renderer/stb_image_bridge.hpp), [stb_image_impl.cpp](../../engine/sources/renderer/stb_image_impl.cpp) · Namespace: `aru::render2d`
+Sumber: [texture2d.cppm](../../engine/modules/renderer/render2d/texture2d.cppm) · Implementasi: [texture2d.cpp](../../engine/sources/renderer/render2d/texture2d.cpp), [stb_image_bridge.hpp](../../engine/headers/renderer/stb_image_bridge.hpp), [stb_image_impl.cpp](../../engine/sources/renderer/stb_image_impl.cpp) · Namespace: `aru::render2d`
 
 ### Struktur Data
 
@@ -226,7 +226,7 @@ struct Texture2D {
 void destroyTexture2D(aru::graphics::handle::Device& device, Texture2D& texture) noexcept;
 ```
 
-- **Isolasi `stb_image`:** `stb_image_impl.cpp` mengisolasi `#define STB_IMAGE_IMPLEMENTATION` dan `#include <stb_image.h>` di balik antarmuka privat `aru::render2d::detail::decodeRgba8FromFile()` / `decodeRgba8FromMemory()` ([stb_image_bridge.hpp](../../engine/sources/renderer/stb_image_bridge.hpp)) dengan *warning suppression* lokal (`-w` / `/w`). Kedua fungsi memanggil `stbi_set_flip_vertically_on_load(0)` dan memaksa output 4 kanal RGBA8.
+- **Isolasi `stb_image`:** `stb_image_impl.cpp` mengisolasi `#define STB_IMAGE_IMPLEMENTATION` dan `#include <stb_image.h>` di balik antarmuka privat `aru::render2d::detail::decodeRgba8FromFile()` / `decodeRgba8FromMemory()` ([stb_image_bridge.hpp](../../engine/headers/renderer/stb_image_bridge.hpp)) dengan *warning suppression* lokal (`-w` / `/w`). Kedua fungsi memanggil `stbi_set_flip_vertically_on_load(0)` dan memaksa output 4 kanal RGBA8.
 - **Validasi Error:**
   - `decodeImageFile()` / `decodeImageMemory()` mengembalikan `ErrorCode::InvalidArgument` bila path atau span kosong, dan `ErrorCode::IoFailure` bila file hilang atau data gambar korup.
   - `createTexture2D()` hanya menerima format 4-byte RGBA/BGRA (`R8G8B8A8Unorm`, `R8G8B8A8Srgb`, `B8G8R8A8Unorm`, `B8G8R8A8Srgb`), memvalidasi ukuran `width * height * 4` bebas overflow (`OutOfRange`/`InvalidArgument`), memastikan `sampler` valid dan hidup (`InvalidHandle`), mengunggah piksel melalui `device.uploadImageData(..., ImageLayout::ShaderReadOnly)`, lalu mendaftarkannya ke tabel tekstur bindless.
@@ -289,6 +289,12 @@ namespace handle {
             uint32_t                                    frameSlot,
             aru::graphics::Extent2D                     targetExtent
         );
+        [[nodiscard]] aru::base::Result<void>     reloadPipeline(
+            aru::graphics::handle::Device&                  device,
+            std::span<const uint32_t>                       shaderSpirvWords,
+            const aru::graphics::handle::TimelineSemaphore& retireTimeline,
+            uint64_t                                        retireValue
+        );
         [[nodiscard]] uint32_t                    spriteCount() const noexcept;
         [[nodiscard]] uint32_t                    lastDrawCallCount() const noexcept;
         void                                      destroy(aru::graphics::handle::Device& device) noexcept;
@@ -308,6 +314,7 @@ Seluruh layout C++ terverifikasi `static_assert` persis cocok dengan struct Slan
 - **Bindless Sampling:** `shaders/sprite2d.slang` mendeklarasikan array global `Sampler2D gTextures[1024]` pada slot descriptor `(0, 0)`. Nilai `bindlessTextureIndex == 0u` dirender sebagai quad berwarna solid (`input.color`) tanpa sampling tekstur; nilai selain `0u` disampel dengan `NonUniformResourceIndex(input.textureIndex)` lalu dikalikan `input.color`.
 - **Sorting Stabil:** `drawSprite()` mendeteksi apakah urutan `sortLayer` turun; bila ya, `end()` (dan pengaman di `flush()`) menjalankan `std::stable_sort` menaik berdasarkan `sortLayer`.
 - **Dynamic Buffer Growth:** bila jumlah sprite melebihi `capacitySprites` pada slot `frameSlot`, `flush()` menggandakan kapasitas (`max(capacity * 2, count)`, dibatasi `UINT32_MAX / 6`), mengalokasikan buffer baru, lalu menghancurkan buffer lama pada slot tersebut.
+- **Safe Pipeline Hot-Reload (`reloadPipeline()` — *Phase 7C*):** Memvalidasi `shaderSpirvWords` tidak kosong, `colorFormat != Format::Unknown`, dan `retireTimeline.isValid()`, lalu mengompilasi pipeline baru **terlebih dahulu**. Jika kompilasi gagal, pipeline aktif tetap utuh tanpa diubah. Jika sukses, pipeline lama dijadwalkan untuk dihancurkan secara aman lewat `device.deferDestroyPipeline(batch.pipeline, retireTimeline, retireValue)` (bila penjadwalan gagal, pipeline baru langsung dihancurkan agar tidak terjadi leak) sebelum mengganti `batch.pipeline`.
 - **1 GPU Draw Call:** seluruh `count` sprite dipancarkan lewat satu panggilan `cmd.draw(count * 6u)`. `flush()` mengembalikan `0u` tanpa error bila tidak ada sprite atau `targetExtent` memiliki lebar/tinggi `0`.
 - **Shutdown Bersih:** selalu panggil `spriteBatch.destroy(device)` setelah `device.waitIdle()` agar seluruh buffer instance per-slot dan pipeline terbebas sebelum destruksi device.
 
@@ -473,6 +480,12 @@ struct Renderer3DDesc {
     uint32_t                  initialDrawCapacity{256u};
 };
 
+struct Renderer3DReloadDesc {
+    std::span<const uint32_t> meshSpirvWords{};
+    std::span<const uint32_t> gridSpirvWords{};
+    std::span<const uint32_t> gizmoSpirvWords{};
+};
+
 using Renderer3DOwner = aru::base::Owner<Renderer3D>;
 
 [[nodiscard]] aru::base::Result<Renderer3DOwner> createRenderer3D(
@@ -513,6 +526,12 @@ namespace handle {
             aru::graphics::Extent2D                     targetExtent,
             const Gizmo3DDesc&                          gizmoDesc = {}
         );
+        [[nodiscard]] aru::base::Result<void>     reloadPipelines(
+            aru::graphics::handle::Device&                  device,
+            const Renderer3DReloadDesc&                     desc,
+            const aru::graphics::handle::TimelineSemaphore& retireTimeline,
+            uint64_t                                        retireValue
+        );
         [[nodiscard]] bool                        isWireframeSupported() const noexcept;
         [[nodiscard]] uint32_t                    queuedMeshCount() const noexcept;
         [[nodiscard]] uint32_t                    lastMeshDrawCalls() const noexcept;
@@ -530,6 +549,7 @@ namespace handle {
 | [shaders/gizmo3d.slang](../../shaders/gizmo3d.slang) → `gizmo3d.spv` | `CullMode::None`, `BlendMode::AlphaBlend`, **`depthTestEnable = false`, `depthWriteEnable = false`**, `CompareOp::Always` | `GizmoVertex` (**32B**, vertex buffer `GpuOnly` statis), `GizmoPushConstants` (**64B**: `frameAddress`, `verticesAddress`, `originAndScale`, `cornerRect`, `mode`, `highlightedAxis`, `pad1`, `pad2`) | **3D transform gizmo** di ruang dunia (`mode = 0u`, panah X/Y/Z, quad bidang XY/XZ/YZ, kubus origin, **highlight kuning `float4(1.0, 0.92, 0.28, 1.0)`** untuk sumbu `highlightedAxis` `1=X, 2=Y, 3=Z` saat hover/drag) + **corner orientation triad** di ruang NDC (`mode = 1u`, selalu `highlightedAxis = 0u`) |
 
 - **Pertumbuhan Dinamis Draw Buffer:** Bila `queuedMeshCount()` melebihi `capacityDraws` pada `frameSlot`, `flushMeshes()` menggandakan kapasitas buffer (`max(capacity * 2, drawCount)`, dibatasi `maxDrawCapacity = 1u << 22u`).
+- **Safe Pipeline Hot-Reload (`reloadPipelines()` — *Phase 7C*):** Setiap field `Renderer3DReloadDesc` bersifat opsional (span kosong dilewati; bila ketiganya kosong langsung mengembalikan `{}`). Seluruh pipeline yang diminta (*solid* + opsional *wireframe* mesh, grid, gizmo) dikompilasi **terlebih dahulu** sebelum menyentuh pipeline aktif. Jika satu pun gagal, seluruh pipeline kandidat baru langsung dihancurkan dan pipeline lama tetap utuh tanpa diubah. Sebelum menukar handle, kevalidan handle lama dicek lalu dipensiunkan secara aman melalui `device.deferDestroyPipeline(..., retireTimeline, retireValue)`.
 - **Normal Matrix Aman:** `drawMesh()` menghitung matriks normal *inverse-transpose* kolom 3×3 menggunakan kofaktor dengan fallback aman bila determinan mendekati nol (`<= 1e-8f`).
 - **Empty / Zero-Extent Guard:** `flushMeshes()`, `flushGrid()`, dan `flushGizmo()` mengembalikan `0u` tanpa error saat `targetExtent` nol atau antrean kosong / kedua opsi gizmo nonaktif.
 - **Shutdown Bersih:** Panggil `renderer3d.destroy(device)` dan `destroyMesh(device, mesh)` setelah `device.waitIdle()`.
@@ -600,7 +620,7 @@ aru::base::Result<uint32_t> render1024Sprites(
 
 ## 10. Status Verifikasi
 
-- **Unit test ([tests/renderer_tests.cpp](../../tests/renderer_tests.cpp), `aru_renderer_tests`):** **8/8 PASS**
+- **Unit test ([tests/renderer_tests.cpp](../../tests/renderer_tests.cpp), `aru_renderer_tests`):** **9/9 PASS**
   1. `renderer.RenderGraph lifecycle and pass stats` — registrasi, lookup ID/nama, `setPassEnabled()`, `setPassClearColor()`, reset `beginFrameStats()`, eksklusi pass nonaktif dari `totalDrawCalls()`/`totalPrimitives()`.
   2. `renderer.Camera2D ortho, screenToWorld, worldToScreen, pan, and zoomAt` — round-trip dengan rotasi+zoom, cek Vulkan NDC Y-down, `pan()`, `panByScreenDelta()`, `zoomAt()` tahan NaN/Inf/negatif & clamp `0.05f`.
   3. `renderer.Texture2D stb_image decode and procedural fallback` — decode `assets/icon.png` dari file & memori, error path kosong/hilang/korup, dan `makeCheckerboardImage(64, 64, 8)`.
@@ -609,6 +629,7 @@ aru::base::Result<uint32_t> render1024Sprites(
   6. `renderer.Camera3D screenPointToRay` *(Phase 7A)* — verifikasi arah sinar tengah sejajar `forward()`, komponen kiri/kanan/atas/bawah sesuai layar lokal, dan panjang vektor arah satuan.
   7. `renderer.Procedural 3D meshes winding, indices, and normals` — validasi indeks, jumlah kelipatan 3, panjang normal satuan, dan rentang tinggi/posisi untuk `pyramid`, `cube`, `plane`, dan `sphere`.
   8. `renderer.Renderer3D meshes, grid, gizmo with D32Sfloat depth buffer` — upload & render 3 mesh (pertumbuhan buffer `2 → >=3`), mode solid + wireframe kondisional, `flushGrid()`, `flushGizmo()` (termasuk `highlightedAxis`), guard extent nol & antrean kosong, **0 leaks**, **0 Vulkan validation errors & warnings**.
+  9. `renderer.Pipeline hot-reload and deferred destruction` *(Phase 7C)* — verifikasi `reloadPipeline()` (`SpriteBatch`) & `reloadPipelines()` (`Renderer3D`), ketahanan terhadap SPIR-V rusak (pipeline lama tetap utuh), dan pelepasan *deferred destruction* via `TimelineSemaphore` dengan **0 leaks** & **0 Vulkan validation errors/warnings**.
 - **Static checks:** `static_assert(!std::is_polymorphic_v<...>)` pada seluruh tipe utama 2D/3D, `static_assert(aru::base::PinnedDataClass<aru::render2d::SpriteBatch>)`, `static_assert(aru::base::PinnedDataClass<aru::render3d::Renderer3D>)`, `static_assert(std::is_trivially_copyable_v<aru::render2d::Camera2D>)`, `static_assert(std::is_trivially_copyable_v<aru::render3d::Camera3D>)`, `static_assert(std::is_trivially_copyable_v<aru::render3d::Ray3D>)`, `static_assert(sizeof(GpuSpriteInstance) == 80u)`, `static_assert(sizeof(SpritePushConstants) == 80u)`, `static_assert(sizeof(Vertex3D) == 48u)`, `static_assert(sizeof(GpuFrame3D) == 192u)`, `static_assert(sizeof(GpuMeshDrawItem) == 144u)`, `static_assert(sizeof(GizmoVertex) == 32u)`, `static_assert(sizeof(MeshPushConstants) == 32u)`, `static_assert(sizeof(GridPushConstants) == 32u)`, dan `static_assert(sizeof(GizmoPushConstants) == 64u)`.
 
 ---

@@ -20,6 +20,7 @@ import aru.renderer;
 import aru.engine;
 import aru.ui;
 import :Types;
+import :SpriteMicroEditor;
 import :Workspace;
 
 namespace aru::editor {
@@ -103,6 +104,40 @@ namespace aru::editor {
             state.selectedEntity = entities.empty() ? aru::engine::EntityId{} : entities.front();
         }
 
+        [[nodiscard]] bool vec4Equal(const aru::math::Vec4& a, const aru::math::Vec4& b) noexcept {
+            return a.x == b.x && a.y == b.y && a.z == b.z && a.w == b.w;
+        }
+
+        [[nodiscard]] std::string sanitizeDiagnosticSnippet(std::string_view diagnostic) {
+            constexpr size_t maxSnippetLen = 120u;
+            std::string      out{};
+            out.reserve(std::min(diagnostic.size(), maxSnippetLen + 3u));
+            bool prevSpace = false;
+            for (const char ch : diagnostic) {
+                const bool isWs = (ch == '\r' || ch == '\n' || ch == '\t' || ch == ' ');
+                if (isWs) {
+                    if (!out.empty() && !prevSpace) {
+                        out.push_back(' ');
+                        prevSpace = true;
+                    }
+                }
+                else {
+                    out.push_back(ch);
+                    prevSpace = false;
+                }
+                if (out.size() >= maxSnippetLen) {
+                    break;
+                }
+            }
+            while (!out.empty() && out.back() == ' ') {
+                out.pop_back();
+            }
+            if (diagnostic.size() > maxSnippetLen && out.size() >= maxSnippetLen) {
+                out += "...";
+            }
+            return out;
+        }
+
         void clearUndoState(EditorWorkspaceState& state) noexcept {
             state.commandHistory.clear();
             state.transformUndoRecords.clear();
@@ -111,6 +146,10 @@ namespace aru::editor {
             state.behaviorNodeUndoRecords.clear();
             state.behaviorEdgeUndoRecords.clear();
             state.behaviorEditUndoRecords.clear();
+            state.spriteUndoRecords.clear();
+            state.materialUndoRecords.clear();
+            state.spriteStrokeActive = false;
+            state.spriteStrokeStartPixels.clear();
             state.pendingLinkFromNodeId = 0u;
         }
 
@@ -1085,6 +1124,106 @@ namespace aru::editor {
             return {};
         }
 
+        [[nodiscard]] aru::base::Result<void> applyPaintSpriteStroke(void* userState, const aru::ui::CommandPayload& payload) {
+            const auto stateRes = validateState<RecordIndexPayload>(userState);
+            if (!stateRes.has_value()) {
+                return std::unexpected(stateRes.error());
+            }
+            const auto data = aru::ui::unpackCommandPayload<RecordIndexPayload>(payload);
+            if (!data.has_value()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Invalid sprite stroke command payload.");
+            }
+            EditorWorkspaceState& state = *stateRes.value();
+            if (data->recordIndex >= state.spriteUndoRecords.size()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Sprite stroke record index out of range.");
+            }
+            const SpriteStrokeRecord& rec = state.spriteUndoRecords[data->recordIndex];
+            state.spriteCanvas.width      = rec.newWidth;
+            state.spriteCanvas.height     = rec.newHeight;
+            state.spriteCanvas.pixels     = rec.newPixels;
+            state.spriteCanvas.gpuDirty   = true;
+            ++state.spriteCanvas.revision;
+            appendConsoleLog(state, std::format("[Sprite] Edit {}x{}", rec.newWidth, rec.newHeight));
+            return {};
+        }
+
+        [[nodiscard]] aru::base::Result<void> undoPaintSpriteStroke(void* userState, const aru::ui::CommandPayload& payload) {
+            const auto stateRes = validateState<RecordIndexPayload>(userState);
+            if (!stateRes.has_value()) {
+                return std::unexpected(stateRes.error());
+            }
+            const auto data = aru::ui::unpackCommandPayload<RecordIndexPayload>(payload);
+            if (!data.has_value()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Invalid sprite stroke command payload.");
+            }
+            EditorWorkspaceState& state = *stateRes.value();
+            if (data->recordIndex >= state.spriteUndoRecords.size()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Sprite stroke record index out of range.");
+            }
+            const SpriteStrokeRecord& rec = state.spriteUndoRecords[data->recordIndex];
+            state.spriteCanvas.width      = rec.oldWidth;
+            state.spriteCanvas.height     = rec.oldHeight;
+            state.spriteCanvas.pixels     = rec.oldPixels;
+            state.spriteCanvas.gpuDirty   = true;
+            ++state.spriteCanvas.revision;
+            appendConsoleLog(state, std::format("[Undo] Sprite {}x{}", rec.oldWidth, rec.oldHeight));
+            return {};
+        }
+
+        [[nodiscard]] aru::base::Result<void> applySetEntityMaterial(void* userState, const aru::ui::CommandPayload& payload) {
+            const auto stateRes = validateState<RecordIndexPayload>(userState);
+            if (!stateRes.has_value()) {
+                return std::unexpected(stateRes.error());
+            }
+            const auto data = aru::ui::unpackCommandPayload<RecordIndexPayload>(payload);
+            if (!data.has_value()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Invalid entity material command payload.");
+            }
+            EditorWorkspaceState& state = *stateRes.value();
+            if (data->recordIndex >= state.materialUndoRecords.size()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Material record index out of range.");
+            }
+            const EntityMaterialRecord&        rec    = state.materialUndoRecords[data->recordIndex];
+            const aru::engine::EntityId        target = state.scene.findEntityByUid(rec.entityUid);
+            aru::engine::MeshRendererComponent* mesh  = state.scene.meshRenderers().get(target);
+            if (mesh == nullptr) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Entity mesh renderer not found.");
+            }
+            mesh->color    = rec.newColor;
+            mesh->rimColor = rec.newRimColor;
+            mesh->rimPower = rec.newRimPower;
+            markSceneDirtyIfEditing(state);
+            appendConsoleLog(state, std::format("[Editor] Material -> {} (#{})", entityDisplayName(state.scene, target), rec.entityUid));
+            return {};
+        }
+
+        [[nodiscard]] aru::base::Result<void> undoSetEntityMaterial(void* userState, const aru::ui::CommandPayload& payload) {
+            const auto stateRes = validateState<RecordIndexPayload>(userState);
+            if (!stateRes.has_value()) {
+                return std::unexpected(stateRes.error());
+            }
+            const auto data = aru::ui::unpackCommandPayload<RecordIndexPayload>(payload);
+            if (!data.has_value()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Invalid entity material command payload.");
+            }
+            EditorWorkspaceState& state = *stateRes.value();
+            if (data->recordIndex >= state.materialUndoRecords.size()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Material record index out of range.");
+            }
+            const EntityMaterialRecord&        rec    = state.materialUndoRecords[data->recordIndex];
+            const aru::engine::EntityId        target = state.scene.findEntityByUid(rec.entityUid);
+            aru::engine::MeshRendererComponent* mesh  = state.scene.meshRenderers().get(target);
+            if (mesh == nullptr) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Entity mesh renderer not found.");
+            }
+            mesh->color    = rec.oldColor;
+            mesh->rimColor = rec.oldRimColor;
+            mesh->rimPower = rec.oldRimPower;
+            markSceneDirtyIfEditing(state);
+            appendConsoleLog(state, std::format("[Undo] Material -> {} (#{})", entityDisplayName(state.scene, target), rec.entityUid));
+            return {};
+        }
+
         void buildBehaviorGraphCanvas(
             aru::ui::handle::UiContext& ui,
             EditorWorkspaceState&       state
@@ -1304,7 +1443,7 @@ namespace aru::editor {
     }
 
     aru::base::Result<void> initEditorWorkspace(EditorWorkspaceState& state) {
-        const std::array<aru::ui::CommandHandler, 17> handlers{
+        const std::array<aru::ui::CommandHandler, 19> handlers{
             aru::ui::CommandHandler{.typeId = cmdSetLayerMode, .apply = &applyLayerMode, .undo = &undoLayerMode, .userState = &state},
             aru::ui::CommandHandler{.typeId = cmdSetTargetProfile, .apply = &applyTargetProfile, .undo = &undoTargetProfile, .userState = &state},
             aru::ui::CommandHandler{.typeId = cmdSetTriangleSpeed, .apply = &applyTriangleSpeed, .undo = &undoTriangleSpeed, .userState = &state},
@@ -1321,7 +1460,9 @@ namespace aru::editor {
             aru::ui::CommandHandler{.typeId = cmdRemoveBehaviorNode, .apply = &applyRemoveBehaviorNode, .undo = &undoRemoveBehaviorNode, .userState = &state},
             aru::ui::CommandHandler{.typeId = cmdConnectBehaviorNodes, .apply = &applyConnectBehaviorNodes, .undo = &undoConnectBehaviorNodes, .userState = &state},
             aru::ui::CommandHandler{.typeId = cmdDisconnectBehaviorNodes, .apply = &applyDisconnectBehaviorNodes, .undo = &undoDisconnectBehaviorNodes, .userState = &state},
-            aru::ui::CommandHandler{.typeId = cmdUpdateBehaviorNode, .apply = &applyUpdateBehaviorNode, .undo = &undoUpdateBehaviorNode, .userState = &state}
+            aru::ui::CommandHandler{.typeId = cmdUpdateBehaviorNode, .apply = &applyUpdateBehaviorNode, .undo = &undoUpdateBehaviorNode, .userState = &state},
+            aru::ui::CommandHandler{.typeId = cmdPaintSpriteStroke, .apply = &applyPaintSpriteStroke, .undo = &undoPaintSpriteStroke, .userState = &state},
+            aru::ui::CommandHandler{.typeId = cmdSetEntityMaterial, .apply = &applySetEntityMaterial, .undo = &undoSetEntityMaterial, .userState = &state}
         };
 
         for (const aru::ui::CommandHandler& handler : handlers) {
@@ -1335,6 +1476,15 @@ namespace aru::editor {
         resetPreviewState(state);
         state.runtimeGameRunning = false;
         state.sceneDirty         = false;
+        state.spriteCanvas.resetDefaultArt(16u);
+        state.autoWatchShaders = false;
+        state.shaderStatuses   = std::array<ShaderHotReloadEntry, 5>{
+            ShaderHotReloadEntry{.name = "mesh3d.slang", .status = "Ready", .lastDiagnostic = {}, .ok = true, .reloadCount = 0u},
+            ShaderHotReloadEntry{.name = "grid3d.slang", .status = "Ready", .lastDiagnostic = {}, .ok = true, .reloadCount = 0u},
+            ShaderHotReloadEntry{.name = "gizmo3d.slang", .status = "Ready", .lastDiagnostic = {}, .ok = true, .reloadCount = 0u},
+            ShaderHotReloadEntry{.name = "sprite2d.slang", .status = "Ready", .lastDiagnostic = {}, .ok = true, .reloadCount = 0u},
+            ShaderHotReloadEntry{.name = "ui.slang", .status = "Ready", .lastDiagnostic = {}, .ok = true, .reloadCount = 0u}
+        };
         aru::engine::seedDefaultShowcaseScene(state.scene);
         state.sceneName = "Default Showcase";
         selectPreferredEntity(state);
@@ -1829,6 +1979,104 @@ namespace aru::editor {
         });
     }
 
+    aru::base::Result<void> commitSpriteStroke(
+        EditorWorkspaceState&     state,
+        uint32_t                  oldWidth,
+        uint32_t                  oldHeight,
+        std::span<const uint32_t> oldPixels
+    ) {
+        const SpritePixelCanvas& canvas = state.spriteCanvas;
+        if (oldWidth == canvas.width &&
+            oldHeight == canvas.height &&
+            oldPixels.size() == canvas.pixels.size() &&
+            std::equal(oldPixels.begin(), oldPixels.end(), canvas.pixels.begin())) {
+            return {};
+        }
+
+        const auto recordIndex = static_cast<uint32_t>(state.spriteUndoRecords.size());
+        state.spriteUndoRecords.push_back(SpriteStrokeRecord{
+            .oldWidth  = oldWidth,
+            .oldHeight = oldHeight,
+            .oldPixels = std::vector<uint32_t>(oldPixels.begin(), oldPixels.end()),
+            .newWidth  = canvas.width,
+            .newHeight = canvas.height,
+            .newPixels = canvas.pixels
+        });
+        return state.commandHistory.execute(aru::ui::Command{
+            .typeId  = cmdPaintSpriteStroke,
+            .label   = "PaintSpriteStroke",
+            .payload = aru::ui::packCommandPayload(RecordIndexPayload{.recordIndex = recordIndex})
+        });
+    }
+
+    aru::base::Result<void> setEntityMaterial(
+        EditorWorkspaceState&  state,
+        aru::engine::EntityId  entity,
+        const aru::math::Vec4& oldColor,
+        const aru::math::Vec4& oldRimColor,
+        float                  oldRimPower,
+        const aru::math::Vec4& newColor,
+        const aru::math::Vec4& newRimColor,
+        float                  newRimPower
+    ) {
+        if (!state.scene.isAlive(entity)) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Cannot edit material on dead or invalid entity.");
+        }
+        if (!state.scene.meshRenderers().has(entity)) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Entity has no MeshRendererComponent.");
+        }
+        if (vec4Equal(oldColor, newColor) && vec4Equal(oldRimColor, newRimColor) && oldRimPower == newRimPower) {
+            return {};
+        }
+
+        const uint64_t uid = state.scene.entityUid(entity);
+        if (uid == 0u) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Entity has invalid UID.");
+        }
+
+        const auto recordIndex = static_cast<uint32_t>(state.materialUndoRecords.size());
+        state.materialUndoRecords.push_back(EntityMaterialRecord{
+            .entityUid   = uid,
+            .oldColor    = oldColor,
+            .oldRimColor = oldRimColor,
+            .oldRimPower = oldRimPower,
+            .newColor    = newColor,
+            .newRimColor = newRimColor,
+            .newRimPower = newRimPower
+        });
+        return state.commandHistory.execute(aru::ui::Command{
+            .typeId  = cmdSetEntityMaterial,
+            .label   = "SetEntityMaterial",
+            .payload = aru::ui::packCommandPayload(RecordIndexPayload{.recordIndex = recordIndex})
+        });
+    }
+
+    void recordShaderReloadResult(
+        EditorWorkspaceState& state,
+        std::string_view      shaderName,
+        bool                  ok,
+        std::string_view      diagnostic
+    ) {
+        const std::string snippet = sanitizeDiagnosticSnippet(diagnostic);
+        for (ShaderHotReloadEntry& entry : state.shaderStatuses) {
+            if (entry.name == shaderName) {
+                entry.ok             = ok;
+                entry.status         = ok ? "OK" : "ERR";
+                entry.lastDiagnostic = snippet;
+                if (ok) {
+                    ++entry.reloadCount;
+                }
+                break;
+            }
+        }
+        if (ok) {
+            appendConsoleLog(state, std::format("[Shader] Reloaded {} [OK]", shaderName));
+        }
+        else {
+            appendConsoleLog(state, std::format("[Shader] Reload {} [ERR]: {}", shaderName, snippet.empty() ? "unknown error" : snippet));
+        }
+    }
+
     aru::base::Result<void> saveActiveScene(EditorWorkspaceState& state, std::string_view pathOverride) {
         const std::string targetPath = pathOverride.empty() ? state.activeScenePath : std::string{pathOverride};
         if (targetPath.empty()) {
@@ -1882,7 +2130,8 @@ namespace aru::editor {
         aru::ui::handle::UiContext& ui,
         EditorWorkspaceState&       state,
         uint64_t                    viewportTextureId,
-        const EditorFrameStats&     stats
+        const EditorFrameStats&     stats,
+        uint64_t                    customSpriteTextureId
     ) {
         EditorBuildResult result{};
 
@@ -1974,8 +2223,8 @@ namespace aru::editor {
             aru::ui::endMenu(ui);
         }
         if (aru::ui::beginMenu(ui, "Assets")) {
-            if (aru::ui::menuItem(ui, "Reload Shaders (Stub)")) {
-                appendConsoleLog(state, "[Assets] Shader reload requested (stub)");
+            if (aru::ui::menuItem(ui, "Reload Shaders")) {
+                result.requestReloadShaders = true;
             }
             aru::ui::endMenu(ui);
         }
@@ -2002,7 +2251,7 @@ namespace aru::editor {
         }
         if (aru::ui::beginMenu(ui, "Help")) {
             if (aru::ui::menuItem(ui, "About Arunimesta")) {
-                appendConsoleLog(state, "[Help] Arunimesta Engine — Editor Phase 7B");
+                appendConsoleLog(state, "[Help] Arunimesta Engine — Editor Phase 7C");
             }
             aru::ui::endMenu(ui);
         }
@@ -2404,6 +2653,77 @@ namespace aru::editor {
 
                 if (const aru::engine::MeshRendererComponent* mesh = state.scene.meshRenderers().get(state.selectedEntity)) {
                     aru::ui::label(ui, std::format("Mesh: {}", aru::engine::primitiveMeshKindName(mesh->meshKind)));
+                    if (aru::ui::collapsingHeader(ui, "Material", state.secMaterialOpen)) {
+                        ui.pushId("MaterialSection");
+                        const aru::math::Vec4 oldColor    = mesh->color;
+                        const aru::math::Vec4 oldRimColor = mesh->rimColor;
+                        const float           oldRimPower = mesh->rimPower;
+
+                        struct MaterialSwatch {
+                            std::string_view name{};
+                            aru::math::Vec4  color{};
+                        };
+                        constexpr std::array<MaterialSwatch, 6> swatches{
+                            MaterialSwatch{.name = "White", .color = {0.92f, 0.94f, 0.98f, 1.0f}},
+                            MaterialSwatch{.name = "Cyan", .color = {0.16f, 0.78f, 0.94f, 1.0f}},
+                            MaterialSwatch{.name = "Gold", .color = {0.96f, 0.74f, 0.22f, 1.0f}},
+                            MaterialSwatch{.name = "Coral", .color = {0.92f, 0.38f, 0.28f, 1.0f}},
+                            MaterialSwatch{.name = "Green", .color = {0.24f, 0.80f, 0.48f, 1.0f}},
+                            MaterialSwatch{.name = "Slate", .color = {0.36f, 0.42f, 0.52f, 1.0f}}
+                        };
+
+                        for (size_t row = 0u; row < 2u; ++row) {
+                            const std::string rowId = std::format("MatRow{}", row);
+                            aru::ui::beginPanel(ui, rowId, aru::ui::PanelDesc{
+                                .direction      = aru::ui::LayoutDirection::Row,
+                                .width          = aru::ui::SizeSpec::fill(),
+                                .height         = aru::ui::SizeSpec::fixed(26.0f),
+                                .padding        = {},
+                                .gap            = 4.0f,
+                                .drawBackground = false,
+                                .drawBorder     = false,
+                                .elevated       = false
+                            });
+                            for (size_t col = 0u; col < 3u; ++col) {
+                                const MaterialSwatch& swatch   = swatches[row * 3u + col];
+                                const bool            isActive = (std::abs(oldColor.x - swatch.color.x) < 0.03f &&
+                                                                  std::abs(oldColor.y - swatch.color.y) < 0.03f &&
+                                                                  std::abs(oldColor.z - swatch.color.z) < 0.03f);
+                                if (aru::ui::button(ui, swatch.name, aru::ui::ButtonDesc{
+                                        .selected = isActive,
+                                        .tone     = isActive ? aru::ui::ButtonTone::Primary : aru::ui::ButtonTone::Default,
+                                        .width    = aru::ui::SizeSpec::fill()
+                                    }).clicked) {
+                                    static_cast<void>(setEntityMaterial(
+                                        state,
+                                        state.selectedEntity,
+                                        oldColor,
+                                        oldRimColor,
+                                        oldRimPower,
+                                        swatch.color,
+                                        oldRimColor,
+                                        oldRimPower
+                                    ));
+                                }
+                            }
+                            aru::ui::endPanel(ui);
+                        }
+
+                        float editedRimPower = std::clamp(oldRimPower, 0.5f, 8.0f);
+                        if (aru::ui::sliderFloatRow(ui, "Rim Power", editedRimPower, 0.5f, 8.0f, std::format("{:.2f}", editedRimPower))) {
+                            static_cast<void>(setEntityMaterial(
+                                state,
+                                state.selectedEntity,
+                                oldColor,
+                                oldRimColor,
+                                oldRimPower,
+                                oldColor,
+                                oldRimColor,
+                                editedRimPower
+                            ));
+                        }
+                        ui.popId();
+                    }
                 }
                 if (aru::engine::LightComponent* light = state.scene.lights().get(state.selectedEntity)) {
                     if (aru::ui::sliderFloatRow(ui, "Intensity", light->intensity, 0.0f, 4.0f, std::format("{:.2f}", light->intensity))) {
@@ -2555,7 +2875,177 @@ namespace aru::editor {
                 buildAssetList(ui);
             }
             else {
-                aru::ui::label(ui, "Sprite Micro-Editor (8x8 / 16x16 grid queued)");
+                SpritePixelCanvas& canvas = state.spriteCanvas;
+
+                aru::ui::beginPanel(ui, "SpriteActions", aru::ui::PanelDesc{
+                    .direction      = aru::ui::LayoutDirection::Row,
+                    .width          = aru::ui::SizeSpec::fill(),
+                    .height         = aru::ui::SizeSpec::fixed(28.0f),
+                    .padding        = aru::math::EdgeInsets::symmetric(4.0f, 2.0f),
+                    .gap            = 4.0f,
+                    .drawBackground = false,
+                    .drawBorder     = false,
+                    .elevated       = false
+                });
+                constexpr std::array<uint32_t, 3>         sizeOptions{8u, 16u, 32u};
+                constexpr std::array<std::string_view, 3> sizeLabels{"8x8", "16x16", "32x32"};
+                for (size_t i = 0u; i < sizeOptions.size(); ++i) {
+                    const bool isSize = (canvas.width == sizeOptions[i] && canvas.height == sizeOptions[i]);
+                    if (aru::ui::button(ui, sizeLabels[i], aru::ui::ButtonDesc{
+                            .selected = isSize,
+                            .tone     = isSize ? aru::ui::ButtonTone::Primary : aru::ui::ButtonTone::Default
+                        }).clicked && !isSize) {
+                        const uint32_t              oldW      = canvas.width;
+                        const uint32_t              oldH      = canvas.height;
+                        const std::vector<uint32_t> oldPixels = canvas.pixels;
+                        canvas.resize(sizeOptions[i]);
+                        static_cast<void>(commitSpriteStroke(state, oldW, oldH, oldPixels));
+                    }
+                }
+                aru::ui::separatorVertical(ui, 18.0f);
+                if (aru::ui::button(ui, "Brush", aru::ui::ButtonDesc{
+                        .selected = !canvas.eraserMode,
+                        .tone     = !canvas.eraserMode ? aru::ui::ButtonTone::Primary : aru::ui::ButtonTone::Default
+                    }).clicked) {
+                    canvas.eraserMode = false;
+                }
+                if (aru::ui::button(ui, "Erase", aru::ui::ButtonDesc{
+                        .selected = canvas.eraserMode,
+                        .tone     = canvas.eraserMode ? aru::ui::ButtonTone::Secondary : aru::ui::ButtonTone::Default
+                    }).clicked) {
+                    canvas.eraserMode = true;
+                }
+                if (aru::ui::button(ui, "MirrorX", aru::ui::ButtonDesc{
+                        .selected = canvas.mirrorX,
+                        .tone     = canvas.mirrorX ? aru::ui::ButtonTone::Primary : aru::ui::ButtonTone::Default
+                    }).clicked) {
+                    canvas.mirrorX = !canvas.mirrorX;
+                }
+                if (aru::ui::button(ui, "Fill").clicked) {
+                    const uint32_t              oldW      = canvas.width;
+                    const uint32_t              oldH      = canvas.height;
+                    const std::vector<uint32_t> oldPixels = canvas.pixels;
+                    canvas.fill(canvas.activeColorRgba());
+                    static_cast<void>(commitSpriteStroke(state, oldW, oldH, oldPixels));
+                }
+                if (aru::ui::button(ui, "Clear").clicked) {
+                    const uint32_t              oldW      = canvas.width;
+                    const uint32_t              oldH      = canvas.height;
+                    const std::vector<uint32_t> oldPixels = canvas.pixels;
+                    canvas.clearTransparent();
+                    static_cast<void>(commitSpriteStroke(state, oldW, oldH, oldPixels));
+                }
+                aru::ui::separatorVertical(ui, 18.0f);
+                if (aru::ui::button(ui, "Use 2D", aru::ui::ButtonDesc{
+                        .selected = canvas.useInViewport,
+                        .tone     = canvas.useInViewport ? aru::ui::ButtonTone::Primary : aru::ui::ButtonTone::Default
+                    }).clicked) {
+                    canvas.useInViewport = !canvas.useInViewport;
+                }
+                if (aru::ui::button(ui, "Export PNG", aru::ui::ButtonDesc{
+                        .selected = false,
+                        .tone     = aru::ui::ButtonTone::Secondary
+                    }).clicked) {
+                    result.requestExportSpritePng = true;
+                }
+                aru::ui::endPanel(ui);
+
+                aru::ui::beginPanel(ui, "SpriteBody", aru::ui::PanelDesc{
+                    .direction      = aru::ui::LayoutDirection::Row,
+                    .width          = aru::ui::SizeSpec::fill(),
+                    .height         = aru::ui::SizeSpec::fill(),
+                    .padding        = aru::math::EdgeInsets::symmetric(4.0f, 2.0f),
+                    .gap            = 8.0f,
+                    .drawBackground = false,
+                    .drawBorder     = false,
+                    .elevated       = false
+                });
+                const aru::ui::PixelCanvasResult canvasRes = aru::ui::pixelCanvas(
+                    ui,
+                    "SpritePixelCanvas",
+                    customSpriteTextureId,
+                    canvas.width,
+                    canvas.height,
+                    aru::ui::SizeSpec::fixed(128.0f),
+                    aru::ui::SizeSpec::fixed(128.0f)
+                );
+                if (canvasRes.pressed) {
+                    state.spriteStrokeStartW      = canvas.width;
+                    state.spriteStrokeStartH      = canvas.height;
+                    state.spriteStrokeStartPixels = canvas.pixels;
+                    state.spriteStrokeActive      = true;
+                }
+                if ((canvasRes.pressed || canvasRes.held) && canvasRes.pixelValid) {
+                    if (!state.spriteStrokeActive) {
+                        state.spriteStrokeStartW      = canvas.width;
+                        state.spriteStrokeStartH      = canvas.height;
+                        state.spriteStrokeStartPixels = canvas.pixels;
+                        state.spriteStrokeActive      = true;
+                    }
+                    static_cast<void>(canvas.setPixel(canvasRes.pixelX, canvasRes.pixelY, canvas.activeColorRgba()));
+                }
+                if (canvasRes.released || (!canvasRes.held && state.spriteStrokeActive)) {
+                    if (state.spriteStrokeActive) {
+                        static_cast<void>(commitSpriteStroke(
+                            state,
+                            state.spriteStrokeStartW,
+                            state.spriteStrokeStartH,
+                            state.spriteStrokeStartPixels
+                        ));
+                        state.spriteStrokeActive = false;
+                        state.spriteStrokeStartPixels.clear();
+                    }
+                }
+
+                aru::ui::beginPanel(ui, "SpritePaletteColumn", aru::ui::PanelDesc{
+                    .direction      = aru::ui::LayoutDirection::Column,
+                    .width          = aru::ui::SizeSpec::fill(),
+                    .height         = aru::ui::SizeSpec::fill(),
+                    .padding        = {},
+                    .gap            = 4.0f,
+                    .drawBackground = false,
+                    .drawBorder     = false,
+                    .elevated       = false
+                });
+                aru::ui::label(
+                    ui,
+                    std::format(
+                        "{}x{} | Tool: {} | {} | Export: {}",
+                        canvas.width,
+                        canvas.height,
+                        canvas.eraserMode ? "Erase" : SpritePixelCanvas::paletteName(canvas.selectedColorIndex),
+                        canvas.mirrorX ? "MirrorX" : "Single",
+                        state.spriteExportPath
+                    )
+                );
+                for (size_t row = 0u; row < 2u; ++row) {
+                    const std::string rowId = std::format("SpritePalRow{}", row);
+                    aru::ui::beginPanel(ui, rowId, aru::ui::PanelDesc{
+                        .direction      = aru::ui::LayoutDirection::Row,
+                        .width          = aru::ui::SizeSpec::fill(),
+                        .height         = aru::ui::SizeSpec::fixed(28.0f),
+                        .padding        = {},
+                        .gap            = 4.0f,
+                        .drawBackground = false,
+                        .drawBorder     = false,
+                        .elevated       = false
+                    });
+                    for (size_t col = 0u; col < 6u; ++col) {
+                        const size_t idx      = row * 6u + col;
+                        const bool   isPicked = !canvas.eraserMode && (canvas.selectedColorIndex == static_cast<uint32_t>(idx));
+                        if (aru::ui::button(ui, SpritePixelCanvas::paletteName(idx), aru::ui::ButtonDesc{
+                                .selected = isPicked,
+                                .tone     = isPicked ? aru::ui::ButtonTone::Primary : aru::ui::ButtonTone::Default,
+                                .width    = aru::ui::SizeSpec::fixed(52.0f)
+                            }).clicked) {
+                            canvas.selectedColorIndex = static_cast<uint32_t>(idx);
+                            canvas.eraserMode         = false;
+                        }
+                    }
+                    aru::ui::endPanel(ui);
+                }
+                aru::ui::endPanel(ui);
+                aru::ui::endPanel(ui);
             }
         }
         else if (state.layerMode == EditorLayerMode::Builder) {
@@ -2569,12 +3059,33 @@ namespace aru::editor {
                 }
             }
             else if (state.bottomTabIndex == 1u) {
-                aru::ui::label(ui, "shaders/mesh3d.slang    [Vertex + Fragment BDA]");
-                aru::ui::label(ui, "shaders/grid3d.slang    [Infinite Floor Grid]");
-                aru::ui::label(ui, "shaders/gizmo3d.slang   [Transform + Triad]");
-                aru::ui::label(ui, "shaders/sprite2d.slang  [Instanced + Bindless]");
-                aru::ui::label(ui, "shaders/triangle.slang  [Vertex + Fragment]");
-                aru::ui::label(ui, "shaders/ui.slang        [SDF + Bindless]");
+                aru::ui::beginPanel(ui, "ShaderActions", aru::ui::PanelDesc{
+                    .direction      = aru::ui::LayoutDirection::Row,
+                    .width          = aru::ui::SizeSpec::fill(),
+                    .height         = aru::ui::SizeSpec::fixed(28.0f),
+                    .padding        = aru::math::EdgeInsets::symmetric(4.0f, 2.0f),
+                    .gap            = 6.0f,
+                    .drawBackground = false,
+                    .drawBorder     = false,
+                    .elevated       = false
+                });
+                if (aru::ui::button(ui, "Reload Shaders", aru::ui::ButtonDesc{
+                        .selected = true,
+                        .tone     = aru::ui::ButtonTone::Primary
+                    }).clicked) {
+                    result.requestReloadShaders = true;
+                }
+                static_cast<void>(aru::ui::toggle(ui, "Auto-Watch", state.autoWatchShaders));
+                aru::ui::endPanel(ui);
+
+                for (const ShaderHotReloadEntry& entry : state.shaderStatuses) {
+                    if (entry.ok) {
+                        aru::ui::label(ui, std::format("[OK] {} | {} | reloads: {}", entry.name, entry.status, entry.reloadCount));
+                    }
+                    else {
+                        aru::ui::label(ui, std::format("[ERR] {} | reloads: {} | {}", entry.name, entry.reloadCount, entry.lastDiagnostic));
+                    }
+                }
             }
             else {
                 buildAssetList(ui);

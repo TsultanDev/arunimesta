@@ -1036,6 +1036,406 @@ ARU_TEST("renderer.Renderer3D meshes, grid, gizmo with D32Sfloat depth buffer") 
     }
 }
 
+ARU_TEST("renderer.Pipeline hot-reload and deferred destruction") {
+    const std::vector<uint32_t> spriteSpirv = loadSprite2dSpirv();
+    const std::vector<uint32_t> meshSpirv   = loadShaderSpirv("mesh3d.spv");
+    const std::vector<uint32_t> gridSpirv   = loadShaderSpirv("grid3d.spv");
+    const std::vector<uint32_t> gizmoSpirv  = loadShaderSpirv("gizmo3d.spv");
+    ARU_EXPECT(!spriteSpirv.empty());
+    ARU_EXPECT(!meshSpirv.empty());
+    ARU_EXPECT(!gridSpirv.empty());
+    ARU_EXPECT(!gizmoSpirv.empty());
+    if (spriteSpirv.empty() || meshSpirv.empty() || gridSpirv.empty() || gizmoSpirv.empty()) {
+        return;
+    }
+
+    auto ctxResult = win::createContext();
+    ARU_EXPECT(ctxResult.has_value());
+    if (!ctxResult.has_value()) {
+        return;
+    }
+
+    win::ContextOwner    ctxOwner = std::move(ctxResult.value());
+    win::handle::Context ctx{*ctxOwner};
+
+    auto winResult = ctx.createWindow(win::WindowDesc{
+        .title  = "ArunimestaHotReloadTestHidden",
+        .extent = win::WindowExtent{256u, 256u},
+        .flags  = base::Flags<win::WindowFlag>{win::WindowFlag::Resizable}
+    });
+    ARU_EXPECT(winResult.has_value());
+    if (!winResult.has_value()) {
+        return;
+    }
+    win::handle::Window window = winResult.value();
+
+    // Inner scope guarantees InstanceOwner is destroyed BEFORE ContextOwner.
+    {
+        auto instResult = gfx::createInstance(gfx::InstanceDesc{
+            .applicationName         = "ArunimestaHotReloadTests",
+            .validation              = gfx::ValidationMode::Enabled,
+            .requireValidation       = false,
+            .enableSurfaceExtensions = true
+        });
+        ARU_EXPECT(instResult.has_value());
+        if (!instResult.has_value()) {
+            return;
+        }
+        gfx::InstanceOwner    instOwner = std::move(instResult.value());
+        gfx::handle::Instance inst{*instOwner};
+
+        auto surfaceResult = inst.createSurface(window.nativeSurfaceHandle());
+        ARU_EXPECT(surfaceResult.has_value());
+        if (!surfaceResult.has_value()) {
+            return;
+        }
+        gfx::handle::Surface surface = surfaceResult.value();
+
+        const auto adapterResult = inst.selectBestAdapter(gfx::AdapterPreference::HighPerformance, &surface);
+        ARU_EXPECT(adapterResult.has_value());
+        if (!adapterResult.has_value()) {
+            return;
+        }
+
+        auto deviceResult = inst.createDevice(gfx::DeviceDesc{
+            .adapterIndex                  = adapterResult->info().adapterIndex,
+            .enableApi14IfSupported        = true,
+            .requestDedicatedTransferQueue = true,
+            .requestDedicatedComputeQueue  = true
+        }, &surface);
+        ARU_EXPECT(deviceResult.has_value());
+        if (!deviceResult.has_value()) {
+            return;
+        }
+        gfx::handle::Device device = deviceResult.value();
+
+        const auto gfxQueueResult = device.graphicsQueue();
+        ARU_EXPECT(gfxQueueResult.has_value());
+        if (!gfxQueueResult.has_value()) {
+            return;
+        }
+        gfx::handle::Queue graphicsQueue = gfxQueueResult.value();
+
+        constexpr gfx::Extent2D targetExtent{128u, 128u};
+        const auto              colorRes = device.createImage(gfx::ImageDesc{
+            .extent = targetExtent,
+            .format = gfx::Format::R8G8B8A8Unorm,
+            .usage  = base::Flags<gfx::ImageUsageFlag>{gfx::ImageUsageFlag::ColorAttachment} | gfx::ImageUsageFlag::Sampled
+        });
+        const auto depthRes = device.createImage(gfx::ImageDesc{
+            .extent = targetExtent,
+            .format = gfx::Format::D32Sfloat,
+            .usage  = base::Flags<gfx::ImageUsageFlag>{gfx::ImageUsageFlag::DepthStencilAttachment}
+        });
+        auto poolRes = device.createCommandPool();
+        auto semRes  = device.createTimelineSemaphore(0u);
+        ARU_EXPECT(colorRes.has_value() && depthRes.has_value() && poolRes.has_value() && semRes.has_value());
+        if (!colorRes.has_value() || !depthRes.has_value() || !poolRes.has_value() || !semRes.has_value()) {
+            if (poolRes.has_value()) {
+                static_cast<void>(device.destroyCommandPool(poolRes->id()));
+            }
+            if (semRes.has_value()) {
+                static_cast<void>(device.destroyTimelineSemaphore(semRes->id()));
+            }
+            if (depthRes.has_value()) {
+                static_cast<void>(device.destroyImage(depthRes.value()));
+            }
+            if (colorRes.has_value()) {
+                static_cast<void>(device.destroyImage(colorRes.value()));
+            }
+            return;
+        }
+
+        const gfx::ImageHandle         colorTarget = colorRes.value();
+        const gfx::ImageHandle         depthTarget = depthRes.value();
+        gfx::handle::CommandPool       cmdPool     = poolRes.value();
+        gfx::handle::TimelineSemaphore timeline    = semRes.value();
+        auto                           cmdRes      = cmdPool.allocateCommandBuffer();
+        ARU_EXPECT(cmdRes.has_value());
+        if (!cmdRes.has_value()) {
+            static_cast<void>(device.destroyCommandPool(cmdPool.id()));
+            static_cast<void>(device.destroyTimelineSemaphore(timeline.id()));
+            static_cast<void>(device.destroyImage(depthTarget));
+            static_cast<void>(device.destroyImage(colorTarget));
+            return;
+        }
+        gfx::handle::CommandBuffer cmd = cmdRes.value();
+
+        const auto submitAndWait = [&](uint64_t signalValue) -> bool {
+            const std::array<gfx::handle::CommandBuffer, 1> cmdBuffers{cmd};
+            const std::array<gfx::TimelineSemaphoreOp, 1>   signalOps{
+                gfx::TimelineSemaphoreOp{
+                    .semaphore = timeline,
+                    .value     = signalValue,
+                    .stage     = gfx::PipelineStageFlag::AllCommands
+                }
+            };
+            const auto submitRes = graphicsQueue.submit(gfx::QueueSubmitDesc{
+                .commandBuffers           = std::span{cmdBuffers},
+                .signalTimelineSemaphores = std::span{signalOps}
+            });
+            if (!submitRes.has_value()) {
+                return false;
+            }
+            return timeline.wait(signalValue).has_value();
+        };
+
+        const std::array<uint32_t, 4> corruptSpirv{0xDEADBEEFu, 1u, 2u, 3u};
+
+        // 1. SpriteBatch::reloadPipeline()
+        {
+            auto batchRes = render2d::createSpriteBatch(device, render2d::SpriteBatchDesc{
+                .colorFormat           = gfx::Format::R8G8B8A8Unorm,
+                .shaderSpirvWords      = std::span{spriteSpirv},
+                .maxFramesInFlight     = 1u,
+                .initialSpriteCapacity = 16u
+            });
+            ARU_EXPECT(batchRes.has_value());
+            if (batchRes.has_value()) {
+                render2d::SpriteBatchOwner    batchOwner = std::move(batchRes.value());
+                render2d::handle::SpriteBatch spriteBatch{*batchOwner};
+                const size_t                  baselinePipelines = device.pipelineCount();
+                ARU_EXPECT_EQ(baselinePipelines, static_cast<size_t>(1u));
+
+                const auto renderSpriteFrame = [&](uint64_t signalValue) -> bool {
+                    if (!cmdPool.reset().has_value() || !cmd.begin(gfx::CommandBufferUsageFlag::OneTimeSubmit).has_value()) {
+                        return false;
+                    }
+                    if (!cmd.transitionImage(colorTarget, gfx::ImageLayout::Undefined, gfx::ImageLayout::ColorAttachment).has_value()) {
+                        return false;
+                    }
+                    if (!cmd.beginRendering(colorTarget, gfx::ColorAttachmentDesc{
+                            .loadOp     = gfx::LoadOp::Clear,
+                            .storeOp    = gfx::StoreOp::Store,
+                            .clearColor = {0.05f, 0.06f, 0.09f, 1.0f}
+                        }).has_value()) {
+                        return false;
+                    }
+
+                    render2d::Camera2D cam{};
+                    cam.viewportSize = {static_cast<float>(targetExtent.width), static_cast<float>(targetExtent.height)};
+                    spriteBatch.begin(cam);
+                    spriteBatch.drawSprite(render2d::SpriteDesc{
+                        .position             = {0.0f, 0.0f},
+                        .size                 = {16.0f, 16.0f},
+                        .color                = {1.0f, 0.6f, 0.2f, 1.0f},
+                        .bindlessTextureIndex = 0u
+                    });
+                    spriteBatch.end();
+                    const auto flushRes = spriteBatch.flush(device, cmd, 0u, targetExtent);
+                    cmd.endRendering();
+                    if (!flushRes.has_value() || flushRes.value() != 1u) {
+                        return false;
+                    }
+                    if (!cmd.transitionImage(colorTarget, gfx::ImageLayout::ColorAttachment, gfx::ImageLayout::ShaderReadOnly).has_value()) {
+                        return false;
+                    }
+                    if (!cmd.end().has_value()) {
+                        return false;
+                    }
+                    return submitAndWait(signalValue);
+                };
+
+                // Empty & corrupt SPIR-V must fail cleanly without touching the live pipeline.
+                const auto emptyRes = spriteBatch.reloadPipeline(device, std::span<const uint32_t>{}, timeline, 1u);
+                ARU_EXPECT(!emptyRes.has_value());
+                if (!emptyRes.has_value()) {
+                    ARU_EXPECT_EQ(emptyRes.error().code, base::ErrorCode::InvalidArgument);
+                }
+                const auto corruptRes = spriteBatch.reloadPipeline(device, std::span{corruptSpirv}, timeline, 1u);
+                ARU_EXPECT(!corruptRes.has_value());
+                ARU_EXPECT_EQ(device.pipelineCount(), baselinePipelines);
+                ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(0u));
+
+                // Old pipeline stays alive and still renders cleanly.
+                ARU_EXPECT(renderSpriteFrame(1u));
+
+                // Valid reload defers old pipeline onto timeline value 2.
+                const auto reloadOk = spriteBatch.reloadPipeline(device, std::span{spriteSpirv}, timeline, 2u);
+                ARU_EXPECT(reloadOk.has_value());
+                ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(1u));
+                ARU_EXPECT_EQ(device.collectDeferredDestructions(), static_cast<size_t>(0u));
+                ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(1u));
+
+                // Render 1 frame using reloaded pipeline, signal timeline value 2, wait, and drain.
+                ARU_EXPECT(renderSpriteFrame(2u));
+                ARU_EXPECT_EQ(device.collectDeferredDestructions(), static_cast<size_t>(1u));
+                ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(0u));
+                ARU_EXPECT_EQ(device.pipelineCount(), baselinePipelines);
+
+                ARU_EXPECT(device.waitIdle().has_value());
+                spriteBatch.destroy(device);
+                ARU_EXPECT_EQ(device.pipelineCount(), static_cast<size_t>(0u));
+                ARU_EXPECT_EQ(device.shaderCount(), static_cast<size_t>(0u));
+                ARU_EXPECT_EQ(device.bufferCount(), static_cast<size_t>(0u));
+            }
+        }
+
+        // 2. Renderer3D::reloadPipelines()
+        {
+            auto rendererRes = render3d::createRenderer3D(device, render3d::Renderer3DDesc{
+                .colorFormat         = gfx::Format::R8G8B8A8Unorm,
+                .depthFormat         = gfx::Format::D32Sfloat,
+                .meshSpirvWords      = std::span{meshSpirv},
+                .gridSpirvWords      = std::span{gridSpirv},
+                .gizmoSpirvWords     = std::span{gizmoSpirv},
+                .maxFramesInFlight   = 1u,
+                .initialDrawCapacity = 4u
+            });
+            auto pyramidRes = render3d::uploadMesh(device, render3d::makePyramidMesh());
+            ARU_EXPECT(rendererRes.has_value() && pyramidRes.has_value());
+            if (rendererRes.has_value() && pyramidRes.has_value()) {
+                render3d::Renderer3DOwner    rendererOwner = std::move(rendererRes.value());
+                render3d::handle::Renderer3D renderer3d{*rendererOwner};
+                render3d::GpuMesh            pyramidMesh = pyramidRes.value();
+
+                const bool   initialWireframe = renderer3d.isWireframeSupported();
+                const size_t meshPipeCount    = initialWireframe ? static_cast<size_t>(2u) : static_cast<size_t>(1u);
+                const size_t fullPipeCount    = meshPipeCount + static_cast<size_t>(2u);
+                const size_t basePipelines    = device.pipelineCount();
+                ARU_EXPECT_EQ(basePipelines, fullPipeCount);
+
+                const auto render3dFrame = [&](uint64_t signalValue) -> bool {
+                    if (!cmdPool.reset().has_value() || !cmd.begin(gfx::CommandBufferUsageFlag::OneTimeSubmit).has_value()) {
+                        return false;
+                    }
+                    if (!cmd.transitionImage(colorTarget, gfx::ImageLayout::Undefined, gfx::ImageLayout::ColorAttachment).has_value()) {
+                        return false;
+                    }
+                    if (!cmd.transitionImage(depthTarget, gfx::ImageLayout::Undefined, gfx::ImageLayout::DepthStencilAttachment).has_value()) {
+                        return false;
+                    }
+                    if (!cmd.beginRendering(
+                            colorTarget,
+                            gfx::ColorAttachmentDesc{.loadOp = gfx::LoadOp::Clear, .storeOp = gfx::StoreOp::Store, .clearColor = {0.09f, 0.09f, 0.13f, 1.0f}},
+                            depthTarget,
+                            gfx::DepthAttachmentDesc{.loadOp = gfx::LoadOp::Clear, .storeOp = gfx::StoreOp::DontCare, .clearValue = {.depth = 1.0f, .stencil = 0u}}
+                        ).has_value()) {
+                        return false;
+                    }
+
+                    render3d::Camera3D cam{};
+                    cam.viewportSize = {static_cast<float>(targetExtent.width), static_cast<float>(targetExtent.height)};
+                    renderer3d.begin(cam);
+                    renderer3d.drawMesh(pyramidMesh, render3d::MeshDrawDesc{});
+                    renderer3d.end();
+                    if (!renderer3d.uploadFrameData(device, 0u).has_value()) {
+                        cmd.endRendering();
+                        return false;
+                    }
+
+                    const auto solidRes = renderer3d.flushMeshes(device, cmd, 0u, targetExtent, false);
+                    bool       ok       = solidRes.has_value() && solidRes.value() == 1u;
+                    if (ok && renderer3d.isWireframeSupported()) {
+                        const auto wireRes = renderer3d.flushMeshes(device, cmd, 0u, targetExtent, true);
+                        ok                 = wireRes.has_value() && wireRes.value() == 1u;
+                    }
+                    const auto gridRes  = renderer3d.flushGrid(cmd, 0u, targetExtent);
+                    const auto gizmoRes = renderer3d.flushGizmo(cmd, 0u, targetExtent);
+                    ok                  = ok && gridRes.has_value() && gridRes.value() > 0u && gizmoRes.has_value() && gizmoRes.value() > 0u;
+
+                    cmd.endRendering();
+                    if (!ok) {
+                        return false;
+                    }
+                    if (!cmd.transitionImage(colorTarget, gfx::ImageLayout::ColorAttachment, gfx::ImageLayout::ShaderReadOnly).has_value()) {
+                        return false;
+                    }
+                    if (!cmd.end().has_value()) {
+                        return false;
+                    }
+                    return submitAndWait(signalValue);
+                };
+
+                // Empty reload descriptor is a no-op returning success.
+                const auto noopRes = renderer3d.reloadPipelines(device, render3d::Renderer3DReloadDesc{}, timeline, 3u);
+                ARU_EXPECT(noopRes.has_value());
+                ARU_EXPECT_EQ(device.pipelineCount(), basePipelines);
+                ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(0u));
+
+                // Valid mesh + corrupt grid fails cleanly and destroys uncommitted new mesh pipelines.
+                const auto partialFailRes = renderer3d.reloadPipelines(
+                    device,
+                    render3d::Renderer3DReloadDesc{
+                        .meshSpirvWords = std::span{meshSpirv},
+                        .gridSpirvWords = std::span{corruptSpirv}
+                    },
+                    timeline,
+                    3u
+                );
+                ARU_EXPECT(!partialFailRes.has_value());
+                ARU_EXPECT_EQ(device.pipelineCount(), basePipelines);
+                ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(0u));
+                ARU_EXPECT_EQ(renderer3d.isWireframeSupported(), initialWireframe);
+
+                // All old pipelines remain alive and still render cleanly.
+                ARU_EXPECT(render3dFrame(3u));
+
+                // Partial reload (mesh only).
+                const auto partialOk = renderer3d.reloadPipelines(
+                    device,
+                    render3d::Renderer3DReloadDesc{.meshSpirvWords = std::span{meshSpirv}},
+                    timeline,
+                    4u
+                );
+                ARU_EXPECT(partialOk.has_value());
+                ARU_EXPECT_EQ(renderer3d.isWireframeSupported(), initialWireframe);
+                ARU_EXPECT_EQ(device.pendingDestructionCount(), meshPipeCount);
+                ARU_EXPECT_EQ(device.collectDeferredDestructions(), static_cast<size_t>(0u));
+                ARU_EXPECT(render3dFrame(4u));
+                ARU_EXPECT_EQ(device.collectDeferredDestructions(), meshPipeCount);
+                ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(0u));
+                ARU_EXPECT_EQ(device.pipelineCount(), basePipelines);
+
+                // Full reload (mesh + grid + gizmo).
+                const auto fullOk = renderer3d.reloadPipelines(
+                    device,
+                    render3d::Renderer3DReloadDesc{
+                        .meshSpirvWords  = std::span{meshSpirv},
+                        .gridSpirvWords  = std::span{gridSpirv},
+                        .gizmoSpirvWords = std::span{gizmoSpirv}
+                    },
+                    timeline,
+                    5u
+                );
+                ARU_EXPECT(fullOk.has_value());
+                ARU_EXPECT_EQ(renderer3d.isWireframeSupported(), initialWireframe);
+                ARU_EXPECT_EQ(device.pendingDestructionCount(), fullPipeCount);
+                ARU_EXPECT(render3dFrame(5u));
+                ARU_EXPECT_EQ(device.collectDeferredDestructions(), fullPipeCount);
+                ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(0u));
+                ARU_EXPECT_EQ(device.pipelineCount(), basePipelines);
+
+                ARU_EXPECT(device.waitIdle().has_value());
+                render3d::destroyMesh(device, pyramidMesh);
+                renderer3d.destroy(device);
+            }
+            else {
+                if (pyramidRes.has_value()) {
+                    render3d::destroyMesh(device, pyramidRes.value());
+                }
+                if (rendererRes.has_value()) {
+                    render3d::handle::Renderer3D{*rendererRes.value()}.destroy(device);
+                }
+            }
+        }
+
+        ARU_EXPECT(device.destroyCommandPool(cmdPool.id()));
+        ARU_EXPECT(device.destroyTimelineSemaphore(timeline.id()));
+        static_cast<void>(device.destroyImage(depthTarget));
+        static_cast<void>(device.destroyImage(colorTarget));
+
+        ARU_EXPECT_EQ(device.imageCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.pipelineCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.shaderCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.bufferCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.memoryStats().allocationCount, uint64_t{0u});
+        ARU_EXPECT_EQ(inst.validationErrorCount(), uint64_t{0u});
+        ARU_EXPECT_EQ(inst.validationWarningCount(), uint64_t{0u});
+    }
+}
+
 int main() {
     return aru::test::runAllTests();
 }

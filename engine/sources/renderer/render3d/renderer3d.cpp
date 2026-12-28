@@ -292,6 +292,158 @@ namespace {
             .height = extent.height
         });
     }
+
+    struct MeshPipelinesResult {
+        aru::graphics::PipelineHandle solid{};
+        aru::graphics::PipelineHandle wireframe{};
+    };
+
+    [[nodiscard]] aru::base::Result<MeshPipelinesResult> createMeshPipelines(
+        aru::graphics::handle::Device& device,
+        aru::graphics::Format          colorFormat,
+        aru::graphics::Format          depthFormat,
+        std::span<const uint32_t>      meshSpirvWords
+    ) {
+        auto meshShaderResult = device.createShader(aru::graphics::ShaderDesc{.spirvWords = meshSpirvWords});
+        if (!meshShaderResult) {
+            return std::unexpected(std::move(meshShaderResult.error()));
+        }
+        const aru::graphics::ShaderHandle meshShader = *meshShaderResult;
+
+        const std::array<aru::graphics::Format, 1> colorFormats{colorFormat};
+        const std::array<aru::graphics::PushConstantRange, 1> meshPushRanges{
+            aru::graphics::PushConstantRange{
+                .stages = aru::graphics::ShaderStageFlag::AllGraphics,
+                .offset = 0u,
+                .size   = static_cast<uint32_t>(sizeof(MeshPushConstants))
+            }
+        };
+
+        aru::graphics::GraphicsPipelineDesc solidDesc{};
+        solidDesc.vertexStage            = {.shader = meshShader, .stage = aru::graphics::ShaderStageFlag::Vertex, .entryPoint = "vsMain"};
+        solidDesc.fragmentStage          = {.shader = meshShader, .stage = aru::graphics::ShaderStageFlag::Fragment, .entryPoint = "fsMain"};
+        solidDesc.colorAttachmentFormats = colorFormats;
+        solidDesc.depthAttachmentFormat  = depthFormat;
+        solidDesc.pushConstantRanges     = meshPushRanges;
+        solidDesc.topology               = aru::graphics::PrimitiveTopology::TriangleList;
+        solidDesc.polygonMode            = aru::graphics::PolygonMode::Fill;
+        solidDesc.cullMode               = aru::graphics::CullMode::Back;
+        solidDesc.frontFace              = aru::graphics::FrontFace::CounterClockwise;
+        solidDesc.blendMode              = aru::graphics::BlendMode::Opaque;
+        solidDesc.useBindlessTextures    = false;
+        solidDesc.depthTestEnable        = true;
+        solidDesc.depthWriteEnable       = true;
+        solidDesc.depthCompareOp         = aru::graphics::CompareOp::LessOrEqual;
+
+        auto solidResult = device.createGraphicsPipeline(solidDesc);
+        if (!solidResult) {
+            static_cast<void>(device.destroyShader(meshShader));
+            return std::unexpected(std::move(solidResult.error()));
+        }
+
+        MeshPipelinesResult result{};
+        result.solid = *solidResult;
+
+        aru::graphics::GraphicsPipelineDesc wireDesc = solidDesc;
+        wireDesc.polygonMode                         = aru::graphics::PolygonMode::Line;
+        wireDesc.cullMode                            = aru::graphics::CullMode::None;
+
+        auto wireResult = device.createGraphicsPipeline(wireDesc);
+        static_cast<void>(device.destroyShader(meshShader));
+        if (wireResult) {
+            result.wireframe = *wireResult;
+        }
+        else if (wireResult.error().code != aru::base::ErrorCode::NotSupported) {
+            static_cast<void>(device.destroyPipeline(result.solid));
+            return std::unexpected(std::move(wireResult.error()));
+        }
+
+        return result;
+    }
+
+    [[nodiscard]] aru::base::Result<aru::graphics::PipelineHandle> createGridPipeline(
+        aru::graphics::handle::Device& device,
+        aru::graphics::Format          colorFormat,
+        aru::graphics::Format          depthFormat,
+        std::span<const uint32_t>      gridSpirvWords
+    ) {
+        auto gridShaderResult = device.createShader(aru::graphics::ShaderDesc{.spirvWords = gridSpirvWords});
+        if (!gridShaderResult) {
+            return std::unexpected(std::move(gridShaderResult.error()));
+        }
+        const aru::graphics::ShaderHandle gridShader = *gridShaderResult;
+
+        const std::array<aru::graphics::Format, 1> colorFormats{colorFormat};
+        const std::array<aru::graphics::PushConstantRange, 1> gridPushRanges{
+            aru::graphics::PushConstantRange{
+                .stages = aru::graphics::ShaderStageFlag::AllGraphics,
+                .offset = 0u,
+                .size   = static_cast<uint32_t>(sizeof(GridPushConstants))
+            }
+        };
+
+        aru::graphics::GraphicsPipelineDesc gridDesc{};
+        gridDesc.vertexStage            = {.shader = gridShader, .stage = aru::graphics::ShaderStageFlag::Vertex, .entryPoint = "vsMain"};
+        gridDesc.fragmentStage          = {.shader = gridShader, .stage = aru::graphics::ShaderStageFlag::Fragment, .entryPoint = "fsMain"};
+        gridDesc.colorAttachmentFormats = colorFormats;
+        gridDesc.depthAttachmentFormat  = depthFormat;
+        gridDesc.pushConstantRanges     = gridPushRanges;
+        gridDesc.topology               = aru::graphics::PrimitiveTopology::TriangleList;
+        gridDesc.polygonMode            = aru::graphics::PolygonMode::Fill;
+        gridDesc.cullMode               = aru::graphics::CullMode::None;
+        gridDesc.frontFace              = aru::graphics::FrontFace::CounterClockwise;
+        gridDesc.blendMode              = aru::graphics::BlendMode::AlphaBlend;
+        gridDesc.useBindlessTextures    = false;
+        gridDesc.depthTestEnable        = true;
+        gridDesc.depthWriteEnable       = false;
+        gridDesc.depthCompareOp         = aru::graphics::CompareOp::LessOrEqual;
+
+        auto gridPipeResult = device.createGraphicsPipeline(gridDesc);
+        static_cast<void>(device.destroyShader(gridShader));
+        return gridPipeResult;
+    }
+
+    [[nodiscard]] aru::base::Result<aru::graphics::PipelineHandle> createGizmoPipeline(
+        aru::graphics::handle::Device& device,
+        aru::graphics::Format          colorFormat,
+        aru::graphics::Format          depthFormat,
+        std::span<const uint32_t>      gizmoSpirvWords
+    ) {
+        auto gizmoShaderResult = device.createShader(aru::graphics::ShaderDesc{.spirvWords = gizmoSpirvWords});
+        if (!gizmoShaderResult) {
+            return std::unexpected(std::move(gizmoShaderResult.error()));
+        }
+        const aru::graphics::ShaderHandle gizmoShader = *gizmoShaderResult;
+
+        const std::array<aru::graphics::Format, 1> colorFormats{colorFormat};
+        const std::array<aru::graphics::PushConstantRange, 1> gizmoPushRanges{
+            aru::graphics::PushConstantRange{
+                .stages = aru::graphics::ShaderStageFlag::Vertex,
+                .offset = 0u,
+                .size   = static_cast<uint32_t>(sizeof(GizmoPushConstants))
+            }
+        };
+
+        aru::graphics::GraphicsPipelineDesc gizmoDesc{};
+        gizmoDesc.vertexStage            = {.shader = gizmoShader, .stage = aru::graphics::ShaderStageFlag::Vertex, .entryPoint = "vsMain"};
+        gizmoDesc.fragmentStage          = {.shader = gizmoShader, .stage = aru::graphics::ShaderStageFlag::Fragment, .entryPoint = "fsMain"};
+        gizmoDesc.colorAttachmentFormats = colorFormats;
+        gizmoDesc.depthAttachmentFormat  = depthFormat;
+        gizmoDesc.pushConstantRanges     = gizmoPushRanges;
+        gizmoDesc.topology               = aru::graphics::PrimitiveTopology::TriangleList;
+        gizmoDesc.polygonMode            = aru::graphics::PolygonMode::Fill;
+        gizmoDesc.cullMode               = aru::graphics::CullMode::None;
+        gizmoDesc.frontFace              = aru::graphics::FrontFace::CounterClockwise;
+        gizmoDesc.blendMode              = aru::graphics::BlendMode::AlphaBlend;
+        gizmoDesc.useBindlessTextures    = false;
+        gizmoDesc.depthTestEnable        = false;
+        gizmoDesc.depthWriteEnable       = false;
+        gizmoDesc.depthCompareOp         = aru::graphics::CompareOp::Always;
+
+        auto gizmoPipeResult = device.createGraphicsPipeline(gizmoDesc);
+        static_cast<void>(device.destroyShader(gizmoShader));
+        return gizmoPipeResult;
+    }
 }
 
 namespace aru::render3d {
@@ -320,97 +472,22 @@ namespace aru::render3d {
         }
 
         Renderer3DOwner owner = aru::base::adoptOwner(rawRenderer);
-        const std::array<aru::graphics::Format, 1> colorFormats{desc.colorFormat};
+        owner->colorFormat    = desc.colorFormat;
+        owner->depthFormat    = desc.depthFormat;
 
         // 1. Solid & optional wireframe mesh pipelines.
         {
-            auto meshShaderResult = device.createShader(aru::graphics::ShaderDesc{.spirvWords = desc.meshSpirvWords});
-            if (!meshShaderResult) {
-                return std::unexpected(std::move(meshShaderResult.error()));
+            auto meshResult = createMeshPipelines(device, desc.colorFormat, desc.depthFormat, desc.meshSpirvWords);
+            if (!meshResult) {
+                return std::unexpected(std::move(meshResult.error()));
             }
-            const aru::graphics::ShaderHandle meshShader = *meshShaderResult;
-
-            const std::array<aru::graphics::PushConstantRange, 1> meshPushRanges{
-                aru::graphics::PushConstantRange{
-                    .stages = aru::graphics::ShaderStageFlag::AllGraphics,
-                    .offset = 0u,
-                    .size   = static_cast<uint32_t>(sizeof(MeshPushConstants))
-                }
-            };
-
-            aru::graphics::GraphicsPipelineDesc solidDesc{};
-            solidDesc.vertexStage            = {.shader = meshShader, .stage = aru::graphics::ShaderStageFlag::Vertex, .entryPoint = "vsMain"};
-            solidDesc.fragmentStage          = {.shader = meshShader, .stage = aru::graphics::ShaderStageFlag::Fragment, .entryPoint = "fsMain"};
-            solidDesc.colorAttachmentFormats = colorFormats;
-            solidDesc.depthAttachmentFormat  = desc.depthFormat;
-            solidDesc.pushConstantRanges     = meshPushRanges;
-            solidDesc.topology               = aru::graphics::PrimitiveTopology::TriangleList;
-            solidDesc.polygonMode            = aru::graphics::PolygonMode::Fill;
-            solidDesc.cullMode               = aru::graphics::CullMode::Back;
-            solidDesc.frontFace              = aru::graphics::FrontFace::CounterClockwise;
-            solidDesc.blendMode              = aru::graphics::BlendMode::Opaque;
-            solidDesc.useBindlessTextures    = false;
-            solidDesc.depthTestEnable        = true;
-            solidDesc.depthWriteEnable       = true;
-            solidDesc.depthCompareOp         = aru::graphics::CompareOp::LessOrEqual;
-
-            auto solidResult = device.createGraphicsPipeline(solidDesc);
-            if (!solidResult) {
-                static_cast<void>(device.destroyShader(meshShader));
-                return std::unexpected(std::move(solidResult.error()));
-            }
-            owner->solidMeshPipeline = *solidResult;
-
-            aru::graphics::GraphicsPipelineDesc wireDesc = solidDesc;
-            wireDesc.polygonMode                         = aru::graphics::PolygonMode::Line;
-            wireDesc.cullMode                            = aru::graphics::CullMode::None;
-
-            auto wireResult = device.createGraphicsPipeline(wireDesc);
-            static_cast<void>(device.destroyShader(meshShader));
-            if (wireResult) {
-                owner->wireframeMeshPipeline = *wireResult;
-            }
-            else if (wireResult.error().code != aru::base::ErrorCode::NotSupported) {
-                handle::Renderer3D{*owner}.destroy(device);
-                return std::unexpected(std::move(wireResult.error()));
-            }
+            owner->solidMeshPipeline     = meshResult->solid;
+            owner->wireframeMeshPipeline = meshResult->wireframe;
         }
 
         // 2. Infinite grid pipeline.
         {
-            auto gridShaderResult = device.createShader(aru::graphics::ShaderDesc{.spirvWords = desc.gridSpirvWords});
-            if (!gridShaderResult) {
-                handle::Renderer3D{*owner}.destroy(device);
-                return std::unexpected(std::move(gridShaderResult.error()));
-            }
-            const aru::graphics::ShaderHandle gridShader = *gridShaderResult;
-
-            const std::array<aru::graphics::PushConstantRange, 1> gridPushRanges{
-                aru::graphics::PushConstantRange{
-                    .stages = aru::graphics::ShaderStageFlag::AllGraphics,
-                    .offset = 0u,
-                    .size   = static_cast<uint32_t>(sizeof(GridPushConstants))
-                }
-            };
-
-            aru::graphics::GraphicsPipelineDesc gridDesc{};
-            gridDesc.vertexStage            = {.shader = gridShader, .stage = aru::graphics::ShaderStageFlag::Vertex, .entryPoint = "vsMain"};
-            gridDesc.fragmentStage          = {.shader = gridShader, .stage = aru::graphics::ShaderStageFlag::Fragment, .entryPoint = "fsMain"};
-            gridDesc.colorAttachmentFormats = colorFormats;
-            gridDesc.depthAttachmentFormat  = desc.depthFormat;
-            gridDesc.pushConstantRanges     = gridPushRanges;
-            gridDesc.topology               = aru::graphics::PrimitiveTopology::TriangleList;
-            gridDesc.polygonMode            = aru::graphics::PolygonMode::Fill;
-            gridDesc.cullMode               = aru::graphics::CullMode::None;
-            gridDesc.frontFace              = aru::graphics::FrontFace::CounterClockwise;
-            gridDesc.blendMode              = aru::graphics::BlendMode::AlphaBlend;
-            gridDesc.useBindlessTextures    = false;
-            gridDesc.depthTestEnable        = true;
-            gridDesc.depthWriteEnable       = false;
-            gridDesc.depthCompareOp         = aru::graphics::CompareOp::LessOrEqual;
-
-            auto gridPipeResult = device.createGraphicsPipeline(gridDesc);
-            static_cast<void>(device.destroyShader(gridShader));
+            auto gridPipeResult = createGridPipeline(device, desc.colorFormat, desc.depthFormat, desc.gridSpirvWords);
             if (!gridPipeResult) {
                 handle::Renderer3D{*owner}.destroy(device);
                 return std::unexpected(std::move(gridPipeResult.error()));
@@ -420,39 +497,7 @@ namespace aru::render3d {
 
         // 3. Gizmo overlay pipeline.
         {
-            auto gizmoShaderResult = device.createShader(aru::graphics::ShaderDesc{.spirvWords = desc.gizmoSpirvWords});
-            if (!gizmoShaderResult) {
-                handle::Renderer3D{*owner}.destroy(device);
-                return std::unexpected(std::move(gizmoShaderResult.error()));
-            }
-            const aru::graphics::ShaderHandle gizmoShader = *gizmoShaderResult;
-
-            const std::array<aru::graphics::PushConstantRange, 1> gizmoPushRanges{
-                aru::graphics::PushConstantRange{
-                    .stages = aru::graphics::ShaderStageFlag::Vertex,
-                    .offset = 0u,
-                    .size   = static_cast<uint32_t>(sizeof(GizmoPushConstants))
-                }
-            };
-
-            aru::graphics::GraphicsPipelineDesc gizmoDesc{};
-            gizmoDesc.vertexStage            = {.shader = gizmoShader, .stage = aru::graphics::ShaderStageFlag::Vertex, .entryPoint = "vsMain"};
-            gizmoDesc.fragmentStage          = {.shader = gizmoShader, .stage = aru::graphics::ShaderStageFlag::Fragment, .entryPoint = "fsMain"};
-            gizmoDesc.colorAttachmentFormats = colorFormats;
-            gizmoDesc.depthAttachmentFormat  = desc.depthFormat;
-            gizmoDesc.pushConstantRanges     = gizmoPushRanges;
-            gizmoDesc.topology               = aru::graphics::PrimitiveTopology::TriangleList;
-            gizmoDesc.polygonMode            = aru::graphics::PolygonMode::Fill;
-            gizmoDesc.cullMode               = aru::graphics::CullMode::None;
-            gizmoDesc.frontFace              = aru::graphics::FrontFace::CounterClockwise;
-            gizmoDesc.blendMode              = aru::graphics::BlendMode::AlphaBlend;
-            gizmoDesc.useBindlessTextures    = false;
-            gizmoDesc.depthTestEnable        = false;
-            gizmoDesc.depthWriteEnable       = false;
-            gizmoDesc.depthCompareOp         = aru::graphics::CompareOp::Always;
-
-            auto gizmoPipeResult = device.createGraphicsPipeline(gizmoDesc);
-            static_cast<void>(device.destroyShader(gizmoShader));
+            auto gizmoPipeResult = createGizmoPipeline(device, desc.colorFormat, desc.depthFormat, desc.gizmoSpirvWords);
             if (!gizmoPipeResult) {
                 handle::Renderer3D{*owner}.destroy(device);
                 return std::unexpected(std::move(gizmoPipeResult.error()));
@@ -835,6 +880,122 @@ namespace aru::render3d {
             }
 
             return issuedDraws;
+        }
+
+        aru::base::Result<void> Renderer3D::reloadPipelines(
+            aru::graphics::handle::Device&                  device,
+            const Renderer3DReloadDesc&                     desc,
+            const aru::graphics::handle::TimelineSemaphore& retireTimeline,
+            uint64_t                                        retireValue
+        ) {
+            if (!retireTimeline.isValid()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Renderer3D reload requires a valid retireTimeline.");
+            }
+            if (renderer.colorFormat == aru::graphics::Format::Unknown || !aru::graphics::isDepthFormat(renderer.depthFormat)) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Renderer3D color/depth format is not initialized.");
+            }
+
+            const bool reloadMesh  = !desc.meshSpirvWords.empty();
+            const bool reloadGrid  = !desc.gridSpirvWords.empty();
+            const bool reloadGizmo = !desc.gizmoSpirvWords.empty();
+            if (!reloadMesh && !reloadGrid && !reloadGizmo) {
+                return {};
+            }
+
+            MeshPipelinesResult           newMesh{};
+            aru::graphics::PipelineHandle newGrid{};
+            aru::graphics::PipelineHandle newGizmo{};
+
+            auto destroyNewPipelines = [&]() noexcept {
+                if (newGizmo.isValid()) {
+                    static_cast<void>(device.destroyPipeline(newGizmo));
+                    newGizmo = {};
+                }
+                if (newGrid.isValid()) {
+                    static_cast<void>(device.destroyPipeline(newGrid));
+                    newGrid = {};
+                }
+                if (newMesh.wireframe.isValid()) {
+                    static_cast<void>(device.destroyPipeline(newMesh.wireframe));
+                    newMesh.wireframe = {};
+                }
+                if (newMesh.solid.isValid()) {
+                    static_cast<void>(device.destroyPipeline(newMesh.solid));
+                    newMesh.solid = {};
+                }
+            };
+
+            if (reloadMesh) {
+                auto meshResult = createMeshPipelines(device, renderer.colorFormat, renderer.depthFormat, desc.meshSpirvWords);
+                if (!meshResult) {
+                    destroyNewPipelines();
+                    return std::unexpected(std::move(meshResult.error()));
+                }
+                newMesh = *meshResult;
+            }
+
+            if (reloadGrid) {
+                auto gridResult = createGridPipeline(device, renderer.colorFormat, renderer.depthFormat, desc.gridSpirvWords);
+                if (!gridResult) {
+                    destroyNewPipelines();
+                    return std::unexpected(std::move(gridResult.error()));
+                }
+                newGrid = *gridResult;
+            }
+
+            if (reloadGizmo) {
+                auto gizmoResult = createGizmoPipeline(device, renderer.colorFormat, renderer.depthFormat, desc.gizmoSpirvWords);
+                if (!gizmoResult) {
+                    destroyNewPipelines();
+                    return std::unexpected(std::move(gizmoResult.error()));
+                }
+                newGizmo = *gizmoResult;
+            }
+
+            std::array<aru::graphics::PipelineHandle, 4> toRetire{};
+            size_t                                       retireCount = 0u;
+            if (reloadMesh) {
+                if (renderer.solidMeshPipeline.isValid()) {
+                    toRetire[retireCount++] = renderer.solidMeshPipeline;
+                }
+                if (renderer.wireframeMeshPipeline.isValid()) {
+                    toRetire[retireCount++] = renderer.wireframeMeshPipeline;
+                }
+            }
+            if (reloadGrid && renderer.gridPipeline.isValid()) {
+                toRetire[retireCount++] = renderer.gridPipeline;
+            }
+            if (reloadGizmo && renderer.gizmoPipeline.isValid()) {
+                toRetire[retireCount++] = renderer.gizmoPipeline;
+            }
+
+            for (size_t i = 0u; i < retireCount; ++i) {
+                if (!device.isPipelineAlive(toRetire[i])) {
+                    destroyNewPipelines();
+                    return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Existing Renderer3D pipeline handle is invalid or expired.");
+                }
+            }
+
+            for (size_t i = 0u; i < retireCount; ++i) {
+                auto deferResult = device.deferDestroyPipeline(toRetire[i], retireTimeline, retireValue);
+                if (!deferResult) {
+                    destroyNewPipelines();
+                    return std::unexpected(std::move(deferResult.error()));
+                }
+            }
+
+            if (reloadMesh) {
+                renderer.solidMeshPipeline     = newMesh.solid;
+                renderer.wireframeMeshPipeline = newMesh.wireframe;
+            }
+            if (reloadGrid) {
+                renderer.gridPipeline = newGrid;
+            }
+            if (reloadGizmo) {
+                renderer.gizmoPipeline = newGizmo;
+            }
+
+            return {};
         }
 
         bool Renderer3D::isWireframeSupported() const noexcept {

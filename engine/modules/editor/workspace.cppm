@@ -1,5 +1,6 @@
 module;
 #include <cstdint>
+#include <span>
 #include <string_view>
 
 export module aru.editor:Workspace;
@@ -17,6 +18,8 @@ export namespace aru::editor {
         bool                        requestExit{false};
         bool                        requestLaunchRuntime{false};
         bool                        requestStopRuntime{false};
+        bool                        requestReloadShaders{false};
+        bool                        requestExportSpritePng{false};
     };
 
     [[nodiscard]] aru::base::Result<void> initEditorWorkspace(EditorWorkspaceState& state);
@@ -50,6 +53,28 @@ export namespace aru::editor {
         const aru::engine::TransformComponent& newTransform
     );
     [[nodiscard]] aru::base::Result<void> setEntityVisible(EditorWorkspaceState& state, aru::engine::EntityId entity, bool visible);
+    [[nodiscard]] aru::base::Result<void> commitSpriteStroke(
+        EditorWorkspaceState&      state,
+        uint32_t                   oldWidth,
+        uint32_t                   oldHeight,
+        std::span<const uint32_t>  oldPixels
+    );
+    [[nodiscard]] aru::base::Result<void> setEntityMaterial(
+        EditorWorkspaceState&  state,
+        aru::engine::EntityId  entity,
+        const aru::math::Vec4& oldColor,
+        const aru::math::Vec4& oldRimColor,
+        float                  oldRimPower,
+        const aru::math::Vec4& newColor,
+        const aru::math::Vec4& newRimColor,
+        float                  newRimPower
+    );
+    void recordShaderReloadResult(
+        EditorWorkspaceState& state,
+        std::string_view      shaderName,
+        bool                  ok,
+        std::string_view      diagnostic
+    );
     [[nodiscard]] aru::base::Result<void> saveActiveScene(EditorWorkspaceState& state, std::string_view pathOverride = {});
     [[nodiscard]] aru::base::Result<void> loadActiveScene(EditorWorkspaceState& state, std::string_view pathOverride = {});
 
@@ -57,6 +82,7 @@ export namespace aru::editor {
         aru::ui::handle::UiContext& ui,
         EditorWorkspaceState&       state,
         uint64_t                    viewportTextureId,
-        const EditorFrameStats&     stats
+        const EditorFrameStats&     stats,
+        uint64_t                    customSpriteTextureId = 0u
     );
 }

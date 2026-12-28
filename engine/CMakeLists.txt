@@ -13,6 +13,10 @@ FetchContent_MakeAvailable(VulkanMemoryAllocator)
 
 add_library(aru_core STATIC)
 target_include_directories(aru_core
+    PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/headers"
+        "${CMAKE_CURRENT_SOURCE_DIR}/headers/core/graphics/vulkan"
+        "${CMAKE_CURRENT_SOURCE_DIR}/headers/core/windowing/win32"
     SYSTEM PRIVATE
         "${vulkanmemoryallocator_SOURCE_DIR}/include"
 )
@@ -97,6 +101,9 @@ endif()
 
 add_library(aru_renderer STATIC)
 target_include_directories(aru_renderer
+    PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/headers"
+        "${CMAKE_CURRENT_SOURCE_DIR}/headers/renderer"
     SYSTEM PRIVATE
         "${stb_SOURCE_DIR}"
 )
@@ -195,9 +202,11 @@ target_sources(aru_editor_lib
         FILES
             "modules/editor/lib.cppm"
             "modules/editor/types.cppm"
+            "modules/editor/sprite_micro_editor.cppm"
             "modules/editor/viewport_interaction.cppm"
             "modules/editor/workspace.cppm"
     PRIVATE
+        "sources/editor/sprite_micro_editor.cpp"
         "sources/editor/viewport_interaction.cpp"
         "sources/editor/workspace.cpp"
 )

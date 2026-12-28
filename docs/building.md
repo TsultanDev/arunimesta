@@ -114,7 +114,7 @@ Sejak **Phase 4A**, [engine/CMakeLists.txt](../engine/CMakeLists.txt) mengintegr
   - Membutuhkan **akses jaringan** (Git/HTTPS ke GitHub) saat *configure* pertama kali untuk setiap direktori build baru sebelum source VMA tersimpan di cache `_deps/`.
 - **Isolasi Include (`SYSTEM PRIVATE`):** Direktori `"${vulkanmemoryallocator_SOURCE_DIR}/include"` hanya dipasang sebagai `SYSTEM PRIVATE` pada target `aru_core`, sehingga tidak bocor ke target konsumen (`aru`, `aru_sandbox`, `tests`).
 - **Header & Unit Implementasi Privat:**
-  - `engine/sources/core/graphics/vulkan/vma_internal.hpp` meng-`#include "vulkan_internal.hpp"`, menetapkan `VMA_STATIC_VULKAN_FUNCTIONS 0`, `VMA_DYNAMIC_VULKAN_FUNCTIONS 0`, dan `VMA_VULKAN_VERSION 1004000`, lalu meng-`#include <vk_mem_alloc.h>`. Seluruh pointer fungsi Vulkan dipasok secara eksplisit dari tabel dispatch dinamis internal (`DeviceDispatch` / `InstanceDispatch`) saat pembuatan alokator di `device_vulkan.cpp`.
+  - `engine/headers/core/graphics/vulkan/vma_internal.hpp` meng-`#include "vulkan_internal.hpp"`, menetapkan `VMA_STATIC_VULKAN_FUNCTIONS 0`, `VMA_DYNAMIC_VULKAN_FUNCTIONS 0`, dan `VMA_VULKAN_VERSION 1004000`, lalu meng-`#include <vk_mem_alloc.h>`. Seluruh pointer fungsi Vulkan dipasok secara eksplisit dari tabel dispatch dinamis internal (`DeviceDispatch` / `InstanceDispatch`) saat pembuatan alokator di `device_vulkan.cpp`.
   - `engine/sources/core/graphics/vulkan/vma_impl.cpp` mendefinisikan `VMA_IMPLEMENTATION` dan meng-`#include "vma_internal.hpp"` sebagai translation unit terpisah dengan **warning suppression lokal per-file** (`COMPILE_OPTIONS "/w"` pada MSVC / MSVC frontend, atau `"-w"` pada GCC/Clang) agar kode engine tetap terkompilasi ketat di bawah `/W4` atau `-Wall -Wextra`.
 - **Modul & Implementasi Buffer:** Interface publik bebas backend berada di `engine/modules/core/graphics/buffer.cppm`, sementara implementasi VMA untuk alokasi, `writeBuffer`/`readBuffer`, `uploadBufferData`, *deferred destruction*, dan `memoryStats()` berada di `engine/sources/core/graphics/vulkan/buffer_vulkan.cpp`.
 
@@ -127,7 +127,7 @@ Sejak **Phase 6A**, deklarasi `FetchContent(stb)` disatukan di root [CMakeLists.
   - `GIT_TAG`: `master` dengan `GIT_SHALLOW TRUE`.
 - **Pemisahan Isolasi Ketat per Target:**
   - **`aru_renderer`:** hanya memasang `"${stb_SOURCE_DIR}"` sebagai `SYSTEM PRIVATE` dan mengompilasi [engine/sources/renderer/stb_image_impl.cpp](../engine/sources/renderer/stb_image_impl.cpp) (`-w` / `/w`, `stbi_set_flip_vertically_on_load(0)`) — tersembunyi penuh di balik `aru::render2d::detail::decodeRgba8FromFile()` / `decodeRgba8FromMemory()`.
-  - **`aru_editor`:** hanya memasang `"${stb_SOURCE_DIR}"` sebagai `SYSTEM PRIVATE` dan mengompilasi [apps/editor/stb_truetype_impl.cpp](../apps/editor/stb_truetype_impl.cpp) (`-w` / `/w`) untuk atlas font **`512×512` 2×2 oversampled** lewat [apps/editor/font_ttf.hpp](../apps/editor/font_ttf.hpp) dengan fallback otomatis ke bitmap monokrom [apps/editor/font8x16.hpp](../apps/editor/font8x16.hpp).
+  - **`aru_editor`:** hanya memasang `"${stb_SOURCE_DIR}"` sebagai `SYSTEM PRIVATE` dan mengompilasi [apps/editor/sources/stb_truetype_impl.cpp](../apps/editor/sources/stb_truetype_impl.cpp) (`-w` / `/w`) untuk atlas font **`512×512` 2×2 oversampled** lewat [apps/editor/headers/font_ttf.hpp](../apps/editor/headers/font_ttf.hpp) dengan fallback otomatis ke bitmap monokrom [apps/editor/headers/font8x16.hpp](../apps/editor/headers/font8x16.hpp).
   - **0-Byte Guarantees:** Target **`aru_core`** dan **`aru_ui`** memiliki **0 byte** `stb_image` maupun `stb_truetype`. Target **`aru`** dan **`aru_sandbox.exe`** memiliki **0 byte** `stb_truetype`, `aru_ui`, maupun `aru_editor_lib`.
 
 ---
@@ -282,7 +282,7 @@ ctest --preset msvc-test-release
 
 ### 4.5 Mode CLI `aru_sandbox.exe`
 
-Berdasarkan [apps/sandbox/main.cpp](../apps/sandbox/main.cpp):
+Berdasarkan [apps/sandbox/sources/main.cpp](../apps/sandbox/sources/main.cpp):
 
 | Mode / Argumen | Perilaku |
 | :--- | :--- |
