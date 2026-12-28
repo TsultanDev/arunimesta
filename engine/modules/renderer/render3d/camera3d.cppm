@@ -8,6 +8,13 @@ export module aru.renderer:render3d.Camera3D;
 import aru.core;
 
 export namespace aru::render3d {
+    struct Ray3D {
+        aru::math::Vec3 origin{};
+        aru::math::Vec3 direction{0.0f, 0.0f, -1.0f};
+    };
+
+    static_assert(std::is_trivially_copyable_v<Ray3D>);
+
     struct Camera3D {
         aru::math::Vec3 target{0.0f, 0.5f, 0.0f};
         float           distance{5.8f};
@@ -81,6 +88,22 @@ export namespace aru::render3d {
 
         [[nodiscard]] aru::math::Mat4 viewProjectionMatrix() const noexcept {
             return projectionMatrix() * viewMatrix();
+        }
+
+        [[nodiscard]] Ray3D screenPointToRay(aru::math::Vec2 localPixel) const noexcept {
+            const float w       = std::max(viewportSize.x, 1.0f);
+            const float h       = std::max(viewportSize.y, 1.0f);
+            const float ndcX    = (2.0f * localPixel.x / w) - 1.0f;
+            const float ndcY    = 1.0f - (2.0f * localPixel.y / h);
+            const float safeFov = std::clamp(std::isfinite(fovYRadians) ? fovYRadians : 0.78539816f, 0.05f, 3.0f);
+            const float tanHalf = std::tan(safeFov * 0.5f);
+            const aru::math::Vec3 dir = aru::math::normalize(
+                forward() + right() * (ndcX * aspectRatio() * tanHalf) + up() * (ndcY * tanHalf)
+            );
+            return Ray3D{
+                .origin    = position(),
+                .direction = (aru::math::lengthSquared(dir) > aru::math::epsilon) ? dir : forward()
+            };
         }
 
         void orbit(float deltaYaw, float deltaPitch) noexcept {

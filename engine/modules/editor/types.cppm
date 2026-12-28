@@ -1,5 +1,4 @@
 module;
-#include <array>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -9,6 +8,7 @@ export module aru.editor:Types;
 
 import aru.core;
 import aru.renderer;
+import aru.engine;
 import aru.ui;
 
 export namespace aru::editor {
@@ -90,44 +90,85 @@ export namespace aru::editor {
     inline constexpr aru::ui::CommandTypeId cmdSetWireframe         = 7u;
     inline constexpr aru::ui::CommandTypeId cmdSetPassEnabled       = 8u;
     inline constexpr aru::ui::CommandTypeId cmdSetViewportDimension = 9u;
+    inline constexpr aru::ui::CommandTypeId cmdAddEntity            = 10u;
+    inline constexpr aru::ui::CommandTypeId cmdDeleteEntity         = 11u;
+    inline constexpr aru::ui::CommandTypeId cmdSetEntityTransform   = 12u;
+    inline constexpr aru::ui::CommandTypeId cmdSetEntityVisible     = 13u;
+
+    struct EntityTransformRecord {
+        uint64_t                        entityUid{0u};
+        aru::engine::TransformComponent oldTransform{};
+        aru::engine::TransformComponent newTransform{};
+    };
+
+    struct EntityVisibilityRecord {
+        uint64_t entityUid{0u};
+        bool     oldVisible{true};
+        bool     newVisible{true};
+    };
+
+    struct EntitySnapshotRecord {
+        uint64_t                             uid{0u};
+        std::string                          name{};
+        uint64_t                             parentUid{0u};
+        aru::engine::TransformComponent      transform{};
+        bool                                 hasMesh{false};
+        aru::engine::MeshRendererComponent   mesh{};
+        bool                                 hasSprite{false};
+        aru::engine::SpriteRendererComponent sprite{};
+        bool                                 hasCamera{false};
+        aru::engine::CameraComponent         camera{};
+        bool                                 hasLight{false};
+        aru::engine::LightComponent          light{};
+    };
 
     struct EditorWorkspaceState {
-        EditorLayerMode              layerMode{EditorLayerMode::Creator};
-        TargetBuildProfile           targetProfile{TargetBuildProfile::Portable};
-        ViewportDimension            viewportDimension{ViewportDimension::Mode3D};
-        bool                         darkTheme{true};
-        bool                         playing{true};
-        bool                         wireframePipeline{false};
-        bool                         gridEnabled{true};
-        bool                         gizmoEnabled{true};
-        bool                         hasIconTexture{false};
-        bool                         secPlaybackOpen{true};
-        bool                         secTransformOpen{true};
-        bool                         secGraphicsOpen{true};
-        float                        triangleSpeed{1.0f};
-        float                        triangleScale{1.0f};
-        float                        leftSplitRatio{0.22f};
-        float                        rightSplitRatio{0.76f};
-        float                        bottomSplitRatio{0.68f};
-        uint32_t                     selectedItemIndex{0u};
-        uint32_t                     selectedPassIndex{0u};
-        uint32_t                     spriteCountTarget{64u};
-        uint32_t                     bottomTabIndex{0u};
-        uint32_t                     inspectorTabIndex{0u};
-        uint32_t                     activeTransformTool{0u};
-        std::array<bool, 5>          itemVisible{true, true, true, true, true};
-        std::string                  sceneSearchFilter{};
-        aru::renderer::RenderGraph   renderGraph{};
-        aru::render3d::Camera3D      camera3D{};
-        aru::render2d::Camera2D      camera2D{};
-        aru::renderer::RenderPassId  scene3dPassId{aru::renderer::invalidRenderPassId};
-        aru::renderer::RenderPassId  grid3dPassId{aru::renderer::invalidRenderPassId};
-        aru::renderer::RenderPassId  gizmo3dPassId{aru::renderer::invalidRenderPassId};
-        aru::renderer::RenderPassId  sprite2dPassId{aru::renderer::invalidRenderPassId};
-        aru::renderer::RenderPassId  uiPassId{aru::renderer::invalidRenderPassId};
-        std::vector<EditorGraphNode> behaviorNodes{};
-        std::vector<EditorGraphNode> renderGraphNodes{};
-        aru::ui::CommandHistory      commandHistory{128u};
-        std::vector<std::string>     consoleLogs{};
+        EditorLayerMode                     layerMode{EditorLayerMode::Creator};
+        TargetBuildProfile                  targetProfile{TargetBuildProfile::Portable};
+        ViewportDimension                   viewportDimension{ViewportDimension::Mode3D};
+        bool                                darkTheme{true};
+        bool                                playing{true};
+        bool                                wireframePipeline{false};
+        bool                                gridEnabled{true};
+        bool                                gizmoEnabled{true};
+        bool                                hasIconTexture{false};
+        bool                                secPlaybackOpen{true};
+        bool                                secTransformOpen{true};
+        bool                                secGraphicsOpen{true};
+        float                               triangleSpeed{1.0f};
+        float                               triangleScale{1.0f};
+        float                               leftSplitRatio{0.22f};
+        float                               rightSplitRatio{0.76f};
+        float                               bottomSplitRatio{0.68f};
+        uint32_t                            selectedPassIndex{0u};
+        uint32_t                            spriteCountTarget{64u};
+        uint32_t                            bottomTabIndex{0u};
+        uint32_t                            inspectorTabIndex{0u};
+        uint32_t                            activeTransformTool{0u};
+        uint32_t                            hoveredGizmoAxis{0u};
+        uint32_t                            draggingGizmoAxis{0u};
+        float                               gizmoDragStartParam{0.0f};
+        aru::engine::TransformComponent     gizmoDragStartTransform{};
+        aru::engine::Scene                  scene{};
+        aru::engine::EntityId               selectedEntity{};
+        std::string                         sceneName{"Default Showcase"};
+        std::string                         activeScenePath{"scene_default.arucsn"};
+        aru::engine::FixedStepClock         stepClock{};
+        std::vector<EntityTransformRecord>  transformUndoRecords{};
+        std::vector<EntityVisibilityRecord> visibilityUndoRecords{};
+        std::vector<EntitySnapshotRecord>   entityUndoRecords{};
+        std::string                         sceneSearchFilter{};
+        aru::renderer::RenderGraph          renderGraph{};
+        aru::render3d::Camera3D             camera3D{};
+        aru::render2d::Camera2D             camera2D{};
+        aru::renderer::RenderPassId         scene3dPassId{aru::renderer::invalidRenderPassId};
+        aru::renderer::RenderPassId         grid3dPassId{aru::renderer::invalidRenderPassId};
+        aru::renderer::RenderPassId         gizmo3dPassId{aru::renderer::invalidRenderPassId};
+        aru::renderer::RenderPassId         sprite2dPassId{aru::renderer::invalidRenderPassId};
+        aru::renderer::RenderPassId         uiPassId{aru::renderer::invalidRenderPassId};
+        std::vector<EditorGraphNode>        behaviorNodes{};
+        std::vector<EditorGraphNode>        renderGraphNodes{};
+        aru::ui::CommandHistory             commandHistory{128u};
+        std::vector<std::string>            consoleLogs{};
     };
 }

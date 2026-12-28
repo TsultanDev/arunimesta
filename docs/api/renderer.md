@@ -4,7 +4,7 @@ Dokumen ini adalah referensi API resmi untuk primary module **`aru.renderer`** (
 
 > **Konvensi & Isolasi Dependensi Utama:**
 > - Primary module adalah **`aru.renderer`** dengan tiga subnamespace: **`aru::renderer`** (graf pass), **`aru::render2d`** (kamera, tekstur, & sprite batch 2D), dan **`aru::render3d`** (kamera orbit, mesh prosedural, & renderer 3D *stylized*) — tanpa prefiks `core::`.
-> - **`aru.renderer` diekspor ulang oleh facade publik `aru`** ([engine/modules/aru.cppm](../../engine/modules/aru.cppm)) bersama `aru.core`. Target runtime **`aru`** dan **`aru_sandbox.exe`** tetap memiliki **0 byte** `aru_ui`, `aru_editor_lib`, maupun `stb_truetype`.
+> - **`aru.renderer` diekspor ulang oleh facade publik `aru`** ([engine/modules/aru.cppm](../../engine/modules/aru.cppm)) bersama `aru.core` dan `aru.engine`. Target runtime **`aru`** dan **`aru_sandbox.exe`** tetap memiliki **0 byte** `aru_ui`, `aru_editor_lib`, maupun `stb_truetype`.
 > - **`stb_image.h` terisolasi penuh** di dalam satu translation unit implementasi ([engine/sources/renderer/stb_image_impl.cpp](../../engine/sources/renderer/stb_image_impl.cpp)) dengan *warning suppression* lokal (`-w` / `/w`) dan `stbi_set_flip_vertically_on_load(0)` — nol kebocoran header maupun simbol backend ke file `.cppm`.
 > - **Zero New Third-Party Dependencies di Phase 6B:** Seluruh geometri 3D (`makePyramidMesh`, `makeCubeMesh`, `makePlaneMesh`, `makeUvSphereMesh`), *infinite floor grid*, dan *transform gizmo* + *orientation triad* bersifat prosedural bawaan tanpa menambah dependensi eksternal baru.
 > - **Zero Exceptions & Zero Virtualism:** Seluruh operasi yang dapat gagal mengembalikan `aru::base::Result<T>` (`std::expected<T, Error>`), tanpa `throw`/`try`/`catch`, `virtual`, RTTI, maupun `std::function`.
@@ -22,7 +22,7 @@ Dokumen ini adalah referensi API resmi untuk primary module **`aru.renderer`** (
 | `aru.renderer:render2d.Camera2D` | [camera2d.cppm](../../engine/modules/renderer/render2d/camera2d.cppm) | — (*interface-only*) | `aru::render2d` | Value type trivially copyable `Camera2D` (proyeksi ortografis Vulkan, konversi koordinat, `pan`, `zoomAt`) |
 | `aru.renderer:render2d.Texture2D` | [texture2d.cppm](../../engine/modules/renderer/render2d/texture2d.cppm) | [texture2d.cpp](../../engine/sources/renderer/render2d/texture2d.cpp), [stb_image_impl.cpp](../../engine/sources/renderer/stb_image_impl.cpp) | `aru::render2d` | `DecodedImage`, `Texture2D`, `decodeImageFile()`, `decodeImageMemory()`, `makeCheckerboardImage()`, `createTexture2D()`, `loadTexture2D()`, `destroyTexture2D()` |
 | `aru.renderer:render2d.SpriteBatch` | [sprite_batch.cppm](../../engine/modules/renderer/render2d/sprite_batch.cppm) | [sprite_batch.cpp](../../engine/sources/renderer/render2d/sprite_batch.cpp) | `aru::render2d` | `SpriteDesc`, `SpriteBatchDesc`, *pinned data class* `SpriteBatch`, `SpriteBatchOwner`, `createSpriteBatch()`, `handle::SpriteBatch` |
-| `aru.renderer:render3d.Camera3D` | [camera3d.cppm](../../engine/modules/renderer/render3d/camera3d.cppm) | — (*interface-only*) | `aru::render3d` | Value type trivially copyable `Camera3D` (orbit/pan/zoom, basis `forward`/`right`/`up`, proyeksi perspektif Vulkan NDC `[0, 1]` Y-flip) |
+| `aru.renderer:render3d.Camera3D` | [camera3d.cppm](../../engine/modules/renderer/render3d/camera3d.cppm) | — (*interface-only*) | `aru::render3d` | Value types trivially copyable `Ray3D` & `Camera3D` (orbit/pan/zoom, basis `forward`/`right`/`up`, proyeksi perspektif Vulkan NDC `[0, 1]` Y-flip, `screenPointToRay()`) |
 | `aru.renderer:render3d.Mesh` | [mesh.cppm](../../engine/modules/renderer/render3d/mesh.cppm) | [mesh.cpp](../../engine/sources/renderer/render3d/mesh.cpp) | `aru::render3d` | `Vertex3D` (48B, `alignas(16)`), `MeshData`, `GpuMesh`, builder prosedural (`makePyramidMesh`, `makeCubeMesh`, `makePlaneMesh`, `makeUvSphereMesh`), `uploadMesh()`, `destroyMesh()` |
 | `aru.renderer:render3d.Renderer3D` | [renderer3d.cppm](../../engine/modules/renderer/render3d/renderer3d.cppm) | [renderer3d.cpp](../../engine/sources/renderer/render3d/renderer3d.cpp) | `aru::render3d` | `SceneLighting3D`, `MeshDrawDesc`, `Grid3DDesc`, `Gizmo3DDesc`, `Renderer3DDesc`, *pinned data class* `Renderer3D`, `Renderer3DOwner`, `createRenderer3D()`, `handle::Renderer3D` |
 
@@ -313,13 +313,18 @@ Seluruh layout C++ terverifikasi `static_assert` persis cocok dengan struct Slan
 
 ---
 
-## 6. `aru.renderer:render3d.Camera3D` *(Phase 6B)*
+## 6. `aru.renderer:render3d.Camera3D` *(Phase 6B–7A)*
 
 Sumber: [camera3d.cppm](../../engine/modules/renderer/render3d/camera3d.cppm) · Namespace: `aru::render3d`
 
-Value type kamera orbit 3D yang **`std::is_trivially_copyable_v<Camera3D>`** dan bebas alokasi heap, dengan konvensi **Vulkan NDC** (kedalaman `[0, 1]` dan *Y-flip* aktif).
+Value type sinar `Ray3D` dan kamera orbit 3D `Camera3D` yang masing-masing **`std::is_trivially_copyable_v`** dan bebas alokasi heap, dengan konvensi **Vulkan NDC** (kedalaman `[0, 1]` dan *Y-flip* aktif).
 
 ```cpp
+struct Ray3D {
+    aru::math::Vec3 origin{};
+    aru::math::Vec3 direction{0.0f, 0.0f, -1.0f};
+};
+
 struct Camera3D {
     aru::math::Vec3 target{0.0f, 0.5f, 0.0f};
     float           distance{5.8f};
@@ -343,6 +348,7 @@ struct Camera3D {
     [[nodiscard]] aru::math::Mat4 viewMatrix() const noexcept;
     [[nodiscard]] aru::math::Mat4 projectionMatrix() const noexcept;
     [[nodiscard]] aru::math::Mat4 viewProjectionMatrix() const noexcept;
+    [[nodiscard]] Ray3D           screenPointToRay(aru::math::Vec2 localPixel) const noexcept;
     void                          orbit(float deltaYaw, float deltaPitch) noexcept;
     void                          pan(float deltaRight, float deltaUp) noexcept;
     void                          zoom(float factor) noexcept;
@@ -354,6 +360,7 @@ struct Camera3D {
 - `aspectRatio()` menjaga kedua komponen `viewportSize` minimal `1.0f`.
 - `forward()`, `right()`, `up()` membentuk basis ortonormal *right-handed* dengan fallback aman saat degenerasi.
 - `projectionMatrix()` memakai `aru::math::Mat4::perspective(safeFov, aspectRatio(), safeNear, safeFar, true)` (Vulkan NDC `[0, 1]`, `+Y` view → `-Y` NDC).
+- `screenPointToRay(localPixel)` *(Phase 7A)* mengonversi koordinat piksel lokal viewport (origin kiri-atas, `+Y` ke bawah) ke `Ray3D` ternormalisasi dengan `origin = position()`, `ndcX = (2 * x / w) - 1`, `ndcY = 1 - (2 * y / h)`, dan fallback aman ke `forward()` bila hasil normalisasi degenerat.
 - `orbit(deltaYaw, deltaPitch)` meng-clamp `pitchRadians` ke `[-maxPitch, maxPitch]` (`[-1.48f, 1.48f]`) dan mengabaikan input non-finite.
 - `pan(deltaRight, deltaUp)` menggeser `target` sepanjang `right() * deltaRight + up() * deltaUp`.
 - `zoom(factor)` mengabaikan `factor <= 0.0f` atau non-finite (NaN/Inf), lalu meng-clamp `distance` dalam `[0.8f, 80.0f]`.
@@ -453,6 +460,7 @@ struct Gizmo3DDesc {
     float           cornerNdcX{0.82f};
     float           cornerNdcY{-0.76f};
     float           cornerHalfSize{0.13f};
+    uint32_t        highlightedAxis{0u}; // 0 = None, 1 = X, 2 = Y, 3 = Z
 };
 
 struct Renderer3DDesc {
@@ -519,7 +527,7 @@ namespace handle {
 | :--- | :--- | :--- | :--- |
 | [shaders/mesh3d.slang](../../shaders/mesh3d.slang) → `mesh3d.spv` | Solid (`PolygonMode::Fill`, `CullMode::Back`) & opsional Wireframe (`PolygonMode::Line`, `CullMode::None` bila `fillModeNonSolid` didukung); `BlendMode::Opaque`, `depthTestEnable = true`, `depthWriteEnable = true`, `CompareOp::LessOrEqual` | `GpuFrame3D` (**192B**), `GpuMeshDrawItem` (**144B**, kolom model & normal matrix eksplisit), `MeshPushConstants` (**32B**: `frameAddress`, `drawsAddress`, `verticesAddress`, `drawIndex`, `pad0`) | *Stylized* **directional wrapped + toon-banded diffuse**, **hemisphere ambient** (`groundColor ↔ skyColor`), dan **Fresnel rim light** (`rimColor`, `rimPower`) |
 | [shaders/grid3d.slang](../../shaders/grid3d.slang) → `grid3d.spv` | `CullMode::None`, `BlendMode::AlphaBlend`, **`depthTestEnable = true`, `depthWriteEnable = false`**, `CompareOp::LessOrEqual` | `GridPushConstants` (**32B**: `frameAddress`, `gridSpacing`, `majorInterval`, `fadeDistance`, `gridExtent`, `axisWidth`, `opacity`) | **Infinite 3D floor grid** analitis berbasis **`fwidth`** (garis minor, major, sumbu X merah & sumbu Z biru, *radial fade* + *grazing fade*), **tanpa `discard`** |
-| [shaders/gizmo3d.slang](../../shaders/gizmo3d.slang) → `gizmo3d.spv` | `CullMode::None`, `BlendMode::AlphaBlend`, **`depthTestEnable = false`, `depthWriteEnable = false`**, `CompareOp::Always` | `GizmoVertex` (**32B**, vertex buffer `GpuOnly` statis), `GizmoPushConstants` (**64B**: `frameAddress`, `verticesAddress`, `originAndScale`, `cornerRect`, `mode`, `pad0..2`) | **3D transform gizmo** di ruang dunia (`mode = 0u`, panah X/Y/Z, quad bidang XY/XZ/YZ, kubus origin) + **corner orientation triad** di ruang NDC (`mode = 1u`) |
+| [shaders/gizmo3d.slang](../../shaders/gizmo3d.slang) → `gizmo3d.spv` | `CullMode::None`, `BlendMode::AlphaBlend`, **`depthTestEnable = false`, `depthWriteEnable = false`**, `CompareOp::Always` | `GizmoVertex` (**32B**, vertex buffer `GpuOnly` statis), `GizmoPushConstants` (**64B**: `frameAddress`, `verticesAddress`, `originAndScale`, `cornerRect`, `mode`, `highlightedAxis`, `pad1`, `pad2`) | **3D transform gizmo** di ruang dunia (`mode = 0u`, panah X/Y/Z, quad bidang XY/XZ/YZ, kubus origin, **highlight kuning `float4(1.0, 0.92, 0.28, 1.0)`** untuk sumbu `highlightedAxis` `1=X, 2=Y, 3=Z` saat hover/drag) + **corner orientation triad** di ruang NDC (`mode = 1u`, selalu `highlightedAxis = 0u`) |
 
 - **Pertumbuhan Dinamis Draw Buffer:** Bila `queuedMeshCount()` melebihi `capacityDraws` pada `frameSlot`, `flushMeshes()` menggandakan kapasitas buffer (`max(capacity * 2, drawCount)`, dibatasi `maxDrawCapacity = 1u << 22u`).
 - **Normal Matrix Aman:** `drawMesh()` menghitung matriks normal *inverse-transpose* kolom 3×3 menggunakan kofaktor dengan fallback aman bila determinan mendekati nol (`<= 1e-8f`).
@@ -592,15 +600,16 @@ aru::base::Result<uint32_t> render1024Sprites(
 
 ## 10. Status Verifikasi
 
-- **Unit test ([tests/renderer_tests.cpp](../../tests/renderer_tests.cpp), `aru_renderer_tests`):** **7/7 PASS**
+- **Unit test ([tests/renderer_tests.cpp](../../tests/renderer_tests.cpp), `aru_renderer_tests`):** **8/8 PASS**
   1. `renderer.RenderGraph lifecycle and pass stats` — registrasi, lookup ID/nama, `setPassEnabled()`, `setPassClearColor()`, reset `beginFrameStats()`, eksklusi pass nonaktif dari `totalDrawCalls()`/`totalPrimitives()`.
   2. `renderer.Camera2D ortho, screenToWorld, worldToScreen, pan, and zoomAt` — round-trip dengan rotasi+zoom, cek Vulkan NDC Y-down, `pan()`, `panByScreenDelta()`, `zoomAt()` tahan NaN/Inf/negatif & clamp `0.05f`.
   3. `renderer.Texture2D stb_image decode and procedural fallback` — decode `assets/icon.png` dari file & memori, error path kosong/hilang/korup, dan `makeCheckerboardImage(64, 64, 8)`.
   4. `renderer.SpriteBatch 1024 sprites in 1 GPU draw call` — kapasitas awal **`256`** tumbuh dinamis ke **`1024`**, campuran sprite bertekstur & solid dengan `sortLayer` acak dirender dalam **`1` GPU draw call**, `0` leaks (`images=0`, `samplers=0`, `bindless=0`, `pipelines=0`, `shaders=0`, `buffers=0`, `pending=0`, `allocations=0`), **0 Vulkan validation errors & warnings**.
   5. `renderer.Camera3D orbit, pan, zoom, and Vulkan NDC projection` — basis ortonormal, jarak `safeDistance()`, proyeksi perspektif Vulkan NDC `[0, 1]` Y-flip, clamp `orbit()`/`zoom()`, tahan NaN/Inf/negatif, dan `reset()`.
-  6. `renderer.Procedural 3D meshes winding, indices, and normals` — validasi indeks, jumlah kelipatan 3, panjang normal satuan, dan rentang tinggi/posisi untuk `pyramid`, `cube`, `plane`, dan `sphere`.
-  7. `renderer.Renderer3D meshes, grid, gizmo with D32Sfloat depth buffer` — upload & render 3 mesh (pertumbuhan buffer `2 → >=3`), mode solid + wireframe kondisional, `flushGrid()`, `flushGizmo()`, guard extent nol & antrean kosong, **0 leaks**, **0 Vulkan validation errors & warnings**.
-- **Static checks:** `static_assert(!std::is_polymorphic_v<...>)` pada seluruh tipe utama 2D/3D, `static_assert(aru::base::PinnedDataClass<aru::render2d::SpriteBatch>)`, `static_assert(aru::base::PinnedDataClass<aru::render3d::Renderer3D>)`, `static_assert(std::is_trivially_copyable_v<aru::render2d::Camera2D>)`, `static_assert(std::is_trivially_copyable_v<aru::render3d::Camera3D>)`, `static_assert(sizeof(GpuSpriteInstance) == 80u)`, `static_assert(sizeof(SpritePushConstants) == 80u)`, `static_assert(sizeof(Vertex3D) == 48u)`, `static_assert(sizeof(GpuFrame3D) == 192u)`, `static_assert(sizeof(GpuMeshDrawItem) == 144u)`, `static_assert(sizeof(GizmoVertex) == 32u)`, `static_assert(sizeof(MeshPushConstants) == 32u)`, `static_assert(sizeof(GridPushConstants) == 32u)`, dan `static_assert(sizeof(GizmoPushConstants) == 64u)`.
+  6. `renderer.Camera3D screenPointToRay` *(Phase 7A)* — verifikasi arah sinar tengah sejajar `forward()`, komponen kiri/kanan/atas/bawah sesuai layar lokal, dan panjang vektor arah satuan.
+  7. `renderer.Procedural 3D meshes winding, indices, and normals` — validasi indeks, jumlah kelipatan 3, panjang normal satuan, dan rentang tinggi/posisi untuk `pyramid`, `cube`, `plane`, dan `sphere`.
+  8. `renderer.Renderer3D meshes, grid, gizmo with D32Sfloat depth buffer` — upload & render 3 mesh (pertumbuhan buffer `2 → >=3`), mode solid + wireframe kondisional, `flushGrid()`, `flushGizmo()` (termasuk `highlightedAxis`), guard extent nol & antrean kosong, **0 leaks**, **0 Vulkan validation errors & warnings**.
+- **Static checks:** `static_assert(!std::is_polymorphic_v<...>)` pada seluruh tipe utama 2D/3D, `static_assert(aru::base::PinnedDataClass<aru::render2d::SpriteBatch>)`, `static_assert(aru::base::PinnedDataClass<aru::render3d::Renderer3D>)`, `static_assert(std::is_trivially_copyable_v<aru::render2d::Camera2D>)`, `static_assert(std::is_trivially_copyable_v<aru::render3d::Camera3D>)`, `static_assert(std::is_trivially_copyable_v<aru::render3d::Ray3D>)`, `static_assert(sizeof(GpuSpriteInstance) == 80u)`, `static_assert(sizeof(SpritePushConstants) == 80u)`, `static_assert(sizeof(Vertex3D) == 48u)`, `static_assert(sizeof(GpuFrame3D) == 192u)`, `static_assert(sizeof(GpuMeshDrawItem) == 144u)`, `static_assert(sizeof(GizmoVertex) == 32u)`, `static_assert(sizeof(MeshPushConstants) == 32u)`, `static_assert(sizeof(GridPushConstants) == 32u)`, dan `static_assert(sizeof(GizmoPushConstants) == 64u)`.
 
 ---
 
@@ -609,6 +618,7 @@ aru::base::Result<uint32_t> render1024Sprites(
 - [AGENTS.md](../../AGENTS.md) — Konvensi modul, hybrid ownership, & aturan kerja
 - [Referensi API Math](math.md) — `aru::math::Vec2`, `Vec3`, `Vec4`, `Mat4::ortho`, & `Mat4::perspective`
 - [Referensi API Graphics](graphics.md) — `ImageHandle`, `SamplerHandle`, *depth buffer*, *bindless textures*, & BDA
-- [Referensi API Editor](editor.md) — Integrasi *live* `RenderGraph`, `Camera3D`, `Renderer3D`, `Camera2D`, & `SpriteBatch` di `aru_editor.exe`
+- [Referensi API Engine](engine.md) — `aru.engine` (`Scene`, `StepApp`, `ARUCSN 1`, `AssetRegistry`)
+- [Referensi API Editor](editor.md) — Integrasi *live* `RenderGraph`, `Camera3D`, `Renderer3D`, `Camera2D`, `SpriteBatch`, & `ViewportInteraction` di `aru_editor.exe`
 - [Panduan Build](../building.md) — Target `aru_renderer`, shader Slang (`sprite2d.spv`, `mesh3d.spv`, `grid3d.spv`, `gizmo3d.spv`), & integrasi `FetchContent(stb)`
-- [Roadmap Phase 0–7](../roadmap.md) — Status Phase 6A–6B & rencana Phase 7
+- [Roadmap Phase 0–7](../roadmap.md) — Status Phase 6A–7A & rencana Phase 7B–7D

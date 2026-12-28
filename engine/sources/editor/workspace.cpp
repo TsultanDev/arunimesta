@@ -16,6 +16,7 @@ module aru.editor;
 
 import aru.core;
 import aru.renderer;
+import aru.engine;
 import aru.ui;
 import :Types;
 import :Workspace;
@@ -35,6 +36,169 @@ namespace aru::editor {
             bool                        oldEnabled{true};
             bool                        newEnabled{true};
         };
+
+        struct RecordIndexPayload {
+            uint32_t recordIndex{0u};
+        };
+
+        [[nodiscard]] bool isEntityVisible(
+            const aru::engine::Scene& scene,
+            aru::engine::EntityId     entity,
+            bool&                     outHasRenderable
+        ) noexcept {
+            if (const aru::engine::MeshRendererComponent* mesh = scene.meshRenderers().get(entity)) {
+                outHasRenderable = true;
+                return mesh->visible;
+            }
+            if (const aru::engine::SpriteRendererComponent* sprite = scene.spriteRenderers().get(entity)) {
+                outHasRenderable = true;
+                return sprite->visible;
+            }
+            outHasRenderable = false;
+            return true;
+        }
+
+        bool applyVisibilityToEntity(aru::engine::Scene& scene, aru::engine::EntityId entity, bool visible) noexcept {
+            bool updated = false;
+            if (aru::engine::MeshRendererComponent* mesh = scene.meshRenderers().get(entity)) {
+                mesh->visible = visible;
+                updated       = true;
+            }
+            if (aru::engine::SpriteRendererComponent* sprite = scene.spriteRenderers().get(entity)) {
+                sprite->visible = visible;
+                updated         = true;
+            }
+            return updated;
+        }
+
+        [[nodiscard]] bool transformsEqual(
+            const aru::engine::TransformComponent& a,
+            const aru::engine::TransformComponent& b
+        ) noexcept {
+            return a.position == b.position &&
+                a.rotationEuler == b.rotationEuler &&
+                a.scale == b.scale &&
+                a.parent == b.parent;
+        }
+
+        [[nodiscard]] std::string_view entityDisplayName(
+            const aru::engine::Scene& scene,
+            aru::engine::EntityId     entity
+        ) noexcept {
+            const aru::engine::NameComponent* nameComp = scene.names().get(entity);
+            if (nameComp != nullptr && !nameComp->name.empty()) {
+                return nameComp->name;
+            }
+            return "Entity";
+        }
+
+        void selectPreferredEntity(EditorWorkspaceState& state) noexcept {
+            const aru::engine::EntityId pyramid = state.scene.findEntityByName("Pyramid3D");
+            if (pyramid.isValid()) {
+                state.selectedEntity = pyramid;
+                return;
+            }
+            const auto entities  = state.scene.entities();
+            state.selectedEntity = entities.empty() ? aru::engine::EntityId{} : entities.front();
+        }
+
+        void clearUndoState(EditorWorkspaceState& state) noexcept {
+            state.commandHistory.clear();
+            state.transformUndoRecords.clear();
+            state.visibilityUndoRecords.clear();
+            state.entityUndoRecords.clear();
+        }
+
+        void resetGizmoDragState(EditorWorkspaceState& state) noexcept {
+            state.hoveredGizmoAxis        = 0u;
+            state.draggingGizmoAxis       = 0u;
+            state.gizmoDragStartParam     = 0.0f;
+            state.gizmoDragStartTransform = {};
+        }
+
+        [[nodiscard]] uint64_t allocateStableUndoUid(const EditorWorkspaceState& state) noexcept {
+            uint64_t maxUid = 0u;
+            for (const aru::engine::EntityId entity : state.scene.entities()) {
+                maxUid = std::max(maxUid, state.scene.entityUid(entity));
+            }
+            for (const EntitySnapshotRecord& record : state.entityUndoRecords) {
+                maxUid = std::max(maxUid, record.uid);
+            }
+            return maxUid + 1u;
+        }
+
+        [[nodiscard]] std::string makeUniqueEntityName(
+            const aru::engine::Scene&      scene,
+            aru::engine::PrimitiveMeshKind kind
+        ) {
+            const std::string_view base = aru::engine::primitiveMeshKindName(kind);
+            for (uint32_t i = 1u; i < 10000u; ++i) {
+                std::string candidate = std::format("{} {}", base, i);
+                if (!scene.findEntityByName(candidate).isValid()) {
+                    return candidate;
+                }
+            }
+            return std::string{base};
+        }
+
+        [[nodiscard]] EntitySnapshotRecord captureEntitySnapshot(
+            const aru::engine::Scene& scene,
+            aru::engine::EntityId     entity
+        ) {
+            EntitySnapshotRecord snap{};
+            snap.uid  = scene.entityUid(entity);
+            snap.name = std::string{entityDisplayName(scene, entity)};
+            if (const aru::engine::TransformComponent* tr = scene.transforms().get(entity)) {
+                snap.transform = *tr;
+                if (tr->parent.isValid() && scene.isAlive(tr->parent)) {
+                    snap.parentUid = scene.entityUid(tr->parent);
+                }
+            }
+            if (const aru::engine::MeshRendererComponent* mesh = scene.meshRenderers().get(entity)) {
+                snap.hasMesh = true;
+                snap.mesh    = *mesh;
+            }
+            if (const aru::engine::SpriteRendererComponent* sprite = scene.spriteRenderers().get(entity)) {
+                snap.hasSprite = true;
+                snap.sprite    = *sprite;
+            }
+            if (const aru::engine::CameraComponent* camera = scene.cameras().get(entity)) {
+                snap.hasCamera = true;
+                snap.camera    = *camera;
+            }
+            if (const aru::engine::LightComponent* light = scene.lights().get(entity)) {
+                snap.hasLight = true;
+                snap.light    = *light;
+            }
+            return snap;
+        }
+
+        [[nodiscard]] aru::engine::EntityId restoreEntitySnapshot(
+            aru::engine::Scene&         scene,
+            const EntitySnapshotRecord& snap
+        ) {
+            const aru::engine::EntityId restored = scene.createEntityWithUid(snap.uid, snap.name);
+            if (!restored.isValid()) {
+                return {};
+            }
+            if (aru::engine::TransformComponent* tr = scene.transforms().get(restored)) {
+                *tr        = snap.transform;
+                tr->parent = (snap.parentUid != 0u) ? scene.findEntityByUid(snap.parentUid) : aru::engine::EntityId{};
+            }
+            if (snap.hasMesh) {
+                scene.addMeshRenderer(restored, snap.mesh);
+            }
+            if (snap.hasSprite) {
+                scene.addSpriteRenderer(restored, snap.sprite);
+            }
+            if (snap.hasCamera) {
+                scene.addCamera(restored, snap.camera);
+            }
+            if (snap.hasLight) {
+                scene.addLight(restored, snap.light);
+            }
+            return restored;
+        }
 
         [[nodiscard]] constexpr std::string_view refreshHintName(aru::ui::FrameRefreshHint hint) noexcept {
             switch (hint) {
@@ -382,6 +546,194 @@ namespace aru::editor {
             return {};
         }
 
+        [[nodiscard]] aru::base::Result<void> applyAddEntity(void* userState, const aru::ui::CommandPayload& payload) {
+            const auto stateRes = validateState<RecordIndexPayload>(userState);
+            if (!stateRes.has_value()) {
+                return std::unexpected(stateRes.error());
+            }
+            const auto data = aru::ui::unpackCommandPayload<RecordIndexPayload>(payload);
+            if (!data.has_value()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Invalid add entity command payload.");
+            }
+            EditorWorkspaceState& state = *stateRes.value();
+            if (data->recordIndex >= state.entityUndoRecords.size()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Add entity record index out of range.");
+            }
+            const EntitySnapshotRecord& snap     = state.entityUndoRecords[data->recordIndex];
+            const aru::engine::EntityId restored = restoreEntitySnapshot(state.scene, snap);
+            if (!restored.isValid()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Failed to create entity from snapshot.");
+            }
+            state.selectedEntity = restored;
+            appendConsoleLog(state, std::format("[Editor] Add Entity -> {} (#{})", snap.name, snap.uid));
+            return {};
+        }
+
+        [[nodiscard]] aru::base::Result<void> undoAddEntity(void* userState, const aru::ui::CommandPayload& payload) {
+            const auto stateRes = validateState<RecordIndexPayload>(userState);
+            if (!stateRes.has_value()) {
+                return std::unexpected(stateRes.error());
+            }
+            const auto data = aru::ui::unpackCommandPayload<RecordIndexPayload>(payload);
+            if (!data.has_value()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Invalid add entity command payload.");
+            }
+            EditorWorkspaceState& state = *stateRes.value();
+            if (data->recordIndex >= state.entityUndoRecords.size()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Add entity record index out of range.");
+            }
+            const EntitySnapshotRecord& snap   = state.entityUndoRecords[data->recordIndex];
+            const aru::engine::EntityId target = state.scene.findEntityByUid(snap.uid);
+            if (target.isValid()) {
+                state.scene.destroyEntity(target);
+            }
+            if (!state.scene.isAlive(state.selectedEntity)) {
+                selectPreferredEntity(state);
+            }
+            appendConsoleLog(state, std::format("[Undo] Remove Entity -> {} (#{})", snap.name, snap.uid));
+            return {};
+        }
+
+        [[nodiscard]] aru::base::Result<void> applyDeleteEntity(void* userState, const aru::ui::CommandPayload& payload) {
+            const auto stateRes = validateState<RecordIndexPayload>(userState);
+            if (!stateRes.has_value()) {
+                return std::unexpected(stateRes.error());
+            }
+            const auto data = aru::ui::unpackCommandPayload<RecordIndexPayload>(payload);
+            if (!data.has_value()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Invalid delete entity command payload.");
+            }
+            EditorWorkspaceState& state = *stateRes.value();
+            if (data->recordIndex >= state.entityUndoRecords.size()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Delete entity record index out of range.");
+            }
+            const EntitySnapshotRecord& snap   = state.entityUndoRecords[data->recordIndex];
+            const aru::engine::EntityId target = state.scene.findEntityByUid(snap.uid);
+            if (target.isValid()) {
+                state.scene.destroyEntity(target);
+            }
+            if (!state.scene.isAlive(state.selectedEntity)) {
+                selectPreferredEntity(state);
+            }
+            appendConsoleLog(state, std::format("[Editor] Delete Entity -> {} (#{})", snap.name, snap.uid));
+            return {};
+        }
+
+        [[nodiscard]] aru::base::Result<void> undoDeleteEntity(void* userState, const aru::ui::CommandPayload& payload) {
+            const auto stateRes = validateState<RecordIndexPayload>(userState);
+            if (!stateRes.has_value()) {
+                return std::unexpected(stateRes.error());
+            }
+            const auto data = aru::ui::unpackCommandPayload<RecordIndexPayload>(payload);
+            if (!data.has_value()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Invalid delete entity command payload.");
+            }
+            EditorWorkspaceState& state = *stateRes.value();
+            if (data->recordIndex >= state.entityUndoRecords.size()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Delete entity record index out of range.");
+            }
+            const EntitySnapshotRecord& snap     = state.entityUndoRecords[data->recordIndex];
+            const aru::engine::EntityId restored = restoreEntitySnapshot(state.scene, snap);
+            if (!restored.isValid()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Failed to restore entity from snapshot.");
+            }
+            state.selectedEntity = restored;
+            appendConsoleLog(state, std::format("[Undo] Restore Entity -> {} (#{})", snap.name, snap.uid));
+            return {};
+        }
+
+        [[nodiscard]] aru::base::Result<void> applySetEntityTransform(void* userState, const aru::ui::CommandPayload& payload) {
+            const auto stateRes = validateState<RecordIndexPayload>(userState);
+            if (!stateRes.has_value()) {
+                return std::unexpected(stateRes.error());
+            }
+            const auto data = aru::ui::unpackCommandPayload<RecordIndexPayload>(payload);
+            if (!data.has_value()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Invalid entity transform command payload.");
+            }
+            EditorWorkspaceState& state = *stateRes.value();
+            if (data->recordIndex >= state.transformUndoRecords.size()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Transform record index out of range.");
+            }
+            const EntityTransformRecord& rec    = state.transformUndoRecords[data->recordIndex];
+            const aru::engine::EntityId  target = state.scene.findEntityByUid(rec.entityUid);
+            aru::engine::TransformComponent* tr = state.scene.transforms().get(target);
+            if (tr == nullptr) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Entity transform not found.");
+            }
+            *tr = rec.newTransform;
+            appendConsoleLog(state, std::format("[Editor] Transform -> {} (#{})", entityDisplayName(state.scene, target), rec.entityUid));
+            return {};
+        }
+
+        [[nodiscard]] aru::base::Result<void> undoSetEntityTransform(void* userState, const aru::ui::CommandPayload& payload) {
+            const auto stateRes = validateState<RecordIndexPayload>(userState);
+            if (!stateRes.has_value()) {
+                return std::unexpected(stateRes.error());
+            }
+            const auto data = aru::ui::unpackCommandPayload<RecordIndexPayload>(payload);
+            if (!data.has_value()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Invalid entity transform command payload.");
+            }
+            EditorWorkspaceState& state = *stateRes.value();
+            if (data->recordIndex >= state.transformUndoRecords.size()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Transform record index out of range.");
+            }
+            const EntityTransformRecord& rec    = state.transformUndoRecords[data->recordIndex];
+            const aru::engine::EntityId  target = state.scene.findEntityByUid(rec.entityUid);
+            aru::engine::TransformComponent* tr = state.scene.transforms().get(target);
+            if (tr == nullptr) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Entity transform not found.");
+            }
+            *tr = rec.oldTransform;
+            appendConsoleLog(state, std::format("[Undo] Transform -> {} (#{})", entityDisplayName(state.scene, target), rec.entityUid));
+            return {};
+        }
+
+        [[nodiscard]] aru::base::Result<void> applySetEntityVisible(void* userState, const aru::ui::CommandPayload& payload) {
+            const auto stateRes = validateState<RecordIndexPayload>(userState);
+            if (!stateRes.has_value()) {
+                return std::unexpected(stateRes.error());
+            }
+            const auto data = aru::ui::unpackCommandPayload<RecordIndexPayload>(payload);
+            if (!data.has_value()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Invalid entity visibility command payload.");
+            }
+            EditorWorkspaceState& state = *stateRes.value();
+            if (data->recordIndex >= state.visibilityUndoRecords.size()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Visibility record index out of range.");
+            }
+            const EntityVisibilityRecord& rec    = state.visibilityUndoRecords[data->recordIndex];
+            const aru::engine::EntityId   target = state.scene.findEntityByUid(rec.entityUid);
+            if (!target.isValid() || !applyVisibilityToEntity(state.scene, target, rec.newVisible)) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Renderable entity not found.");
+            }
+            appendConsoleLog(state, std::format("[Editor] Visible '{}' -> {}", entityDisplayName(state.scene, target), rec.newVisible ? "ON" : "OFF"));
+            return {};
+        }
+
+        [[nodiscard]] aru::base::Result<void> undoSetEntityVisible(void* userState, const aru::ui::CommandPayload& payload) {
+            const auto stateRes = validateState<RecordIndexPayload>(userState);
+            if (!stateRes.has_value()) {
+                return std::unexpected(stateRes.error());
+            }
+            const auto data = aru::ui::unpackCommandPayload<RecordIndexPayload>(payload);
+            if (!data.has_value()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Invalid entity visibility command payload.");
+            }
+            EditorWorkspaceState& state = *stateRes.value();
+            if (data->recordIndex >= state.visibilityUndoRecords.size()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Visibility record index out of range.");
+            }
+            const EntityVisibilityRecord& rec    = state.visibilityUndoRecords[data->recordIndex];
+            const aru::engine::EntityId   target = state.scene.findEntityByUid(rec.entityUid);
+            if (!target.isValid() || !applyVisibilityToEntity(state.scene, target, rec.oldVisible)) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Renderable entity not found.");
+            }
+            appendConsoleLog(state, std::format("[Undo] Visible '{}' -> {}", entityDisplayName(state.scene, target), rec.oldVisible ? "ON" : "OFF"));
+            return {};
+        }
+
         void buildNodeChain(
             aru::ui::handle::UiContext&   ui,
             std::string_view              canvasId,
@@ -471,7 +823,7 @@ namespace aru::editor {
     }
 
     aru::base::Result<void> initEditorWorkspace(EditorWorkspaceState& state) {
-        const std::array<aru::ui::CommandHandler, 9> handlers{
+        const std::array<aru::ui::CommandHandler, 13> handlers{
             aru::ui::CommandHandler{.typeId = cmdSetLayerMode, .apply = &applyLayerMode, .undo = &undoLayerMode, .userState = &state},
             aru::ui::CommandHandler{.typeId = cmdSetTargetProfile, .apply = &applyTargetProfile, .undo = &undoTargetProfile, .userState = &state},
             aru::ui::CommandHandler{.typeId = cmdSetPlaying, .apply = &applyPlaying, .undo = &undoPlaying, .userState = &state},
@@ -480,7 +832,11 @@ namespace aru::editor {
             aru::ui::CommandHandler{.typeId = cmdSetDarkTheme, .apply = &applyDarkTheme, .undo = &undoDarkTheme, .userState = &state},
             aru::ui::CommandHandler{.typeId = cmdSetWireframe, .apply = &applyWireframe, .undo = &undoWireframe, .userState = &state},
             aru::ui::CommandHandler{.typeId = cmdSetPassEnabled, .apply = &applyPassEnabled, .undo = &undoPassEnabled, .userState = &state},
-            aru::ui::CommandHandler{.typeId = cmdSetViewportDimension, .apply = &applyViewportDimension, .undo = &undoViewportDimension, .userState = &state}
+            aru::ui::CommandHandler{.typeId = cmdSetViewportDimension, .apply = &applyViewportDimension, .undo = &undoViewportDimension, .userState = &state},
+            aru::ui::CommandHandler{.typeId = cmdAddEntity, .apply = &applyAddEntity, .undo = &undoAddEntity, .userState = &state},
+            aru::ui::CommandHandler{.typeId = cmdDeleteEntity, .apply = &applyDeleteEntity, .undo = &undoDeleteEntity, .userState = &state},
+            aru::ui::CommandHandler{.typeId = cmdSetEntityTransform, .apply = &applySetEntityTransform, .undo = &undoSetEntityTransform, .userState = &state},
+            aru::ui::CommandHandler{.typeId = cmdSetEntityVisible, .apply = &applySetEntityVisible, .undo = &undoSetEntityVisible, .userState = &state}
         };
 
         for (const aru::ui::CommandHandler& handler : handlers) {
@@ -488,6 +844,13 @@ namespace aru::editor {
                 return res;
             }
         }
+
+        clearUndoState(state);
+        resetGizmoDragState(state);
+        state.stepClock.reset();
+        aru::engine::seedDefaultShowcaseScene(state.scene);
+        state.sceneName = "Default Showcase";
+        selectPreferredEntity(state);
 
         state.gridEnabled  = true;
         state.gizmoEnabled = true;
@@ -666,6 +1029,160 @@ namespace aru::editor {
         });
     }
 
+    aru::base::Result<void> addPrimitiveEntity(EditorWorkspaceState& state, aru::engine::PrimitiveMeshKind kind) {
+        if (kind == aru::engine::PrimitiveMeshKind::None) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Primitive mesh kind must not be None.");
+        }
+
+        const float offsetX = static_cast<float>(state.scene.entityCount() % 5u) * 0.85f - 1.7f;
+        const float offsetY = (kind == aru::engine::PrimitiveMeshKind::Pyramid || kind == aru::engine::PrimitiveMeshKind::Plane) ? 0.0f : 0.5f;
+
+        EntitySnapshotRecord snap{};
+        snap.uid                = allocateStableUndoUid(state);
+        snap.name               = makeUniqueEntityName(state.scene, kind);
+        snap.transform.position = {offsetX, offsetY, 0.0f};
+        snap.hasMesh            = true;
+        snap.mesh               = aru::engine::MeshRendererComponent{
+            .meshKind  = kind,
+            .color     = {0.86f, 0.90f, 0.98f, 1.0f},
+            .rimColor  = {0.40f, 0.72f, 1.0f, 0.45f},
+            .rimPower  = 3.0f,
+            .visible   = true,
+            .spinSpeed = 0.0f
+        };
+
+        const auto recordIndex = static_cast<uint32_t>(state.entityUndoRecords.size());
+        state.entityUndoRecords.push_back(std::move(snap));
+        return state.commandHistory.execute(aru::ui::Command{
+            .typeId  = cmdAddEntity,
+            .label   = "AddEntity",
+            .payload = aru::ui::packCommandPayload(RecordIndexPayload{.recordIndex = recordIndex})
+        });
+    }
+
+    aru::base::Result<void> deleteEntity(EditorWorkspaceState& state, aru::engine::EntityId entity) {
+        if (!state.scene.isAlive(entity)) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Cannot delete dead or invalid entity.");
+        }
+
+        const auto recordIndex = static_cast<uint32_t>(state.entityUndoRecords.size());
+        state.entityUndoRecords.push_back(captureEntitySnapshot(state.scene, entity));
+        return state.commandHistory.execute(aru::ui::Command{
+            .typeId  = cmdDeleteEntity,
+            .label   = "DeleteEntity",
+            .payload = aru::ui::packCommandPayload(RecordIndexPayload{.recordIndex = recordIndex})
+        });
+    }
+
+    aru::base::Result<void> setEntityTransform(
+        EditorWorkspaceState&                  state,
+        aru::engine::EntityId                  entity,
+        const aru::engine::TransformComponent& oldTransform,
+        const aru::engine::TransformComponent& newTransform
+    ) {
+        if (!state.scene.isAlive(entity)) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Cannot transform dead or invalid entity.");
+        }
+        if (transformsEqual(oldTransform, newTransform)) {
+            return {};
+        }
+
+        const uint64_t uid = state.scene.entityUid(entity);
+        if (uid == 0u) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Entity has invalid UID.");
+        }
+
+        const auto recordIndex = static_cast<uint32_t>(state.transformUndoRecords.size());
+        state.transformUndoRecords.push_back(EntityTransformRecord{
+            .entityUid    = uid,
+            .oldTransform = oldTransform,
+            .newTransform = newTransform
+        });
+        return state.commandHistory.execute(aru::ui::Command{
+            .typeId  = cmdSetEntityTransform,
+            .label   = "SetEntityTransform",
+            .payload = aru::ui::packCommandPayload(RecordIndexPayload{.recordIndex = recordIndex})
+        });
+    }
+
+    aru::base::Result<void> setEntityVisible(EditorWorkspaceState& state, aru::engine::EntityId entity, bool visible) {
+        if (!state.scene.isAlive(entity)) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Cannot toggle visibility on dead or invalid entity.");
+        }
+
+        bool       hasRenderable = false;
+        const bool currentVis    = isEntityVisible(state.scene, entity, hasRenderable);
+        if (!hasRenderable) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Entity has no renderable component.");
+        }
+        if (currentVis == visible) {
+            return {};
+        }
+
+        const uint64_t uid = state.scene.entityUid(entity);
+        if (uid == 0u) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Entity has invalid UID.");
+        }
+
+        const auto recordIndex = static_cast<uint32_t>(state.visibilityUndoRecords.size());
+        state.visibilityUndoRecords.push_back(EntityVisibilityRecord{
+            .entityUid  = uid,
+            .oldVisible = currentVis,
+            .newVisible = visible
+        });
+        return state.commandHistory.execute(aru::ui::Command{
+            .typeId  = cmdSetEntityVisible,
+            .label   = "SetEntityVisible",
+            .payload = aru::ui::packCommandPayload(RecordIndexPayload{.recordIndex = recordIndex})
+        });
+    }
+
+    aru::base::Result<void> saveActiveScene(EditorWorkspaceState& state, std::string_view pathOverride) {
+        const std::string targetPath = pathOverride.empty() ? state.activeScenePath : std::string{pathOverride};
+        if (targetPath.empty()) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Scene path must not be empty.");
+        }
+
+        const auto res = aru::engine::saveSceneFile(state.scene, targetPath, state.sceneName);
+        if (!res.has_value()) {
+            appendConsoleLog(state, std::format("[Error] Save failed '{}': {}", targetPath, res.error().message));
+            return res;
+        }
+        if (!pathOverride.empty()) {
+            state.activeScenePath = targetPath;
+        }
+        appendConsoleLog(state, std::format("[Editor] Saved scene -> {}", targetPath));
+        return {};
+    }
+
+    aru::base::Result<void> loadActiveScene(EditorWorkspaceState& state, std::string_view pathOverride) {
+        const std::string targetPath = pathOverride.empty() ? state.activeScenePath : std::string{pathOverride};
+        if (targetPath.empty()) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Scene path must not be empty.");
+        }
+
+        aru::engine::Scene loadedScene{};
+        std::string        loadedName{};
+        const auto         res = aru::engine::loadSceneFile(targetPath, loadedScene, &loadedName);
+        if (!res.has_value()) {
+            appendConsoleLog(state, std::format("[Error] Load failed '{}': {}", targetPath, res.error().message));
+            return res;
+        }
+
+        state.scene.swap(loadedScene);
+        if (!loadedName.empty()) {
+            state.sceneName = std::move(loadedName);
+        }
+        if (!pathOverride.empty()) {
+            state.activeScenePath = targetPath;
+        }
+        clearUndoState(state);
+        resetGizmoDragState(state);
+        selectPreferredEntity(state);
+        appendConsoleLog(state, std::format("[Editor] Loaded scene -> {} ({} entities)", targetPath, state.scene.entityCount()));
+        return {};
+    }
+
     EditorBuildResult buildEditorWorkspace(
         aru::ui::handle::UiContext& ui,
         EditorWorkspaceState&       state,
@@ -678,11 +1195,22 @@ namespace aru::editor {
         aru::ui::beginMenuBar(ui, "MainMenuBar");
         if (aru::ui::beginMenu(ui, "File")) {
             if (aru::ui::menuItem(ui, "New Scene")) {
-                static_cast<void>(setTriangleSpeed(state, 1.0f));
-                static_cast<void>(setTriangleScale(state, 1.0f));
-                static_cast<void>(setPlaying(state, true));
-                state.selectedItemIndex = 0u;
+                clearUndoState(state);
+                resetGizmoDragState(state);
+                state.stepClock.reset();
+                aru::engine::seedDefaultShowcaseScene(state.scene);
+                state.sceneName     = "Default Showcase";
+                state.triangleSpeed = 1.0f;
+                state.triangleScale = 1.0f;
+                state.playing       = true;
+                selectPreferredEntity(state);
                 appendConsoleLog(state, "[Editor] New Scene reset");
+            }
+            if (aru::ui::menuItem(ui, "Save Scene (.arucsn)")) {
+                static_cast<void>(saveActiveScene(state));
+            }
+            if (aru::ui::menuItem(ui, "Open Scene (.arucsn)")) {
+                static_cast<void>(loadActiveScene(state));
             }
             if (aru::ui::menuItem(ui, "Reset Layout")) {
                 state.leftSplitRatio   = 0.22f;
@@ -768,7 +1296,7 @@ namespace aru::editor {
         }
         if (aru::ui::beginMenu(ui, "Help")) {
             if (aru::ui::menuItem(ui, "About Arunimesta")) {
-                appendConsoleLog(state, "[Help] Arunimesta Engine — Editor Phase 6B");
+                appendConsoleLog(state, "[Help] Arunimesta Engine — Editor Phase 7A");
             }
             aru::ui::endMenu(ui);
         }
@@ -879,9 +1407,6 @@ namespace aru::editor {
             .elevated       = false
         });
 
-        constexpr std::array<std::string_view, 5> creatorItems{"Pyramid3D", "PedestalCube", "OrbitSphere", "Camera", "Light"};
-        constexpr std::array<std::string_view, 3> builderItems{"SceneRoot", "PyramidNode", "UiOverlay"};
-
         if (state.layerMode == EditorLayerMode::Systems) {
             aru::ui::label(ui, "Passes & Resources");
             static_cast<void>(aru::ui::searchBox(ui, "SceneSearch", "Search passes...", state.sceneSearchFilter));
@@ -929,25 +1454,50 @@ namespace aru::editor {
             aru::ui::label(ui, std::format("Selected idx: {}", state.selectedPassIndex));
         }
         else {
-            std::span<const std::string_view> activeItems{};
-            if (state.layerMode == EditorLayerMode::Creator) {
-                aru::ui::label(ui, "Objects / Scene");
-                activeItems = creatorItems;
+            aru::ui::label(ui, (state.layerMode == EditorLayerMode::Creator) ? "Objects / Scene" : "Hierarchy");
+
+            aru::ui::beginPanel(ui, "EntityActions", aru::ui::PanelDesc{
+                .direction      = aru::ui::LayoutDirection::Row,
+                .width          = aru::ui::SizeSpec::fill(),
+                .height         = aru::ui::SizeSpec::fixed(28.0f),
+                .padding        = {},
+                .gap            = 4.0f,
+                .drawBackground = false,
+                .drawBorder     = false,
+                .elevated       = false
+            });
+            if (aru::ui::button(ui, "+Cube", aru::ui::ButtonDesc{.width = aru::ui::SizeSpec::fill()}).clicked) {
+                static_cast<void>(addPrimitiveEntity(state, aru::engine::PrimitiveMeshKind::Cube));
             }
-            else {
-                aru::ui::label(ui, "Hierarchy");
-                activeItems = builderItems;
+            if (aru::ui::button(ui, "+Pyr", aru::ui::ButtonDesc{.width = aru::ui::SizeSpec::fill()}).clicked) {
+                static_cast<void>(addPrimitiveEntity(state, aru::engine::PrimitiveMeshKind::Pyramid));
             }
+            if (aru::ui::button(ui, "+Sph", aru::ui::ButtonDesc{.width = aru::ui::SizeSpec::fill()}).clicked) {
+                static_cast<void>(addPrimitiveEntity(state, aru::engine::PrimitiveMeshKind::Sphere));
+            }
+            if (aru::ui::button(ui, "Del", aru::ui::ButtonDesc{.width = aru::ui::SizeSpec::fill()}).clicked) {
+                if (state.scene.isAlive(state.selectedEntity)) {
+                    static_cast<void>(deleteEntity(state, state.selectedEntity));
+                }
+            }
+            aru::ui::endPanel(ui);
 
             static_cast<void>(aru::ui::searchBox(ui, "SceneSearch", "Search scene...", state.sceneSearchFilter));
 
-            constexpr std::array<std::string_view, 5> rowScopes{"ItemRow0", "ItemRow1", "ItemRow2", "ItemRow3", "ItemRow4"};
-            for (uint32_t i = 0u; i < static_cast<uint32_t>(activeItems.size()); ++i) {
-                const std::string_view itemName = activeItems[i];
-                if (!containsCaseInsensitive(itemName, state.sceneSearchFilter)) {
+            const std::vector<aru::engine::EntityId> entitiesSnapshot(state.scene.entities().begin(), state.scene.entities().end());
+            for (const aru::engine::EntityId entity : entitiesSnapshot) {
+                if (!state.scene.isAlive(entity)) {
                     continue;
                 }
-                ui.pushId(rowScopes[i]);
+                const std::string_view entityName = entityDisplayName(state.scene, entity);
+                if (!containsCaseInsensitive(entityName, state.sceneSearchFilter)) {
+                    continue;
+                }
+                bool       hasRenderable = false;
+                const bool visible       = isEntityVisible(state.scene, entity, hasRenderable);
+
+                const std::string scopeId = std::format("EntRow{}", entity.index);
+                ui.pushId(scopeId);
                 aru::ui::beginPanel(ui, "Row", aru::ui::PanelDesc{
                     .direction      = aru::ui::LayoutDirection::Row,
                     .width          = aru::ui::SizeSpec::fill(),
@@ -958,28 +1508,30 @@ namespace aru::editor {
                     .drawBorder     = false,
                     .elevated       = false
                 });
-                const bool isSelected = (state.selectedItemIndex == i);
-                if (aru::ui::button(ui, itemName, aru::ui::ButtonDesc{
+                const bool isSelected = (state.selectedEntity == entity);
+                if (aru::ui::button(ui, entityName, aru::ui::ButtonDesc{
                         .selected  = isSelected,
                         .tone      = isSelected ? aru::ui::ButtonTone::Primary : aru::ui::ButtonTone::Default,
                         .width     = aru::ui::SizeSpec::fill(),
                         .alignLeft = true
                     }).clicked) {
-                    state.selectedItemIndex = i;
+                    state.selectedEntity = entity;
                 }
-                if (aru::ui::button(ui, state.itemVisible[i] ? "[o]" : "[-]", aru::ui::ButtonDesc{
-                        .selected  = false,
-                        .tone      = aru::ui::ButtonTone::Ghost,
-                        .width     = aru::ui::SizeSpec::fixed(32.0f),
-                        .alignLeft = true
-                    }).clicked) {
-                    state.itemVisible[i] = !state.itemVisible[i];
+                if (hasRenderable) {
+                    if (aru::ui::button(ui, visible ? "[o]" : "[-]", aru::ui::ButtonDesc{
+                            .selected  = false,
+                            .tone      = aru::ui::ButtonTone::Ghost,
+                            .width     = aru::ui::SizeSpec::fixed(32.0f),
+                            .alignLeft = true
+                        }).clicked) {
+                        static_cast<void>(setEntityVisible(state, entity, !visible));
+                    }
                 }
                 aru::ui::endPanel(ui);
                 ui.popId();
             }
             aru::ui::spacer(ui, aru::ui::SizeSpec::fixed(1.0f), aru::ui::SizeSpec::fill());
-            aru::ui::label(ui, std::format("Selected idx: {}", state.selectedItemIndex));
+            aru::ui::label(ui, std::format("Entities: {}", state.scene.entityCount()));
         }
         aru::ui::endPanel(ui);
 
@@ -1059,34 +1611,87 @@ namespace aru::editor {
         static_cast<void>(aru::ui::tabBar(ui, "InspectorTabs", inspectorTabs, state.inspectorTabIndex));
 
         if (state.inspectorTabIndex == 0u) {
+            if (state.scene.isAlive(state.selectedEntity)) {
+                const std::string_view selName = entityDisplayName(state.scene, state.selectedEntity);
+                const uint64_t         selUid  = state.scene.entityUid(state.selectedEntity);
+                aru::ui::label(ui, std::format("Selected: {} (#{})", selName, selUid));
+
+                bool       hasRenderable = false;
+                const bool currentVis    = isEntityVisible(state.scene, state.selectedEntity, hasRenderable);
+                if (hasRenderable) {
+                    bool visibleToggle = currentVis;
+                    if (aru::ui::toggle(ui, "Visible", visibleToggle)) {
+                        static_cast<void>(setEntityVisible(state, state.selectedEntity, visibleToggle));
+                    }
+                }
+            }
+            else {
+                aru::ui::label(ui, "Selected: <none>");
+            }
+
             if (aru::ui::collapsingHeader(ui, "State & Playback", state.secPlaybackOpen)) {
                 bool playingToggle = state.playing;
                 if (aru::ui::toggle(ui, "Playing", playingToggle)) {
                     static_cast<void>(setPlaying(state, playingToggle));
                 }
+                static_cast<void>(aru::ui::sliderFloatRow(ui, "Speed", state.triangleSpeed, 0.0f, 3.0f, std::format("{:.2f}x", state.triangleSpeed)));
             }
 
-            if (aru::ui::collapsingHeader(ui, "Transform & Parameters", state.secTransformOpen)) {
-                static_cast<void>(aru::ui::sliderFloatRow(ui, "Speed", state.triangleSpeed, 0.0f, 3.0f, std::format("{:.2f}x", state.triangleSpeed)));
-                static_cast<void>(aru::ui::sliderFloatRow(ui, "Scale", state.triangleScale, 0.25f, 2.0f, std::format("{:.2f}x", state.triangleScale)));
-                if (state.viewportDimension == ViewportDimension::Mode3D) {
-                    aru::ui::label(ui, std::format("Camera3D Dist: {:.1f}m", state.camera3D.safeDistance()));
-                    bool gizmoToggle = state.gizmoEnabled;
-                    if (aru::ui::toggle(ui, "Gizmo", gizmoToggle)) {
-                        static_cast<void>(setPassEnabled(state, state.gizmo3dPassId, gizmoToggle));
-                    }
-                    bool gridToggle = state.gridEnabled;
-                    if (aru::ui::toggle(ui, "Grid", gridToggle)) {
-                        static_cast<void>(setPassEnabled(state, state.grid3dPassId, gridToggle));
+            if (state.scene.isAlive(state.selectedEntity)) {
+                if (const aru::engine::TransformComponent* tr = state.scene.transforms().get(state.selectedEntity)) {
+                    if (aru::ui::collapsingHeader(ui, "Transform", state.secTransformOpen)) {
+                        const aru::engine::TransformComponent oldTransform = *tr;
+                        aru::engine::TransformComponent       edited       = oldTransform;
+                        bool                                  changed      = false;
+
+                        if (aru::ui::sliderFloatRow(ui, "Pos X", edited.position.x, -10.0f, 10.0f, std::format("{:.2f}", edited.position.x))) {
+                            changed = true;
+                        }
+                        if (aru::ui::sliderFloatRow(ui, "Pos Y", edited.position.y, -10.0f, 10.0f, std::format("{:.2f}", edited.position.y))) {
+                            changed = true;
+                        }
+                        if (aru::ui::sliderFloatRow(ui, "Pos Z", edited.position.z, -10.0f, 10.0f, std::format("{:.2f}", edited.position.z))) {
+                            changed = true;
+                        }
+                        if (aru::ui::sliderFloatRow(ui, "Rot Y", edited.rotationEuler.y, -3.14159f, 3.14159f, std::format("{:.2f}", edited.rotationEuler.y))) {
+                            changed = true;
+                        }
+                        float uniformScale = std::clamp((edited.scale.x + edited.scale.y + edited.scale.z) / 3.0f, 0.1f, 4.0f);
+                        if (aru::ui::sliderFloatRow(ui, "Scale", uniformScale, 0.1f, 4.0f, std::format("{:.2f}x", uniformScale))) {
+                            edited.scale = {uniformScale, uniformScale, uniformScale};
+                            changed      = true;
+                        }
+                        if (changed) {
+                            static_cast<void>(setEntityTransform(state, state.selectedEntity, oldTransform, edited));
+                        }
                     }
                 }
-                else {
-                    float spriteCountF = static_cast<float>(state.spriteCountTarget);
-                    if (aru::ui::sliderFloatRow(ui, "Sprites", spriteCountF, 1.0f, 1024.0f, std::format("{}", state.spriteCountTarget))) {
-                        state.spriteCountTarget = static_cast<uint32_t>(std::clamp(std::lround(spriteCountF), 1l, 1024l));
-                    }
-                    aru::ui::label(ui, std::format("Camera2D Zoom: {:.2f}x", state.camera2D.safeZoom()));
+
+                if (const aru::engine::MeshRendererComponent* mesh = state.scene.meshRenderers().get(state.selectedEntity)) {
+                    aru::ui::label(ui, std::format("Mesh: {}", aru::engine::primitiveMeshKindName(mesh->meshKind)));
                 }
+                if (aru::engine::LightComponent* light = state.scene.lights().get(state.selectedEntity)) {
+                    static_cast<void>(aru::ui::sliderFloatRow(ui, "Intensity", light->intensity, 0.0f, 4.0f, std::format("{:.2f}", light->intensity)));
+                }
+            }
+
+            if (state.viewportDimension == ViewportDimension::Mode3D) {
+                aru::ui::label(ui, std::format("Camera3D Dist: {:.1f}m", state.camera3D.safeDistance()));
+                bool gizmoToggle = state.gizmoEnabled;
+                if (aru::ui::toggle(ui, "Gizmo", gizmoToggle)) {
+                    static_cast<void>(setPassEnabled(state, state.gizmo3dPassId, gizmoToggle));
+                }
+                bool gridToggle = state.gridEnabled;
+                if (aru::ui::toggle(ui, "Grid", gridToggle)) {
+                    static_cast<void>(setPassEnabled(state, state.grid3dPassId, gridToggle));
+                }
+            }
+            else {
+                float spriteCountF = static_cast<float>(state.spriteCountTarget);
+                if (aru::ui::sliderFloatRow(ui, "Sprites", spriteCountF, 1.0f, 1024.0f, std::format("{}", state.spriteCountTarget))) {
+                    state.spriteCountTarget = static_cast<uint32_t>(std::clamp(std::lround(spriteCountF), 1l, 1024l));
+                }
+                aru::ui::label(ui, std::format("Camera2D Zoom: {:.2f}x", state.camera2D.safeZoom()));
             }
 
             if (state.layerMode == EditorLayerMode::Systems) {
@@ -1121,15 +1726,18 @@ namespace aru::editor {
         }
         else {
             uint32_t hiddenCount = 0u;
-            for (const bool vis : state.itemVisible) {
-                if (!vis) {
+            for (const aru::engine::EntityId entity : state.scene.entities()) {
+                bool       hasRenderable = false;
+                const bool visible       = isEntityVisible(state.scene, entity, hasRenderable);
+                if (hasRenderable && !visible) {
                     ++hiddenCount;
                 }
             }
             aru::ui::label(ui, std::format("Active Profile: {}", targetBuildProfileName(state.targetProfile)));
             aru::ui::label(ui, std::format("Viewport Mode: {}", viewportDimensionName(state.viewportDimension)));
             aru::ui::label(ui, std::format("Wireframe Override: {}", state.wireframePipeline ? "On" : "Off"));
-            aru::ui::label(ui, std::format("Hidden Overrides: {}", hiddenCount));
+            aru::ui::label(ui, std::format("Scene: {}", state.activeScenePath));
+            aru::ui::label(ui, std::format("Hidden Entities: {}", hiddenCount));
             aru::ui::label(ui, std::format("Viewport Grid: {}", state.gridEnabled ? "On" : "Off"));
             aru::ui::label(ui, std::format("Viewport Gizmo: {}", state.gizmoEnabled ? "On" : "Off"));
         }

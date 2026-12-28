@@ -21,7 +21,10 @@ Roadmap ini disusun untuk membangun **Arunimesta Engine** (2D/3D ringan/*stylize
 | **Phase 5D** | Editor Visual Polish (`assets/UI.jpeg` Mockup, `stb_truetype` `.ttf`, & Menu Bar Popups) | Perluasan `aru.ui:*` (`DotGrid`, `TextMetrics` proporsional, `overlayDraws`, `MenuBar` popups, widget baru), `aru.editor:*`, `apps/editor` (`stb` header-only terisolasi) | Build Debug/Release 0 error/0 warning, **48/48 unit tests PASS** (`ui` 10/10, `editor` 3/3), `aru_editor.exe --smoke` exit `0` (`font=TTF`), 0 validation errors/warnings, **0 byte** `stb`/tooling di luar targetnya | Selesai |
 | **Phase 6A** | `aru.renderer` (*Live Render Graph*, `Camera2D`, `Texture2D` + `stb_image`, & 2D `SpriteBatch`) + integrasi *Systems Mode* | `aru.renderer:graph.RenderGraph`, `aru.renderer:render2d.{Camera2D,Texture2D,SpriteBatch}`, `shaders/sprite2d.slang` | Build Debug/Release 0 error/0 warning, **52/52 unit tests PASS** (`renderer` 4/4 — **1.024 sprite dalam 1 GPU draw call**), `aru_editor.exe --smoke` exit `0` (`frames=10`, `font=TTF`, `totalDrawCalls=3`), 0 validation errors/warnings | Selesai |
 | **Phase 6B** | Depth Buffer, Stylized 3D Renderer (`render3d.*`), Infinite 3D Floor Grid, & Axis Gizmo | `aru.renderer:render3d.{Camera3D,Mesh,Renderer3D}`, `shaders/{mesh3d,grid3d,gizmo3d}.slang` (+ dukungan Depth Buffer di `aru.core:graphics.*`) | Build Debug/Release 0 error/0 warning, **56/56 unit tests PASS** (`graphics` 15/15, `renderer` 7/7), 6/6 Slang shaders `spirv-val --target-env vulkan1.3` PASS, `aru_editor.exe --smoke` exit `0` (`dimension=3D`, `frames=14`, `totalDrawCalls=7`, `wireframeSupported=true`), `aru_sandbox.exe --smoke` exit `0`, 0 validation errors/warnings, 0 leaks | Selesai |
-| **Phase 7** | `aru.engine` (*Step-Loop*, Scene, *Visual Behavior*, *In-Engine Micro-Editors*) & Multi-Target (Linux + Web/WebGPU Profile) | `aru.engine:*`, backend Linux, profil Web/WASM + WebGPU | Demo game mini end-to-end dengan *micro-editor*, *step-loop*, & kesiapan profil Linux / WebGPU | Berikutnya |
+| **Phase 7A** | `aru.engine` Core (*Step-Loop*, Sparse-Set ECS, `.arucsn` Serializer, `AssetRegistry`) + Ray-Picking & Draggable 3D Axis Gizmo | `aru.engine:{App,Scene,Serializer,Asset}`, `aru.editor:ViewportInteraction` (+ `Ray3D`, `screenPointToRay()`, `highlightedAxis`) | Build Debug/Release 0 error/0 warning, **8/8 suites / 63/63 unit tests PASS** (`engine` 4/4, `renderer` 8/8, `editor` 5/5), 6/6 Slang shaders `spirv-val`, `aru_editor.exe --smoke` & `aru_sandbox.exe --smoke` exit 0, 0 validation errors/warnings, 0 leaks, 0 new third-party deps | Selesai |
+| **Phase 7B** | Live *Visual Behavior* runtime & *Node Editor* interaktif | Perluasan `aru.engine` (runtime *node graph*) & `aru.editor` (*Visual Behavior* canvas interaktif) | Graf node terhubung ke aksi ECS live (Play/Stop, Undo/Redo, & serialisasi) | Berikutnya |
+| **Phase 7C** | *In-Engine Micro-Editors* & *Live Shader Hot-Reload* | Ekstensi *micro-editor* (sprite/2D, blockout/material) & watcher hot-reload Slang | Edit aset & reload `.slang` langsung tanpa restart editor | Belum dimulai |
+| **Phase 7D** | Demo Game Mini *End-to-End* & Multi-Target (Linux + Web/WebGPU Profile) | Backend `windowing/linux/`, profil CMake Web/WASM + WebGPU & Slang `WGSL` | Demo game mini di dalam `aru_editor.exe` & pembuktian profil Linux / WebGPU | Belum dimulai |
 
 ---
 
@@ -228,12 +231,39 @@ Roadmap ini disusun untuk membangun **Arunimesta Engine** (2D/3D ringan/*stylize
 
 ---
 
-### Phase 7 — `aru.engine`, *Visual Behavior*, *Micro-Editors* & Ekspansi Multi-Target — Berikutnya
-- **Partisi Modul & Fitur:**
-  - `aru.engine:App` & ***Step-based Main Loop*** (`init`, `tick(dt)`, `render`, `shutdown`) + fixed-timestep simulation.
-  - `aru.engine:Scene` — entity/component storage sederhana, hierarchy transform, dan integrasi *Visual Behavior* (*zero-syntax entry*) di atas *Node/Graph Canvas*.
-  - `aru.engine:Asset` — kontrak `Asset/IO` siap sinkron & asinkron, registry, serta hot-reload shader Slang.
-  - *In-Engine Asset Micro-Editors* pasang-lepas (sprite/2D, 3D blockout/UV, material/shader, timeline animasi).
-  - **Ekspansi Multi-Target:** backend **Linux (Wayland/X11)** di `engine/sources/core/windowing/linux/` dan **profil Web (WASM + WebGPU)** terpisah lewat CMake *compile/link-time* + target shader Slang `WGSL` (dengan menjaga profil *Dedicated Vulkan* tetap penuh tanpa dipangkas).
-- **Deliverable:** Demo game mini 2D/3D *end-to-end* yang dibangun di dalam `aru_editor.exe` (termasuk *micro-editor* & *Visual Behavior*) serta pembuktian fondasi multi-target Linux dan WebGPU.
-- **Verifikasi:** Uji interaktif lintas mode (`Creator`/`Builder`/`Systems`), stabilitas memori jangka panjang, dan build lintas preset (GCC/Clang/MSVC + target baru saat dijadwalkan).
+### Phase 7A — `aru.engine` Core, Migrasi ECS Editor, Ray-Picking & Gizmo 3D — Selesai
+- **Partisi Modul & Fitur Baru:**
+  - Primary module **`aru.engine`** (target **`aru_engine`**, diekspor ulang oleh facade **`aru`** bersama `aru.core` dan `aru.renderer`; **0 byte** `aru_ui`, `aru_editor_lib`, & `stb_truetype` di dalam `aru`):
+    - `aru.engine:App` — `StepStatus`, `FrameContext`, `FixedStepClock` (sanitasi NaN/Inf/negatif, clamping `maxFrameDeltaSeconds`, cap `maxSubStepsPerFrame = 4u`, `alpha()`, `reset()`), `AppCallbacks` (*plain function pointer*, tanpa `virtual`/`std::function`), dan `StepApp`.
+    - `aru.engine:Scene` — Sparse-Set `ComponentPool<T>` (*swap-and-pop* $O(1)$ + validasi generasi), 6 komponen (`NameComponent`, `TransformComponent`, `MeshRendererComponent`, `SpriteRendererComponent`, `CameraComponent`, `LightComponent`), `PrimitiveMeshKind`, `Scene` (hierarki anti-siklus kedalaman `64u`, `worldMatrix` kedalaman `32u`, `destroyEntity()` melepas anak, `clear()` menaikkan generasi, `swap()`), dan `seedDefaultShowcaseScene()` (6 entitas).
+    - `aru.engine:Serializer` — format teks **`ARUCSN 1`** (`.arucsn`), `serializeSceneToArucsn()`, deserialisasi transaksional `deserializeSceneFromArucsn()`, `saveSceneFile()`, `loadSceneFile()`.
+    - `aru.engine:Asset` — `AssetRegistry` berbasis `ResourcePool<AssetRecord, AssetTag>` (`requestLoad()` deduplikasi & `forceReload`, `pollPending()`, `loadSync()`, `unload()`, `clear()`).
+  - Perluasan `aru.renderer`: `Ray3D` & `Camera3D::screenPointToRay()`, serta `Gizmo3DDesc::highlightedAxis` (`0=None, 1=X, 2=Y, 3=Z`) dengan highlight kuning `float4(1.0, 0.92, 0.28, 1.0)` di [shaders/gizmo3d.slang](../shaders/gizmo3d.slang).
+  - Partisi **`aru.editor:ViewportInteraction`** (`GizmoAxis`, `gizmoAxisDirection()`, `pickEntity3D()`, `pickEntity2D()`, `hitTestGizmoAxis()`, `projectRayOntoAxis()`).
+  - Migrasi penuh `aru.editor` & `apps/editor` ke `aru::engine::Scene` + `FixedStepClock`, command ID `cmdAddEntity = 10u`..`cmdSetEntityVisible = 13u` dengan Undo/Redo berbasis UID stabil, menu `File` (`New Scene`, `Save Scene (.arucsn)`, `Open Scene (.arucsn)`), baris `+Cube`/`+Pyr`/`+Sph`/`Del`, *ray-picking* klik kiri 3D/2D, serta *drag* gizmo sumbu X/Y/Z untuk `Sel`/`Mov`/`Rot`/`Scl` dengan satu commit Undo saat tombol dilepas.
+- **Deliverable:** Dokumentasi [docs/api/engine.md](api/engine.md), pembaruan [docs/api/renderer.md](api/renderer.md), [docs/api/editor.md](api/editor.md), [docs/architecture.md](architecture.md), [docs/roadmap.md](roadmap.md), dan [README.md](../README.md); unit test [tests/engine_tests.cpp](../tests/engine_tests.cpp) (`aru_engine_tests`) serta perluasan [tests/renderer_tests.cpp](../tests/renderer_tests.cpp) dan [tests/editor_tests.cpp](../tests/editor_tests.cpp).
+- **Verifikasi:**
+  - **0 dependensi pihak ketiga baru** di Phase 7A.
+  - Build Debug & Release: **0 errors, 0 warnings**.
+  - **8/8 CTest suites, 63/63 unit tests PASS** (`base` 8/8, `windowing` 8/8, `graphics` 15/15, `math` 5/5, `renderer` 8/8, `engine` 4/4, `ui` 10/10, `editor` 5/5).
+  - **6/6 Slang shaders** lulus `spirv-val --target-env vulkan1.3`.
+  - `aru_editor.exe --smoke`: exit **`0`** (**`dimension=3D, font=TTF, hasIconTexture=true, entities=6, spriteCountTarget=1024, frames=14, totalDrawCalls=7, wireframeSupported=true`**, **0 validation errors/warnings**, **0 leaks**).
+  - `aru_sandbox.exe --smoke`: exit **`0`** (**0 validation errors/warnings**, **0 leaks**).
+
+---
+
+### Phase 7B — Live *Visual Behavior* Runtime & Node Editor — Berikutnya
+- **Fokus:** Menghubungkan kanvas *Visual Behavior* di `aru.editor` ke eksekusi runtime *zero-syntax* di atas `aru.engine:Scene` (tanpa `virtual`/`std::function`), mendukung edit/connect/remove node dengan Undo/Redo, Play/Stop deterministik, serta serialisasi graf ke format teks proyek.
+- **Verifikasi:** Unit test graf perilaku *headless* + uji interaktif di `aru_editor.exe` lintas mode `Creator`/`Builder`/`Systems`.
+
+---
+
+### Phase 7C — *In-Engine Micro-Editors* & *Live Shader Hot-Reload* — Belum dimulai
+- **Fokus:** *In-Engine Asset Micro-Editors* pasang-lepas (sprite/2D, blockout/material 3D, timeline animasi sederhana) serta pemantauan perubahan file `.slang` dengan kompilasi ulang dan pergantian pipeline aman (*deferred destruction* berbasis `TimelineSemaphore`) via `AssetRegistry`.
+- **Verifikasi:** Edit aset & shader `.slang` saat runtime berjalan tanpa restart, **0 Vulkan validation errors** dan **0 leaks**.
+
+---
+
+### Phase 7D — Demo Game Mini & Multi-Target (Linux + Web/WebGPU Profile) — Belum dimulai
+- **Fokus:** Demo game mini 2D/3D *end-to-end* yang dibangun di dalam `aru_editor.exe`, backend **Linux (Wayland/X11)** di `engine/sources/core/windowing/linux/`, serta **profil Web (WASM + WebGPU)** terpisah lewat CMake *compile/link-time* + target shader Slang `WGSL` (dengan menjaga profil *Dedicated Vulkan* tetap penuh tanpa dipangkas).
+- **Verifikasi:** Uji stabilitas memori jangka panjang demo game mini serta build lintas preset (GCC/Clang/MSVC + target baru saat dijadwalkan).

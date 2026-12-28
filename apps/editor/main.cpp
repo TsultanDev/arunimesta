@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <expected>
 #include <fstream>
@@ -18,6 +19,7 @@
 
 import aru.core;
 import aru.renderer;
+import aru.engine;
 import aru.ui;
 import aru.editor;
 
@@ -79,6 +81,7 @@ namespace {
         aru::render3d::GpuMesh                                 pyramidMesh{};
         aru::render3d::GpuMesh                                 cubeMesh{};
         aru::render3d::GpuMesh                                 sphereMesh{};
+        aru::render3d::GpuMesh                                 planeMesh{};
 
         aru::render2d::SpriteBatchOwner                        spriteBatchOwner{};
         aru::render2d::Texture2D                               iconTexture{};
@@ -339,6 +342,7 @@ namespace {
         }
         resources.uiPipelineFormat = aru::graphics::Format::Unknown;
 
+        aru::render3d::destroyMesh(device, resources.planeMesh);
         aru::render3d::destroyMesh(device, resources.sphereMesh);
         aru::render3d::destroyMesh(device, resources.cubeMesh);
         aru::render3d::destroyMesh(device, resources.pyramidMesh);
@@ -588,6 +592,14 @@ namespace {
         }
         resources.sphereMesh = sphereRes.value();
 
+        auto planeRes = aru::render3d::uploadMesh(device, aru::render3d::makePlaneMesh(2.0f, 2.0f));
+        if (!planeRes.has_value()) {
+            base::logError("Editor", "Failed to upload plane mesh: {}", planeRes.error().format());
+            destroyEditorResources(device, resources);
+            return false;
+        }
+        resources.planeMesh = planeRes.value();
+
         // 6. Sprite2D icon texture & batch
         auto iconRes = loadEditorIconTexture(device, resources.viewportSampler, workspace.hasIconTexture);
         if (!iconRes.has_value()) {
@@ -788,6 +800,60 @@ namespace {
         }
     }
 
+    void stepSceneSimulation(aru::editor::EditorWorkspaceState& workspace, float deltaSeconds) noexcept {
+        if (!workspace.playing) {
+            return;
+        }
+        const uint32_t steps = workspace.stepClock.beginFrame(deltaSeconds * workspace.triangleSpeed);
+        if (steps == 0u) {
+            return;
+        }
+        const float                 fixedDt     = workspace.stepClock.fixedDeltaSeconds;
+        const float                 simTime     = static_cast<float>(workspace.stepClock.elapsedSeconds);
+        const aru::engine::EntityId orbitSphere = workspace.scene.findEntityByName("OrbitSphere");
+
+        for (const aru::engine::EntityId entity : workspace.scene.entities()) {
+            const aru::engine::MeshRendererComponent* mesh = workspace.scene.meshRenderers().get(entity);
+            if (mesh == nullptr || mesh->spinSpeed == 0.0f) {
+                continue;
+            }
+            aru::engine::TransformComponent* tr = workspace.scene.transforms().get(entity);
+            if (tr == nullptr) {
+                continue;
+            }
+            if (entity == orbitSphere) {
+                if (workspace.draggingGizmoAxis == 0u) {
+                    const float orbitAngle = simTime * mesh->spinSpeed;
+                    tr->position.x         = std::cos(orbitAngle) * 1.55f;
+                    tr->position.y         = 1.05f + 0.35f * std::sin(simTime * 1.6f);
+                    tr->position.z         = std::sin(orbitAngle) * 1.55f;
+                }
+            }
+            else {
+                tr->rotationEuler.y += mesh->spinSpeed * fixedDt * static_cast<float>(steps);
+            }
+        }
+    }
+
+    [[nodiscard]] const aru::render3d::GpuMesh* resolvePrimitiveMesh(
+        const EditorGpuResources&      resources,
+        aru::engine::PrimitiveMeshKind kind
+    ) noexcept {
+        switch (kind) {
+            case aru::engine::PrimitiveMeshKind::Pyramid:
+                return &resources.pyramidMesh;
+            case aru::engine::PrimitiveMeshKind::Cube:
+                return &resources.cubeMesh;
+            case aru::engine::PrimitiveMeshKind::Sphere:
+                return &resources.sphereMesh;
+            case aru::engine::PrimitiveMeshKind::Plane:
+                return &resources.planeMesh;
+            case aru::engine::PrimitiveMeshKind::None:
+            default:
+                return nullptr;
+        }
+    }
+
     [[nodiscard]] FrameOutcome renderEditorFrame(
         aru::graphics::handle::Device&                  device,
         aru::graphics::handle::Swapchain&               swapchain,
@@ -895,38 +961,35 @@ namespace {
                     vpCamera.viewportSize = {static_cast<float>(vpExt.width), static_cast<float>(vpExt.height)};
                 }
 
+                aru::render3d::SceneLighting3D lighting{};
+                for (const aru::engine::LightComponent& light : workspaceState.scene.lights().data()) {
+                    if (light.enabled) {
+                        lighting.lightDirection = light.direction;
+                        lighting.lightIntensity = light.intensity;
+                        lighting.skyColor       = light.skyColor;
+                        lighting.groundColor    = light.groundColor;
+                        break;
+                    }
+                }
+
                 aru::render3d::handle::Renderer3D renderer3d{*resources.renderer3dOwner};
-                renderer3d.begin(vpCamera);
+                renderer3d.begin(vpCamera, lighting);
 
                 if (scene3dPass != nullptr && scene3dPass->enabled) {
-                    const float triScale = std::clamp(workspaceState.triangleScale, 0.25f, 2.0f);
-
-                    if (workspaceState.itemVisible[1]) {
-                        renderer3d.drawMesh(resources.cubeMesh, aru::render3d::MeshDrawDesc{
-                            .modelMatrix = aru::math::Mat4::translate({0.0f, 0.2f, 0.0f}) * aru::math::Mat4::scale({1.8f, 0.4f, 1.8f}),
-                            .baseColor   = {0.85f, 0.90f, 1.0f, 1.0f},
-                            .rimColor    = {0.42f, 0.58f, 0.85f, 0.28f},
-                            .rimPower    = 3.5f
-                        });
-                    }
-
-                    if (workspaceState.itemVisible[0]) {
-                        renderer3d.drawMesh(resources.pyramidMesh, aru::render3d::MeshDrawDesc{
-                            .modelMatrix = aru::math::Mat4::translate({0.0f, 0.4f, 0.0f}) * aru::math::Mat4::rotateY(sceneTime * 0.75f) * aru::math::Mat4::scale({triScale, triScale, triScale}),
-                            .baseColor   = {1.0f, 1.0f, 1.0f, 1.0f},
-                            .rimColor    = {0.40f, 0.72f, 1.0f, 0.45f},
-                            .rimPower    = 3.0f
-                        });
-                    }
-
-                    if (workspaceState.itemVisible[2]) {
-                        const float orbitAngle = sceneTime * 0.9f;
-                        const float orbitY     = 1.05f + 0.35f * std::sin(sceneTime * 1.6f);
-                        renderer3d.drawMesh(resources.sphereMesh, aru::render3d::MeshDrawDesc{
-                            .modelMatrix = aru::math::Mat4::translate({std::cos(orbitAngle) * 1.55f, orbitY, std::sin(orbitAngle) * 1.55f}),
-                            .baseColor   = {1.0f, 0.95f, 0.86f, 1.0f},
-                            .rimColor    = {1.0f, 0.78f, 0.36f, 0.55f},
-                            .rimPower    = 2.6f
+                    for (const aru::engine::EntityId entity : workspaceState.scene.entities()) {
+                        const aru::engine::MeshRendererComponent* mesh = workspaceState.scene.meshRenderers().get(entity);
+                        if (mesh == nullptr || !mesh->visible || mesh->meshKind == aru::engine::PrimitiveMeshKind::None) {
+                            continue;
+                        }
+                        const aru::render3d::GpuMesh* gpuMesh = resolvePrimitiveMesh(resources, mesh->meshKind);
+                        if (gpuMesh == nullptr || !gpuMesh->isValid()) {
+                            continue;
+                        }
+                        renderer3d.drawMesh(*gpuMesh, aru::render3d::MeshDrawDesc{
+                            .modelMatrix = workspaceState.scene.worldMatrix(entity),
+                            .baseColor   = mesh->color,
+                            .rimColor    = mesh->rimColor,
+                            .rimPower    = mesh->rimPower
                         });
                     }
                 }
@@ -960,7 +1023,15 @@ namespace {
                 }
 
                 if (gizmo3dPass != nullptr && gizmo3dPass->enabled) {
-                    const auto gizmoDrawsRes = renderer3d.flushGizmo(cmd, slot, vpExt);
+                    const bool hasSelection = workspaceState.scene.isAlive(workspaceState.selectedEntity) &&
+                        workspaceState.scene.transforms().has(workspaceState.selectedEntity);
+                    const aru::render3d::Gizmo3DDesc gizmoDesc{
+                        .origin          = hasSelection ? workspaceState.scene.worldPosition(workspaceState.selectedEntity) : aru::math::Vec3{0.0f, 0.0f, 0.0f},
+                        .drawWorldGizmo  = hasSelection,
+                        .drawCornerTriad = true,
+                        .highlightedAxis = (workspaceState.draggingGizmoAxis != 0u) ? workspaceState.draggingGizmoAxis : workspaceState.hoveredGizmoAxis
+                    };
+                    const auto gizmoDrawsRes = renderer3d.flushGizmo(cmd, slot, vpExt, gizmoDesc);
                     if (!gizmoDrawsRes.has_value()) {
                         base::logError("Editor", "Renderer3D::flushGizmo failed: {}", gizmoDrawsRes.error().format());
                         cmd.endRendering();
@@ -991,25 +1062,33 @@ namespace {
                 aru::render2d::handle::SpriteBatch spriteBatch{*resources.spriteBatchOwner};
                 spriteBatch.begin(vpCamera);
 
-                const uint32_t targetCount = std::max(1u, workspaceState.spriteCountTarget);
-                const float    triScale    = std::clamp(workspaceState.triangleScale, 0.25f, 2.0f);
-
-                spriteBatch.drawSprite(aru::render2d::SpriteDesc{
-                    .position             = {0.0f, 0.0f},
-                    .size                 = {160.0f * triScale, 160.0f * triScale},
-                    .origin               = {0.5f, 0.5f},
-                    .rotationRadians      = sceneTime * 0.65f,
-                    .uvMin                = {0.0f, 0.0f},
-                    .uvMax                = {1.0f, 1.0f},
-                    .color                = {1.0f, 1.0f, 1.0f, 1.0f},
-                    .bindlessTextureIndex = resources.iconTexture.bindlessIndex,
-                    .sortLayer            = 2.0f
-                });
+                const uint32_t targetCount    = std::max(1u, workspaceState.spriteCountTarget);
+                uint32_t       emittedSprites = 0u;
+                for (const aru::engine::EntityId entity : workspaceState.scene.entities()) {
+                    const aru::engine::SpriteRendererComponent* sp = workspaceState.scene.spriteRenderers().get(entity);
+                    if (sp == nullptr || !sp->visible) {
+                        continue;
+                    }
+                    const aru::math::Vec3 worldP3 = workspaceState.scene.worldPosition(entity);
+                    spriteBatch.drawSprite(aru::render2d::SpriteDesc{
+                        .position             = {worldP3.x, worldP3.y},
+                        .size                 = sp->size,
+                        .origin               = sp->origin,
+                        .rotationRadians      = sp->useIconTexture ? (sceneTime * 0.65f) : 0.0f,
+                        .uvMin                = {0.0f, 0.0f},
+                        .uvMax                = {1.0f, 1.0f},
+                        .color                = sp->color,
+                        .bindlessTextureIndex = sp->useIconTexture ? resources.iconTexture.bindlessIndex : 0u,
+                        .sortLayer            = sp->sortLayer
+                    });
+                    ++emittedSprites;
+                }
 
                 constexpr float twoPi      = 6.283185307f;
-                const uint32_t  extraCount = targetCount - 1u;
-                for (uint32_t i = 1u; i < targetCount; ++i) {
-                    const float           t       = static_cast<float>(i - 1u) / static_cast<float>(std::max(1u, extraCount));
+                const uint32_t  extraCount = (targetCount > emittedSprites) ? (targetCount - emittedSprites) : 0u;
+                for (uint32_t idx = 0u; idx < extraCount; ++idx) {
+                    const uint32_t        i       = emittedSprites + idx;
+                    const float           t       = static_cast<float>(idx) / static_cast<float>(std::max(1u, extraCount));
                     const float           angle   = t * twoPi * 4.0f + sceneTime * (0.4f + 0.2f * t);
                     const float           radius  = 110.0f + t * 240.0f;
                     const float           sSize   = 18.0f + 14.0f * (1.0f - t);
@@ -1311,7 +1390,6 @@ namespace {
             std::vector<GpuUiPrimitive> uiPrimitives{};
             aru::math::Rect             lastViewportBounds{};
             editor::EditorFrameStats    stats{};
-            float                       sceneTime       = 0.0f;
             bool                        needsRecreate   = false;
             uint32_t                    framesCompleted = 0u;
 
@@ -1344,8 +1422,13 @@ namespace {
                     }
 
                     constexpr float dt = 1.0f / 60.0f;
-                    if (workspace.playing) {
-                        sceneTime += dt * workspace.triangleSpeed;
+                    stepSceneSimulation(workspace, dt);
+                    const float sceneTime = static_cast<float>(workspace.stepClock.elapsedSeconds);
+
+                    if (resources.viewportExtent.width > 0u && resources.viewportExtent.height > 0u) {
+                        const aru::math::Vec2 vpSize{static_cast<float>(resources.viewportExtent.width), static_cast<float>(resources.viewportExtent.height)};
+                        workspace.camera2D.viewportSize = vpSize;
+                        workspace.camera3D.viewportSize = vpSize;
                     }
 
                     const gfx::Extent2D swapExt = swapchain.extent();
@@ -1458,6 +1541,68 @@ namespace {
                 }
             }
 
+            // Verify ECS entity add, transform, undo/redo, viewport picking, and .arucsn save/load round-trip
+            if (ok) {
+                const size_t initialEntityCount = workspace.scene.entityCount();
+                const auto   addRes             = editor::addPrimitiveEntity(workspace, aru::engine::PrimitiveMeshKind::Cube);
+                if (!addRes.has_value() || workspace.scene.entityCount() != initialEntityCount + 1u || !workspace.scene.isAlive(workspace.selectedEntity)) {
+                    base::logError("Editor", "addPrimitiveEntity(Cube) verification failed");
+                    ok = false;
+                }
+                else {
+                    const aru::engine::EntityId             addedEntity = workspace.selectedEntity;
+                    const aru::engine::TransformComponent*  addedTr     = workspace.scene.transforms().get(addedEntity);
+                    if (addedTr == nullptr) {
+                        base::logError("Editor", "Added Cube entity missing TransformComponent");
+                        ok = false;
+                    }
+                    else {
+                        const aru::engine::TransformComponent oldTr = *addedTr;
+                        aru::engine::TransformComponent       newTr = oldTr;
+                        newTr.position.x += 2.25f;
+                        const auto trRes     = editor::setEntityTransform(workspace, addedEntity, oldTr, newTr);
+                        const auto undoTrRes = workspace.commandHistory.undo();
+                        const auto redoTrRes = workspace.commandHistory.redo();
+                        const auto undoAdRes = workspace.commandHistory.undo();
+                        const auto undoAd2   = workspace.commandHistory.undo();
+                        if (!trRes.has_value() || !undoTrRes.has_value() || !undoTrRes.value() ||
+                            !redoTrRes.has_value() || !redoTrRes.value() ||
+                            !undoAdRes.has_value() || !undoAdRes.value() ||
+                            !undoAd2.has_value() || !undoAd2.value() ||
+                            workspace.scene.entityCount() != initialEntityCount) {
+                            base::logError("Editor", "ECS add/transform undo/redo verification failed");
+                            ok = false;
+                        }
+                    }
+                }
+            }
+
+            if (ok) {
+                workspace.camera3D.viewportSize = {
+                    static_cast<float>(std::max(1u, resources.viewportExtent.width)),
+                    static_cast<float>(std::max(1u, resources.viewportExtent.height))
+                };
+                const aru::math::Vec2       centerPx{workspace.camera3D.viewportSize.x * 0.5f, workspace.camera3D.viewportSize.y * 0.5f};
+                const aru::engine::EntityId picked = editor::pickEntity3D(workspace.scene, workspace.camera3D, centerPx);
+                if (!picked.isValid()) {
+                    base::logError("Editor", "pickEntity3D failed to hit an entity at viewport center");
+                    ok = false;
+                }
+            }
+
+            if (ok) {
+                const char*       tempDir     = std::getenv("TEMP");
+                const std::string tempPath    = std::string{(tempDir != nullptr && tempDir[0] != '\0') ? tempDir : "."} + "/aru_editor_smoke.arucsn";
+                const size_t      savedCount  = workspace.scene.entityCount();
+                const auto        saveRes     = editor::saveActiveScene(workspace, tempPath);
+                const auto        loadRes     = saveRes.has_value() ? editor::loadActiveScene(workspace, tempPath) : saveRes;
+                std::remove(tempPath.c_str());
+                if (!saveRes.has_value() || !loadRes.has_value() || workspace.scene.entityCount() != savedCount) {
+                    base::logError("Editor", "Scene .arucsn save/load round-trip failed");
+                    ok = false;
+                }
+            }
+
             // Switch to Mode2D, set spriteCountTarget = 1024u, run 2 frames
             if (ok) {
                 const auto dim2dRes = editor::setViewportDimension(workspace, editor::ViewportDimension::Mode2D);
@@ -1529,11 +1674,12 @@ namespace {
                 const gfx::MemoryStats finalStats = device.memoryStats();
                 base::logInfo(
                     "Editor",
-                    "Phase 6B Editor smoke passed (gpu='{}', dimension={}, font={}, hasIconTexture={}, spriteCountTarget={}, frames={}, totalDrawCalls={}, wireframeSupported={}, images={}, samplers={}, pipelines={}, shaders={}, buffers={}, bindless={}, allocations={}, valErrors={}, valWarnings={})",
+                    "Phase 7A Editor smoke passed (gpu='{}', dimension={}, font={}, hasIconTexture={}, entities={}, spriteCountTarget={}, frames={}, totalDrawCalls={}, wireframeSupported={}, images={}, samplers={}, pipelines={}, shaders={}, buffers={}, bindless={}, allocations={}, valErrors={}, valWarnings={})",
                     adapterInfo.name,
                     editor::viewportDimensionName(workspace.viewportDimension),
                     fontAtlas.isTtf ? "TTF" : "Bitmap8x16",
                     workspace.hasIconTexture,
+                    workspace.scene.entityCount(),
                     workspace.spriteCountTarget,
                     framesCompleted,
                     workspace.renderGraph.totalDrawCalls(),
@@ -1575,7 +1721,7 @@ namespace {
 
         const base::Flags<win::WindowFlag> windowFlags = win::WindowFlag::Resizable | (win::WindowFlag::Visible | (win::WindowFlag::Centered | base::Flags<win::WindowFlag>{win::WindowFlag::HighDpi}));
         const win::WindowDesc              winDesc{
-            .title  = "Arunimesta Editor — Phase 6B",
+            .title  = "Arunimesta Editor — Phase 7A",
             .extent = win::WindowExtent{.width = 1280u, .height = 720u},
             .flags  = windowFlags
         };
@@ -1673,8 +1819,8 @@ namespace {
             std::vector<GpuUiPrimitive> uiPrimitives{};
             aru::math::Rect             lastViewportBounds{};
             editor::EditorFrameStats    stats{};
-            float                       sceneTime     = 0.0f;
             bool                        needsRecreate = false;
+            bool                        prevLeftDown  = false;
             auto                        lastTime      = std::chrono::steady_clock::now();
 
             while (!window.shouldClose()) {
@@ -1727,9 +1873,8 @@ namespace {
                 const float deltaSeconds = std::clamp(rawDelta, 0.0f, 0.1f);
                 lastTime                 = now;
 
-                if (workspace.playing) {
-                    sceneTime += deltaSeconds * workspace.triangleSpeed;
-                }
+                stepSceneSimulation(workspace, deltaSeconds);
+                const float sceneTime = static_cast<float>(workspace.stepClock.elapsedSeconds);
 
                 const gfx::Extent2D swapExt = swapchain.extent();
                 const gfx::MemoryStats memStats = device.memoryStats();
@@ -1750,37 +1895,128 @@ namespace {
                 ui.feedEvents(context.events());
                 ui.beginFrame(aru::math::Rect{0.0f, 0.0f, static_cast<float>(swapExt.width), static_cast<float>(swapExt.height)}, deltaSeconds);
                 const editor::EditorBuildResult built = editor::buildEditorWorkspace(ui, workspace, static_cast<uint64_t>(resources.viewportBindlessIndex), stats);
-                if (built.viewport.hovered) {
-                    const win::InputState& in      = ui.input();
-                    const float            scrollY = in.scrollDeltaY();
-                    if (workspace.viewportDimension == editor::ViewportDimension::Mode3D) {
-                        if (scrollY != 0.0f) {
-                            workspace.camera3D.zoom((scrollY > 0.0f) ? 0.90f : 1.11f);
+                {
+                    const win::InputState& in           = ui.input();
+                    const bool             leftDown     = in.isMouseButtonDown(win::MouseButton::Left);
+                    const bool             leftPressed  = leftDown && !prevLeftDown;
+                    const bool             leftReleased = !leftDown && prevLeftDown;
+
+                    if (workspace.viewportDimension == editor::ViewportDimension::Mode3D && workspace.draggingGizmoAxis != 0u) {
+                        aru::engine::TransformComponent* tr = workspace.scene.isAlive(workspace.selectedEntity)
+                            ? workspace.scene.transforms().get(workspace.selectedEntity)
+                            : nullptr;
+                        if (tr == nullptr) {
+                            workspace.draggingGizmoAxis = 0u;
                         }
-                        const float dx = static_cast<float>(in.mouseDeltaX());
-                        const float dy = static_cast<float>(in.mouseDeltaY());
-                        if (dx != 0.0f || dy != 0.0f) {
-                            if (in.isMouseButtonDown(win::MouseButton::Right)) {
-                                workspace.camera3D.orbit(-dx * 0.006f, -dy * 0.006f);
+                        else {
+                            const auto                 axis    = static_cast<editor::GizmoAxis>(workspace.draggingGizmoAxis);
+                            const aru::math::Vec3      axisDir = editor::gizmoAxisDirection(axis);
+                            const aru::render3d::Ray3D ray     = workspace.camera3D.screenPointToRay(built.viewport.localMousePos);
+                            const float                param   = editor::projectRayOntoAxis(ray, workspace.gizmoDragStartTransform.position, axisDir);
+                            const float                deltaS  = param - workspace.gizmoDragStartParam;
+
+                            if (workspace.activeTransformTool == 2u) {
+                                tr->rotationEuler = workspace.gizmoDragStartTransform.rotationEuler + axisDir * (deltaS * 1.5f);
                             }
-                            else if (in.isMouseButtonDown(win::MouseButton::Middle)) {
-                                const float panScale = workspace.camera3D.safeDistance() * 0.0018f;
-                                workspace.camera3D.pan(-dx * panScale, dy * panScale);
+                            else if (workspace.activeTransformTool == 3u) {
+                                const aru::math::Vec3& baseScale = workspace.gizmoDragStartTransform.scale;
+                                tr->scale                        = {
+                                    std::max(0.1f, baseScale.x + axisDir.x * deltaS),
+                                    std::max(0.1f, baseScale.y + axisDir.y * deltaS),
+                                    std::max(0.1f, baseScale.z + axisDir.z * deltaS)
+                                };
+                            }
+                            else {
+                                tr->position = workspace.gizmoDragStartTransform.position + axisDir * deltaS;
+                            }
+
+                            if (leftReleased) {
+                                const aru::engine::TransformComponent finalTransform = *tr;
+                                static_cast<void>(editor::setEntityTransform(workspace, workspace.selectedEntity, workspace.gizmoDragStartTransform, finalTransform));
+                                workspace.draggingGizmoAxis = 0u;
                             }
                         }
                     }
                     else {
-                        if (scrollY != 0.0f) {
-                            workspace.camera2D.zoomAt((scrollY > 0.0f) ? 1.12f : 0.89f, built.viewport.localMousePos);
+                        if (leftReleased) {
+                            workspace.draggingGizmoAxis = 0u;
                         }
-                        if (in.isMouseButtonDown(win::MouseButton::Right) || in.isMouseButtonDown(win::MouseButton::Middle)) {
-                            const float dx = static_cast<float>(in.mouseDeltaX());
-                            const float dy = static_cast<float>(in.mouseDeltaY());
-                            if (dx != 0.0f || dy != 0.0f) {
-                                workspace.camera2D.panByScreenDelta({dx, dy});
+                        if (built.viewport.hovered) {
+                            const float scrollY = in.scrollDeltaY();
+                            if (workspace.viewportDimension == editor::ViewportDimension::Mode3D) {
+                                const bool hasGizmoTarget = workspace.gizmoEnabled &&
+                                    workspace.scene.isAlive(workspace.selectedEntity) &&
+                                    workspace.scene.transforms().has(workspace.selectedEntity);
+                                if (hasGizmoTarget) {
+                                    const aru::math::Vec3 gizmoOrigin = workspace.scene.worldPosition(workspace.selectedEntity);
+                                    workspace.hoveredGizmoAxis        = static_cast<uint32_t>(editor::hitTestGizmoAxis(workspace.camera3D, gizmoOrigin, built.viewport.localMousePos));
+                                }
+                                else {
+                                    workspace.hoveredGizmoAxis = 0u;
+                                }
+
+                                if (leftPressed) {
+                                    if (workspace.hoveredGizmoAxis != 0u) {
+                                        if (const aru::engine::TransformComponent* tr = workspace.scene.transforms().get(workspace.selectedEntity)) {
+                                            const auto axis                   = static_cast<editor::GizmoAxis>(workspace.hoveredGizmoAxis);
+                                            workspace.draggingGizmoAxis       = workspace.hoveredGizmoAxis;
+                                            workspace.gizmoDragStartTransform = *tr;
+                                            workspace.gizmoDragStartParam     = editor::projectRayOntoAxis(
+                                                workspace.camera3D.screenPointToRay(built.viewport.localMousePos),
+                                                workspace.gizmoDragStartTransform.position,
+                                                editor::gizmoAxisDirection(axis)
+                                            );
+                                        }
+                                    }
+                                    else {
+                                        const aru::engine::EntityId picked = editor::pickEntity3D(workspace.scene, workspace.camera3D, built.viewport.localMousePos);
+                                        if (picked.isValid()) {
+                                            workspace.selectedEntity = picked;
+                                        }
+                                    }
+                                }
+
+                                if (scrollY != 0.0f) {
+                                    workspace.camera3D.zoom((scrollY > 0.0f) ? 0.90f : 1.11f);
+                                }
+                                const float dx = static_cast<float>(in.mouseDeltaX());
+                                const float dy = static_cast<float>(in.mouseDeltaY());
+                                if (dx != 0.0f || dy != 0.0f) {
+                                    if (in.isMouseButtonDown(win::MouseButton::Right)) {
+                                        workspace.camera3D.orbit(-dx * 0.006f, -dy * 0.006f);
+                                    }
+                                    else if (in.isMouseButtonDown(win::MouseButton::Middle)) {
+                                        const float panScale = workspace.camera3D.safeDistance() * 0.0018f;
+                                        workspace.camera3D.pan(-dx * panScale, dy * panScale);
+                                    }
+                                }
+                            }
+                            else {
+                                workspace.hoveredGizmoAxis = 0u;
+                                if (leftPressed) {
+                                    const aru::engine::EntityId picked = editor::pickEntity2D(workspace.scene, workspace.camera2D, built.viewport.localMousePos);
+                                    if (picked.isValid()) {
+                                        workspace.selectedEntity = picked;
+                                    }
+                                }
+                                if (scrollY != 0.0f) {
+                                    workspace.camera2D.zoomAt((scrollY > 0.0f) ? 1.12f : 0.89f, built.viewport.localMousePos);
+                                }
+                                if (in.isMouseButtonDown(win::MouseButton::Right) || in.isMouseButtonDown(win::MouseButton::Middle)) {
+                                    const float dx = static_cast<float>(in.mouseDeltaX());
+                                    const float dy = static_cast<float>(in.mouseDeltaY());
+                                    if (dx != 0.0f || dy != 0.0f) {
+                                        workspace.camera2D.panByScreenDelta({dx, dy});
+                                    }
+                                }
                             }
                         }
+                        else {
+                            workspace.hoveredGizmoAxis = 0u;
+                        }
                     }
+
+                    prevLeftDown = leftDown;
                 }
                 if (built.themeChanged) {
                     applyFontMetrics(ui, fontAtlas);
@@ -1788,7 +2024,7 @@ namespace {
                 if (built.requestExit) {
                     window.requestClose();
                 }
-                if (workspace.playing) {
+                if (workspace.playing || workspace.draggingGizmoAxis != 0u) {
                     ui.requestContinuousRefresh();
                 }
                 ui.endFrame();

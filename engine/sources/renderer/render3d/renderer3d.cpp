@@ -50,7 +50,7 @@ namespace {
         aru::math::Vec4 originAndScale{};
         aru::math::Vec4 cornerRect{};
         uint32_t        mode{0u};
-        uint32_t        pad0{0u};
+        uint32_t        highlightedAxis{0u};
         uint32_t        pad1{0u};
         uint32_t        pad2{0u};
     };
@@ -93,11 +93,12 @@ namespace {
         const aru::math::Vec3&                   p0,
         const aru::math::Vec3&                   p1,
         const aru::math::Vec3&                   p2,
-        const aru::math::Vec4&                   color
+        const aru::math::Vec4&                   color,
+        float                                    axisTag = 0.0f
     ) {
-        out.push_back(aru::render3d::GizmoVertex{.posAndPad = {p0.x, p0.y, p0.z, 0.0f}, .color = color});
-        out.push_back(aru::render3d::GizmoVertex{.posAndPad = {p1.x, p1.y, p1.z, 0.0f}, .color = color});
-        out.push_back(aru::render3d::GizmoVertex{.posAndPad = {p2.x, p2.y, p2.z, 0.0f}, .color = color});
+        out.push_back(aru::render3d::GizmoVertex{.posAndPad = {p0.x, p0.y, p0.z, axisTag}, .color = color});
+        out.push_back(aru::render3d::GizmoVertex{.posAndPad = {p1.x, p1.y, p1.z, axisTag}, .color = color});
+        out.push_back(aru::render3d::GizmoVertex{.posAndPad = {p2.x, p2.y, p2.z, axisTag}, .color = color});
     }
 
     void appendGizmoQuad(
@@ -106,10 +107,11 @@ namespace {
         const aru::math::Vec3&                   p1,
         const aru::math::Vec3&                   p2,
         const aru::math::Vec3&                   p3,
-        const aru::math::Vec4&                   color
+        const aru::math::Vec4&                   color,
+        float                                    axisTag = 0.0f
     ) {
-        appendGizmoTri(out, p0, p1, p2, color);
-        appendGizmoTri(out, p0, p2, p3, color);
+        appendGizmoTri(out, p0, p1, p2, color, axisTag);
+        appendGizmoTri(out, p0, p2, p3, color, axisTag);
     }
 
     void appendAxisArrow(
@@ -118,7 +120,8 @@ namespace {
         const aru::math::Vec3&                   u,
         const aru::math::Vec3&                   v,
         const aru::math::Vec4&                   brightColor,
-        const aru::math::Vec4&                   darkColor
+        const aru::math::Vec4&                   darkColor,
+        float                                    axisTag
     ) {
         constexpr float shaftRadius = 0.028f;
         constexpr float shaftStart  = 0.045f;
@@ -152,9 +155,10 @@ namespace {
                 s0 + shaftOffsets[next],
                 s1 + shaftOffsets[next],
                 s1 + shaftOffsets[i],
-                sideColor
+                sideColor,
+                axisTag
             );
-            appendGizmoTri(out, s1 + headOffsets[i], s1 + headOffsets[next], tip, sideColor);
+            appendGizmoTri(out, s1 + headOffsets[i], s1 + headOffsets[next], tip, sideColor, axisTag);
         }
 
         appendGizmoQuad(
@@ -163,7 +167,8 @@ namespace {
             s1 + headOffsets[3],
             s1 + headOffsets[2],
             s1 + headOffsets[1],
-            darkColor
+            darkColor,
+            axisTag
         );
     }
 
@@ -178,9 +183,9 @@ namespace {
         const aru::math::Vec4 zBright{0.231f, 0.510f, 0.965f, 1.0f};
         const aru::math::Vec4 zDark{0.135f, 0.345f, 0.740f, 1.0f};
 
-        appendAxisArrow(verts, {1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, xBright, xDark);
-        appendAxisArrow(verts, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f}, yBright, yDark);
-        appendAxisArrow(verts, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, zBright, zDark);
+        appendAxisArrow(verts, {1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, xBright, xDark, 1.0f);
+        appendAxisArrow(verts, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f}, yBright, yDark, 2.0f);
+        appendAxisArrow(verts, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, zBright, zDark, 3.0f);
 
         // Center plane handle quads (XY -> blue, XZ -> green, YZ -> red).
         constexpr float p0 = 0.12f;
@@ -788,7 +793,7 @@ namespace aru::render3d {
                     .originAndScale  = {gizmoDesc.origin.x, gizmoDesc.origin.y, gizmoDesc.origin.z, worldScale},
                     .cornerRect      = {gizmoDesc.cornerNdcX, gizmoDesc.cornerNdcY, gizmoDesc.cornerHalfSize, 0.0f},
                     .mode            = 0u,
-                    .pad0            = 0u,
+                    .highlightedAxis = gizmoDesc.highlightedAxis,
                     .pad1            = 0u,
                     .pad2            = 0u
                 };
@@ -812,7 +817,7 @@ namespace aru::render3d {
                     .originAndScale  = {gizmoDesc.origin.x, gizmoDesc.origin.y, gizmoDesc.origin.z, 1.0f},
                     .cornerRect      = {gizmoDesc.cornerNdcX, gizmoDesc.cornerNdcY, gizmoDesc.cornerHalfSize, 0.0f},
                     .mode            = 1u,
-                    .pad0            = 0u,
+                    .highlightedAxis = 0u,
                     .pad1            = 0u,
                     .pad2            = 0u
                 };

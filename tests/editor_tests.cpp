@@ -1,21 +1,81 @@
 #include "test_harness.hpp"
 
+#include <algorithm>
 #include <array>
+#include <chrono>
+#include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <span>
+#include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
 
 import aru.editor;
 import aru.renderer;
+import aru.engine;
 import aru.ui;
 import aru.core;
 
 namespace {
-    namespace ed   = aru::editor;
-    namespace ui   = aru::ui;
-    namespace math = aru::math;
+    namespace ed     = aru::editor;
+    namespace ui     = aru::ui;
+    namespace engine = aru::engine;
+    namespace r2d    = aru::render2d;
+    namespace r3d    = aru::render3d;
+    namespace math   = aru::math;
+
+    [[nodiscard]] bool approxEq(float a, float b, float eps = 1e-3f) noexcept {
+        return std::fabs(a - b) <= eps;
+    }
+
+    [[nodiscard]] std::string makeTempArucsnPath(std::string_view tag) {
+        const char* tempEnv = std::getenv("TEMP");
+        if (tempEnv == nullptr || tempEnv[0] == '\0') {
+            tempEnv = std::getenv("TMP");
+        }
+        if (tempEnv == nullptr || tempEnv[0] == '\0') {
+            return {};
+        }
+
+        const auto     stamp = static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+        const uint64_t salt  = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(&stamp));
+        std::string    path{tempEnv};
+        if (path.back() != '\\' && path.back() != '/') {
+            path.push_back('\\');
+        }
+        path.append("aru_qa_ed_");
+        path.append(tag);
+        path.push_back('_');
+        path.append(std::to_string(stamp));
+        path.push_back('_');
+        path.append(std::to_string(salt));
+        path.append(".arucsn");
+        return path;
+    }
+
+    struct TempFileGuard {
+        std::string path{};
+
+        ~TempFileGuard() noexcept {
+            if (!path.empty()) {
+                std::remove(path.c_str());
+            }
+        }
+    };
+
+    [[nodiscard]] math::Vec2 projectWorldToViewportPixel(const r3d::Camera3D& camera, const math::Vec3& worldPos) noexcept {
+        const math::Vec4 clip = camera.viewProjectionMatrix() * math::Vec4{worldPos.x, worldPos.y, worldPos.z, 1.0f};
+        const float      invW = (std::fabs(clip.w) > 1e-6f) ? (1.0f / clip.w) : 0.0f;
+        const float      ndcX = clip.x * invW;
+        const float      ndcY = clip.y * invW;
+        const float      w    = std::max(camera.viewportSize.x, 1.0f);
+        const float      h    = std::max(camera.viewportSize.y, 1.0f);
+        // projectionMatrix() uses Vulkan Y-flip (+Y view -> -Y NDC), matching top-down pixel Y directly.
+        return {(ndcX + 1.0f) * 0.5f * w, (ndcY + 1.0f) * 0.5f * h};
+    }
 
     [[nodiscard]] bool hasViewportTextureCommand(const ui::handle::UiContext& uiCtx, uint64_t expectedTextureId) noexcept {
         for (const ui::UiDrawCommand& cmd : uiCtx.drawCommands()) {
@@ -64,6 +124,7 @@ static_assert(!std::is_polymorphic_v<ed::EditorFrameStats>);
 static_assert(!std::is_polymorphic_v<ed::EditorGraphNode>);
 static_assert(!std::is_polymorphic_v<ed::EditorBuildResult>);
 static_assert(!std::is_polymorphic_v<ed::ViewportDimension>);
+static_assert(!std::is_polymorphic_v<ed::GizmoAxis>);
 
 ARU_TEST("editor.initEditorWorkspace and CommandHistory Undo/Redo") {
     ed::EditorWorkspaceState state{};
@@ -73,7 +134,7 @@ ARU_TEST("editor.initEditorWorkspace and CommandHistory Undo/Redo") {
         return;
     }
 
-    // Verify initial state and seeded node graphs
+    // Verify initial state, seeded ECS showcase scene, and node graphs
     ARU_EXPECT_EQ(state.layerMode, ed::EditorLayerMode::Creator);
     ARU_EXPECT_EQ(state.targetProfile, ed::TargetBuildProfile::Portable);
     ARU_EXPECT_EQ(state.viewportDimension, ed::ViewportDimension::Mode3D);
@@ -82,7 +143,10 @@ ARU_TEST("editor.initEditorWorkspace and CommandHistory Undo/Redo") {
     ARU_EXPECT(!state.wireframePipeline);
     ARU_EXPECT(state.gizmoEnabled);
     ARU_EXPECT(state.gridEnabled);
-    ARU_EXPECT_EQ(state.itemVisible.size(), static_cast<size_t>(5u));
+    ARU_EXPECT_EQ(state.scene.entityCount(), static_cast<size_t>(6u));
+    const engine::EntityId pyramid = state.scene.findEntityByName("Pyramid3D");
+    ARU_EXPECT(pyramid.isValid());
+    ARU_EXPECT_EQ(state.selectedEntity, pyramid);
     ARU_EXPECT_EQ(state.behaviorNodes.size(), static_cast<size_t>(3u));
     ARU_EXPECT_EQ(state.renderGraphNodes.size(), static_cast<size_t>(5u));
     ARU_EXPECT_EQ(state.renderGraph.passCount(), static_cast<size_t>(5u));
@@ -234,6 +298,171 @@ ARU_TEST("editor.initEditorWorkspace and CommandHistory Undo/Redo") {
     ARU_EXPECT(pGizmoOn != nullptr && pGizmoOn->enabled);
 }
 
+ARU_TEST("editor.ECS entity mutations Undo/Redo and scene persistence") {
+    ed::EditorWorkspaceState state{};
+    ARU_EXPECT(ed::initEditorWorkspace(state).has_value());
+    const engine::EntityId pyramid = state.scene.findEntityByName("Pyramid3D");
+    ARU_EXPECT(pyramid.isValid());
+
+    // Invalid handles are rejected cleanly.
+    const auto badDel = ed::deleteEntity(state, engine::EntityId{});
+    ARU_EXPECT(!badDel.has_value() && badDel.error().code == aru::base::ErrorCode::InvalidHandle);
+    const auto badTr = ed::setEntityTransform(state, engine::EntityId{}, {}, engine::TransformComponent{.position = {1.0f, 0.0f, 0.0f}});
+    ARU_EXPECT(!badTr.has_value() && badTr.error().code == aru::base::ErrorCode::InvalidHandle);
+    const auto badVis = ed::setEntityVisible(state, engine::EntityId{}, false);
+    ARU_EXPECT(!badVis.has_value() && badVis.error().code == aru::base::ErrorCode::InvalidHandle);
+
+    // 1. Add Cube primitive
+    ARU_EXPECT(ed::addPrimitiveEntity(state, engine::PrimitiveMeshKind::Cube).has_value());
+    ARU_EXPECT_EQ(state.scene.entityCount(), static_cast<size_t>(7u));
+    const engine::EntityId added    = state.selectedEntity;
+    const uint64_t         addedUid = state.scene.entityUid(added);
+    ARU_EXPECT(state.scene.isAlive(added) && addedUid != 0u);
+    const auto* initialTrPtr = state.scene.transforms().get(added);
+    ARU_EXPECT(initialTrPtr != nullptr);
+    if (initialTrPtr == nullptr) {
+        return;
+    }
+    const engine::TransformComponent initialTr = *initialTrPtr;
+    engine::TransformComponent       movedTr   = initialTr;
+    movedTr.position                           = {2.5f, 1.5f, -1.0f};
+    movedTr.rotationEuler                      = {0.0f, 0.75f, 0.0f};
+
+    // 2. Transform entity
+    ARU_EXPECT(ed::setEntityTransform(state, added, initialTr, movedTr).has_value());
+    ARU_EXPECT(approxEq(state.scene.transforms().get(added)->position.x, 2.5f));
+    ARU_EXPECT(approxEq(state.scene.transforms().get(added)->position.y, 1.5f));
+    ARU_EXPECT(approxEq(state.scene.transforms().get(added)->position.z, -1.0f));
+
+    // 3. Hide entity
+    ARU_EXPECT(ed::setEntityVisible(state, added, false).has_value());
+    ARU_EXPECT(!state.scene.meshRenderers().get(added)->visible);
+
+    // Save active scene before deletion into %TEMP%
+    TempFileGuard tempFile{.path = makeTempArucsnPath("workspace_io")};
+    ARU_EXPECT(!tempFile.path.empty());
+    if (!tempFile.path.empty()) {
+        ARU_EXPECT(ed::saveActiveScene(state, tempFile.path).has_value());
+    }
+
+    // 4. Delete entity
+    ARU_EXPECT(ed::deleteEntity(state, added).has_value());
+    ARU_EXPECT_EQ(state.scene.entityCount(), static_cast<size_t>(6u));
+    ARU_EXPECT(!state.scene.isAlive(added));
+    ARU_EXPECT(!state.scene.findEntityByUid(addedUid).isValid());
+    ARU_EXPECT_EQ(state.selectedEntity, pyramid);
+
+    // Undo Delete -> entity restored with moved transform and hidden visibility
+    const auto uDel = state.commandHistory.undo();
+    ARU_EXPECT(uDel.has_value() && uDel.value());
+    ARU_EXPECT_EQ(state.scene.entityCount(), static_cast<size_t>(7u));
+    const engine::EntityId restored = state.scene.findEntityByUid(addedUid);
+    ARU_EXPECT(restored.isValid() && state.selectedEntity == restored);
+    ARU_EXPECT(approxEq(state.scene.transforms().get(restored)->position.x, 2.5f));
+    ARU_EXPECT(approxEq(state.scene.transforms().get(restored)->rotationEuler.y, 0.75f));
+    ARU_EXPECT(!state.scene.meshRenderers().get(restored)->visible);
+
+    // Undo Visible -> visible restored to true
+    const auto uVis = state.commandHistory.undo();
+    ARU_EXPECT(uVis.has_value() && uVis.value());
+    ARU_EXPECT(state.scene.meshRenderers().get(restored)->visible);
+
+    // Undo Transform -> initial transform restored
+    const auto uTr = state.commandHistory.undo();
+    ARU_EXPECT(uTr.has_value() && uTr.value());
+    ARU_EXPECT(approxEq(state.scene.transforms().get(restored)->position.x, initialTr.position.x));
+    ARU_EXPECT(approxEq(state.scene.transforms().get(restored)->position.y, initialTr.position.y));
+    ARU_EXPECT(approxEq(state.scene.transforms().get(restored)->position.z, initialTr.position.z));
+
+    // Undo Add -> back to 6 entities, Pyramid3D selected
+    const auto uAdd = state.commandHistory.undo();
+    ARU_EXPECT(uAdd.has_value() && uAdd.value());
+    ARU_EXPECT_EQ(state.scene.entityCount(), static_cast<size_t>(6u));
+    ARU_EXPECT(!state.scene.findEntityByUid(addedUid).isValid());
+    ARU_EXPECT_EQ(state.selectedEntity, pyramid);
+
+    // Redo all 4 steps
+    ARU_EXPECT(state.commandHistory.redo().value_or(false));
+    ARU_EXPECT_EQ(state.scene.entityCount(), static_cast<size_t>(7u));
+    const engine::EntityId redone = state.scene.findEntityByUid(addedUid);
+    ARU_EXPECT(redone.isValid() && state.selectedEntity == redone);
+    ARU_EXPECT(state.scene.meshRenderers().get(redone)->visible);
+
+    ARU_EXPECT(state.commandHistory.redo().value_or(false));
+    ARU_EXPECT(approxEq(state.scene.transforms().get(redone)->position.x, 2.5f));
+
+    ARU_EXPECT(state.commandHistory.redo().value_or(false));
+    ARU_EXPECT(!state.scene.meshRenderers().get(redone)->visible);
+
+    ARU_EXPECT(state.commandHistory.redo().value_or(false));
+    ARU_EXPECT_EQ(state.scene.entityCount(), static_cast<size_t>(6u));
+    ARU_EXPECT(!state.scene.findEntityByUid(addedUid).isValid());
+
+    // Load saved scene into a fresh workspace and verify state restored + undo cleared
+    if (!tempFile.path.empty()) {
+        ed::EditorWorkspaceState loadedState{};
+        ARU_EXPECT(ed::initEditorWorkspace(loadedState).has_value());
+        ARU_EXPECT(ed::loadActiveScene(loadedState, tempFile.path).has_value());
+        ARU_EXPECT_EQ(loadedState.scene.entityCount(), static_cast<size_t>(7u));
+        ARU_EXPECT_EQ(loadedState.activeScenePath, tempFile.path);
+        ARU_EXPECT_EQ(loadedState.commandHistory.undoCount(), static_cast<size_t>(0u));
+        const engine::EntityId loadedAdded = loadedState.scene.findEntityByUid(addedUid);
+        ARU_EXPECT(loadedAdded.isValid());
+        if (loadedAdded.isValid()) {
+            ARU_EXPECT(approxEq(loadedState.scene.transforms().get(loadedAdded)->position.x, 2.5f));
+            ARU_EXPECT(approxEq(loadedState.scene.transforms().get(loadedAdded)->position.y, 1.5f));
+            ARU_EXPECT(approxEq(loadedState.scene.transforms().get(loadedAdded)->position.z, -1.0f));
+            ARU_EXPECT(!loadedState.scene.meshRenderers().get(loadedAdded)->visible);
+        }
+    }
+}
+
+ARU_TEST("editor.ViewportInteraction 3D/2D picking and gizmo math") {
+    ed::EditorWorkspaceState state{};
+    ARU_EXPECT(ed::initEditorWorkspace(state).has_value());
+    state.camera3D.viewportSize = {1280.0f, 720.0f};
+    state.camera2D.viewportSize = {1280.0f, 720.0f};
+
+    const engine::EntityId pyramid  = state.scene.findEntityByName("Pyramid3D");
+    const engine::EntityId pedestal = state.scene.findEntityByName("PedestalCube");
+    const engine::EntityId sprite   = state.scene.findEntityByName("HeroSprite");
+    ARU_EXPECT(pyramid.isValid() && pedestal.isValid() && sprite.isValid());
+
+    // pickEntity3D: viewport center hits Pyramid3D or PedestalCube; sky corner misses.
+    const engine::EntityId hit3d = ed::pickEntity3D(state.scene, state.camera3D, {640.0f, 360.0f});
+    ARU_EXPECT(hit3d.isValid() && (hit3d == pyramid || hit3d == pedestal));
+    const engine::EntityId miss3d = ed::pickEntity3D(state.scene, state.camera3D, {0.0f, 0.0f});
+    ARU_EXPECT(!miss3d.isValid());
+
+    // pickEntity2D: viewport center hits HeroSprite; far corner misses.
+    const engine::EntityId hit2d = ed::pickEntity2D(state.scene, state.camera2D, {640.0f, 360.0f});
+    ARU_EXPECT_EQ(hit2d, sprite);
+    const engine::EntityId miss2d = ed::pickEntity2D(state.scene, state.camera2D, {10.0f, 10.0f});
+    ARU_EXPECT(!miss2d.isValid());
+
+    // hitTestGizmoAxis: projected midpoints along X, Y, Z axes return X, Y, Z; far away returns None.
+    const math::Vec3 gizmoOrigin{0.0f, 0.4f, 0.0f};
+    const float      gizmoScale = std::max(state.camera3D.safeDistance() * 0.16f, 0.1f);
+    const math::Vec2 pxX        = projectWorldToViewportPixel(state.camera3D, gizmoOrigin + ed::gizmoAxisDirection(ed::GizmoAxis::X) * (0.65f * gizmoScale));
+    const math::Vec2 pxY        = projectWorldToViewportPixel(state.camera3D, gizmoOrigin + ed::gizmoAxisDirection(ed::GizmoAxis::Y) * (0.65f * gizmoScale));
+    const math::Vec2 pxZ        = projectWorldToViewportPixel(state.camera3D, gizmoOrigin + ed::gizmoAxisDirection(ed::GizmoAxis::Z) * (0.65f * gizmoScale));
+    ARU_EXPECT_EQ(ed::hitTestGizmoAxis(state.camera3D, gizmoOrigin, pxX), ed::GizmoAxis::X);
+    ARU_EXPECT_EQ(ed::hitTestGizmoAxis(state.camera3D, gizmoOrigin, pxY), ed::GizmoAxis::Y);
+    ARU_EXPECT_EQ(ed::hitTestGizmoAxis(state.camera3D, gizmoOrigin, pxZ), ed::GizmoAxis::Z);
+    ARU_EXPECT_EQ(ed::hitTestGizmoAxis(state.camera3D, gizmoOrigin, {0.0f, 0.0f}), ed::GizmoAxis::None);
+
+    // projectRayOntoAxis: exact delta along X, Y, Z and 0.0f for parallel rays.
+    const math::Vec3 axisOrigin{0.0f, 0.0f, 0.0f};
+    const float      sx = ed::projectRayOntoAxis(r3d::Ray3D{.origin = {3.5f, 0.0f, 5.0f}, .direction = {0.0f, 0.0f, -1.0f}}, axisOrigin, ed::gizmoAxisDirection(ed::GizmoAxis::X));
+    const float      sy = ed::projectRayOntoAxis(r3d::Ray3D{.origin = {0.0f, -2.25f, 4.0f}, .direction = {0.0f, 0.0f, -1.0f}}, axisOrigin, ed::gizmoAxisDirection(ed::GizmoAxis::Y));
+    const float      sz = ed::projectRayOntoAxis(r3d::Ray3D{.origin = {4.0f, 0.0f, 1.75f}, .direction = {-1.0f, 0.0f, 0.0f}}, axisOrigin, ed::gizmoAxisDirection(ed::GizmoAxis::Z));
+    const float      sp = ed::projectRayOntoAxis(r3d::Ray3D{.origin = {0.0f, 1.0f, 0.0f}, .direction = {1.0f, 0.0f, 0.0f}}, axisOrigin, ed::gizmoAxisDirection(ed::GizmoAxis::X));
+    ARU_EXPECT(approxEq(sx, 3.5f));
+    ARU_EXPECT(approxEq(sy, -2.25f));
+    ARU_EXPECT(approxEq(sz, 1.75f));
+    ARU_EXPECT(approxEq(sp, 0.0f));
+}
+
 ARU_TEST("editor.buildEditorWorkspace 3 modes and DrawCommands") {
     constexpr uint64_t viewportTexId = 42u;
     const math::Rect   viewport{0.0f, 0.0f, 1280.0f, 720.0f};
@@ -262,7 +491,7 @@ ARU_TEST("editor.buildEditorWorkspace 3 modes and DrawCommands") {
         .lastHint           = ui::FrameRefreshHint::Continuous
     };
 
-    // 1. Creator mode (default Visual Behavior tab -> DotGrid + BezierEdge + ViewportTexture + Status Bar)
+    // 1. Creator mode (ECS entity rows + +Cube + Entities: 6 + DotGrid + BezierEdge + ViewportTexture + Status Bar)
     ARU_EXPECT_EQ(state.layerMode, ed::EditorLayerMode::Creator);
     state.bottomTabIndex = 0u;
     uiCtx.beginFrame(viewport, 1.0f / 60.0f);
@@ -274,6 +503,14 @@ ARU_TEST("editor.buildEditorWorkspace 3 modes and DrawCommands") {
     ARU_EXPECT(hasViewportTextureCommand(uiCtx, viewportTexId));
     ARU_EXPECT(countDrawCommandsOfKind(uiCtx, ui::DrawPrimitiveKind::DotGrid) >= static_cast<size_t>(1u));
     ARU_EXPECT(countDrawCommandsOfKind(uiCtx, ui::DrawPrimitiveKind::BezierEdge) >= static_cast<size_t>(2u));
+    ARU_EXPECT(hasTextContaining(uiCtx, "Pyramid3D"));
+    ARU_EXPECT(hasTextContaining(uiCtx, "PedestalCube"));
+    ARU_EXPECT(hasTextContaining(uiCtx, "OrbitSphere"));
+    ARU_EXPECT(hasTextContaining(uiCtx, "MainCamera"));
+    ARU_EXPECT(hasTextContaining(uiCtx, "SunLight"));
+    ARU_EXPECT(hasTextContaining(uiCtx, "HeroSprite"));
+    ARU_EXPECT(hasTextContaining(uiCtx, "+Cube"));
+    ARU_EXPECT(hasTextContaining(uiCtx, "Entities: 6"));
     ARU_EXPECT(hasTextContaining(uiCtx, "Dist:"));
     ARU_EXPECT(hasTextContaining(uiCtx, "Gizmo [On]"));
     ARU_EXPECT(hasTextContaining(uiCtx, "GPU Draws: 2"));
@@ -290,7 +527,7 @@ ARU_TEST("editor.buildEditorWorkspace 3 modes and DrawCommands") {
     ARU_EXPECT(!builderBuild.themeChanged);
     ARU_EXPECT(hasViewportTextureCommand(uiCtx, viewportTexId));
 
-    // 3. Systems mode + Portable profile (DotGrid + BezierEdge + [Vulkan-only] + ViewportTexture)
+    // 3. Systems mode + Portable profile (DotGrid + BezierEdge + [Vulkan-only] + 5 passes [ON] + ViewportTexture)
     ARU_EXPECT(ed::setLayerMode(state, ed::EditorLayerMode::Systems).has_value());
     ARU_EXPECT_EQ(state.targetProfile, ed::TargetBuildProfile::Portable);
     state.bottomTabIndex = 0u;
@@ -386,7 +623,7 @@ ARU_TEST("editor.sceneSearchFilter and File Exit menu flow") {
         return res;
     };
 
-    // Frame 1: populate cached rects and confirm all Creator rows show initially.
+    // Frame 1: populate cached rects and confirm all 6 seeded ECS entity rows show initially.
     ARU_EXPECT(!runFrame({}).requestExit);
     const ui::WidgetId middleId    = ui::makeWidgetId("MiddleArea");
     const ui::WidgetId leftPanelId = ui::makeWidgetId("LeftPanel", middleId);
@@ -401,17 +638,19 @@ ARU_TEST("editor.sceneSearchFilter and File Exit menu flow") {
     ARU_EXPECT(hasExactTextInRect(uiCtx, "Pyramid3D", *leftRect));
     ARU_EXPECT(hasExactTextInRect(uiCtx, "PedestalCube", *leftRect));
     ARU_EXPECT(hasExactTextInRect(uiCtx, "OrbitSphere", *leftRect));
-    ARU_EXPECT(hasExactTextInRect(uiCtx, "Camera", *leftRect));
-    ARU_EXPECT(hasExactTextInRect(uiCtx, "Light", *leftRect));
+    ARU_EXPECT(hasExactTextInRect(uiCtx, "MainCamera", *leftRect));
+    ARU_EXPECT(hasExactTextInRect(uiCtx, "SunLight", *leftRect));
+    ARU_EXPECT(hasExactTextInRect(uiCtx, "HeroSprite", *leftRect));
 
-    // Apply case-insensitive sceneSearchFilter ("cam" -> only Camera visible in LeftPanel).
+    // Apply case-insensitive sceneSearchFilter ("cam" -> only MainCamera visible in LeftPanel).
     state.sceneSearchFilter = "cam";
     ARU_EXPECT(!runFrame({}).requestExit);
-    ARU_EXPECT(hasExactTextInRect(uiCtx, "Camera", *leftRect));
+    ARU_EXPECT(hasExactTextInRect(uiCtx, "MainCamera", *leftRect));
     ARU_EXPECT(!hasExactTextInRect(uiCtx, "Pyramid3D", *leftRect));
     ARU_EXPECT(!hasExactTextInRect(uiCtx, "PedestalCube", *leftRect));
     ARU_EXPECT(!hasExactTextInRect(uiCtx, "OrbitSphere", *leftRect));
-    ARU_EXPECT(!hasExactTextInRect(uiCtx, "Light", *leftRect));
+    ARU_EXPECT(!hasExactTextInRect(uiCtx, "SunLight", *leftRect));
+    ARU_EXPECT(!hasExactTextInRect(uiCtx, "HeroSprite", *leftRect));
     state.sceneSearchFilter.clear();
 
     // Frame 2: click "File" menu trigger -> popup opens with "Exit" item.

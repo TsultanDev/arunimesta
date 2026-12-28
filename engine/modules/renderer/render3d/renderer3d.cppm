@@ -103,6 +103,7 @@ export namespace aru::render3d {
         float           cornerNdcX{0.82f};
         float           cornerNdcY{-0.76f};
         float           cornerHalfSize{0.13f};
+        uint32_t        highlightedAxis{0u};
     };
 
     struct Renderer3DDesc {

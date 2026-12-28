@@ -130,8 +130,28 @@ else()
     set_source_files_properties("sources/renderer/stb_image_impl.cpp" PROPERTIES COMPILE_OPTIONS "-w")
 endif()
 
+add_library(aru_engine STATIC)
+target_link_libraries(aru_engine PUBLIC aru_core aru_renderer)
+
+target_sources(aru_engine
+    PUBLIC
+        FILE_SET CXX_MODULES
+        BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/modules"
+        FILES
+            "modules/engine/lib.cppm"
+            "modules/engine/app.cppm"
+            "modules/engine/scene.cppm"
+            "modules/engine/serializer.cppm"
+            "modules/engine/asset.cppm"
+    PRIVATE
+        "sources/engine/app.cpp"
+        "sources/engine/scene.cpp"
+        "sources/engine/serializer.cpp"
+        "sources/engine/asset.cpp"
+)
+
 add_library(aru STATIC)
-target_link_libraries(aru PUBLIC aru_core aru_renderer)
+target_link_libraries(aru PUBLIC aru_core aru_renderer aru_engine)
 
 target_sources(aru
     PUBLIC
@@ -164,7 +184,7 @@ target_sources(aru_ui
 )
 
 add_library(aru_editor_lib STATIC)
-target_link_libraries(aru_editor_lib PUBLIC aru_core aru_renderer aru_ui)
+target_link_libraries(aru_editor_lib PUBLIC aru_core aru_renderer aru_engine aru_ui)
 
 target_sources(aru_editor_lib
     PUBLIC
@@ -173,7 +193,9 @@ target_sources(aru_editor_lib
         FILES
             "modules/editor/lib.cppm"
             "modules/editor/types.cppm"
+            "modules/editor/viewport_interaction.cppm"
             "modules/editor/workspace.cppm"
     PRIVATE
+        "sources/editor/viewport_interaction.cpp"
         "sources/editor/workspace.cpp"
 )

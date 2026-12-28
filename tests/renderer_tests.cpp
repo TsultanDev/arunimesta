@@ -116,6 +116,7 @@ static_assert(!std::is_polymorphic_v<render3d::GpuMesh>);
 static_assert(!std::is_polymorphic_v<render3d::Renderer3D>);
 static_assert(!std::is_polymorphic_v<render3d::handle::Renderer3D>);
 
+static_assert(std::is_trivially_copyable_v<render3d::Ray3D>);
 static_assert(std::is_trivially_copyable_v<render3d::Camera3D>);
 static_assert(sizeof(render3d::Vertex3D) == 48u);
 static_assert(std::is_trivially_copyable_v<render3d::Vertex3D>);
@@ -686,6 +687,45 @@ ARU_TEST("renderer.Camera3D orbit, pan, zoom, and Vulkan NDC projection") {
     ARU_EXPECT(approxEq(cam.target.z, 0.0f));
     ARU_EXPECT(approxEq(cam.viewportSize.x, 1600.0f));
     ARU_EXPECT(approxEq(cam.viewportSize.y, 900.0f));
+}
+
+ARU_TEST("renderer.Camera3D screenPointToRay") {
+    render3d::Camera3D cam{};
+    cam.viewportSize = {1280.0f, 720.0f};
+
+    const math::Vec3 expectedOrigin = cam.position();
+    const math::Vec3 fwd            = cam.forward();
+    const math::Vec3 right          = cam.right();
+    const math::Vec3 up             = cam.up();
+
+    // Center pixel ray matches camera position and forward direction.
+    const render3d::Ray3D centerRay = cam.screenPointToRay({640.0f, 360.0f});
+    ARU_EXPECT(approxEq(centerRay.origin.x, expectedOrigin.x));
+    ARU_EXPECT(approxEq(centerRay.origin.y, expectedOrigin.y));
+    ARU_EXPECT(approxEq(centerRay.origin.z, expectedOrigin.z));
+    ARU_EXPECT(approxEq(math::length(centerRay.direction), 1.0f));
+    ARU_EXPECT(approxEq(centerRay.direction.x, fwd.x));
+    ARU_EXPECT(approxEq(centerRay.direction.y, fwd.y));
+    ARU_EXPECT(approxEq(centerRay.direction.z, fwd.z));
+
+    // Corner rays are unit length and match expected NDC quadrants (Y-up relative to forward).
+    const render3d::Ray3D topLeft     = cam.screenPointToRay({0.0f, 0.0f});
+    const render3d::Ray3D bottomRight = cam.screenPointToRay({1280.0f, 720.0f});
+    ARU_EXPECT(approxEq(math::length(topLeft.direction), 1.0f));
+    ARU_EXPECT(approxEq(math::length(bottomRight.direction), 1.0f));
+    ARU_EXPECT(math::dot(topLeft.direction, right) < 0.0f);
+    ARU_EXPECT(math::dot(topLeft.direction, up) > 0.0f);
+    ARU_EXPECT(math::dot(topLeft.direction, fwd) > 0.0f);
+    ARU_EXPECT(math::dot(bottomRight.direction, right) > 0.0f);
+    ARU_EXPECT(math::dot(bottomRight.direction, up) < 0.0f);
+    ARU_EXPECT(math::dot(bottomRight.direction, fwd) > 0.0f);
+
+    // Zero viewportSize does not produce NaN or Inf.
+    cam.viewportSize = {0.0f, 0.0f};
+    const render3d::Ray3D zeroVpRay = cam.screenPointToRay({0.0f, 0.0f});
+    ARU_EXPECT(std::isfinite(zeroVpRay.origin.x) && std::isfinite(zeroVpRay.origin.y) && std::isfinite(zeroVpRay.origin.z));
+    ARU_EXPECT(std::isfinite(zeroVpRay.direction.x) && std::isfinite(zeroVpRay.direction.y) && std::isfinite(zeroVpRay.direction.z));
+    ARU_EXPECT(approxEq(math::length(zeroVpRay.direction), 1.0f));
 }
 
 ARU_TEST("renderer.Procedural 3D meshes winding, indices, and normals") {

@@ -24,7 +24,7 @@ struct PushConstants {
     float4       originAndScale;
     float4       cornerRect;
     uint         mode;
-    uint         pad0;
+    uint         highlightedAxis;
     uint         pad1;
     uint         pad2;
 };
@@ -57,7 +57,12 @@ VsOut vsMain(uint vertexId : SV_VertexID) {
         output.position = float4(ndcX, ndcY, ndcZ, 1.0);
     }
 
-    output.color = v.color;
+    if (pc.mode == 0u && pc.highlightedAxis != 0u && uint(v.posAndPad.w + 0.5) == pc.highlightedAxis) {
+        output.color = float4(1.0, 0.92, 0.28, 1.0);
+    }
+    else {
+        output.color = v.color;
+    }
     return output;
 }
 

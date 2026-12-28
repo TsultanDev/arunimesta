@@ -45,6 +45,14 @@ target_compile_definitions(aru_renderer_tests PRIVATE
 
 add_test(NAME aru_renderer_tests COMMAND aru_renderer_tests)
 
+add_executable(aru_engine_tests
+    "engine_tests.cpp"
+)
+
+target_link_libraries(aru_engine_tests PRIVATE aru)
+
+add_test(NAME aru_engine_tests COMMAND aru_engine_tests)
+
 add_executable(aru_ui_tests
     "ui_tests.cpp"
 )

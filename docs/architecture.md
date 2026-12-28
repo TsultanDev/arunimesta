@@ -93,10 +93,10 @@ Kata **`core`** hanya dipakai untuk **folder** (`engine/modules/core/`, `engine/
 | `aru.renderer` | `aru.renderer:graph.FrameGraph` | `aru::renderer` | Frame graph & orkestrasi render pass |
 | `aru.renderer` | `aru.renderer:render2d.SpriteBatch` | `aru::render2d` | Renderer 2D (menghindari identifier angka `2d`) |
 | `aru.renderer` | `aru.renderer:render3d.MeshPass` | `aru::render3d` | Renderer 3D (menghindari identifier angka `3d`) |
-| `aru.engine` | `aru.engine:Scene` | `aru::engine` | App (*step-based loop*), ECS/scene, asset, *Visual Behavior* |
+| `aru.engine` | `aru.engine:App`, `:Scene`, `:Serializer`, `:Asset` | `aru::engine` | *Step-based loop* (`StepApp`/`FixedStepClock`), Sparse-Set ECS (`Scene`), serializer `ARUCSN 1`, `AssetRegistry` — **Phase 7A live** |
 | `aru.ui` *(opsional)* | `aru.ui:Context` | `aru::ui` | Tooling UI *headless* (state, layout, widget, `ThemeTokens`, `UiDrawList`) — **di luar facade `aru`** |
-| `aru.editor` *(opsional)* | `aru.editor:Workspace` | `aru::editor` | *Modular Workspace Shell* (`Creator`/`Builder`/`Systems`, *Command Bus*, Undo/Redo) — **di luar facade `aru`** |
-| `aru` | `export module aru;` | — | Facade runtime yang hanya me-re-export `aru.core`, `aru.renderer`, `aru.engine` (**0 byte** `aru.ui`/`aru.editor`) |
+| `aru.editor` *(opsional)* | `aru.editor:Types`, `:ViewportInteraction`, `:Workspace` | `aru::editor` | *Modular Workspace Shell* (`Creator`/`Builder`/`Systems`, ray-picking & gizmo 3D/2D, *Command Bus*, Undo/Redo ECS) — **di luar facade `aru`** |
+| `aru` | `export module aru;` | — | Facade runtime live yang hanya me-re-export `aru.core`, `aru.renderer`, `aru.engine` (**0 byte** `aru.ui`/`aru.editor`) |
 
 ### Alur Factory → Product Tanpa Siklus Impor
 
@@ -105,12 +105,12 @@ Dalam C++23, seluruh partisi dari primary module `aru.core` berbagi *module owne
 ```mermaid
 flowchart LR
     subgraph InterfaceUnits["Module Interface Units (.cppm)"]
-        Product["aru.core:graphics.Device<br/>- forward decl: class Instance;<br/>- class Device (data, private ctor)<br/>- friend class Instance;<br/>- friend class handle::Device;<br/>- using DeviceOwner = Owner&lt;Device&gt;;<br/>- namespace handle { class Device; }"]
-        Factory["aru.core:graphics.Instance<br/>- import :graphics.Device;<br/>- menyimpan vector/DeviceOwner<br/>- handle::Instance::createDevice()<br/>  -&gt; std::expected&lt;handle::Device, Error&gt;"]
+        Product["aru.core:graphics.Device\n- forward decl: class Instance;\n- class Device (data, private ctor)\n- friend class Instance;\n- friend class handle::Device;\n- using DeviceOwner = Owner;\n- namespace handle { class Device; }"]
+        Factory["aru.core:graphics.Instance\n- import :graphics.Device;\n- menyimpan vector/DeviceOwner\n- handle::Instance::createDevice()\n  -> std::expected of handle::Device, Error"]
     end
 
     subgraph ImplUnits["Module Implementation Units (.cpp)"]
-        Impl["module aru.core;<br/>import :graphics.Instance;<br/>import :graphics.Device;<br/>(implementasi penuh bebas siklus)"]
+        Impl["module aru.core;\nimport :graphics.Instance;\nimport :graphics.Device;\n(implementasi penuh bebas siklus)"]
     end
 
     Factory -->|"import :graphics.Device"| Product
@@ -345,22 +345,27 @@ arunimesta/
 │   ├── building.md                 # Panduan build, preset CMake, & test
 │   └── api/
 │       ├── base.md                 # Referensi API aru.core:base.*
+│       ├── math.md                 # Referensi API aru.core:math.*
 │       ├── windowing.md            # Referensi API aru.core:windowing.*
-│       └── graphics.md             # Referensi API aru.core:graphics.* (Phase 3A–4B)
+│       ├── graphics.md             # Referensi API aru.core:graphics.* (Phase 3A–6B)
+│       ├── renderer.md             # Referensi API aru.renderer (RenderGraph, render2d, render3d)
+│       ├── engine.md               # Referensi API aru.engine (App, Scene, Serializer, Asset — Phase 7A)
+│       ├── ui.md                   # Referensi API aru.ui (opsional, headless)
+│       └── editor.md               # Referensi API aru.editor (Types, ViewportInteraction, Workspace)
 ├── engine/                         # Library runtime (`aru.core`, `aru.renderer`, `aru.engine`, `aru`) + tooling opsional (`aru.ui`, `aru.editor`)
 │   ├── CMakeLists.txt
 │   ├── modules/
-│   │   ├── aru.cppm                # export module aru; (facade runtime publik — 0 byte tooling)
+│   │   ├── aru.cppm                # export module aru; (facade runtime publik: aru.core, aru.renderer, aru.engine — 0 byte tooling)
 │   │   ├── core/
 │   │   │   ├── lib.cppm            # export module aru.core;
 │   │   │   ├── base/               # aru.core:base.*
-│   │   │   ├── math/               # (Phase 5B) aru.core:math.*
+│   │   │   ├── math/               # aru.core:math.*
 │   │   │   ├── windowing/          # aru.core:windowing.*
 │   │   │   └── graphics/           # aru.core:graphics.*
-│   │   ├── renderer/               # (Phase 6) aru.renderer:*
-│   │   ├── engine/                 # (Phase 7) aru.engine:*
-│   │   ├── ui/                     # (Phase 5B, opsional) aru.ui:* — di luar facade aru
-│   │   └── editor/                 # (Phase 5C+, opsional) aru.editor:* — di luar facade aru
+│   │   ├── renderer/               # aru.renderer:*
+│   │   ├── engine/                 # aru.engine:* (App, Scene, Serializer, Asset)
+│   │   ├── ui/                     # (opsional) aru.ui:* — di luar facade aru
+│   │   └── editor/                 # (opsional) aru.editor:* (Types, ViewportInteraction, Workspace) — di luar facade aru
 │   └── sources/                    # Implementation units (.cpp)
 │       ├── core/
 │       │   ├── base/
@@ -369,10 +374,10 @@ arunimesta/
 │       │   │   └── win32/          # Backend Win32 Unicode (...W)
 │       │   └── graphics/
 │       │       └── vulkan/         # Backend Vulkan 1.3/1.4 & VMA
-│       ├── renderer/
-│       ├── engine/
-│       ├── ui/                     # (Phase 5B, opsional) Implementasi aru.ui
-│       └── editor/                 # (Phase 5C+, opsional) Implementasi aru.editor
+│       ├── renderer/               # Implementasi aru.renderer
+│       ├── engine/                 # Implementasi aru.engine (app, scene, serializer, asset)
+│       ├── ui/                     # (opsional) Implementasi aru.ui
+│       └── editor/                 # (opsional) Implementasi aru.editor (viewport_interaction, workspace)
 ├── apps/
 │   ├── sandbox/                    # Executable demo & smoke test runtime
 │   └── editor/                     # (Phase 5C+) aru_editor.exe — host GUI Editor
@@ -392,5 +397,10 @@ arunimesta/
 - [coding-style.md](coding-style.md) — Konvensi penamaan, formatting, dan anatomi `.cppm` / `.cpp`
 - [building.md](building.md) — Prasyarat toolchain, flag compiler, preset, & pengujian
 - [api/base.md](api/base.md) — Referensi API `aru.core:base.*`
+- [api/math.md](api/math.md) — Referensi API `aru.core:math.*`
 - [api/windowing.md](api/windowing.md) — Referensi API `aru.core:windowing.*`
-- [api/graphics.md](api/graphics.md) — Referensi API `aru.core:graphics.*` (Phase 3A–4B)
+- [api/graphics.md](api/graphics.md) — Referensi API `aru.core:graphics.*` (Phase 3A–6B)
+- [api/renderer.md](api/renderer.md) — Referensi API `aru.renderer` (`RenderGraph`, `render2d.*`, `render3d.*`)
+- [api/engine.md](api/engine.md) — Referensi API `aru.engine` (`App`, `Scene`, `Serializer`, `Asset` — Phase 7A)
+- [api/ui.md](api/ui.md) — Referensi API `aru.ui` (opsional, *headless*)
+- [api/editor.md](api/editor.md) — Referensi API `aru.editor` (`Types`, `ViewportInteraction`, `Workspace`)
