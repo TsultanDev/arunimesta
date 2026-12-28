@@ -8,6 +8,7 @@ module;
 export module aru.editor:Types;
 
 import aru.core;
+import aru.renderer;
 import aru.ui;
 
 export namespace aru::editor {
@@ -71,6 +72,7 @@ export namespace aru::editor {
     inline constexpr aru::ui::CommandTypeId cmdSetTriangleScale = 5u;
     inline constexpr aru::ui::CommandTypeId cmdSetDarkTheme     = 6u;
     inline constexpr aru::ui::CommandTypeId cmdSetWireframe     = 7u;
+    inline constexpr aru::ui::CommandTypeId cmdSetPassEnabled   = 8u;
 
     struct EditorWorkspaceState {
         EditorLayerMode              layerMode{EditorLayerMode::Creator};
@@ -79,6 +81,7 @@ export namespace aru::editor {
         bool                         playing{true};
         bool                         wireframePipeline{false};
         bool                         gridEnabled{true};
+        bool                         hasIconTexture{false};
         bool                         secPlaybackOpen{true};
         bool                         secTransformOpen{true};
         bool                         secGraphicsOpen{true};
@@ -88,11 +91,18 @@ export namespace aru::editor {
         float                        rightSplitRatio{0.76f};
         float                        bottomSplitRatio{0.68f};
         uint32_t                     selectedItemIndex{0u};
+        uint32_t                     selectedPassIndex{0u};
+        uint32_t                     spriteCountTarget{64u};
         uint32_t                     bottomTabIndex{0u};
         uint32_t                     inspectorTabIndex{0u};
         uint32_t                     activeTransformTool{0u};
         std::array<bool, 4>          itemVisible{true, true, true, true};
         std::string                  sceneSearchFilter{};
+        aru::renderer::RenderGraph   renderGraph{};
+        aru::render2d::Camera2D      camera2D{};
+        aru::renderer::RenderPassId  sprite2dPassId{aru::renderer::invalidRenderPassId};
+        aru::renderer::RenderPassId  trianglePassId{aru::renderer::invalidRenderPassId};
+        aru::renderer::RenderPassId  uiPassId{aru::renderer::invalidRenderPassId};
         std::vector<EditorGraphNode> behaviorNodes{};
         std::vector<EditorGraphNode> renderGraphNodes{};
         aru::ui::CommandHistory      commandHistory{128u};

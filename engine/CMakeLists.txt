@@ -95,8 +95,38 @@ if(WIN32)
     target_link_libraries(aru_core PRIVATE user32)
 endif()
 
+add_library(aru_renderer STATIC)
+target_include_directories(aru_renderer
+    SYSTEM PRIVATE
+        "${stb_SOURCE_DIR}"
+)
+target_link_libraries(aru_renderer PUBLIC aru_core)
+
+target_sources(aru_renderer
+    PUBLIC
+        FILE_SET CXX_MODULES
+        BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/modules"
+        FILES
+            "modules/renderer/lib.cppm"
+            "modules/renderer/graph/render_graph.cppm"
+            "modules/renderer/render2d/camera2d.cppm"
+            "modules/renderer/render2d/texture2d.cppm"
+            "modules/renderer/render2d/sprite_batch.cppm"
+    PRIVATE
+        "sources/renderer/graph/render_graph.cpp"
+        "sources/renderer/stb_image_impl.cpp"
+        "sources/renderer/render2d/texture2d.cpp"
+        "sources/renderer/render2d/sprite_batch.cpp"
+)
+
+if(MSVC OR CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+    set_source_files_properties("sources/renderer/stb_image_impl.cpp" PROPERTIES COMPILE_OPTIONS "/w")
+else()
+    set_source_files_properties("sources/renderer/stb_image_impl.cpp" PROPERTIES COMPILE_OPTIONS "-w")
+endif()
+
 add_library(aru STATIC)
-target_link_libraries(aru PUBLIC aru_core)
+target_link_libraries(aru PUBLIC aru_core aru_renderer)
 
 target_sources(aru
     PUBLIC
@@ -129,7 +159,7 @@ target_sources(aru_ui
 )
 
 add_library(aru_editor_lib STATIC)
-target_link_libraries(aru_editor_lib PUBLIC aru_core aru_ui)
+target_link_libraries(aru_editor_lib PUBLIC aru_core aru_renderer aru_ui)
 
 target_sources(aru_editor_lib
     PUBLIC

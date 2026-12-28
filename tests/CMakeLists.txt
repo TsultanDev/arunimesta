@@ -32,6 +32,19 @@ target_link_libraries(aru_core_math_tests PRIVATE aru)
 
 add_test(NAME aru_core_math_tests COMMAND aru_core_math_tests)
 
+add_executable(aru_renderer_tests
+    "renderer_tests.cpp"
+)
+
+target_link_libraries(aru_renderer_tests PRIVATE aru)
+add_dependencies(aru_renderer_tests aru_shaders)
+target_compile_definitions(aru_renderer_tests PRIVATE
+    ARU_SHADERS_DIR="${CMAKE_BINARY_DIR}/shaders"
+    ARU_ASSETS_DIR="${CMAKE_SOURCE_DIR}/assets"
+)
+
+add_test(NAME aru_renderer_tests COMMAND aru_renderer_tests)
+
 add_executable(aru_ui_tests
     "ui_tests.cpp"
 )

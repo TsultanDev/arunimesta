@@ -8,6 +8,7 @@
 #include <utility>
 
 import aru.editor;
+import aru.renderer;
 import aru.ui;
 import aru.core;
 
@@ -79,6 +80,13 @@ ARU_TEST("editor.initEditorWorkspace and CommandHistory Undo/Redo") {
     ARU_EXPECT(!state.wireframePipeline);
     ARU_EXPECT_EQ(state.behaviorNodes.size(), static_cast<size_t>(3u));
     ARU_EXPECT_EQ(state.renderGraphNodes.size(), static_cast<size_t>(3u));
+    ARU_EXPECT_EQ(state.renderGraph.passCount(), static_cast<size_t>(3u));
+    const auto* pSprite2d = state.renderGraph.findPassByName("Sprite2DPass");
+    const auto* pTriangle = state.renderGraph.findPassByName("TrianglePass");
+    const auto* pUi       = state.renderGraph.findPassByName("UiComposite");
+    ARU_EXPECT(pSprite2d != nullptr && pSprite2d->id == state.sprite2dPassId && pSprite2d->enabled);
+    ARU_EXPECT(pTriangle != nullptr && pTriangle->id == state.trianglePassId && pTriangle->enabled);
+    ARU_EXPECT(pUi != nullptr && pUi->id == state.uiPassId && pUi->enabled);
     ARU_EXPECT_EQ(state.commandHistory.undoCount(), static_cast<size_t>(0u));
     ARU_EXPECT_EQ(state.commandHistory.redoCount(), static_cast<size_t>(0u));
 
@@ -163,6 +171,27 @@ ARU_TEST("editor.initEditorWorkspace and CommandHistory Undo/Redo") {
     ARU_EXPECT_EQ(state.commandHistory.redoCount(), static_cast<size_t>(0u));
     const auto rExtra = state.commandHistory.redo();
     ARU_EXPECT(rExtra.has_value() && !rExtra.value());
+
+    // RenderGraph pass enable/disable via CommandHistory Undo/Redo
+    const auto invalidPassRes = ed::setPassEnabled(state, aru::renderer::invalidRenderPassId, false);
+    ARU_EXPECT(!invalidPassRes.has_value());
+    if (!invalidPassRes.has_value()) {
+        ARU_EXPECT_EQ(invalidPassRes.error().code, aru::base::ErrorCode::InvalidHandle);
+    }
+
+    ARU_EXPECT(ed::setPassEnabled(state, state.sprite2dPassId, false).has_value());
+    const auto* pAfterDisable = state.renderGraph.findPass(state.sprite2dPassId);
+    ARU_EXPECT(pAfterDisable != nullptr && !pAfterDisable->enabled);
+
+    const auto uPass = state.commandHistory.undo();
+    ARU_EXPECT(uPass.has_value() && uPass.value());
+    const auto* pAfterUndo = state.renderGraph.findPass(state.sprite2dPassId);
+    ARU_EXPECT(pAfterUndo != nullptr && pAfterUndo->enabled);
+
+    const auto rPass = state.commandHistory.redo();
+    ARU_EXPECT(rPass.has_value() && rPass.value());
+    const auto* pAfterRedo = state.renderGraph.findPass(state.sprite2dPassId);
+    ARU_EXPECT(pAfterRedo != nullptr && !pAfterRedo->enabled);
 }
 
 ARU_TEST("editor.buildEditorWorkspace 3 modes and DrawCommands") {
@@ -232,6 +261,23 @@ ARU_TEST("editor.buildEditorWorkspace 3 modes and DrawCommands") {
     ARU_EXPECT(countDrawCommandsOfKind(uiCtx, ui::DrawPrimitiveKind::DotGrid) >= static_cast<size_t>(1u));
     ARU_EXPECT(countDrawCommandsOfKind(uiCtx, ui::DrawPrimitiveKind::BezierEdge) >= static_cast<size_t>(2u));
     ARU_EXPECT(hasTextContaining(uiCtx, "[Vulkan-only]"));
+    ARU_EXPECT(hasTextContaining(uiCtx, "Sprite2DPass [ON]"));
+    ARU_EXPECT(hasTextContaining(uiCtx, "TrianglePass [ON]"));
+    ARU_EXPECT(hasTextContaining(uiCtx, "UiComposite [ON]"));
+
+    ARU_EXPECT(ed::setPassEnabled(state, state.sprite2dPassId, false).has_value());
+    uiCtx.beginFrame(viewport, 1.0f / 60.0f);
+    static_cast<void>(ed::buildEditorWorkspace(uiCtx, state, viewportTexId, stats));
+    uiCtx.endFrame();
+    ARU_EXPECT(hasTextContaining(uiCtx, "Sprite2DPass [OFF]"));
+    ARU_EXPECT(!hasTextContaining(uiCtx, "Sprite2DPass [ON]"));
+
+    const auto undoPass = state.commandHistory.undo();
+    ARU_EXPECT(undoPass.has_value() && undoPass.value());
+    uiCtx.beginFrame(viewport, 1.0f / 60.0f);
+    static_cast<void>(ed::buildEditorWorkspace(uiCtx, state, viewportTexId, stats));
+    uiCtx.endFrame();
+    ARU_EXPECT(hasTextContaining(uiCtx, "Sprite2DPass [ON]"));
 
     // 4. setDarkTheme(false) switches ui.theme() to wireframeNeutralTheme(), Undo switches back to darkDefaultTheme()
     ARU_EXPECT(ed::setDarkTheme(state, false).has_value());

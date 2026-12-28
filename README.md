@@ -8,13 +8,13 @@
 <img src="https://img.shields.io/badge/CMake-3.28%2B-064F8C.svg" alt="CMake 3.28+">
 <img src="https://img.shields.io/badge/Vulkan-1.3%2F1.4-AC162C.svg" alt="Vulkan 1.3/1.4">
 <img src="https://img.shields.io/badge/Platform-Windows%20x64-lightgrey.svg" alt="Windows x64">
-<img src="https://img.shields.io/badge/Status-Phase%205D-orange.svg" alt="Phase 5D">
+<img src="https://img.shields.io/badge/Status-Phase%206A-orange.svg" alt="Phase 6A">
 
 </div>
 
 **Arunimesta** adalah game engine **modular 2D/3D ringan/*stylized*** dengan filosofi ***"Low Floor, No Ceiling"*** (model hybrid: library C++23 terlebih dahulu dengan GUI Editor `apps/editor` opsional yang terpisah tegas — **0 byte** di build rilis game) dan pendekatan ***Target-First Graphics*** berbasis **Vulkan 1.3/1.4 Modern**, dibangun dari nol menggunakan **C++23 Named Modules (`.cppm`)**, CMake ≥ 3.28, dan Ninja.
 
-Arsitektur runtime memakai primary module `aru.core` (partisi `aru.core:<subnamespace>.<Type>` dengan namespace `aru::<subnamespace>` tanpa prefiks `core::`), facade publik `aru`, model kepemilikan hybrid (`Owner<T>` + `handle::T` untuk hierarki inti serta `ResourcePool` + `GenerationalHandle` untuk resource GPU dinamis), error handling berbasis `std::expected`, **Zero Exceptions** (`-fno-exceptions` / `/EHs-c-` + `_HAS_EXCEPTIONS=0`), dan **Zero Virtualism** (tanpa `virtual`, RTTI/`-fno-rtti`/`/GR-`, maupun `std::function`). Tooling opsional (`aru.ui` & `aru.editor`) berada di luar facade runtime `aru`.
+Arsitektur runtime memakai primary module `aru.core` (partisi `aru.core:<subnamespace>.<Type>` dengan namespace `aru::<subnamespace>` tanpa prefiks `core::`) dan `aru.renderer` (`aru::renderer` / `aru::render2d`), facade publik `aru` yang me-re-export keduanya, model kepemilikan hybrid (`Owner<T>` + `handle::T` untuk hierarki inti serta `ResourcePool` + `GenerationalHandle` untuk resource GPU dinamis), error handling berbasis `std::expected`, **Zero Exceptions** (`-fno-exceptions` / `/EHs-c-` + `_HAS_EXCEPTIONS=0`), dan **Zero Virtualism** (tanpa `virtual`, RTTI/`-fno-rtti`/`/GR-`, maupun `std::function`). Tooling opsional (`aru.ui` & `aru.editor`) berada di luar facade runtime `aru`.
 
 ## Status Saat Ini
 
@@ -29,11 +29,12 @@ Arsitektur runtime memakai primary module `aru.core` (partisi `aru.core:<subname
 - **Phase 5B (Selesai):** Fondasi `aru.core:math.*` (`Types`, `Vec`, `Rect`, `Mat` *column-major* Vulkan NDC depth `[0, 1]`, `Quat` Euler `Y * X * Z` + *shortest-path* `slerp`), primary module terpisah **`aru.ui`** (`aru_ui`, **0 byte** di `aru`, nol referensi `aru::graphics`, 6 partisi: `:Types`, `:Theme`, `:Layout`, `:Command`, `:Context`, `:Widgets`), **5/5 CTest suites — 40/40 unit tests PASS** (`base` 8/8, `windowing` 7/7, `graphics` 13/13, `math` 5/5, `ui` 7/7 *headless*; Debug & Release 0 error / 0 warning / 0 Vulkan validation errors & warnings).
 - **Phase 5C (Selesai):** Perluasan windowing (`EventType::TextInput`, `infiniteWaitMs`, `waitEvents()`), partisi `aru.core:graphics.Image` (`Image`, `Sampler`, *offscreen rendering*, tabel tekstur bindless `maxBindlessTextures = 1024u`, `useBindlessTextures`, fitur kondisional `shaderDemoteToHelperInvocation`), shader Slang `shaders/ui.slang` → `ui.spv`, primary module terpisah **`aru.editor`** (`aru_editor_lib`, **0 byte** di `aru` / `aru_sandbox.exe`, nol referensi `aru::graphics`), dan `apps/editor` (`aru_editor.exe` dengan font atlas bitmap 8×16 bawaan, 3 mode *Wireframe*, *offscreen First Triangle*, serta `Auto`/`PowerSaver`/`Uncapped`). **6/6 CTest suites — 44/44 unit tests PASS** (`base` 8/8, `windowing` 8/8, `graphics` 14/14, `math` 5/5, `ui` 7/7, `editor` 2/2); `aru_editor.exe --smoke` exit `0` (**0** Vulkan validation errors/warnings, **0** leaks); Debug & Release 0 error / 0 warning.
 - **Phase 5D (Selesai):** Penyempurnaan visual editor selaras mockup [assets/UI.jpeg](assets/UI.jpeg) & [assets/icon.png](assets/icon.png) — palet **Arunimesta Dark Theme** (`darkDefaultTheme()`, `accentSecondary`, `accentWarm`), `DrawPrimitiveKind::DotGrid`, `TextMetrics` proporsional, layer popup `overlayDraws` dengan guard anti *click-through* `closeMenuAtEndOfFrame`, widget baru (`MenuBar` popup, `ButtonTone`, `collapsingHeader`, `searchBox`, `sliderFloatRow`, `GraphNodeDesc` berwarna & port), tata letak 2-baris **Menu Bar + Grouped Toolbar**, serta font proporsional **`stb_truetype` `.ttf`** (`512×512` 2×2 oversampled, fallback `font8x16.hpp`) yang terisolasi ketat di `apps/editor` (**0 byte** di luar `aru_editor`). **6/6 CTest suites — 48/48 unit tests PASS** (`base` 8/8, `windowing` 8/8, `graphics` 14/14, `math` 5/5, `ui` 10/10, `editor` 3/3); `aru_editor.exe --smoke` exit `0` (`font=TTF`, **0** Vulkan validation errors/warnings, **0** leaks); Debug & Release 0 error / 0 warning.
-- **Phase 6 (Berikutnya):** Modular 2D/3D Renderer non-AAA (`aru.renderer:render2d.*`, `aru.renderer:graph.*`, `aru.renderer:render3d.*`) dan *Graphics Inspector* via UI di *Systems Mode*.
+- **Phase 6A (Selesai):** Primary module **`aru.renderer`** (target **`aru_renderer`**, diekspor ulang oleh facade **`aru`** bersama `aru.core`) — `:graph.RenderGraph` (*live pass registry* & statistik frame), `:render2d.Camera2D` (ortografis Vulkan *trivially copyable*), `:render2d.Texture2D` (`stb_image` terisolasi di `stb_image_impl.cpp` `-w`/`/w`), `:render2d.SpriteBatch` (`80 byte` `GpuSpriteInstance` + `PushConstants` kolom eksplisit cocok dengan [shaders/sprite2d.slang](shaders/sprite2d.slang), *dynamic buffer growth*, *stable sort*, **1 GPU draw call** untuk **1.024 sprite**), `FetchContent(stb)` terpadu di root [CMakeLists.txt](CMakeLists.txt), serta integrasi *live* `RenderGraph` (`cmdSetPassEnabled = 8u` Undo/Redo, 3 pass, `Systems` `[ON]`/`[OFF]`, `Camera2D` pan/zoom, slider `Sprites` `1..1024`, showcase `assets/icon.png`) di `aru.editor` & `aru_editor.exe`. **7/7 CTest suites — 52/52 unit tests PASS** (`base` 8/8, `windowing` 8/8, `graphics` 14/14, `math` 5/5, `renderer` 4/4, `ui` 10/10, `editor` 3/3); `aru_editor.exe --smoke` exit `0` (`frames=10, spriteCountTarget=1024, hasIconTexture=true, font=TTF, totalDrawCalls=3`, **0** Vulkan validation errors/warnings, **0** leaks); Debug & Release 0 error / 0 warning.
+- **Phase 6B (Berikutnya):** Depth Buffer, Stylized 3D Renderer (`aru.renderer:render3d.*`), Infinite 3D Floor Grid, & Axis Gizmo.
 
 ## Build, Test, dan Run
 
-Prasyarat: **CMake ≥ 3.28**, **Ninja**, compiler **C++23 dengan dukungan Named Modules** (GCC 16+, Clang, atau MSVC), **Vulkan SDK** (`find_package(Vulkan REQUIRED)` — header-only `Vulkan::Headers` serta **`slangc`** untuk target `aru_shaders`; `vulkan-1.dll` dimuat dinamis saat runtime tanpa menautkan `vulkan-1.lib`), serta **akses jaringan (Git + HTTPS)** saat *configure* pertama kali untuk mengunduh **VulkanMemoryAllocator `v3.5.0`** header-only via `FetchContent` (dan opsional **`stb`** header-only khusus untuk **`aru_editor`** saat `ARU_BUILD_EDITOR=ON`; **0 byte** di `aru`, `aru_core`, `aru_ui`, `aru_editor_lib`, dan `aru_sandbox.exe`). Lihat [Panduan Build](docs/building.md) untuk daftar preset, opsi CMake, dan troubleshooting lengkap.
+Prasyarat: **CMake ≥ 3.28**, **Ninja**, compiler **C++23 dengan dukungan Named Modules** (GCC 16+, Clang, atau MSVC), **Vulkan SDK** (`find_package(Vulkan REQUIRED)` — header-only `Vulkan::Headers` serta **`slangc`** untuk target `aru_shaders`; `vulkan-1.dll` dimuat dinamis saat runtime tanpa menautkan `vulkan-1.lib`), serta **akses jaringan (Git + HTTPS)** saat *configure* pertama kali untuk mengunduh **VulkanMemoryAllocator `v3.5.0`** dan **`stb`** header-only bersama di root `CMakeLists.txt` via `FetchContent` (`stb_image` terisolasi di **`aru_renderer`**, `stb_truetype` terisolasi di **`aru_editor`**; **0 byte** `stb_image`/`stb_truetype` di `aru_core` & `aru_ui`, serta **0 byte** `stb_truetype`/`aru_ui`/`aru_editor_lib` di `aru` & `aru_sandbox.exe`). Lihat [Panduan Build](docs/building.md) untuk daftar preset, opsi CMake, dan troubleshooting lengkap.
 
 ### GCC (MinGW UCRT64) — Debug
 
@@ -43,7 +44,7 @@ cmake --build --preset build-debug
 ctest --preset test-debug
 .\build\gcc-x64-debug\apps\sandbox\aru_sandbox.exe          # mode interaktif sandbox
 .\build\gcc-x64-debug\apps\sandbox\aru_sandbox.exe --smoke  # smoke check sandbox headless/CI
-.\build\gcc-x64-debug\apps\editor\aru_editor.exe            # mode interaktif editor wireframe
+.\build\gcc-x64-debug\apps\editor\aru_editor.exe            # mode interaktif editor (RenderGraph + SpriteBatch)
 .\build\gcc-x64-debug\apps\editor\aru_editor.exe --smoke    # smoke check editor headless/CI
 ```
 
@@ -79,6 +80,7 @@ ctest --preset msvc-test-debug
 - [Referensi API Math](docs/api/math.md) — Dokumentasi lengkap `aru.core:math.*` (Phase 5B)
 - [Referensi API Windowing](docs/api/windowing.md) — Dokumentasi lengkap `aru.core:windowing.*`
 - [Referensi API Graphics](docs/api/graphics.md) — Dokumentasi lengkap `aru.core:graphics.*` (Phase 3A–5C)
+- [Referensi API Renderer](docs/api/renderer.md) — Dokumentasi lengkap `aru.renderer` (`RenderGraph`, `Camera2D`, `Texture2D`, `SpriteBatch`)
 - [Referensi API UI](docs/api/ui.md) — Dokumentasi lengkap `aru.ui` (*headless core*, terpisah dari `aru`)
 - [Referensi API Editor](docs/api/editor.md) — Dokumentasi lengkap `aru.editor` & `apps/editor` (`aru_editor.exe`)
 - [Arsitektur Besar](docs/architecture.md)

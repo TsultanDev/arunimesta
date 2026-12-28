@@ -14,7 +14,7 @@ Dokumen ini menjelaskan prasyarat toolchain, opsi dan target CMake, seluruh pres
 | **Vulkan SDK** | **Aktif / Wajib sejak Phase 3A** — dikonfigurasi lewat `find_package(Vulkan REQUIRED)` (tanpa `COMPONENTS Headers`) dan menautkan **`PRIVATE Vulkan::Headers`** (header-only, **tanpa** `vulkan-1.lib`); runtime `vulkan-1.dll` / `libvulkan.so.1` dimuat secara dinamis |
 | **Slang Compiler (`slangc`)** | **Wajib sejak Phase 4B** — disediakan oleh Vulkan SDK; ditemukan via `find_program(ARU_SLANGC_EXECUTABLE NAMES slangc HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin" REQUIRED)` di [shaders/CMakeLists.txt](../shaders/CMakeLists.txt) |
 | **VulkanMemoryAllocator (VMA)** | **Wajib sejak Phase 4A (`v3.5.0`)** — diunduh otomatis secara header-only via CMake `FetchContent` (`GIT_SHALLOW TRUE`, `VMA_BUILD_DOCUMENTATION OFF`); membutuhkan **akses jaringan (Git + HTTPS)** saat *configure* pertama kali sebelum cache build terisi |
-| **`stb` (Opsional — khusus `aru_editor`)** | **Aktif sejak Phase 5D saat `ARU_BUILD_EDITOR=ON`** — diunduh header-only via `FetchContent` ketat di dalam [apps/editor/CMakeLists.txt](../apps/editor/CMakeLists.txt) (`GIT_TAG master`, `GIT_SHALLOW TRUE`); membutuhkan akses jaringan saat *configure* pertama kali kecuali `ARU_BUILD_EDITOR=OFF`. **0 byte** di `aru`, `aru_core`, `aru_ui`, `aru_editor_lib`, maupun `aru_sandbox.exe` |
+| **`stb` (`stb_image` & `stb_truetype`)** | **Terpadu sejak Phase 6A (root `CMakeLists.txt`)** — diunduh sekali secara header-only via `FetchContent` (`GIT_TAG master`, `GIT_SHALLOW TRUE`) di [CMakeLists.txt](../CMakeLists.txt). `stb_image_impl.cpp` terisolasi di **`aru_renderer`** (`-w`/`/w`), `stb_truetype_impl.cpp` terisolasi di **`aru_editor`** (`-w`/`/w`). **0 byte** `stb_image`/`stb_truetype` di `aru_core` & `aru_ui`, serta **0 byte** `stb_truetype`/`aru_ui`/`aru_editor_lib` di `aru` & `aru_sandbox.exe` |
 
 ### Lingkungan Lokal Terverifikasi
 
@@ -47,11 +47,12 @@ Seluruh konfigurasi berikut mengacu pada [CMakeLists.txt](../CMakeLists.txt), [e
 
 ### Definisi Preprocessor
 
-| Definisi | Kondisi | Dampak Saat Ini (Phase 3A–5D) |
+| Definisi | Kondisi | Dampak Saat Ini (Phase 3A–6A) |
 | :--- | :--- | :--- |
 | `ARU_DEBUG=1` | Konfigurasi `Debug` | Default `LogLevel` adalah `LogLevel::Trace`; `ValidationMode::Auto` mengaktifkan Vulkan validation layer |
 | `ARU_DEBUG=0` | Selain `Debug` (mis. `Release`) | Default `LogLevel` adalah `LogLevel::Info`; `ValidationMode::Auto` menonaktifkan Vulkan validation layer |
-| `ARU_SHADERS_DIR` | Privat pada `aru_sandbox`, `aru_editor` & `aru_core_graphics_tests` | Diarahkan ke `"${CMAKE_BINARY_DIR}/shaders"` agar runtime menemukan `triangle.spv` dan `ui.spv` hasil kompilasi `aru_shaders` |
+| `ARU_SHADERS_DIR` | Privat pada `aru_sandbox`, `aru_editor`, `aru_core_graphics_tests`, & `aru_renderer_tests` | Diarahkan ke `"${CMAKE_BINARY_DIR}/shaders"` agar runtime menemukan `triangle.spv`, `ui.spv`, dan `sprite2d.spv` hasil kompilasi `aru_shaders` |
+| `ARU_ASSETS_DIR` | Privat pada `aru_editor` & `aru_renderer_tests` | Diarahkan ke `"${CMAKE_SOURCE_DIR}/assets"` agar runtime menemukan `assets/icon.png` untuk `Texture2D` dan pengujian `stb_image` |
 
 ### Flag & Link per Toolchain (`arunimesta_compiler_options`)
 
@@ -69,35 +70,37 @@ Seluruh toolchain menegakkan **Zero Exceptions** dan **Zero Virtualism / RTTI** 
 | :--- | :--- | :--- | :--- |
 | `arunimesta_compiler_options` | `INTERFACE` | [CMakeLists.txt](../CMakeLists.txt) | Fitur `c_std_23`, `cxx_std_23`, `ARU_DEBUG`, flag compiler (termasuk Zero Exceptions/RTTI), & opsi link MinGW |
 | `aru_core` | `STATIC` | [engine/CMakeLists.txt](../engine/CMakeLists.txt) | `FILE_SET CXX_MODULES`: `modules/core/lib.cppm`, `base/{types,owner,error,flags,log,pool}.cppm`, `math/{types,vec,rect,mat,quat}.cppm`, `windowing/{event,input,dynlib,window,context}.cppm`, `graphics/{types,loader,surface,adapter,sync,swapchain,buffer,image,shader,pipeline,command,queue,device,instance}.cppm`. `PRIVATE`: `sources/core/base/{error,log}.cpp`, `sources/core/windowing/input.cpp`, `sources/core/graphics/vulkan/{loader,surface,adapter,sync,swapchain,buffer,image,shader,pipeline,command,queue,device,instance}_vulkan.cpp` dan `vma_impl.cpp` (dengan header internal GMF `vulkan_internal.hpp` & `vma_internal.hpp`), serta di bawah `if(WIN32)`: `sources/core/windowing/win32/{dynlib,window,context}_win32.cpp`. Include `SYSTEM PRIVATE` untuk header VMA `v3.5.0`, link `PUBLIC arunimesta_compiler_options`, `PRIVATE Vulkan::Headers` (header-only tanpa `vulkan-1.lib`); pada `WIN32`: link `PRIVATE user32`. |
-| `aru` | `STATIC` | [engine/CMakeLists.txt](../engine/CMakeLists.txt) | `FILE_SET CXX_MODULES`: `modules/aru.cppm`. Link `PUBLIC aru_core` (**0-byte isolation:** tidak menautkan `aru_ui` maupun `aru_editor_lib`). |
-| `aru_ui` | `STATIC` | [engine/CMakeLists.txt](../engine/CMakeLists.txt) | `FILE_SET CXX_MODULES`: `modules/ui/{lib,types,theme,layout,command,context,widgets}.cppm`. `PRIVATE`: `sources/ui/{layout,command,context,widgets}.cpp`. Link `PUBLIC aru_core`. Terisolasi penuh dari facade `aru` (0 byte di build game) dan 100% *headless* tanpa referensi `aru::graphics`. |
-| `aru_editor_lib` | `STATIC` | [engine/CMakeLists.txt](../engine/CMakeLists.txt) | `FILE_SET CXX_MODULES`: `modules/editor/{lib,types,workspace}.cppm`. `PRIVATE`: `sources/editor/workspace.cpp`. Link `PUBLIC aru_core aru_ui`. Terisolasi penuh dari facade `aru` / `aru_sandbox.exe` (0 byte di build game) dan **0** referensi langsung ke `aru::graphics`. |
-| `aru_shaders` | Custom Target (`ALL`) | [shaders/CMakeLists.txt](../shaders/CMakeLists.txt) | Mengompilasi `shaders/triangle.slang` → `triangle.spv` dan `shaders/ui.slang` → `ui.spv` di `${CMAKE_BINARY_DIR}/shaders/` menggunakan `ARU_SLANGC_EXECUTABLE` (`slangc`). |
-| `aru_sandbox` | Executable | [apps/sandbox/CMakeLists.txt](../apps/sandbox/CMakeLists.txt) | `main.cpp`. Bergantung pada `aru_shaders` (`ARU_SHADERS_DIR="${CMAKE_BINARY_DIR}/shaders"`). Link `PRIVATE aru` (**tidak** menautkan `aru_ui` maupun `aru_editor_lib` — 0 byte UI/editor). Dibangun bila `ARU_BUILD_SANDBOX=ON`. Mendukung mode interaktif (animated RGB *First Triangle*) dan `--smoke`. |
-| `aru_editor` | Executable | [apps/editor/CMakeLists.txt](../apps/editor/CMakeLists.txt) | `main.cpp`, `stb_truetype_impl.cpp` (`-w` / `/w`), serta header lokal `font_ttf.hpp` & `font8x16.hpp`. Include `SYSTEM PRIVATE "${stb_SOURCE_DIR}"` (`FetchContent` `stb` terisolasi ketat di `apps/editor`). Bergantung pada `aru_shaders` (`ARU_SHADERS_DIR="${CMAKE_BINARY_DIR}/shaders"`). Link `PRIVATE aru_editor_lib aru_ui aru_core`. Dibangun bila `ARU_BUILD_EDITOR=ON`. Mendukung mode interaktif (`1280×720`, Arunimesta Dark Theme + Menu Bar + *offscreen First Triangle*) dan `--smoke` (`font=TTF`). |
+| `aru_renderer` | `STATIC` | [engine/CMakeLists.txt](../engine/CMakeLists.txt) | `FILE_SET CXX_MODULES`: `modules/renderer/lib.cppm`, `graph/render_graph.cppm`, `render2d/{camera2d,texture2d,sprite_batch}.cppm`. `PRIVATE`: `sources/renderer/graph/render_graph.cpp`, `stb_image_impl.cpp` (`-w`/`/w`), `render2d/{texture2d,sprite_batch}.cpp`. Include `SYSTEM PRIVATE "${stb_SOURCE_DIR}"`, link `PUBLIC aru_core`. **0 byte** `stb_truetype`/`aru_ui`/`aru_editor_lib`. |
+| `aru` | `STATIC` | [engine/CMakeLists.txt](../engine/CMakeLists.txt) | `FILE_SET CXX_MODULES`: `modules/aru.cppm` (me-re-export `aru.core` dan `aru.renderer`). Link `PUBLIC aru_core aru_renderer` (**0-byte isolation:** tidak menautkan `aru_ui`, `aru_editor_lib`, maupun `stb_truetype`). |
+| `aru_ui` | `STATIC` | [engine/CMakeLists.txt](../engine/CMakeLists.txt) | `FILE_SET CXX_MODULES`: `modules/ui/{lib,types,theme,layout,command,context,widgets}.cppm`. `PRIVATE`: `sources/ui/{layout,command,context,widgets}.cpp`. Link `PUBLIC aru_core`. Terisolasi penuh dari facade `aru` (0 byte di build game), 0 byte `stb_image`/`stb_truetype`, dan 100% *headless* tanpa referensi `aru::graphics`. |
+| `aru_editor_lib` | `STATIC` | [engine/CMakeLists.txt](../engine/CMakeLists.txt) | `FILE_SET CXX_MODULES`: `modules/editor/{lib,types,workspace}.cppm`. `PRIVATE`: `sources/editor/workspace.cpp`. Link `PUBLIC aru_core aru_renderer aru_ui`. Terisolasi penuh dari facade `aru` / `aru_sandbox.exe` (0 byte di build game) dan **0** referensi langsung ke `aru::graphics`. |
+| `aru_shaders` | Custom Target (`ALL`) | [shaders/CMakeLists.txt](../shaders/CMakeLists.txt) | Mengompilasi `shaders/triangle.slang` → `triangle.spv`, `shaders/ui.slang` → `ui.spv`, dan `shaders/sprite2d.slang` → `sprite2d.spv` di `${CMAKE_BINARY_DIR}/shaders/` menggunakan `ARU_SLANGC_EXECUTABLE` (`slangc`). |
+| `aru_sandbox` | Executable | [apps/sandbox/CMakeLists.txt](../apps/sandbox/CMakeLists.txt) | `main.cpp`. Bergantung pada `aru_shaders` (`ARU_SHADERS_DIR="${CMAKE_BINARY_DIR}/shaders"`). Link `PRIVATE aru` (**tidak** menautkan `aru_ui`, `aru_editor_lib`, maupun `stb_truetype` — 0 byte tooling/font rasterizer). Dibangun bila `ARU_BUILD_SANDBOX=ON`. Mendukung mode interaktif (animated RGB *First Triangle*) dan `--smoke`. |
+| `aru_editor` | Executable | [apps/editor/CMakeLists.txt](../apps/editor/CMakeLists.txt) | `main.cpp`, `stb_truetype_impl.cpp` (`-w` / `/w`), serta header lokal `font_ttf.hpp` & `font8x16.hpp`. Include `SYSTEM PRIVATE "${stb_SOURCE_DIR}"` (dari `FetchContent(stb)` root). Bergantung pada `aru_shaders` (`ARU_SHADERS_DIR` & `ARU_ASSETS_DIR`). Link `PRIVATE aru_editor_lib aru_ui aru_core`. Dibangun bila `ARU_BUILD_EDITOR=ON`. Mendukung mode interaktif (`1280×720`, *live* `RenderGraph` + `SpriteBatch` + `Camera2D` + *offscreen First Triangle*) dan `--smoke` (`frames=10`, `font=TTF`, `totalDrawCalls=3`). |
 | `aru_core_base_tests` | Executable + CTest | [tests/CMakeLists.txt](../tests/CMakeLists.txt) | `core_base_tests.cpp`. Link `PRIVATE aru`. Didaftarkan via `add_test(NAME aru_core_base_tests COMMAND aru_core_base_tests)`. Dibangun bila `ARU_BUILD_TESTS=ON`. |
 | `aru_core_windowing_tests` | Executable + CTest | [tests/CMakeLists.txt](../tests/CMakeLists.txt) | `core_windowing_tests.cpp`. Link `PRIVATE aru`. Didaftarkan via `add_test(NAME aru_core_windowing_tests COMMAND aru_core_windowing_tests)`. Dibangun bila `ARU_BUILD_TESTS=ON`. |
 | `aru_core_graphics_tests` | Executable + CTest | [tests/CMakeLists.txt](../tests/CMakeLists.txt) | `core_graphics_tests.cpp`. Bergantung pada `aru_shaders` (`ARU_SHADERS_DIR="${CMAKE_BINARY_DIR}/shaders"`). Link `PRIVATE aru`. Didaftarkan via `add_test(NAME aru_core_graphics_tests COMMAND aru_core_graphics_tests)`. Dibangun bila `ARU_BUILD_TESTS=ON`. |
 | `aru_core_math_tests` | Executable + CTest | [tests/CMakeLists.txt](../tests/CMakeLists.txt) | `core_math_tests.cpp`. Link `PRIVATE aru`. Didaftarkan via `add_test(NAME aru_core_math_tests COMMAND aru_core_math_tests)`. Dibangun bila `ARU_BUILD_TESTS=ON`. |
+| `aru_renderer_tests` | Executable + CTest | [tests/CMakeLists.txt](../tests/CMakeLists.txt) | `renderer_tests.cpp`. Bergantung pada `aru_shaders` (`ARU_SHADERS_DIR` & `ARU_ASSETS_DIR`). Link `PRIVATE aru`. Didaftarkan via `add_test(NAME aru_renderer_tests COMMAND aru_renderer_tests)`. Dibangun bila `ARU_BUILD_TESTS=ON`. |
 | `aru_ui_tests` | Executable + CTest | [tests/CMakeLists.txt](../tests/CMakeLists.txt) | `ui_tests.cpp`. Link `PRIVATE aru_ui` (*headless*, tanpa window/GPU/shader). Didaftarkan via `add_test(NAME aru_ui_tests COMMAND aru_ui_tests)`. Dibangun bila `ARU_BUILD_TESTS=ON`. |
 | `aru_editor_tests` | Executable + CTest | [tests/CMakeLists.txt](../tests/CMakeLists.txt) | `editor_tests.cpp`. Link `PRIVATE aru_editor_lib aru_ui aru_core` (*headless*, tanpa window/GPU/shader). Didaftarkan via `add_test(NAME aru_editor_tests COMMAND aru_editor_tests)`. Dibangun bila `ARU_BUILD_TESTS=ON`. |
 
 ### Kompilasi Shader Slang (`slangc` → SPIR-V)
 
-Sejak **Phase 4B** (diperluas pada **Phase 5C**), [shaders/CMakeLists.txt](../shaders/CMakeLists.txt) mengotomatisasi kompilasi shader **Slang** ke **SPIR-V** melalui target `aru_shaders`:
+Sejak **Phase 4B** (diperluas pada **Phase 5C** dan **Phase 6A**), [shaders/CMakeLists.txt](../shaders/CMakeLists.txt) mengotomatisasi kompilasi shader **Slang** ke **SPIR-V** melalui target `aru_shaders`:
 
 - **Pencarian Compiler:** `find_program(ARU_SLANGC_EXECUTABLE NAMES slangc HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin" REQUIRED)` — pastikan variabel lingkungan `VULKAN_SDK` menunjuk ke instalasi Vulkan SDK yang menyertakan `slangc` (atau pastikan `slangc` tersedia di `PATH`).
 - **Flag Kompilasi `triangle.slang` → `triangle.spv`:**
   ```text
   -target spirv -profile spirv_1_6 -emit-spirv-directly -fvk-use-entrypoint-name
   ```
-- **Flag Kompilasi `ui.slang` → `ui.spv` *(Phase 5C)*:**
+- **Flag Kompilasi `ui.slang` → `ui.spv` *(Phase 5C)* & `sprite2d.slang` → `sprite2d.spv` *(Phase 6A)*:**
   ```text
   -target spirv -profile spirv_1_6 -capability spirv_1_6+spvDerivativeControl+spvImageQuery+spvImageGatherExtended+spvSparseResidency+spvMinLod+spvFragmentFullyCoveredEXT+SPV_GOOGLE_user_type -emit-spirv-directly -fvk-use-entrypoint-name
   ```
   Flag `-capability` eksplisit diberikan karena penggunaan `NonUniformResourceIndex` memicu peringatan union capability implisit `E41012` pada `slangc`; SPIR-V hasil emisi tetap hanya memakai kapabilitas inti Vulkan 1.3.
-- **Input & Output:** Mengompilasi [shaders/triangle.slang](../shaders/triangle.slang) ke `${CMAKE_BINARY_DIR}/shaders/triangle.spv` dan [shaders/ui.slang](../shaders/ui.slang) ke `${CMAKE_BINARY_DIR}/shaders/ui.spv` (direktori dibuat otomatis sebelum kompilasi; hanya dikompilasi ulang bila file `.slang` terkait berubah).
-- **Integrasi Target:** Target `aru_sandbox`, `aru_editor`, dan `aru_core_graphics_tests` mendeklarasikan `add_dependencies(<target> aru_shaders)` serta `target_compile_definitions(<target> PRIVATE ARU_SHADERS_DIR="${CMAKE_BINARY_DIR}/shaders")`.
+- **Input & Output:** Mengompilasi [shaders/triangle.slang](../shaders/triangle.slang) ke `${CMAKE_BINARY_DIR}/shaders/triangle.spv`, [shaders/ui.slang](../shaders/ui.slang) ke `${CMAKE_BINARY_DIR}/shaders/ui.spv`, dan [shaders/sprite2d.slang](../shaders/sprite2d.slang) ke `${CMAKE_BINARY_DIR}/shaders/sprite2d.spv` (direktori dibuat otomatis sebelum kompilasi; hanya dikompilasi ulang bila file `.slang` terkait berubah).
+- **Integrasi Target:** Target `aru_sandbox`, `aru_editor`, `aru_core_graphics_tests`, dan `aru_renderer_tests` mendeklarasikan `add_dependencies(<target> aru_shaders)` serta `ARU_SHADERS_DIR="${CMAKE_BINARY_DIR}/shaders"`. Target `aru_editor` dan `aru_renderer_tests` turut menambahkan `ARU_ASSETS_DIR="${CMAKE_SOURCE_DIR}/assets"`.
 - **Modul & Implementasi Grafis:** Interface publik bebas backend berada di `engine/modules/core/graphics/{image,shader,pipeline}.cppm`, sementara implementasi Vulkan berada di `engine/sources/core/graphics/vulkan/{image,shader,pipeline}_vulkan.cpp`.
 
 ### Integrasi VulkanMemoryAllocator (`v3.5.0`)
@@ -115,16 +118,17 @@ Sejak **Phase 4A**, [engine/CMakeLists.txt](../engine/CMakeLists.txt) mengintegr
   - `engine/sources/core/graphics/vulkan/vma_impl.cpp` mendefinisikan `VMA_IMPLEMENTATION` dan meng-`#include "vma_internal.hpp"` sebagai translation unit terpisah dengan **warning suppression lokal per-file** (`COMPILE_OPTIONS "/w"` pada MSVC / MSVC frontend, atau `"-w"` pada GCC/Clang) agar kode engine tetap terkompilasi ketat di bawah `/W4` atau `-Wall -Wextra`.
 - **Modul & Implementasi Buffer:** Interface publik bebas backend berada di `engine/modules/core/graphics/buffer.cppm`, sementara implementasi VMA untuk alokasi, `writeBuffer`/`readBuffer`, `uploadBufferData`, *deferred destruction*, dan `memoryStats()` berada di `engine/sources/core/graphics/vulkan/buffer_vulkan.cpp`.
 
-### Integrasi Opsional `stb` / `stb_truetype` (Khusus `apps/editor`)
+### Integrasi Bersama `stb` (`stb_image` di `aru_renderer` & `stb_truetype` di `aru_editor`)
 
-Sejak **Phase 5D**, [apps/editor/CMakeLists.txt](../apps/editor/CMakeLists.txt) mengunduh **`stb`** secara header-only khusus untuk merasterisasi font `.ttf` proporsional di **`aru_editor`**:
+Sejak **Phase 6A**, deklarasi `FetchContent(stb)` disatukan di root [CMakeLists.txt](../CMakeLists.txt) sehingga sumber header-only **`stb`** hanya diunduh **satu kali** per direktori build:
 
-- **`FetchContent`:**
+- **`FetchContent` (root `CMakeLists.txt`):**
   - `GIT_REPOSITORY`: `https://github.com/nothings/stb.git`
   - `GIT_TAG`: `master` dengan `GIT_SHALLOW TRUE`.
-  - Hanya diproses saat `ARU_BUILD_EDITOR=ON` — dapat dilewati penuh dengan `-DARU_BUILD_EDITOR=OFF`.
-- **Isolasi 0-Byte di Luar `aru_editor`:** Direktori `"${stb_SOURCE_DIR}"` hanya dipasang sebagai `SYSTEM PRIVATE` pada target `aru_editor`. Target **`aru`**, **`aru_core`**, **`aru_ui`**, **`aru_editor_lib`**, dan **`aru_sandbox.exe`** memiliki **0 byte** dependensi maupun simbol `stb`.
-- **Kompilasi & Fallback:** [apps/editor/stb_truetype_impl.cpp](../apps/editor/stb_truetype_impl.cpp) dikompilasi dengan warning suppression lokal per-file (`"/w"` pada MSVC / MSVC frontend atau `"-w"` pada GCC/Clang) dan membungkus pemuatan atlas **`512×512` 2×2 oversampled** lewat [apps/editor/font_ttf.hpp](../apps/editor/font_ttf.hpp) dengan fallback otomatis ke bitmap monokrom [apps/editor/font8x16.hpp](../apps/editor/font8x16.hpp).
+- **Pemisahan Isolasi Ketat per Target:**
+  - **`aru_renderer`:** hanya memasang `"${stb_SOURCE_DIR}"` sebagai `SYSTEM PRIVATE` dan mengompilasi [engine/sources/renderer/stb_image_impl.cpp](../engine/sources/renderer/stb_image_impl.cpp) (`-w` / `/w`, `stbi_set_flip_vertically_on_load(0)`) — tersembunyi penuh di balik `aru::render2d::detail::decodeRgba8FromFile()` / `decodeRgba8FromMemory()`.
+  - **`aru_editor`:** hanya memasang `"${stb_SOURCE_DIR}"` sebagai `SYSTEM PRIVATE` dan mengompilasi [apps/editor/stb_truetype_impl.cpp](../apps/editor/stb_truetype_impl.cpp) (`-w` / `/w`) untuk atlas font **`512×512` 2×2 oversampled** lewat [apps/editor/font_ttf.hpp](../apps/editor/font_ttf.hpp) dengan fallback otomatis ke bitmap monokrom [apps/editor/font8x16.hpp](../apps/editor/font8x16.hpp).
+  - **0-Byte Guarantees:** Target **`aru_core`** dan **`aru_ui`** memiliki **0 byte** `stb_image` maupun `stb_truetype`. Target **`aru`** dan **`aru_sandbox.exe`** memiliki **0 byte** `stb_truetype`, `aru_ui`, maupun `aru_editor_lib`.
 
 ---
 
@@ -214,6 +218,7 @@ ctest --preset test-debug
 .\build\gcc-x64-debug\tests\aru_core_windowing_tests.exe
 .\build\gcc-x64-debug\tests\aru_core_graphics_tests.exe
 .\build\gcc-x64-debug\tests\aru_core_math_tests.exe
+.\build\gcc-x64-debug\tests\aru_renderer_tests.exe
 .\build\gcc-x64-debug\tests\aru_ui_tests.exe
 .\build\gcc-x64-debug\tests\aru_editor_tests.exe
 ```
@@ -238,6 +243,7 @@ ctest --preset test-release
 .\build\gcc-x64-release\tests\aru_core_windowing_tests.exe
 .\build\gcc-x64-release\tests\aru_core_graphics_tests.exe
 .\build\gcc-x64-release\tests\aru_core_math_tests.exe
+.\build\gcc-x64-release\tests\aru_renderer_tests.exe
 .\build\gcc-x64-release\tests\aru_ui_tests.exe
 .\build\gcc-x64-release\tests\aru_editor_tests.exe
 ```
@@ -283,15 +289,16 @@ Berdasarkan [apps/sandbox/main.cpp](../apps/sandbox/main.cpp):
 | `aru_sandbox.exe` *(tanpa argumen)* | **Mode Interaktif:** membuka window terlihat (`1280×720`, resizable, centered, High-DPI, judul `"Arunimesta Sandbox — Phase 4B"`), mem-bootstrap graphics Vulkan (`createInstance` → `createSurface` → `selectBestAdapter` → `createDevice` → `createSwapchain` → `createTimelineSemaphore` → 2 slot `CommandPool`/`CommandBuffer`/`BinarySemaphore` → vertex buffer `GpuOnly` + `deviceAddress` → shader `triangle.spv` & graphics pipeline *Dynamic Rendering*), memanggil `device.collectDeferredDestructions()` setiap iterasi loop, merender **animated RGB *First Triangle*** via *BDA vertex pulling* & *push constants* (`time`, `aspectRatio`, `vertexBufferAddress`) dengan 2 *frames-in-flight* yang tahan resize (termasuk recreasi pipeline bila format swapchain berubah) dan menjeda rendering saat window minimized (`0×0`), mencatat event window/keyboard/mouse/scroll ke log, menjalankan `device.waitIdle()`, menghancurkan resource triangle serta memeriksa `validationErrorCount() == 0`, menghancurkan objek graphics sebelum `Window`/`Context`, dan keluar bersih saat tombol close atau `Escape` ditekan. |
 | `aru_sandbox.exe --smoke` | **Mode Smoke (Headless/CI):** membuat window tersembunyi `640×360`, menjalankan 3× `pollEvents()`, menguji `setTitle()`, memvalidasi `nativeSurfaceHandle()`, memuat `kernel32.dll` via `loadDynLib()` dan memanggil `GetCurrentProcessId`, merender **7 frame *First Triangle*** 2 *frames-in-flight* di dalam *inner scope* (5 frame → `swapchain.recreate()` eksplisit + penyesuaian format pipeline → 2 frame → `device.waitIdle()`), menghancurkan resource triangle, melakukan pengecekan *zero-leak* (`pipelineCount() == 0`, `shaderCount() == 0`, `bufferCount() == 0`, `memoryStats().allocationCount == 0`), memverifikasi `validationErrorCount() == 0` dan `validationWarningCount() == 0`, menguji `requestClose()`/`shouldClose()`, menghancurkan window, mencetak log `"Phase 4B Triangle smoke ok ..."` dan `"Smoke passed ..."`, lalu keluar dengan exit code `0`. |
 
-### 4.6 Hasil Verifikasi Terbaru (Phase 5D)
+### 4.6 Hasil Verifikasi Terbaru (Phase 6A)
 
 | Pemeriksaan | Hasil |
 | :--- | :--- |
 | **Build Debug & Release** | **0 error, 0 warning** |
-| **CTest Suites (6/6 lulus)** | **48/48 unit tests PASS** (`aru_core_base_tests` **8/8**, `aru_core_windowing_tests` **8/8**, `aru_core_graphics_tests` **14/14**, `aru_core_math_tests` **5/5**, `aru_ui_tests` **10/10**, `aru_editor_tests` **3/3**) |
+| **CTest Suites (7/7 lulus)** | **52/52 unit tests PASS** (`aru_core_base_tests` **8/8**, `aru_core_windowing_tests` **8/8**, `aru_core_graphics_tests` **14/14**, `aru_core_math_tests` **5/5**, `aru_renderer_tests` **4/4**, `aru_ui_tests` **10/10**, `aru_editor_tests` **3/3**) |
+| **Vulkan Validation & Leak Check (`aru_renderer_tests`)** | **1.024 sprite dalam 1 GPU draw call** (pertumbuhan dinamis buffer `256 → 1024`), **0 Vulkan validation errors**, **0 warnings**, **0 leaks** (`images=0`, `samplers=0`, `bindless=0`, `pipelines=0`, `shaders=0`, `buffers=0`, `pending=0`, `allocations=0`) |
 | **Vulkan Validation & Leak Check (`aru_sandbox.exe --smoke`)** | **7 frame *First Triangle* + 1× swapchain recreate**, **0 Vulkan validation errors**, **0 warnings**, `pipelineCount=0`, `shaderCount=0`, `bufferCount=0`, `allocationCount=0` |
-| **Vulkan Validation & Leak Check (`aru_editor.exe --smoke`)** | **8 frame 2-pass (*offscreen triangle* + UI SDF bindless `ui.spv` + `DotGrid` + popup overlay) lintas `Creator`/`Builder`/`Systems` + 1× swapchain recreate**, exit `0`, **`font=TTF`**, **0 Vulkan validation errors**, **0 warnings**, **0 leaks** (`images=0`, `samplers=0`, `pipelines=0`, `shaders=0`, `buffers=0`, `bindless=0`, `allocations=0`) |
-| **Isolasi Runtime (`0 byte` tooling & `stb`)** | `aru` dan `aru_sandbox.exe` **tidak** menautkan `aru_ui` maupun `aru_editor_lib`; **`stb`** terisolasi ketat di `apps/editor` (**0 byte** di `aru`, `aru_core`, `aru_ui`, `aru_editor_lib`, `aru_sandbox.exe`); `engine/modules/editor/` memiliki **0** referensi langsung ke `aru::graphics` |
+| **Vulkan Validation & Leak Check (`aru_editor.exe --smoke`)** | **10 frame *live* `RenderGraph` + `SpriteBatch` (`spriteCountTarget=1024`, `hasIconTexture=true`) + UI SDF bindless (`totalDrawCalls=3`) + uji disable/undo `Sprite2DPass` + 1× swapchain recreate**, exit `0`, **`font=TTF`**, **0 Vulkan validation errors**, **0 warnings**, **0 leaks** (`images=0`, `samplers=0`, `pipelines=0`, `shaders=0`, `buffers=0`, `bindless=0`, `allocations=0`) |
+| **Isolasi Runtime (`0 byte` tooling & `stb`)** | `aru_core` & `aru_ui`: **0 byte** `stb_image`/`stb_truetype`. `aru` & `aru_sandbox.exe`: **0 byte** `stb_truetype`, `aru_ui`, maupun `aru_editor_lib`. `engine/modules/editor/` memiliki **0** referensi langsung ke `aru::graphics` |
 
 ### 4.7 Menonaktifkan Sandbox, Editor, atau Unit Tests
 
@@ -350,6 +357,7 @@ cmake --build --preset build-debug
 - [Referensi API Math](api/math.md) — Dokumentasi lengkap `aru.core:math.*` (Phase 5B)
 - [Referensi API Windowing](api/windowing.md) — Dokumentasi lengkap `aru.core:windowing.*`
 - [Referensi API Graphics](api/graphics.md) — Dokumentasi lengkap `aru.core:graphics.*` (Phase 3A–5C)
+- [Referensi API Renderer](api/renderer.md) — Dokumentasi lengkap `aru.renderer` (`RenderGraph`, `Camera2D`, `Texture2D`, `SpriteBatch`)
 - [Referensi API UI](api/ui.md) — Dokumentasi lengkap `aru.ui` (*headless core*, terpisah dari `aru`)
 - [Referensi API Editor](api/editor.md) — Dokumentasi lengkap `aru.editor` & `apps/editor` (`aru_editor.exe`)
 - [Arsitektur Besar](architecture.md) — Desain 5-layer & model modul C++23

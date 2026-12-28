@@ -9,6 +9,7 @@ find_program(ARU_SLANGC_EXECUTABLE
 set(ARU_SHADERS_OUTPUT_DIR "${CMAKE_BINARY_DIR}/shaders")
 set(ARU_TRIANGLE_SPV "${ARU_SHADERS_OUTPUT_DIR}/triangle.spv")
 set(ARU_UI_SPV "${ARU_SHADERS_OUTPUT_DIR}/ui.spv")
+set(ARU_SPRITE2D_SPV "${ARU_SHADERS_OUTPUT_DIR}/sprite2d.spv")
 
 add_custom_command(
     OUTPUT "${ARU_TRIANGLE_SPV}"
@@ -42,8 +43,26 @@ add_custom_command(
     VERBATIM
 )
 
+add_custom_command(
+    OUTPUT "${ARU_SPRITE2D_SPV}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${ARU_SHADERS_OUTPUT_DIR}"
+    COMMAND "${ARU_SLANGC_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/sprite2d.slang"
+        -target spirv
+        -profile spirv_1_6
+        # NonUniformResourceIndex triggers slangc E41012 implicit capability union warning; emitted SPIR-V only uses core Vulkan 1.3 caps.
+        -capability spirv_1_6+spvDerivativeControl+spvImageQuery+spvImageGatherExtended+spvSparseResidency+spvMinLod+spvFragmentFullyCoveredEXT+SPV_GOOGLE_user_type
+        -emit-spirv-directly
+        -fvk-use-entrypoint-name
+        -o "${ARU_SPRITE2D_SPV}"
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/sprite2d.slang"
+    COMMENT "Compiling Slang shader sprite2d.slang -> sprite2d.spv"
+    VERBATIM
+)
+
 add_custom_target(aru_shaders ALL
     DEPENDS
         "${ARU_TRIANGLE_SPV}"
         "${ARU_UI_SPV}"
+        "${ARU_SPRITE2D_SPV}"
 )

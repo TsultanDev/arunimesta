@@ -118,14 +118,212 @@ namespace {
         return words;
     }
 
-    [[nodiscard]] std::vector<uint32_t> loadTriangleSpirv() {
+    [[nodiscard]] std::vector<uint32_t> loadShaderSpirv(std::string_view fileName) {
 #if defined(ARU_SHADERS_DIR)
-        std::vector<uint32_t> words = readSpirvFile(ARU_SHADERS_DIR "/triangle.spv");
+        const std::string configuredPath = std::string{ARU_SHADERS_DIR} + "/" + std::string{fileName};
+        std::vector<uint32_t> words = readSpirvFile(configuredPath);
         if (!words.empty()) {
             return words;
         }
 #endif
-        return readSpirvFile("shaders/triangle.spv");
+        return readSpirvFile(std::string{"shaders/"} + std::string{fileName});
+    }
+
+    [[nodiscard]] std::vector<uint32_t> loadTriangleSpirv() {
+        return loadShaderSpirv("triangle.spv");
+    }
+
+    [[nodiscard]] bool runSpriteBatchSmokeTest(
+        aru::graphics::handle::Device&                  device,
+        const aru::graphics::handle::Queue&             graphicsQueue,
+        const aru::graphics::handle::TimelineSemaphore& frameTimeline,
+        FrameSyncState&                                 frameState
+    ) {
+        namespace base     = aru::base;
+        namespace gfx      = aru::graphics;
+        namespace render2d = aru::render2d;
+
+        const std::vector<uint32_t> spriteSpirv = loadShaderSpirv("sprite2d.spv");
+        if (spriteSpirv.empty()) {
+            base::logError("Sandbox", "Failed to load compiled sprite2d.spv shader");
+            return false;
+        }
+
+        const auto samplerResult = device.createSampler(gfx::SamplerDesc{
+            .minFilter = gfx::FilterMode::Linear,
+            .magFilter = gfx::FilterMode::Linear,
+            .addressU  = gfx::AddressMode::ClampToEdge,
+            .addressV  = gfx::AddressMode::ClampToEdge
+        });
+        if (!samplerResult.has_value()) {
+            base::logError("Sandbox", "Failed to create SpriteBatch smoke sampler: {}", samplerResult.error().format());
+            return false;
+        }
+        gfx::SamplerHandle spriteSampler = samplerResult.value();
+
+        render2d::Texture2D            texture{};
+        render2d::SpriteBatchOwner     batchOwner{};
+        gfx::ImageHandle               offscreenImage{};
+        bool                           ok = false;
+
+        const auto cleanup = [&]() noexcept {
+            static_cast<void>(device.waitIdle());
+            if (batchOwner) {
+                render2d::handle::SpriteBatch{*batchOwner}.destroy(device);
+                batchOwner.reset();
+            }
+            if (offscreenImage.isValid()) {
+                static_cast<void>(device.destroyImage(offscreenImage));
+                offscreenImage = {};
+            }
+            render2d::destroyTexture2D(device, texture);
+            if (spriteSampler.isValid()) {
+                static_cast<void>(device.destroySampler(spriteSampler));
+                spriteSampler = {};
+            }
+        };
+
+        auto texResult = render2d::createTexture2D(device, spriteSampler, render2d::makeCheckerboardImage(64u, 64u));
+        if (!texResult.has_value()) {
+            base::logError("Sandbox", "Failed to create checkerboard Texture2D: {}", texResult.error().format());
+            cleanup();
+            return false;
+        }
+        texture = texResult.value();
+
+        auto batchResult = render2d::createSpriteBatch(device, render2d::SpriteBatchDesc{
+            .colorFormat           = gfx::Format::R8G8B8A8Unorm,
+            .shaderSpirvWords      = std::span{spriteSpirv},
+            .maxFramesInFlight     = 1u,
+            .initialSpriteCapacity = 128u
+        });
+        if (!batchResult.has_value()) {
+            base::logError("Sandbox", "Failed to create SpriteBatch: {}", batchResult.error().format());
+            cleanup();
+            return false;
+        }
+        batchOwner = std::move(batchResult.value());
+
+        constexpr gfx::Extent2D                offscreenExtent{.width = 128u, .height = 128u};
+        const base::Flags<gfx::ImageUsageFlag> offscreenUsage = base::Flags<gfx::ImageUsageFlag>{gfx::ImageUsageFlag::ColorAttachment} | gfx::ImageUsageFlag::Sampled;
+        const auto                             imgResult      = device.createImage(gfx::ImageDesc{
+            .extent = offscreenExtent,
+            .format = gfx::Format::R8G8B8A8Unorm,
+            .usage  = offscreenUsage
+        });
+        if (!imgResult.has_value()) {
+            base::logError("Sandbox", "Failed to create offscreen SpriteBatch image: {}", imgResult.error().format());
+            cleanup();
+            return false;
+        }
+        offscreenImage = imgResult.value();
+
+        if (const auto waitResult = device.waitIdle(); !waitResult.has_value()) {
+            base::logError("Sandbox", "device.waitIdle failed before SpriteBatch smoke render: {}", waitResult.error().format());
+            cleanup();
+            return false;
+        }
+
+        if (const auto resetResult = frameState.commandPools[0].reset(); !resetResult.has_value()) {
+            base::logError("Sandbox", "CommandPool reset failed for SpriteBatch smoke render: {}", resetResult.error().format());
+            cleanup();
+            return false;
+        }
+
+        const gfx::handle::CommandBuffer& cmd = frameState.commandBuffers[0];
+        if (const auto beginResult = cmd.begin(gfx::CommandBufferUsageFlag::OneTimeSubmit); !beginResult.has_value()) {
+            base::logError("Sandbox", "CommandBuffer begin failed for SpriteBatch smoke render: {}", beginResult.error().format());
+            cleanup();
+            return false;
+        }
+
+        if (const auto b1 = cmd.transitionImage(offscreenImage, gfx::ImageLayout::Undefined, gfx::ImageLayout::ColorAttachment); !b1.has_value()) {
+            base::logError("Sandbox", "Offscreen transition Undefined -> ColorAttachment failed: {}", b1.error().format());
+            cleanup();
+            return false;
+        }
+
+        if (const auto r1 = cmd.beginRendering(offscreenImage, gfx::ColorAttachmentDesc{.loadOp = gfx::LoadOp::Clear, .storeOp = gfx::StoreOp::Store, .clearColor = {0.06f, 0.08f, 0.12f, 1.0f}}); !r1.has_value()) {
+            base::logError("Sandbox", "Offscreen beginRendering failed: {}", r1.error().format());
+            cleanup();
+            return false;
+        }
+
+        render2d::Camera2D cam{};
+        cam.viewportSize = {static_cast<float>(offscreenExtent.width), static_cast<float>(offscreenExtent.height)};
+
+        render2d::handle::SpriteBatch spriteBatch{*batchOwner};
+        spriteBatch.begin(cam);
+        for (uint32_t i = 0u; i < 128u; ++i) {
+            const float x = -56.0f + static_cast<float>(i % 16u) * 7.5f;
+            const float y = -56.0f + static_cast<float>(i / 16u) * 14.0f;
+            spriteBatch.drawSprite(render2d::SpriteDesc{
+                .position             = {x, y},
+                .size                 = {12.0f, 12.0f},
+                .origin               = {0.5f, 0.5f},
+                .rotationRadians      = static_cast<float>(i) * 0.05f,
+                .uvMin                = {0.0f, 0.0f},
+                .uvMax                = {1.0f, 1.0f},
+                .color                = {1.0f, 1.0f, 1.0f, 1.0f},
+                .bindlessTextureIndex = texture.bindlessIndex,
+                .sortLayer            = static_cast<float>(i % 4u)
+            });
+        }
+        spriteBatch.end();
+
+        const auto flushResult = spriteBatch.flush(device, cmd, 0u, offscreenExtent);
+        cmd.endRendering();
+        if (!flushResult.has_value()) {
+            base::logError("Sandbox", "SpriteBatch::flush failed in smoke mode: {}", flushResult.error().format());
+            cleanup();
+            return false;
+        }
+
+        const uint32_t draws = flushResult.value();
+        if (draws != 1u) {
+            base::logError("Sandbox", "Expected SpriteBatch::flush to emit 1 draw call for 128 sprites, got {}", draws);
+            cleanup();
+            return false;
+        }
+
+        if (const auto b2 = cmd.transitionImage(offscreenImage, gfx::ImageLayout::ColorAttachment, gfx::ImageLayout::ShaderReadOnly); !b2.has_value()) {
+            base::logError("Sandbox", "Offscreen transition ColorAttachment -> ShaderReadOnly failed: {}", b2.error().format());
+            cleanup();
+            return false;
+        }
+
+        if (const auto endResult = cmd.end(); !endResult.has_value()) {
+            base::logError("Sandbox", "CommandBuffer end failed for SpriteBatch smoke render: {}", endResult.error().format());
+            cleanup();
+            return false;
+        }
+
+        const uint64_t                                 signalValue = frameState.nextTimelineValue;
+        const std::array<gfx::handle::CommandBuffer, 1> cmdBuffers{cmd};
+        const std::array<gfx::TimelineSemaphoreOp, 1>   signalTimeline{
+            gfx::TimelineSemaphoreOp{.semaphore = frameTimeline, .value = signalValue, .stage = gfx::PipelineStageFlag::AllCommands}
+        };
+        if (const auto submitResult = graphicsQueue.submit(gfx::QueueSubmitDesc{
+                .commandBuffers           = std::span{cmdBuffers},
+                .signalTimelineSemaphores = std::span{signalTimeline}
+            }); !submitResult.has_value()) {
+            base::logError("Sandbox", "SpriteBatch smoke submit failed: {}", submitResult.error().format());
+            cleanup();
+            return false;
+        }
+        frameState.slotTimelineValues[0] = signalValue;
+        ++frameState.nextTimelineValue;
+
+        if (const auto waitResult = frameTimeline.wait(signalValue); !waitResult.has_value()) {
+            base::logError("Sandbox", "SpriteBatch smoke timeline wait failed: {}", waitResult.error().format());
+            cleanup();
+            return false;
+        }
+
+        base::logInfo("Sandbox", "SpriteBatch facade smoke ok (sprites={}, draws={}, tex={}x{}, bindless={})", spriteBatch.spriteCount(), draws, texture.extent.width, texture.extent.height, texture.bindlessIndex);
+        ok = true;
+        cleanup();
+        return ok;
     }
 
     [[nodiscard]] aru::base::Result<aru::graphics::PipelineHandle> createTrianglePipeline(
@@ -685,9 +883,26 @@ namespace {
                 return 1;
             }
 
+            if (!runSpriteBatchSmokeTest(device, graphicsQueue, frameTimeline, frameState)) {
+                destroyTriangleResources(device, triangle);
+                return 1;
+            }
+
             const uint64_t vertexBufferAddress = triangle.vertexBufferAddress;
             destroyTriangleResources(device, triangle);
 
+            if (device.imageCount() != 0u) {
+                base::logError("Sandbox", "Smoke image leak detected: imageCount={}", device.imageCount());
+                return 1;
+            }
+            if (device.samplerCount() != 0u) {
+                base::logError("Sandbox", "Smoke sampler leak detected: samplerCount={}", device.samplerCount());
+                return 1;
+            }
+            if (device.bindlessTextureCount() != 0u) {
+                base::logError("Sandbox", "Smoke bindless texture leak detected: bindlessTextureCount={}", device.bindlessTextureCount());
+                return 1;
+            }
             if (device.pipelineCount() != 0u) {
                 base::logError("Sandbox", "Smoke pipeline leak detected: pipelineCount={}", device.pipelineCount());
                 return 1;
@@ -716,8 +931,11 @@ namespace {
 
             base::logInfo(
                 "Sandbox",
-                "Phase 4B Triangle smoke ok (vertexBufferAddress=0x{:X}, pipelines={}, shaders={}, buffers={}, allocations={}, frames={}, recreates={}, validationErrors={}, validationWarnings={})",
+                "Phase 4B Triangle + Phase 6A SpriteBatch smoke ok (vertexBufferAddress=0x{:X}, images={}, samplers={}, bindless={}, pipelines={}, shaders={}, buffers={}, allocations={}, frames={}, recreates={}, validationErrors={}, validationWarnings={})",
                 vertexBufferAddress,
+                device.imageCount(),
+                device.samplerCount(),
+                device.bindlessTextureCount(),
                 device.pipelineCount(),
                 device.shaderCount(),
                 device.bufferCount(),

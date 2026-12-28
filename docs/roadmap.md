@@ -19,7 +19,8 @@ Roadmap ini disusun untuk membangun **Arunimesta Engine** (2D/3D ringan/*stylize
 | **Phase 5B** | Fondasi `aru.core:math.*` & `aru.ui` Headless Core + *Command Bus* / Undo-Redo | `aru.core:math.*`, `aru.ui:*` (di luar facade `aru`) | Build Debug/Release 0 error/0 warning, **40/40 unit tests PASS** (`math` 5/5, `ui` 7/7 100% *headless* tanpa GPU) | Selesai |
 | **Phase 5C** | UI Vulkan Renderer & `apps/editor` Wireframe Shell | `aru.core:graphics.Image`, `aru.editor:*`, `apps/editor` (`aru_editor.exe`) | Build Debug/Release 0 error/0 warning, **44/44 unit tests PASS** (`windowing` 8/8, `graphics` 14/14, `editor` 2/2), `aru_editor.exe --smoke` exit `0`, 0 validation errors/warnings, **0 byte** tooling di `aru` | Selesai |
 | **Phase 5D** | Editor Visual Polish (`assets/UI.jpeg` Mockup, `stb_truetype` `.ttf`, & Menu Bar Popups) | Perluasan `aru.ui:*` (`DotGrid`, `TextMetrics` proporsional, `overlayDraws`, `MenuBar` popups, widget baru), `aru.editor:*`, `apps/editor` (`stb` header-only terisolasi) | Build Debug/Release 0 error/0 warning, **48/48 unit tests PASS** (`ui` 10/10, `editor` 3/3), `aru_editor.exe --smoke` exit `0` (`font=TTF`), 0 validation errors/warnings, **0 byte** `stb`/tooling di luar targetnya | Selesai |
-| **Phase 6** | Modular 2D/3D Renderer Non-AAA & *Graphics Inspector* via UI | `aru.renderer:render2d.*`, `aru.renderer:graph.*`, `aru.renderer:render3d.*` | Sprite 2D + scene 3D ringan/*stylized* & pembuktian *Progressive Disclosure* membuka/merombak pass grafis di *Systems Mode*, 0 validation errors | Berikutnya |
+| **Phase 6A** | `aru.renderer` (*Live Render Graph*, `Camera2D`, `Texture2D` + `stb_image`, & 2D `SpriteBatch`) + integrasi *Systems Mode* | `aru.renderer:graph.RenderGraph`, `aru.renderer:render2d.{Camera2D,Texture2D,SpriteBatch}`, `shaders/sprite2d.slang` | Build Debug/Release 0 error/0 warning, **52/52 unit tests PASS** (`renderer` 4/4 — **1.024 sprite dalam 1 GPU draw call**), `aru_editor.exe --smoke` exit `0` (`frames=10`, `font=TTF`, `totalDrawCalls=3`), 0 validation errors/warnings | Selesai |
+| **Phase 6B** | Depth Buffer, Stylized 3D Renderer (`render3d.*`), Infinite 3D Floor Grid, & Axis Gizmo | `aru.renderer:render3d.*` (+ dukungan Depth Buffer di `aru.core:graphics.*`) | Scene 3D ringan/*stylized* dengan depth testing tanpa z-fighting, infinite 3D floor grid, & axis gizmo terintegrasi di *Viewport Slot* Editor, 0 validation errors | Berikutnya |
 | **Phase 7** | `aru.engine` (*Step-Loop*, Scene, *Visual Behavior*, *In-Engine Micro-Editors*) & Multi-Target (Linux + Web/WebGPU Profile) | `aru.engine:*`, backend Linux, profil Web/WASM + WebGPU | Demo game mini end-to-end dengan *micro-editor*, *step-loop*, & kesiapan profil Linux / WebGPU | Belum dimulai |
 
 ---
@@ -189,14 +190,32 @@ Roadmap ini disusun untuk membangun **Arunimesta Engine** (2D/3D ringan/*stylize
 
 ---
 
-### Phase 6 — Modular 2D/3D Renderer Non-AAA & *Graphics Inspector* via UI — Berikutnya
-- **Partisi Modul:**
-  - `aru.renderer:render2d.*` — `Texture2D`, `Camera2D`, `SpriteBatch`, descriptor indexing / bindless texture array.
-  - `aru.renderer:graph.FrameGraph` — deklarasi pass, resource lifetime, & transisi barrier Sync2 otomatis.
-  - `aru.renderer:render3d.*` — `Camera3D`, mesh ringan, material & pencahayaan 3D *stylized*/indie (prioritas bukan 3D AAA).
-- **Deliverable:** Rendering sprite 2D bertekstur dan scene 3D ringan/*stylized* terintegrasi ke *Viewport Slot* Editor, ditambah **pembuktian *Progressive Disclosure***: membuka, menginspeksi, dan merombak pass grafis langsung dari **Systems Mode** (*Render Graph Inspector* + *memory budget*).
-- **Verifikasi:** Stress test sprite 2D & scene 3D ringan tanpa z-fighting, perubahan pass dari UI tervalidasi aman, 0 Vulkan validation errors.
-- **Evaluasi Dependensi:** Loader gambar ringan (mis. `stb_image`) dan loader model 3D (mis. `cgltf` / `fastgltf`) atas persetujuan user.
+### Phase 6A — `aru.renderer` (*Live Render Graph*, `Camera2D`, `Texture2D` + `stb_image`, & 2D `SpriteBatch`) — Selesai
+- **Partisi Modul & Shader:**
+  - Primary module **`aru.renderer`** (target **`aru_renderer`**, diekspor ulang oleh facade **`aru`**; **0 byte** `aru_ui`, `aru_editor_lib`, & `stb_truetype` di dalam `aru`).
+  - `aru.renderer:graph.RenderGraph` (`namespace aru::renderer`) — *live pass registry* (`RenderPassId`, `RenderPassKind`, `RenderPassDesc`, `RenderPassInfo`, `RenderGraph`) dan agregasi `totalDrawCalls()`/`totalPrimitives()` khusus pass aktif.
+  - `aru.renderer:render2d.Camera2D` (`namespace aru::render2d`) — kamera ortografis Vulkan 2D *trivially copyable* (`safeZoom()`, `viewMatrix()`, `projectionMatrix()`, `viewProjectionMatrix()`, `screenToWorld()`/`worldToScreen()`, `pan()`, `panByScreenDelta()`, `zoomAt()`).
+  - `aru.renderer:render2d.Texture2D` (`namespace aru::render2d`) — `DecodedImage`, `Texture2D`, `decodeImageFile()`, `decodeImageMemory()`, `makeCheckerboardImage()`, `createTexture2D()`, `loadTexture2D()`, `destroyTexture2D()` dengan `stb_image.h` terisolasi penuh di `engine/sources/renderer/stb_image_impl.cpp` (`-w`/`/w`, `stbi_set_flip_vertically_on_load(0)`).
+  - `aru.renderer:render2d.SpriteBatch` (`namespace aru::render2d`) — *pinned data class* + `handle::SpriteBatch`, layout GPU `80 byte` (`GpuSpriteInstance` + `PushConstants` kolom vektor eksplisit cocok dengan [shaders/sprite2d.slang](../shaders/sprite2d.slang)), *dynamic buffer growth*, *stable sort* berdasarkan `sortLayer`, dan emisi **1 GPU draw call**.
+- **Integrasi Editor & Build:**
+  - Root [CMakeLists.txt](../CMakeLists.txt) menyatukan `FetchContent(stb)` tunggal untuk `stb_image` (`aru_renderer`) dan `stb_truetype` (`aru_editor`); **0 byte** `stb_image`/`stb_truetype` di `aru_core` & `aru_ui`.
+  - `aru.editor` & `apps/editor` mengintegrasikan **3 pass live** (`Sprite2DPass`, `TrianglePass`, `UiComposite`), `cmdSetPassEnabled = 8u` Undo/Redo, panel kiri `Systems` (`[ON]`/`[OFF]`), toggle `Pass Enabled`, pewarnaan/peredupan node `Render Graph`, interaksi `Camera2D` pan/zoom & `Scene -> Reset Camera2D`, slider `Sprites` (`1..1024`), showcase `assets/icon.png` (`hasIconTexture`), serta pembacaan `GPU Draws` live dari `renderGraph.totalDrawCalls()`.
+- **Deliverable:** Dokumentasi [docs/api/renderer.md](api/renderer.md), unit test [tests/renderer_tests.cpp](../tests/renderer_tests.cpp) (`aru_renderer_tests`), serta pembaruan [docs/api/editor.md](api/editor.md) dan [docs/building.md](building.md).
+- **Verifikasi:**
+  - Build Debug & Release hijau (**0 error, 0 warning**).
+  - **7/7 CTest suites, 52/52 unit tests PASS** (`base` 8/8, `windowing` 8/8, `graphics` 14/14, `math` 5/5, `renderer` 4/4, `ui` 10/10, `editor` 3/3).
+  - `aru_renderer_tests`: **1.024 sprite dalam 1 GPU draw call** (pertumbuhan dinamis buffer `256 → 1024`), **0 Vulkan validation errors & warnings**, **0 leaks**.
+  - `aru_editor.exe --smoke`: exit **`0`** (**`frames=10, spriteCountTarget=1024, hasIconTexture=true, font=TTF, totalDrawCalls=3`**), **0 Vulkan validation errors & warnings**, **0 leaks**.
+
+---
+
+### Phase 6B — Depth Buffer, Stylized 3D Renderer (`render3d.*`), Infinite 3D Floor Grid, & Axis Gizmo — Berikutnya
+- **Ruang Lingkup:**
+  - Dukungan **Depth Buffer** (attachment depth, depth testing & write state) pada RHI `aru.core:graphics.*`.
+  - Partisi **`aru.renderer:render3d.*`** — `Camera3D`, mesh ringan, material & pencahayaan 3D *stylized*/indie (prioritas non-AAA).
+  - **Infinite 3D Floor Grid** (shader grid prosedural anti-aliased) dan **Axis Gizmo** (`X`/`Y`/`Z`) terintegrasi di *Viewport Slot* Editor dan terdaftar sebagai pass live di `RenderGraph`.
+- **Verifikasi:** Scene 3D ringan/*stylized* dengan depth testing tanpa z-fighting, perubahan pass dari UI tervalidasi aman, 0 Vulkan validation errors & 0 leaks.
+- **Evaluasi Dependensi:** Loader model 3D ringan (mis. `cgltf` / `fastgltf`) hanya ditambahkan setelah evaluasi dan persetujuan eksplisit pemilik proyek.
 
 ---
 

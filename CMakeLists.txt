@@ -64,6 +64,15 @@ elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     )
 endif()
 
+include(FetchContent)
+FetchContent_Declare(
+    stb
+    GIT_REPOSITORY https://github.com/nothings/stb.git
+    GIT_TAG        master
+    GIT_SHALLOW    TRUE
+)
+FetchContent_MakeAvailable(stb)
+
 add_subdirectory("engine")
 add_subdirectory("shaders")
 

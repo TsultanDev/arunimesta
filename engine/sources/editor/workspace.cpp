@@ -1,6 +1,8 @@
 module;
+#include <algorithm>
 #include <array>
 #include <cctype>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -13,6 +15,7 @@ module;
 module aru.editor;
 
 import aru.core;
+import aru.renderer;
 import aru.ui;
 import :Types;
 import :Workspace;
@@ -25,6 +28,12 @@ namespace aru::editor {
         struct ValueTransition {
             T oldValue{};
             T newValue{};
+        };
+
+        struct PassEnabledTransition {
+            aru::renderer::RenderPassId passId{aru::renderer::invalidRenderPassId};
+            bool                        oldEnabled{true};
+            bool                        newEnabled{true};
         };
 
         [[nodiscard]] constexpr std::string_view refreshHintName(aru::ui::FrameRefreshHint hint) noexcept {
@@ -293,6 +302,44 @@ namespace aru::editor {
             return {};
         }
 
+        [[nodiscard]] aru::base::Result<void> applyPassEnabled(void* userState, const aru::ui::CommandPayload& payload) {
+            const auto stateRes = validateState<PassEnabledTransition>(userState);
+            if (!stateRes.has_value()) {
+                return std::unexpected(stateRes.error());
+            }
+            const auto data = aru::ui::unpackCommandPayload<PassEnabledTransition>(payload);
+            if (!data.has_value()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Invalid pass enabled command payload.");
+            }
+            EditorWorkspaceState& state = *stateRes.value();
+            if (!state.renderGraph.setPassEnabled(data->passId, data->newEnabled)) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Render pass not found.");
+            }
+            const aru::renderer::RenderPassInfo* pass = state.renderGraph.findPass(data->passId);
+            const std::string_view               name = (pass != nullptr) ? std::string_view{pass->name} : std::string_view{"<unknown>"};
+            appendConsoleLog(state, std::format("[Editor] Pass '{}' -> {}", name, data->newEnabled ? "ON" : "OFF"));
+            return {};
+        }
+
+        [[nodiscard]] aru::base::Result<void> undoPassEnabled(void* userState, const aru::ui::CommandPayload& payload) {
+            const auto stateRes = validateState<PassEnabledTransition>(userState);
+            if (!stateRes.has_value()) {
+                return std::unexpected(stateRes.error());
+            }
+            const auto data = aru::ui::unpackCommandPayload<PassEnabledTransition>(payload);
+            if (!data.has_value()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Invalid pass enabled command payload.");
+            }
+            EditorWorkspaceState& state = *stateRes.value();
+            if (!state.renderGraph.setPassEnabled(data->passId, data->oldEnabled)) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Render pass not found.");
+            }
+            const aru::renderer::RenderPassInfo* pass = state.renderGraph.findPass(data->passId);
+            const std::string_view               name = (pass != nullptr) ? std::string_view{pass->name} : std::string_view{"<unknown>"};
+            appendConsoleLog(state, std::format("[Undo] Pass '{}' -> {}", name, data->oldEnabled ? "ON" : "OFF"));
+            return {};
+        }
+
         void buildNodeChain(
             aru::ui::handle::UiContext&   ui,
             std::string_view              canvasId,
@@ -329,6 +376,47 @@ namespace aru::editor {
             aru::ui::endGraphCanvas(ui);
         }
 
+        void buildRenderGraphChain(
+            aru::ui::handle::UiContext& ui,
+            EditorWorkspaceState&       state
+        ) {
+            constexpr aru::math::Vec2  nodeSize{160.0f, 64.0f};
+            const aru::ui::ThemeTokens theme  = ui.theme();
+            const auto                 passes = state.renderGraph.passes();
+            aru::ui::beginGraphCanvas(ui, "RenderGraphCanvas");
+            for (size_t i = 0u; i + 1u < state.renderGraphNodes.size(); ++i) {
+                const aru::math::Vec2 fromPos{state.renderGraphNodes[i].position.x + nodeSize.x, state.renderGraphNodes[i].position.y + nodeSize.y * 0.5f};
+                const aru::math::Vec2 toPos{state.renderGraphNodes[i + 1u].position.x, state.renderGraphNodes[i + 1u].position.y + nodeSize.y * 0.5f};
+                aru::ui::graphEdge(ui, fromPos, toPos);
+            }
+            for (size_t i = 0u; i < state.renderGraphNodes.size(); ++i) {
+                EditorGraphNode&                     node    = state.renderGraphNodes[i];
+                const aru::renderer::RenderPassInfo* pass    = (i < passes.size()) ? &passes[i] : state.renderGraph.findPassByName(node.title);
+                const bool                           enabled = (pass == nullptr) || pass->enabled;
+                const bool                           isFirst = (i == 0u);
+                const bool                           isLast  = (i + 1u == state.renderGraphNodes.size());
+
+                aru::ui::GraphNodeDesc nodeDesc{};
+                nodeDesc.useCustomHeaderColor = true;
+                nodeDesc.hasInputPort         = !isFirst;
+                nodeDesc.hasOutputPort        = !isLast;
+                if (!enabled) {
+                    nodeDesc.headerColor = theme.borderStrong;
+                }
+                else if (isFirst) {
+                    nodeDesc.headerColor = theme.accentSecondary;
+                }
+                else if (isLast) {
+                    nodeDesc.headerColor = theme.accentWarm;
+                }
+                else {
+                    nodeDesc.headerColor = theme.accentPrimary;
+                }
+                static_cast<void>(aru::ui::graphNode(ui, node.id, node.title, node.position, nodeSize, nodeDesc));
+            }
+            aru::ui::endGraphCanvas(ui);
+        }
+
         void buildAssetList(aru::ui::handle::UiContext& ui) {
             aru::ui::label(ui, "shaders/triangle.slang  [Vertex + Fragment]");
             aru::ui::label(ui, "shaders/ui.slang        [SDF + Bindless]");
@@ -337,14 +425,15 @@ namespace aru::editor {
     }
 
     aru::base::Result<void> initEditorWorkspace(EditorWorkspaceState& state) {
-        const std::array<aru::ui::CommandHandler, 7> handlers{
+        const std::array<aru::ui::CommandHandler, 8> handlers{
             aru::ui::CommandHandler{.typeId = cmdSetLayerMode, .apply = &applyLayerMode, .undo = &undoLayerMode, .userState = &state},
             aru::ui::CommandHandler{.typeId = cmdSetTargetProfile, .apply = &applyTargetProfile, .undo = &undoTargetProfile, .userState = &state},
             aru::ui::CommandHandler{.typeId = cmdSetPlaying, .apply = &applyPlaying, .undo = &undoPlaying, .userState = &state},
             aru::ui::CommandHandler{.typeId = cmdSetTriangleSpeed, .apply = &applyTriangleSpeed, .undo = &undoTriangleSpeed, .userState = &state},
             aru::ui::CommandHandler{.typeId = cmdSetTriangleScale, .apply = &applyTriangleScale, .undo = &undoTriangleScale, .userState = &state},
             aru::ui::CommandHandler{.typeId = cmdSetDarkTheme, .apply = &applyDarkTheme, .undo = &undoDarkTheme, .userState = &state},
-            aru::ui::CommandHandler{.typeId = cmdSetWireframe, .apply = &applyWireframe, .undo = &undoWireframe, .userState = &state}
+            aru::ui::CommandHandler{.typeId = cmdSetWireframe, .apply = &applyWireframe, .undo = &undoWireframe, .userState = &state},
+            aru::ui::CommandHandler{.typeId = cmdSetPassEnabled, .apply = &applyPassEnabled, .undo = &undoPassEnabled, .userState = &state}
         };
 
         for (const aru::ui::CommandHandler& handler : handlers) {
@@ -353,19 +442,43 @@ namespace aru::editor {
             }
         }
 
+        state.renderGraph.clear();
+        state.sprite2dPassId = state.renderGraph.addPass(aru::renderer::RenderPassDesc{
+            .name       = "Sprite2DPass",
+            .kind       = aru::renderer::RenderPassKind::Scene2D,
+            .enabled    = true,
+            .vulkanOnly = false,
+            .clearColor = {0.06f, 0.08f, 0.12f, 1.0f}
+        });
+        state.trianglePassId = state.renderGraph.addPass(aru::renderer::RenderPassDesc{
+            .name       = "TrianglePass",
+            .kind       = aru::renderer::RenderPassKind::Custom,
+            .enabled    = true,
+            .vulkanOnly = false,
+            .clearColor = {0.06f, 0.08f, 0.12f, 1.0f}
+        });
+        state.uiPassId = state.renderGraph.addPass(aru::renderer::RenderPassDesc{
+            .name       = "UiComposite",
+            .kind       = aru::renderer::RenderPassKind::UiOverlay,
+            .enabled    = true,
+            .vulkanOnly = false,
+            .clearColor = {0.0f, 0.0f, 0.0f, 1.0f}
+        });
+        state.selectedPassIndex = 0u;
+
         state.behaviorNodes.clear();
         state.behaviorNodes.push_back(EditorGraphNode{.id = "behavior_play", .title = "When: Play", .position = {24.0f, 14.0f}});
         state.behaviorNodes.push_back(EditorGraphNode{.id = "behavior_rotate", .title = "Rotate Triangle", .position = {244.0f, 10.0f}});
         state.behaviorNodes.push_back(EditorGraphNode{.id = "behavior_tint", .title = "Tint RGB", .position = {464.0f, 20.0f}});
 
         state.renderGraphNodes.clear();
-        state.renderGraphNodes.push_back(EditorGraphNode{.id = "rg_triangle", .title = "TrianglePass", .position = {24.0f, 14.0f}});
-        state.renderGraphNodes.push_back(EditorGraphNode{.id = "rg_ui", .title = "UiComposite", .position = {244.0f, 14.0f}});
-        state.renderGraphNodes.push_back(EditorGraphNode{.id = "rg_swapchain", .title = "Swapchain", .position = {464.0f, 14.0f}});
+        state.renderGraphNodes.push_back(EditorGraphNode{.id = "rg_sprite2d", .title = "Sprite2DPass", .position = {24.0f, 14.0f}});
+        state.renderGraphNodes.push_back(EditorGraphNode{.id = "rg_triangle", .title = "TrianglePass", .position = {244.0f, 14.0f}});
+        state.renderGraphNodes.push_back(EditorGraphNode{.id = "rg_ui", .title = "UiComposite", .position = {464.0f, 14.0f}});
 
         state.consoleLogs.clear();
         appendConsoleLog(state, "[Editor] Workspace initialized (Creator / Portable)");
-        appendConsoleLog(state, "[Shaders] Ready: triangle.slang, ui.slang");
+        appendConsoleLog(state, "[Shaders] Ready: triangle.slang, sprite2d.slang, ui.slang");
         return {};
     }
 
@@ -453,6 +566,26 @@ namespace aru::editor {
         });
     }
 
+    aru::base::Result<void> setPassEnabled(EditorWorkspaceState& state, aru::renderer::RenderPassId passId, bool enabled) {
+        const aru::renderer::RenderPassInfo* pass = state.renderGraph.findPass(passId);
+        if (pass == nullptr) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Render pass not found.");
+        }
+        if (pass->enabled == enabled) {
+            return {};
+        }
+        const PassEnabledTransition transition{
+            .passId     = passId,
+            .oldEnabled = pass->enabled,
+            .newEnabled = enabled
+        };
+        return state.commandHistory.execute(aru::ui::Command{
+            .typeId  = cmdSetPassEnabled,
+            .label   = "SetPassEnabled",
+            .payload = aru::ui::packCommandPayload(transition)
+        });
+    }
+
     EditorBuildResult buildEditorWorkspace(
         aru::ui::handle::UiContext& ui,
         EditorWorkspaceState&       state,
@@ -503,6 +636,12 @@ namespace aru::editor {
             if (aru::ui::menuItem(ui, "Toggle Grid")) {
                 state.gridEnabled = !state.gridEnabled;
                 appendConsoleLog(state, state.gridEnabled ? "[Scene] Grid -> ON" : "[Scene] Grid -> OFF");
+            }
+            if (aru::ui::menuItem(ui, "Reset Camera2D")) {
+                state.camera2D.position        = {0.0f, 0.0f};
+                state.camera2D.zoom            = 1.0f;
+                state.camera2D.rotationRadians = 0.0f;
+                appendConsoleLog(state, "[Scene] Camera2D reset");
             }
             aru::ui::endMenu(ui);
         }
@@ -648,63 +787,106 @@ namespace aru::editor {
 
         constexpr std::array<std::string_view, 3> creatorItems{"Triangle", "Camera", "Light"};
         constexpr std::array<std::string_view, 3> builderItems{"SceneRoot", "TriangleNode", "UiOverlay"};
-        constexpr std::array<std::string_view, 4> systemsItems{"TrianglePass", "UiComposite", "SwapchainTarget", "FontAtlas"};
 
-        std::span<const std::string_view> activeItems{};
-        if (state.layerMode == EditorLayerMode::Creator) {
-            aru::ui::label(ui, "Objects / Scene");
-            activeItems = creatorItems;
-        }
-        else if (state.layerMode == EditorLayerMode::Builder) {
-            aru::ui::label(ui, "Hierarchy");
-            activeItems = builderItems;
+        if (state.layerMode == EditorLayerMode::Systems) {
+            aru::ui::label(ui, "Passes & Resources");
+            static_cast<void>(aru::ui::searchBox(ui, "SceneSearch", "Search passes...", state.sceneSearchFilter));
+
+            const auto passes = state.renderGraph.passes();
+            for (uint32_t i = 0u; i < static_cast<uint32_t>(passes.size()); ++i) {
+                const aru::renderer::RenderPassInfo& pass         = passes[i];
+                const std::string                    displayLabel = std::format("{} [{}]", pass.name, pass.enabled ? "ON" : "OFF");
+                if (!containsCaseInsensitive(displayLabel, state.sceneSearchFilter)) {
+                    continue;
+                }
+                const std::string scopeId = std::format("PassRow{}", i);
+                ui.pushId(scopeId);
+                aru::ui::beginPanel(ui, "Row", aru::ui::PanelDesc{
+                    .direction      = aru::ui::LayoutDirection::Row,
+                    .width          = aru::ui::SizeSpec::fill(),
+                    .height         = aru::ui::SizeSpec::fixed(32.0f),
+                    .padding        = {},
+                    .gap            = 4.0f,
+                    .drawBackground = false,
+                    .drawBorder     = false,
+                    .elevated       = false
+                });
+                const bool isSelected = (state.selectedPassIndex == i);
+                if (aru::ui::button(ui, displayLabel, aru::ui::ButtonDesc{
+                        .selected  = isSelected,
+                        .tone      = isSelected ? aru::ui::ButtonTone::Primary : aru::ui::ButtonTone::Default,
+                        .width     = aru::ui::SizeSpec::fill(),
+                        .alignLeft = true
+                    }).clicked) {
+                    state.selectedPassIndex = i;
+                }
+                if (aru::ui::button(ui, pass.enabled ? "[o]" : "[-]", aru::ui::ButtonDesc{
+                        .selected  = false,
+                        .tone      = aru::ui::ButtonTone::Ghost,
+                        .width     = aru::ui::SizeSpec::fixed(32.0f),
+                        .alignLeft = true
+                    }).clicked) {
+                    static_cast<void>(setPassEnabled(state, pass.id, !pass.enabled));
+                }
+                aru::ui::endPanel(ui);
+                ui.popId();
+            }
+            aru::ui::spacer(ui, aru::ui::SizeSpec::fixed(1.0f), aru::ui::SizeSpec::fill());
+            aru::ui::label(ui, std::format("Selected idx: {}", state.selectedPassIndex));
         }
         else {
-            aru::ui::label(ui, "Passes & Resources");
-            activeItems = systemsItems;
-        }
+            std::span<const std::string_view> activeItems{};
+            if (state.layerMode == EditorLayerMode::Creator) {
+                aru::ui::label(ui, "Objects / Scene");
+                activeItems = creatorItems;
+            }
+            else {
+                aru::ui::label(ui, "Hierarchy");
+                activeItems = builderItems;
+            }
 
-        static_cast<void>(aru::ui::searchBox(ui, "SceneSearch", "Search scene...", state.sceneSearchFilter));
+            static_cast<void>(aru::ui::searchBox(ui, "SceneSearch", "Search scene...", state.sceneSearchFilter));
 
-        constexpr std::array<std::string_view, 4> rowScopes{"ItemRow0", "ItemRow1", "ItemRow2", "ItemRow3"};
-        for (uint32_t i = 0u; i < static_cast<uint32_t>(activeItems.size()); ++i) {
-            const std::string_view itemName = activeItems[i];
-            if (!containsCaseInsensitive(itemName, state.sceneSearchFilter)) {
-                continue;
+            constexpr std::array<std::string_view, 4> rowScopes{"ItemRow0", "ItemRow1", "ItemRow2", "ItemRow3"};
+            for (uint32_t i = 0u; i < static_cast<uint32_t>(activeItems.size()); ++i) {
+                const std::string_view itemName = activeItems[i];
+                if (!containsCaseInsensitive(itemName, state.sceneSearchFilter)) {
+                    continue;
+                }
+                ui.pushId(rowScopes[i]);
+                aru::ui::beginPanel(ui, "Row", aru::ui::PanelDesc{
+                    .direction      = aru::ui::LayoutDirection::Row,
+                    .width          = aru::ui::SizeSpec::fill(),
+                    .height         = aru::ui::SizeSpec::fixed(32.0f),
+                    .padding        = {},
+                    .gap            = 4.0f,
+                    .drawBackground = false,
+                    .drawBorder     = false,
+                    .elevated       = false
+                });
+                const bool isSelected = (state.selectedItemIndex == i);
+                if (aru::ui::button(ui, itemName, aru::ui::ButtonDesc{
+                        .selected  = isSelected,
+                        .tone      = isSelected ? aru::ui::ButtonTone::Primary : aru::ui::ButtonTone::Default,
+                        .width     = aru::ui::SizeSpec::fill(),
+                        .alignLeft = true
+                    }).clicked) {
+                    state.selectedItemIndex = i;
+                }
+                if (aru::ui::button(ui, state.itemVisible[i] ? "[o]" : "[-]", aru::ui::ButtonDesc{
+                        .selected  = false,
+                        .tone      = aru::ui::ButtonTone::Ghost,
+                        .width     = aru::ui::SizeSpec::fixed(32.0f),
+                        .alignLeft = true
+                    }).clicked) {
+                    state.itemVisible[i] = !state.itemVisible[i];
+                }
+                aru::ui::endPanel(ui);
+                ui.popId();
             }
-            ui.pushId(rowScopes[i]);
-            aru::ui::beginPanel(ui, "Row", aru::ui::PanelDesc{
-                .direction      = aru::ui::LayoutDirection::Row,
-                .width          = aru::ui::SizeSpec::fill(),
-                .height         = aru::ui::SizeSpec::fixed(32.0f),
-                .padding        = {},
-                .gap            = 4.0f,
-                .drawBackground = false,
-                .drawBorder     = false,
-                .elevated       = false
-            });
-            const bool isSelected = (state.selectedItemIndex == i);
-            if (aru::ui::button(ui, itemName, aru::ui::ButtonDesc{
-                    .selected  = isSelected,
-                    .tone      = isSelected ? aru::ui::ButtonTone::Primary : aru::ui::ButtonTone::Default,
-                    .width     = aru::ui::SizeSpec::fill(),
-                    .alignLeft = true
-                }).clicked) {
-                state.selectedItemIndex = i;
-            }
-            if (aru::ui::button(ui, state.itemVisible[i] ? "[o]" : "[-]", aru::ui::ButtonDesc{
-                    .selected  = false,
-                    .tone      = aru::ui::ButtonTone::Ghost,
-                    .width     = aru::ui::SizeSpec::fixed(32.0f),
-                    .alignLeft = true
-                }).clicked) {
-                state.itemVisible[i] = !state.itemVisible[i];
-            }
-            aru::ui::endPanel(ui);
-            ui.popId();
+            aru::ui::spacer(ui, aru::ui::SizeSpec::fixed(1.0f), aru::ui::SizeSpec::fill());
+            aru::ui::label(ui, std::format("Selected idx: {}", state.selectedItemIndex));
         }
-        aru::ui::spacer(ui, aru::ui::SizeSpec::fixed(1.0f), aru::ui::SizeSpec::fill());
-        aru::ui::label(ui, std::format("Selected idx: {}", state.selectedItemIndex));
         aru::ui::endPanel(ui);
 
         static_cast<void>(aru::ui::splitter(ui, "LeftSplitter", aru::ui::LayoutDirection::Row, state.leftSplitRatio, 0.12f, 0.40f));
@@ -730,7 +912,7 @@ namespace aru::editor {
             .drawBorder     = true,
             .elevated       = false
         });
-        aru::ui::label(ui, std::format("Perspective | Lit | Shaded | Grid [{}] | Camera: 1.0x", state.gridEnabled ? "On" : "Off"));
+        aru::ui::label(ui, std::format("2D/Triangle | Zoom: {:.2f}x | Grid [{}] | Sprites: {}", state.camera2D.safeZoom(), state.gridEnabled ? "On" : "Off", state.spriteCountTarget));
         aru::ui::endPanel(ui);
 
         result.viewport = aru::ui::viewportSlot(ui, "MainViewport", viewportTextureId, aru::ui::SizeSpec::fill(), aru::ui::SizeSpec::fill());
@@ -764,10 +946,28 @@ namespace aru::editor {
             if (aru::ui::collapsingHeader(ui, "Transform & Parameters", state.secTransformOpen)) {
                 static_cast<void>(aru::ui::sliderFloatRow(ui, "Speed", state.triangleSpeed, 0.0f, 3.0f, std::format("{:.2f}x", state.triangleSpeed)));
                 static_cast<void>(aru::ui::sliderFloatRow(ui, "Scale", state.triangleScale, 0.25f, 2.0f, std::format("{:.2f}x", state.triangleScale)));
+                float spriteCountF = static_cast<float>(state.spriteCountTarget);
+                if (aru::ui::sliderFloatRow(ui, "Sprites", spriteCountF, 1.0f, 1024.0f, std::format("{}", state.spriteCountTarget))) {
+                    state.spriteCountTarget = static_cast<uint32_t>(std::clamp(std::lround(spriteCountF), 1l, 1024l));
+                }
+                aru::ui::label(ui, std::format("Camera2D Zoom: {:.2f}x", state.camera2D.safeZoom()));
             }
 
             if (state.layerMode == EditorLayerMode::Systems) {
                 if (aru::ui::collapsingHeader(ui, "Graphics Pass", state.secGraphicsOpen)) {
+                    const auto passes = state.renderGraph.passes();
+                    if (!passes.empty()) {
+                        const size_t                         safeIdx = (state.selectedPassIndex < passes.size()) ? static_cast<size_t>(state.selectedPassIndex) : 0u;
+                        const aru::renderer::RenderPassInfo& pass    = passes[safeIdx];
+                        aru::ui::label(ui, std::format("Pass: {}", pass.name));
+                        aru::ui::label(ui, std::format("Kind: {}", aru::renderer::renderPassKindName(pass.kind)));
+                        aru::ui::label(ui, std::format("Draws: {}  Prims: {}", pass.drawCalls, pass.primitives));
+                        bool passEnabledToggle = pass.enabled;
+                        if (aru::ui::toggle(ui, "Pass Enabled", passEnabledToggle)) {
+                            static_cast<void>(setPassEnabled(state, pass.id, passEnabledToggle));
+                        }
+                    }
+
                     bool wireframeToggle = state.wireframePipeline;
                     if (aru::ui::toggle(ui, "Wireframe", wireframeToggle)) {
                         static_cast<void>(setWireframe(state, wireframeToggle));
@@ -848,7 +1048,7 @@ namespace aru::editor {
             constexpr std::array<std::string_view, 2> systemsTabs{"Render Graph", "Memory Budget"};
             static_cast<void>(aru::ui::tabBar(ui, "SystemsTabs", systemsTabs, state.bottomTabIndex));
             if (state.bottomTabIndex == 0u) {
-                buildNodeChain(ui, "RenderGraphCanvas", state.renderGraphNodes);
+                buildRenderGraphChain(ui, state);
             }
             else {
                 const double vramMb = static_cast<double>(stats.vramAllocatedBytes) / (1024.0 * 1024.0);

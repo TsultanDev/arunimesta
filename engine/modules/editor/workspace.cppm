@@ -4,6 +4,7 @@ module;
 export module aru.editor:Workspace;
 
 import aru.core;
+import aru.renderer;
 import aru.ui;
 import :Types;
 
@@ -23,6 +24,7 @@ export namespace aru::editor {
     [[nodiscard]] aru::base::Result<void> setTriangleScale(EditorWorkspaceState& state, float scale);
     [[nodiscard]] aru::base::Result<void> setDarkTheme(EditorWorkspaceState& state, bool dark);
     [[nodiscard]] aru::base::Result<void> setWireframe(EditorWorkspaceState& state, bool wireframe);
+    [[nodiscard]] aru::base::Result<void> setPassEnabled(EditorWorkspaceState& state, aru::renderer::RenderPassId passId, bool enabled);
 
     EditorBuildResult buildEditorWorkspace(
         aru::ui::handle::UiContext& ui,
