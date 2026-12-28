@@ -23,6 +23,8 @@ import aru.engine;
 import aru.ui;
 import aru.editor;
 
+#include "process_launcher.hpp"
+
 namespace {
     inline constexpr uint32_t maxFramesInFlight          = 2u;
     inline constexpr uint32_t initialUiPrimitiveCapacity = 4096u;
@@ -800,38 +802,31 @@ namespace {
         }
     }
 
-    void stepSceneSimulation(aru::editor::EditorWorkspaceState& workspace, float deltaSeconds) noexcept {
-        if (!workspace.playing) {
+    void stepBehaviorSimulation(
+        aru::editor::EditorWorkspaceState& workspace,
+        const aru::windowing::InputState&  input,
+        aru::engine::BehaviorInputState&   inputLatch,
+        float                              deltaSeconds
+    ) noexcept {
+        if (workspace.previewState != aru::editor::PreviewState::Previewing) {
+            inputLatch.clear();
             return;
         }
-        const uint32_t steps = workspace.stepClock.beginFrame(deltaSeconds * workspace.triangleSpeed);
+        inputLatch.latchFromInputState(input);
+        const uint32_t steps = workspace.stepClock.beginFrame(deltaSeconds);
         if (steps == 0u) {
             return;
         }
-        const float                 fixedDt     = workspace.stepClock.fixedDeltaSeconds;
-        const float                 simTime     = static_cast<float>(workspace.stepClock.elapsedSeconds);
-        const aru::engine::EntityId orbitSphere = workspace.scene.findEntityByName("OrbitSphere");
-
-        for (const aru::engine::EntityId entity : workspace.scene.entities()) {
-            const aru::engine::MeshRendererComponent* mesh = workspace.scene.meshRenderers().get(entity);
-            if (mesh == nullptr || mesh->spinSpeed == 0.0f) {
-                continue;
-            }
-            aru::engine::TransformComponent* tr = workspace.scene.transforms().get(entity);
-            if (tr == nullptr) {
-                continue;
-            }
-            if (entity == orbitSphere) {
-                if (workspace.draggingGizmoAxis == 0u) {
-                    const float orbitAngle = simTime * mesh->spinSpeed;
-                    tr->position.x         = std::cos(orbitAngle) * 1.55f;
-                    tr->position.y         = 1.05f + 0.35f * std::sin(simTime * 1.6f);
-                    tr->position.z         = std::sin(orbitAngle) * 1.55f;
-                }
-            }
-            else {
-                tr->rotationEuler.y += mesh->spinSpeed * fixedDt * static_cast<float>(steps);
-            }
+        for (uint32_t s = 0u; s < steps; ++s) {
+            static_cast<void>(aru::engine::evaluateBehaviorStep(
+                workspace.scene,
+                inputLatch,
+                workspace.stepClock.fixedDeltaSeconds,
+                static_cast<float>(workspace.stepClock.elapsedSeconds),
+                workspace.justEnteredPreview
+            ));
+            workspace.justEnteredPreview = false;
+            inputLatch.clearPressed();
         }
     }
 
@@ -1387,11 +1382,12 @@ namespace {
             }
             base::logInfo("Editor", "Smoke icon texture status: hasIconTexture={}", workspace.hasIconTexture);
 
-            std::vector<GpuUiPrimitive> uiPrimitives{};
-            aru::math::Rect             lastViewportBounds{};
-            editor::EditorFrameStats    stats{};
-            bool                        needsRecreate   = false;
-            uint32_t                    framesCompleted = 0u;
+            std::vector<GpuUiPrimitive>     uiPrimitives{};
+            aru::math::Rect                 lastViewportBounds{};
+            editor::EditorFrameStats        stats{};
+            aru::engine::BehaviorInputState previewInputLatch{};
+            bool                            needsRecreate   = false;
+            uint32_t                        framesCompleted = 0u;
 
             const auto runFrames = [&](uint32_t count) -> bool {
                 uint32_t done    = 0u;
@@ -1422,7 +1418,8 @@ namespace {
                     }
 
                     constexpr float dt = 1.0f / 60.0f;
-                    stepSceneSimulation(workspace, dt);
+                    ui.feedEvents(context.events());
+                    stepBehaviorSimulation(workspace, ui.input(), previewInputLatch, dt);
                     const float sceneTime = static_cast<float>(workspace.stepClock.elapsedSeconds);
 
                     if (resources.viewportExtent.width > 0u && resources.viewportExtent.height > 0u) {
@@ -1440,13 +1437,12 @@ namespace {
                     stats.validationWarnings = instance.validationWarningCount();
                     stats.lastHint           = ui.refreshHint();
 
-                    ui.feedEvents(context.events());
                     ui.beginFrame(aru::math::Rect{0.0f, 0.0f, static_cast<float>(swapExt.width), static_cast<float>(swapExt.height)}, dt);
                     const editor::EditorBuildResult built = editor::buildEditorWorkspace(ui, workspace, static_cast<uint64_t>(resources.viewportBindlessIndex), stats);
                     if (built.themeChanged) {
                         applyFontMetrics(ui, fontAtlas);
                     }
-                    if (workspace.playing) {
+                    if (workspace.previewState == editor::PreviewState::Previewing) {
                         ui.requestContinuousRefresh();
                     }
                     ui.endFrame();
@@ -1477,9 +1473,116 @@ namespace {
                 base::logError("Editor", "Expected default viewport dimension to be Mode3D");
                 ok = false;
             }
+            if (workspace.previewState != editor::PreviewState::Editing) {
+                base::logError("Editor", "Expected default previewState to be Editing");
+                ok = false;
+            }
 
-            // 2 frames in Creator mode (Mode3D)
+            // 2 frames in Creator mode (Editing — viewport must remain frozen)
             ok = ok && runFrames(2u);
+            if (ok) {
+                const aru::engine::EntityId            pyramid = workspace.scene.findEntityByName("Pyramid3D");
+                const aru::engine::TransformComponent* pyrTr   = workspace.scene.transforms().get(pyramid);
+                if (pyrTr == nullptr || pyrTr->rotationEuler.y != 0.0f) {
+                    base::logError("Editor", "Expected Pyramid3D rotationEuler.y to remain 0.0f while Editing");
+                    ok = false;
+                }
+            }
+
+            // Preview / Pause / Stop auto-restore verification
+            if (ok) {
+                if (!editor::startPreview(workspace).has_value() || workspace.previewState != editor::PreviewState::Previewing) {
+                    base::logError("Editor", "startPreview failed");
+                    ok = false;
+                }
+                else {
+                    ok = runFrames(4u);
+                }
+            }
+            if (ok) {
+                const aru::engine::EntityId            pyramid = workspace.scene.findEntityByName("Pyramid3D");
+                const aru::engine::TransformComponent* pyrTr   = workspace.scene.transforms().get(pyramid);
+                if (pyrTr == nullptr || pyrTr->rotationEuler.y <= 0.0f) {
+                    base::logError("Editor", "Expected Pyramid3D to rotate during Preview");
+                    ok = false;
+                }
+                else {
+                    const float pausedRotY = pyrTr->rotationEuler.y;
+                    editor::pausePreview(workspace);
+                    if (workspace.previewState != editor::PreviewState::Paused) {
+                        base::logError("Editor", "pausePreview did not transition to Paused");
+                        ok = false;
+                    }
+                    else {
+                        ok = runFrames(1u);
+                    }
+                    if (ok) {
+                        const aru::engine::EntityId            pyrAfterPause = workspace.scene.findEntityByName("Pyramid3D");
+                        const aru::engine::TransformComponent* trAfterPause  = workspace.scene.transforms().get(pyrAfterPause);
+                        if (trAfterPause == nullptr || trAfterPause->rotationEuler.y != pausedRotY) {
+                            base::logError("Editor", "Expected Pyramid3D rotationEuler.y to remain frozen while Paused");
+                            ok = false;
+                        }
+                    }
+                }
+            }
+            if (ok) {
+                if (!editor::stopPreview(workspace).has_value() || workspace.previewState != editor::PreviewState::Editing) {
+                    base::logError("Editor", "stopPreview failed");
+                    ok = false;
+                }
+                else {
+                    const aru::engine::EntityId            pyrRestored = workspace.scene.findEntityByName("Pyramid3D");
+                    const aru::engine::TransformComponent* trRestored  = workspace.scene.transforms().get(pyrRestored);
+                    if (trRestored == nullptr || trRestored->rotationEuler.y != 0.0f) {
+                        base::logError("Editor", "Expected stopPreview to restore Pyramid3D rotationEuler.y to 0.0f");
+                        ok = false;
+                    }
+                }
+            }
+
+            // Exercise BehaviorGraph Undo/Redo (addBehaviorNode, connectBehaviorNodes, removeBehaviorNode)
+            if (ok) {
+                const size_t initialNodeCount = workspace.scene.behaviorGraph().nodeCount();
+                const size_t initialEdgeCount = workspace.scene.behaviorGraph().edgeCount();
+                const auto   triggerRes       = editor::addBehaviorNode(workspace, aru::engine::BehaviorNodeKind::OnTick);
+                const auto   actionRes        = editor::addBehaviorNode(workspace, aru::engine::BehaviorNodeKind::RotateEntity);
+                if (!triggerRes.has_value() || !actionRes.has_value() ||
+                    workspace.scene.behaviorGraph().nodeCount() != initialNodeCount + 2u) {
+                    base::logError("Editor", "addBehaviorNode verification failed");
+                    ok = false;
+                }
+                else {
+                    const uint32_t trigId = triggerRes.value();
+                    const uint32_t actId  = actionRes.value();
+                    const auto     selfRes = editor::connectBehaviorNodes(workspace, trigId, trigId);
+                    const auto     connRes = editor::connectBehaviorNodes(workspace, trigId, actId);
+                    const auto     dupRes  = editor::connectBehaviorNodes(workspace, trigId, actId);
+                    const auto     cycRes  = editor::connectBehaviorNodes(workspace, actId, trigId);
+                    if (selfRes.has_value() || !connRes.has_value() || dupRes.has_value() || cycRes.has_value() ||
+                        workspace.scene.behaviorGraph().edgeCount() != initialEdgeCount + 1u) {
+                        base::logError("Editor", "connectBehaviorNodes validation failed");
+                        ok = false;
+                    }
+                    else {
+                        const auto rmRes   = editor::removeBehaviorNode(workspace, actId);
+                        const auto undoRm  = workspace.commandHistory.undo();
+                        const bool edgeOk  = (workspace.scene.behaviorGraph().edgeCount() == initialEdgeCount + 1u);
+                        const auto undoCon = workspace.commandHistory.undo();
+                        const auto undoAct = workspace.commandHistory.undo();
+                        const auto undoTri = workspace.commandHistory.undo();
+                        if (!rmRes.has_value() || !undoRm.has_value() || !undoRm.value() || !edgeOk ||
+                            !undoCon.has_value() || !undoCon.value() ||
+                            !undoAct.has_value() || !undoAct.value() ||
+                            !undoTri.has_value() || !undoTri.value() ||
+                            workspace.scene.behaviorGraph().nodeCount() != initialNodeCount ||
+                            workspace.scene.behaviorGraph().edgeCount() != initialEdgeCount) {
+                            base::logError("Editor", "BehaviorGraph undo/redo verification failed");
+                            ok = false;
+                        }
+                    }
+                }
+            }
 
             // 2 frames in Builder mode (Mode3D)
             if (ok && !editor::setLayerMode(workspace, editor::EditorLayerMode::Builder).has_value()) {
@@ -1674,12 +1777,14 @@ namespace {
                 const gfx::MemoryStats finalStats = device.memoryStats();
                 base::logInfo(
                     "Editor",
-                    "Phase 7A Editor smoke passed (gpu='{}', dimension={}, font={}, hasIconTexture={}, entities={}, spriteCountTarget={}, frames={}, totalDrawCalls={}, wireframeSupported={}, images={}, samplers={}, pipelines={}, shaders={}, buffers={}, bindless={}, allocations={}, valErrors={}, valWarnings={})",
+                    "Phase 7B Editor smoke passed (gpu='{}', dimension={}, font={}, hasIconTexture={}, entities={}, behaviorNodes={}, behaviorEdges={}, spriteCountTarget={}, frames={}, totalDrawCalls={}, wireframeSupported={}, images={}, samplers={}, pipelines={}, shaders={}, buffers={}, bindless={}, allocations={}, valErrors={}, valWarnings={})",
                     adapterInfo.name,
                     editor::viewportDimensionName(workspace.viewportDimension),
                     fontAtlas.isTtf ? "TTF" : "Bitmap8x16",
                     workspace.hasIconTexture,
                     workspace.scene.entityCount(),
+                    workspace.scene.behaviorGraph().nodeCount(),
+                    workspace.scene.behaviorGraph().edgeCount(),
                     workspace.spriteCountTarget,
                     framesCompleted,
                     workspace.renderGraph.totalDrawCalls(),
@@ -1721,7 +1826,7 @@ namespace {
 
         const base::Flags<win::WindowFlag> windowFlags = win::WindowFlag::Resizable | (win::WindowFlag::Visible | (win::WindowFlag::Centered | base::Flags<win::WindowFlag>{win::WindowFlag::HighDpi}));
         const win::WindowDesc              winDesc{
-            .title  = "Arunimesta Editor — Phase 7A",
+            .title  = "Arunimesta Editor — Phase 7B",
             .extent = win::WindowExtent{.width = 1280u, .height = 720u},
             .flags  = windowFlags
         };
@@ -1747,6 +1852,17 @@ namespace {
             base::logError("Editor", "Failed to initialize editor workspace: {}", initRes.error().format());
             return 1;
         }
+
+        aru::editor_app::RuntimeProcessLauncher runtimeLauncher{};
+        const char*                             tempEnv = std::getenv("TEMP");
+        const std::string                       playTempScenePath = (tempEnv != nullptr && tempEnv[0] != '\0')
+            ? (std::string{tempEnv} + "\\aru_editor_play.arucsn")
+            : std::string{"aru_editor_play.arucsn"};
+        #if defined(ARU_RUNTIME_EXECUTABLE)
+        constexpr std::string_view runtimeExePath = ARU_RUNTIME_EXECUTABLE;
+        #else
+        constexpr std::string_view runtimeExePath = "aru_sandbox.exe";
+        #endif
 
         int exitCode = 0;
         {
@@ -1816,23 +1932,27 @@ namespace {
 
             base::logInfo("Editor", "Interactive editor ready (gpu='{}', hasIconTexture={}, validation={})", adapterInfo.name, workspace.hasIconTexture, instance.isValidationActive());
 
-            std::vector<GpuUiPrimitive> uiPrimitives{};
-            aru::math::Rect             lastViewportBounds{};
-            editor::EditorFrameStats    stats{};
-            bool                        needsRecreate = false;
-            bool                        prevLeftDown  = false;
-            auto                        lastTime      = std::chrono::steady_clock::now();
+            std::vector<GpuUiPrimitive>     uiPrimitives{};
+            aru::math::Rect                 lastViewportBounds{};
+            editor::EditorFrameStats        stats{};
+            aru::engine::BehaviorInputState previewInputLatch{};
+            bool                            needsRecreate = false;
+            bool                            prevLeftDown  = false;
+            auto                            lastTime      = std::chrono::steady_clock::now();
 
             while (!window.shouldClose()) {
                 const auto frameStart = std::chrono::steady_clock::now();
 
-                const uiNs::UiRefreshMode refreshMode = ui.refreshMode();
-                if (refreshMode == uiNs::UiRefreshMode::Auto && !workspace.playing && ui.refreshHint() == uiNs::FrameRefreshHint::Idle) {
+                const uiNs::UiRefreshMode refreshMode        = ui.refreshMode();
+                const bool                activelySimulating = (workspace.previewState == editor::PreviewState::Previewing) || (workspace.draggingGizmoAxis != 0u);
+                if (refreshMode == uiNs::UiRefreshMode::Auto && !activelySimulating && ui.refreshHint() == uiNs::FrameRefreshHint::Idle) {
                     context.waitEvents(250u);
                 }
                 else {
                     context.pollEvents();
                 }
+
+                workspace.runtimeGameRunning = runtimeLauncher.pollRunning();
 
                 if (window.shouldClose()) {
                     break;
@@ -1873,7 +1993,8 @@ namespace {
                 const float deltaSeconds = std::clamp(rawDelta, 0.0f, 0.1f);
                 lastTime                 = now;
 
-                stepSceneSimulation(workspace, deltaSeconds);
+                ui.feedEvents(context.events());
+                stepBehaviorSimulation(workspace, ui.input(), previewInputLatch, deltaSeconds);
                 const float sceneTime = static_cast<float>(workspace.stepClock.elapsedSeconds);
 
                 const gfx::Extent2D swapExt = swapchain.extent();
@@ -1892,7 +2013,6 @@ namespace {
                     workspace.camera3D.viewportSize = vpSize;
                 }
 
-                ui.feedEvents(context.events());
                 ui.beginFrame(aru::math::Rect{0.0f, 0.0f, static_cast<float>(swapExt.width), static_cast<float>(swapExt.height)}, deltaSeconds);
                 const editor::EditorBuildResult built = editor::buildEditorWorkspace(ui, workspace, static_cast<uint64_t>(resources.viewportBindlessIndex), stats);
                 {
@@ -2021,10 +2141,33 @@ namespace {
                 if (built.themeChanged) {
                     applyFontMetrics(ui, fontAtlas);
                 }
+                if (built.requestLaunchRuntime) {
+                    const auto saveRes = aru::engine::saveSceneFile(workspace.scene, playTempScenePath, workspace.sceneName);
+                    if (!saveRes.has_value()) {
+                        base::logError("Editor", "Failed to save temporary play scene '{}': {}", playTempScenePath, saveRes.error().format());
+                    }
+                    else {
+                        const auto launchRes = runtimeLauncher.launch(runtimeExePath, playTempScenePath);
+                        if (!launchRes.has_value()) {
+                            base::logError("Editor", "Failed to launch runtime '{}': {}", runtimeExePath, launchRes.error().format());
+                        }
+                        else {
+                            base::logInfo("Editor", "Launched standalone runtime '{}' --scene '{}'", runtimeExePath, playTempScenePath);
+                        }
+                    }
+                    workspace.runtimeGameRunning = runtimeLauncher.pollRunning();
+                }
+                if (built.requestStopRuntime) {
+                    runtimeLauncher.stop();
+                    std::remove(playTempScenePath.c_str());
+                    workspace.runtimeGameRunning = false;
+                    base::logInfo("Editor", "Stopped standalone runtime");
+                }
                 if (built.requestExit) {
                     window.requestClose();
                 }
-                if (workspace.playing || workspace.draggingGizmoAxis != 0u) {
+                const bool stillSimulating = (workspace.previewState == editor::PreviewState::Previewing) || (workspace.draggingGizmoAxis != 0u);
+                if (stillSimulating) {
                     ui.requestContinuousRefresh();
                 }
                 ui.endFrame();
@@ -2055,6 +2198,8 @@ namespace {
             }
         }
 
+        runtimeLauncher.stop();
+        std::remove(playTempScenePath.c_str());
         static_cast<void>(context.destroyWindow(window.id()));
         return exitCode;
     }

@@ -1605,7 +1605,9 @@ namespace aru::ui {
 
         UiContextAccess::registerFocusable(ui, nodeId);
 
+        bool clicked = false;
         if (hovered && in.isMouseButtonPressed(aru::windowing::MouseButton::Left) && !canvas.nodeClaimedLeftPress) {
+            clicked                     = true;
             canvas.nodeClaimedLeftPress = true;
             state->draggingNodeId       = nodeId;
             state->dragStartMouse       = m;
@@ -1689,6 +1691,18 @@ namespace aru::ui {
         UiContextAccess::appendText(ui, title, titleDraw);
         UiContextAccess::emitDraw(ui, titleDraw);
 
+        if (!desc.subtitle.empty() && screenRect.height > headerH + 8.0f) {
+            DeferredDrawItem subtitleDraw{};
+            subtitleDraw.kind              = DrawPrimitiveKind::TextGlyph;
+            subtitleDraw.clipNodeIndex     = canvas.layoutNodeIndex;
+            subtitleDraw.useExplicitBounds = true;
+            subtitleDraw.explicitBounds    = {screenRect.x, screenRect.y + headerH, screenRect.width, screenRect.height - headerH};
+            subtitleDraw.boundsInset       = aru::math::EdgeInsets::symmetric(theme.space2, 4.0f);
+            subtitleDraw.color             = theme.textSecondary;
+            UiContextAccess::appendText(ui, desc.subtitle, subtitleDraw);
+            UiContextAccess::emitDraw(ui, subtitleDraw);
+        }
+
         const float portDiameter = 10.0f * safeZoom;
         const float portRadius   = portDiameter * 0.5f;
         const float portY        = screenRect.y + screenRect.height * 0.5f - portRadius;
@@ -1723,7 +1737,7 @@ namespace aru::ui {
             emitPortDot(screenRect.right());
         }
 
-        return {screenRect, selected, dragged};
+        return {screenRect, selected, dragged, clicked};
     }
 
     void graphEdge(handle::UiContext& ui, aru::math::Vec2 fromPos, aru::math::Vec2 toPos) {

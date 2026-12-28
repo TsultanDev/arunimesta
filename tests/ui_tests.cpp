@@ -995,6 +995,82 @@ ARU_TEST("ui.CollapsingHeader, SearchBox, SliderFloatRow, DotGrid, and colored G
     buildFrame(mouseUp);
 }
 
+ARU_TEST("ui.graphNode subtitle and clicked edge") {
+    auto ownerResult = createUiContext(darkDefaultTheme());
+    ARU_EXPECT(ownerResult.has_value());
+    if (!ownerResult.has_value()) {
+        return;
+    }
+    UiContextOwner             owner = std::move(ownerResult.value());
+    aru::ui::handle::UiContext ui{*owner};
+
+    const Rect      viewport{0.0f, 0.0f, 800.0f, 600.0f};
+    Vec2            nodePos{120.0f, 90.0f};
+    GraphNodeResult nodeRes{};
+
+    const auto buildFrame = [&](std::span<const Event> events) {
+        ui.feedEvents(events);
+        ui.beginFrame(viewport, 0.016f);
+        beginGraphCanvas(ui, "SubtitleGraph", {.defaultPan = {0.0f, 0.0f}, .defaultZoom = 1.0f});
+        const GraphNodeDesc desc{
+            .headerColor          = Color::fromRgba8(90, 160, 240, 255),
+            .subtitle             = "Pyramid3D | 0.85",
+            .useCustomHeaderColor = true,
+            .hasInputPort         = true,
+            .hasOutputPort        = true
+        };
+        nodeRes = graphNode(ui, "subNode", "RotateEntity", nodePos, {180.0f, 68.0f}, desc);
+        endGraphCanvas(ui);
+        ui.endFrame();
+    };
+
+    // Frame 1: cache canvas rect and verify subtitle TextGlyph is emitted.
+    buildFrame({});
+    bool foundSubtitle = false;
+    for (const UiDrawCommand& cmd : ui.drawCommands()) {
+        if (cmd.kind == DrawPrimitiveKind::TextGlyph &&
+            ui.commandText(cmd).find("Pyramid3D | 0.85") != std::string_view::npos) {
+            foundSubtitle = true;
+            break;
+        }
+    }
+    ARU_EXPECT(foundSubtitle);
+    ARU_EXPECT(!nodeRes.clicked);
+
+    // Click inside node bounds: clicked == true on press frame only.
+    const Vec2 inside = nodeRes.screenRect.center();
+    const std::array<Event, 2> pressInside{{
+        {.type = EventType::MouseMoved, .mouseX = static_cast<int32_t>(inside.x), .mouseY = static_cast<int32_t>(inside.y)},
+        {.type = EventType::MouseButtonDown, .mouseButton = MouseButton::Left}
+    }};
+    buildFrame(pressInside);
+    ARU_EXPECT(nodeRes.clicked);
+
+    // Held frame (no press edge): clicked == false.
+    const std::array<Event, 1> holdInside{{
+        {.type = EventType::MouseMoved, .mouseX = static_cast<int32_t>(inside.x + 1.0f), .mouseY = static_cast<int32_t>(inside.y)}
+    }};
+    buildFrame(holdInside);
+    ARU_EXPECT(!nodeRes.clicked);
+
+    // Release frame: clicked == false.
+    const std::array<Event, 1> releaseLeft{{
+        {.type = EventType::MouseButtonUp, .mouseButton = MouseButton::Left}
+    }};
+    buildFrame(releaseLeft);
+    ARU_EXPECT(!nodeRes.clicked);
+
+    // Click outside node bounds (inside canvas): clicked == false.
+    const std::array<Event, 2> pressOutside{{
+        {.type = EventType::MouseMoved, .mouseX = 650, .mouseY = 480},
+        {.type = EventType::MouseButtonDown, .mouseButton = MouseButton::Left}
+    }};
+    buildFrame(pressOutside);
+    ARU_EXPECT(!nodeRes.clicked);
+    buildFrame(releaseLeft);
+    ARU_EXPECT(!nodeRes.clicked);
+}
+
 int main() {
     return aru::test::runAllTests();
 }

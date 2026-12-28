@@ -22,8 +22,8 @@ Roadmap ini disusun untuk membangun **Arunimesta Engine** (2D/3D ringan/*stylize
 | **Phase 6A** | `aru.renderer` (*Live Render Graph*, `Camera2D`, `Texture2D` + `stb_image`, & 2D `SpriteBatch`) + integrasi *Systems Mode* | `aru.renderer:graph.RenderGraph`, `aru.renderer:render2d.{Camera2D,Texture2D,SpriteBatch}`, `shaders/sprite2d.slang` | Build Debug/Release 0 error/0 warning, **52/52 unit tests PASS** (`renderer` 4/4 — **1.024 sprite dalam 1 GPU draw call**), `aru_editor.exe --smoke` exit `0` (`frames=10`, `font=TTF`, `totalDrawCalls=3`), 0 validation errors/warnings | Selesai |
 | **Phase 6B** | Depth Buffer, Stylized 3D Renderer (`render3d.*`), Infinite 3D Floor Grid, & Axis Gizmo | `aru.renderer:render3d.{Camera3D,Mesh,Renderer3D}`, `shaders/{mesh3d,grid3d,gizmo3d}.slang` (+ dukungan Depth Buffer di `aru.core:graphics.*`) | Build Debug/Release 0 error/0 warning, **56/56 unit tests PASS** (`graphics` 15/15, `renderer` 7/7), 6/6 Slang shaders `spirv-val --target-env vulkan1.3` PASS, `aru_editor.exe --smoke` exit `0` (`dimension=3D`, `frames=14`, `totalDrawCalls=7`, `wireframeSupported=true`), `aru_sandbox.exe --smoke` exit `0`, 0 validation errors/warnings, 0 leaks | Selesai |
 | **Phase 7A** | `aru.engine` Core (*Step-Loop*, Sparse-Set ECS, `.arucsn` Serializer, `AssetRegistry`) + Ray-Picking & Draggable 3D Axis Gizmo | `aru.engine:{App,Scene,Serializer,Asset}`, `aru.editor:ViewportInteraction` (+ `Ray3D`, `screenPointToRay()`, `highlightedAxis`) | Build Debug/Release 0 error/0 warning, **8/8 suites / 63/63 unit tests PASS** (`engine` 4/4, `renderer` 8/8, `editor` 5/5), 6/6 Slang shaders `spirv-val`, `aru_editor.exe --smoke` & `aru_sandbox.exe --smoke` exit 0, 0 validation errors/warnings, 0 leaks, 0 new third-party deps | Selesai |
-| **Phase 7B** | Live *Visual Behavior* runtime & *Node Editor* interaktif | Perluasan `aru.engine` (runtime *node graph*) & `aru.editor` (*Visual Behavior* canvas interaktif) | Graf node terhubung ke aksi ECS live (Play/Stop, Undo/Redo, & serialisasi) | Berikutnya |
-| **Phase 7C** | *In-Engine Micro-Editors* & *Live Shader Hot-Reload* | Ekstensi *micro-editor* (sprite/2D, blockout/material) & watcher hot-reload Slang | Edit aset & reload `.slang` langsung tanpa restart editor | Belum dimulai |
+| **Phase 7B** | Live *Visual Behavior* runtime, *Node Editor* interaktif, & Alur Opsi C Hybrid (`Play Scene` + `Preview/Pause/Stop`) | `aru.engine:Behavior` (+ `evaluateBehaviorStep()`, `.arucsn` perilaku, `std::from_chars`), `aru.ui` (`subtitle`, `clicked`), `aru.editor` (`PreviewState`, `cmdAddBehaviorNode`..`cmdUpdateBehaviorNode`), `apps/editor/process_launcher.hpp`, `docs/app-flow.md` | Build Debug/Release 0 error/0 warning, **8/8 suites / 67/67 unit tests PASS** (`base` 8/8, `windowing` 8/8, `graphics` 15/15, `math` 5/5, `renderer` 8/8, `engine` 6/6, `ui` 11/11, `editor` 6/6), 6/6 Slang shaders `spirv-val`, 8/8 smoke runs (incl. `aru_sandbox.exe --scene --smoke` Phase 7A & 7B + `aru_editor.exe --smoke`) exit 0, 0 validation errors/warnings, 0 leaks, 0 new third-party deps | Selesai |
+| **Phase 7C** | *In-Engine Micro-Editors*, *Live Shader Hot-Reload*, & *(opsional) UI Visual Polish Pass* | Ekstensi *micro-editor* (sprite/2D, blockout/material) & watcher hot-reload Slang | Edit aset & reload `.slang` langsung tanpa restart editor | Berikutnya |
 | **Phase 7D** | Demo Game Mini *End-to-End* & Multi-Target (Linux + Web/WebGPU Profile) | Backend `windowing/linux/`, profil CMake Web/WASM + WebGPU & Slang `WGSL` | Demo game mini di dalam `aru_editor.exe` & pembuktian profil Linux / WebGPU | Belum dimulai |
 
 ---
@@ -252,14 +252,28 @@ Roadmap ini disusun untuk membangun **Arunimesta Engine** (2D/3D ringan/*stylize
 
 ---
 
-### Phase 7B — Live *Visual Behavior* Runtime & Node Editor — Berikutnya
-- **Fokus:** Menghubungkan kanvas *Visual Behavior* di `aru.editor` ke eksekusi runtime *zero-syntax* di atas `aru.engine:Scene` (tanpa `virtual`/`std::function`), mendukung edit/connect/remove node dengan Undo/Redo, Play/Stop deterministik, serta serialisasi graf ke format teks proyek.
-- **Verifikasi:** Unit test graf perilaku *headless* + uji interaktif di `aru_editor.exe` lintas mode `Creator`/`Builder`/`Systems`.
+### Phase 7B — Live *Visual Behavior* Runtime, Node Editor & Alur Opsi C Hybrid — Selesai
+- **Partisi Modul & Fitur Baru:**
+  - **`aru.engine:Behavior`** (`BehaviorNodeKind`, trigger/kind/key helpers, `BehaviorNode`, `BehaviorEdge`, `BehaviorInputState`, `BehaviorGraph` DAG bebas siklus), `Scene::behaviorGraph()`, `evaluateBehaviorStep()` di `scene.cppm`, dan `seedDefaultShowcaseScene()` terbaru (**6 entitas, 7 behavior nodes, 4 edges**).
+  - Perluasan format **`ARUCSN 1`** (`.arucsn`): bagian **`[behavior_node <id>]`** dan **`[behavior_edge]`** (**100% kompatibel mundur** dengan file Phase 7A), plus parsing angka *locale-independent* via **`std::from_chars`** (menggantikan `std::strtof`).
+  - Perluasan **`aru.ui:Widgets`**: `GraphNodeDesc::subtitle` dan `GraphNodeResult::clicked`.
+  - **Alur Aplikasi Opsi 1 (*Flow-First*) + Opsi C (*Hybrid*)** ([docs/app-flow.md](app-flow.md)):
+    - Mode default **`Editing`** dengan viewport **beku** (~0% idle di `Auto` via `waitEvents(250u)`).
+    - **`Play Scene` / `Stop Game`** (`TopBar` & menu `Scene`): menyimpan scene ke `%TEMP%\aru_editor_play.arucsn` dan meluncurkan proses standalone **`aru_sandbox.exe --scene "<path.arucsn>"`** lewat [apps/editor/process_launcher.hpp](../apps/editor/process_launcher.hpp) (`RuntimeProcessLauncher`, **0 byte** tooling, *crash-isolated*).
+    - **`Preview` / `Pause` / `Stop`**: mengeksekusi `BehaviorGraph` live di Editor Viewport dengan snapshot in-memory `.arucsn` dan restore otomatis saat `Stop`.
+    - Perintah *Visual Behavior* live `cmdAddBehaviorNode = 14u`..`cmdUpdateBehaviorNode = 18u` (**17 handler aktif** di `initEditorWorkspace()`), `BehaviorCanvas` interaktif + seksi `Inspector -> Behavior Node`, serta *dirty flag* (`*`).
+- **Deliverable:** Blueprint [docs/app-flow.md](app-flow.md), pembaruan [docs/api/engine.md](api/engine.md), [docs/api/ui.md](api/ui.md), [docs/api/editor.md](api/editor.md), [docs/roadmap.md](roadmap.md), dan [README.md](../README.md); perluasan [tests/engine_tests.cpp](../tests/engine_tests.cpp), [tests/ui_tests.cpp](../tests/ui_tests.cpp), dan [tests/editor_tests.cpp](../tests/editor_tests.cpp).
+- **Verifikasi:**
+  - **0 dependensi pihak ketiga baru** di Phase 7B.
+  - Build Debug & Release: **0 errors, 0 warnings**.
+  - **8/8 CTest suites, 67/67 unit tests PASS** (`base` 8/8, `windowing` 8/8, `graphics` 15/15, `math` 5/5, `renderer` 8/8, `engine` 6/6, `ui` 11/11, `editor` 6/6).
+  - **6/6 Slang shaders** lulus `spirv-val --target-env vulkan1.3`.
+  - **8/8 smoke runs** lulus (termasuk `aru_sandbox.exe --scene --smoke` pada scene Phase 7A & Phase 7B serta `aru_editor.exe --smoke` exit `0` — **`entities=6, behaviorNodes=7, behaviorEdges=4, spriteCountTarget=1024, frames=19, totalDrawCalls=7, wireframeSupported=true`**), **0 validation errors/warnings**, **0 leaks**.
 
 ---
 
-### Phase 7C — *In-Engine Micro-Editors* & *Live Shader Hot-Reload* — Belum dimulai
-- **Fokus:** *In-Engine Asset Micro-Editors* pasang-lepas (sprite/2D, blockout/material 3D, timeline animasi sederhana) serta pemantauan perubahan file `.slang` dengan kompilasi ulang dan pergantian pipeline aman (*deferred destruction* berbasis `TimelineSemaphore`) via `AssetRegistry`.
+### Phase 7C — *In-Engine Micro-Editors* & *Live Shader Hot-Reload* — Berikutnya
+- **Fokus:** *In-Engine Asset Micro-Editors* pasang-lepas (sprite/2D, blockout/material 3D, timeline animasi sederhana), pemantauan perubahan file `.slang` dengan kompilasi ulang dan pergantian pipeline aman (*deferred destruction* berbasis `TimelineSemaphore`) via `AssetRegistry`, serta opsi ***UI Visual Polish Pass*** setelah seluruh alur inti matang.
 - **Verifikasi:** Edit aset & shader `.slang` saat runtime berjalan tanpa restart, **0 Vulkan validation errors** dan **0 leaks**.
 
 ---

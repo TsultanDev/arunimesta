@@ -1,6 +1,6 @@
 # Referensi API UI — `aru.ui` (*Headless Core*)
 
-Dokumen ini adalah referensi API resmi untuk primary module **`aru.ui`** beserta keenam partisinya. Seluruh deklarasi, nilai default, struct, enum, dan signature di bawah mengacu langsung pada implementasi aktual **Phase 5B–5D**.
+Dokumen ini adalah referensi API resmi untuk primary module **`aru.ui`** beserta keenam partisinya. Seluruh deklarasi, nilai default, struct, enum, dan signature di bawah mengacu langsung pada implementasi aktual **Phase 5B–7B**.
 
 > **Isolasi Tooling & Konvensi Utama:**
 > - Primary module adalah **`aru.ui`** dengan namespace **`aru::ui`**, dan target CMake **`aru_ui`**.
@@ -553,16 +553,18 @@ struct GraphCanvasDesc {
 };
 
 struct GraphNodeDesc {
-    Color headerColor{};
-    bool  useCustomHeaderColor{false};
-    bool  hasInputPort{true};
-    bool  hasOutputPort{true};
+    Color            headerColor{};
+    std::string_view subtitle{};
+    bool             useCustomHeaderColor{false};
+    bool             hasInputPort{true};
+    bool             hasOutputPort{true};
 };
 
 struct GraphNodeResult {
     aru::math::Rect screenRect{};
     bool            selected{false};
     bool            dragged{false};
+    bool            clicked{false};
 };
 ```
 
@@ -642,7 +644,7 @@ void endGraphCanvas(handle::UiContext& ui);
   - `beginGraphCanvas` memancarkan primitif latar **`DrawPrimitiveKind::DotGrid`** (`p0 = state.pan`, `p1 = {20.0f * state.zoom, 1.25f}`, `color = theme.borderSubtle`).
   - *Zoom* via scroll wheel di-*clamp* ke `[0.25f, 4.0f]`.
   - *Pan* dengan drag tombol mouse tengah/kanan, atau drag tombol kiri pada area kosong canvas (`nodeClaimedLeftPress == false`).
-  - `graphNode` memiliki overload `GraphNodeDesc` untuk header berwarna (`headerColor` / `useCustomHeaderColor`, default `theme.accentPrimary`) setinggi `26px * safeZoom` serta titik port bundar input/output (`hasInputPort`, `hasOutputPort`). Node mengklaim klik kiri terlebih dahulu untuk menggeser `position` dalam koordinat dunia canvas (dibagi `safeZoom`) dan menghormati blokir area `openMenuRect`.
+  - `graphNode` memiliki overload `GraphNodeDesc` untuk header berwarna (`headerColor` / `useCustomHeaderColor`, default `theme.accentPrimary`) setinggi `26px * safeZoom`, teks sekunder opsional **`subtitle`** di bawah header (`theme.textSecondary`, dirender bila `screenRect.height > headerH + 8.0f`), serta titik port bundar input/output (`hasInputPort`, `hasOutputPort`). Node mengklaim klik kiri terlebih dahulu (mengembalikan **`clicked = true`** pada frame *mouse press* tersebut), menggeser `position` dalam koordinat dunia canvas (dibagi `safeZoom`), dan menghormati blokir area `openMenuRect`.
   - `graphEdge` memancarkan primitif `DrawPrimitiveKind::BezierEdge` dengan titik kontrol kubik horizontal di antara `fromPos` dan `toPos`.
 
 ---
@@ -737,7 +739,7 @@ int main() {
 
 ## 9. Status Verifikasi
 
-Unit test [tests/ui_tests.cpp](../../tests/ui_tests.cpp) (`aru_ui_tests`) terverifikasi **10/10 PASS** (100% ***headless*** tanpa window maupun GPU):
+Unit test [tests/ui_tests.cpp](../../tests/ui_tests.cpp) (`aru_ui_tests`) terverifikasi **11/11 PASS** (100% ***headless*** tanpa window maupun GPU):
 
 1. `ui.WidgetId and TextMetrics`
 2. `ui.TextMetrics proportional measurement`
@@ -749,6 +751,7 @@ Unit test [tests/ui_tests.cpp](../../tests/ui_tests.cpp) (`aru_ui_tests`) terver
 8. `ui.FrameRefreshHint policy`
 9. `ui.MenuBar popup overlay, Z-order, click-through guard, and dismissal`
 10. `ui.CollapsingHeader, SearchBox, SliderFloatRow, DotGrid, and colored GraphNode`
+11. `ui.graphNode subtitle and clicked edge` *(Phase 7B)*
 
 Seluruh tipe utama diverifikasi dengan `static_assert`: `PinnedDataClass<UiContext>` serta `!std::is_polymorphic_v<...>` pada `WidgetId`, `Color`, `UiDrawCommand`, `TextMetrics`, `ThemeTokens`, `SizeSpec`, `LayoutNodeDesc`, `LayoutNode`, `LayoutTree`, `CommandPayload`, `Command`, `CommandHandler`, `CommandHistory`, `UiContext`, dan `handle::UiContext`.
 
@@ -757,6 +760,7 @@ Seluruh tipe utama diverifikasi dengan `static_assert`: `PinnedDataClass<UiConte
 ## 10. Referensi Terkait
 
 - [AGENTS.md](../../AGENTS.md) — Konvensi modul, hybrid ownership, & aturan kerja
+- [Blueprint Alur Aplikasi](../app-flow.md) — Integrasi `GraphNodeDesc::subtitle` & `GraphNodeResult::clicked` pada *Visual Behavior*
 - [Arsitektur `aru.ui` & `aru.editor`](../ui-editor-architecture.md) — Blueprint Opsi A, wireframe 3 mode, & alur *Wireframe → Mockup → Implementasi*
 - [Referensi API Base](base.md) — Dokumentasi lengkap `aru.core:base.*` & facade `aru`
 - [Referensi API Math](math.md) — Dokumentasi lengkap `aru.core:math.*`

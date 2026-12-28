@@ -1,12 +1,10 @@
 module;
 #include <algorithm>
 #include <array>
-#include <cerrno>
 #include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <fstream>
 #include <ios>
 #include <limits>
@@ -20,6 +18,7 @@ module;
 module aru.engine;
 
 import aru.core;
+import :Behavior;
 import :Scene;
 import :Serializer;
 
@@ -27,9 +26,24 @@ namespace {
     inline constexpr std::string_view arucsnHeader = "ARUCSN 1";
 
     enum class SectionKind : uint32_t {
-        None   = 0,
-        Scene  = 1,
-        Entity = 2
+        None         = 0,
+        Scene        = 1,
+        Entity       = 2,
+        BehaviorNode = 3,
+        BehaviorEdge = 4
+    };
+
+    struct PendingBehaviorEdgeData {
+        bool     active{false};
+        bool     hasFrom{false};
+        bool     hasTo{false};
+        uint32_t fromNodeId{0u};
+        uint32_t toNodeId{0u};
+    };
+
+    struct PendingBehaviorNodeData {
+        bool                      active{false};
+        aru::engine::BehaviorNode node{};
     };
 
     struct PendingParentLink {
@@ -130,16 +144,27 @@ namespace {
         return value;
     }
 
+    [[nodiscard]] aru::base::Result<uint32_t> parseUint32(std::string_view raw) {
+        auto parsed = parseUint64(raw);
+        if (!parsed) {
+            return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+        }
+        if (*parsed > std::numeric_limits<uint32_t>::max()) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "ARUCSN uint32 value is out of range.");
+        }
+        return static_cast<uint32_t>(*parsed);
+    }
+
     [[nodiscard]] aru::base::Result<float> parseFloat(std::string_view raw) {
         const std::string_view token = trimView(raw);
         if (token.empty()) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "ARUCSN float value is empty.");
         }
-        const std::string nullTerminated{token};
-        char*             endPtr = nullptr;
-        errno                    = 0;
-        const float value        = std::strtof(nullTerminated.c_str(), &endPtr);
-        if (errno == ERANGE || endPtr != nullTerminated.c_str() + nullTerminated.size() || !std::isfinite(value)) {
+        float       value = 0.0f;
+        const char* begin = token.data();
+        const char* end   = token.data() + token.size();
+        const auto [ptr, ec] = std::from_chars(begin, end, value);
+        if (ec != std::errc{} || ptr != end || !std::isfinite(value)) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "ARUCSN float value is invalid or non-finite.");
         }
         return value;
@@ -472,6 +497,145 @@ namespace {
 
         return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Unknown ARUCSN entity property key.");
     }
+
+    [[nodiscard]] aru::base::Result<void> commitPendingBehaviorNode(
+        aru::engine::Scene&      scene,
+        PendingBehaviorNodeData& pending
+    ) {
+        if (!pending.active) {
+            return {};
+        }
+        if (pending.node.id == 0u || scene.behaviorGraph().findNode(pending.node.id) != nullptr) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "ARUCSN behavior node ID is invalid or duplicate.");
+        }
+        static_cast<void>(scene.behaviorGraph().addNodeWithId(pending.node.id, pending.node));
+        pending = PendingBehaviorNodeData{};
+        return {};
+    }
+
+    [[nodiscard]] aru::base::Result<void> commitPendingBehaviorEdge(
+        PendingBehaviorEdgeData&                  pending,
+        std::vector<aru::engine::BehaviorEdge>&   pendingEdges
+    ) {
+        if (!pending.active) {
+            return {};
+        }
+        if (!pending.hasFrom || !pending.hasTo || pending.fromNodeId == 0u || pending.toNodeId == 0u) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "ARUCSN [behavior_edge] requires positive 'from' and 'to' node IDs.");
+        }
+        pendingEdges.push_back(aru::engine::BehaviorEdge{
+            .fromNodeId = pending.fromNodeId,
+            .toNodeId   = pending.toNodeId
+        });
+        pending = PendingBehaviorEdgeData{};
+        return {};
+    }
+
+    [[nodiscard]] aru::base::Result<void> applyBehaviorNodeProperty(
+        PendingBehaviorNodeData& pending,
+        std::string_view         key,
+        std::string_view         value
+    ) {
+        if (key == "kind") {
+            aru::engine::BehaviorNodeKind kind = aru::engine::BehaviorNodeKind::OnTick;
+            if (!aru::engine::tryParseBehaviorNodeKind(trimView(value), kind)) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "ARUCSN behavior node kind is unknown.");
+            }
+            pending.node.kind = kind;
+            return {};
+        }
+        if (key == "target") {
+            auto parsed = parseUint64(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.node.targetEntityUid = *parsed;
+            return {};
+        }
+        if (key == "key") {
+            aru::windowing::KeyCode parsedKey = aru::windowing::KeyCode::Space;
+            if (!aru::engine::tryParseBehaviorKey(trimView(value), parsedKey)) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "ARUCSN behavior node key is unknown.");
+            }
+            pending.node.key = parsedKey;
+            return {};
+        }
+        if (key == "vec") {
+            auto parsed = parseFloatTuple<3>(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.node.vecParam = {(*parsed)[0], (*parsed)[1], (*parsed)[2]};
+            return {};
+        }
+        if (key == "color") {
+            auto parsed = parseFloatTuple<4>(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.node.colorParam = {(*parsed)[0], (*parsed)[1], (*parsed)[2], (*parsed)[3]};
+            return {};
+        }
+        if (key == "scalarA") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.node.scalarA = *parsed;
+            return {};
+        }
+        if (key == "scalarB") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.node.scalarB = *parsed;
+            return {};
+        }
+        if (key == "pos") {
+            auto parsed = parseFloatTuple<2>(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.node.editorPosition = {(*parsed)[0], (*parsed)[1]};
+            return {};
+        }
+        if (key == "enabled") {
+            auto parsed = parseBool(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.node.enabled = *parsed;
+            return {};
+        }
+        return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Unknown ARUCSN behavior node property key.");
+    }
+
+    [[nodiscard]] aru::base::Result<void> applyBehaviorEdgeProperty(
+        PendingBehaviorEdgeData& pending,
+        std::string_view         key,
+        std::string_view         value
+    ) {
+        if (key == "from") {
+            auto parsed = parseUint32(value);
+            if (!parsed || *parsed == 0u) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "ARUCSN behavior edge 'from' must be a positive integer.");
+            }
+            pending.fromNodeId = *parsed;
+            pending.hasFrom    = true;
+            return {};
+        }
+        if (key == "to") {
+            auto parsed = parseUint32(value);
+            if (!parsed || *parsed == 0u) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "ARUCSN behavior edge 'to' must be a positive integer.");
+            }
+            pending.toNodeId = *parsed;
+            pending.hasTo    = true;
+            return {};
+        }
+        return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Unknown ARUCSN behavior edge property key.");
+    }
 }
 
 namespace aru::engine {
@@ -613,6 +777,63 @@ namespace aru::engine {
             }
         }
 
+        const BehaviorGraph& behavior = scene.behaviorGraph();
+        for (const BehaviorNode& node : behavior.nodes()) {
+            if (node.id == 0u) {
+                continue;
+            }
+            out.append("\n[behavior_node ");
+            out.append(std::to_string(node.id));
+            out.append("]\n");
+
+            out.append("kind = ");
+            out.append(behaviorNodeKindName(node.kind));
+            out.push_back('\n');
+
+            out.append("target = ");
+            out.append(std::to_string(node.targetEntityUid));
+            out.push_back('\n');
+
+            out.append("key = ");
+            out.append(behaviorKeyName(node.key));
+            out.push_back('\n');
+
+            out.append("vec = ");
+            appendVec3(out, node.vecParam);
+            out.push_back('\n');
+
+            out.append("color = ");
+            appendVec4(out, node.colorParam);
+            out.push_back('\n');
+
+            out.append("scalarA = ");
+            appendFloat(out, node.scalarA);
+            out.push_back('\n');
+
+            out.append("scalarB = ");
+            appendFloat(out, node.scalarB);
+            out.push_back('\n');
+
+            out.append("pos = ");
+            appendVec2(out, node.editorPosition);
+            out.push_back('\n');
+
+            out.append("enabled = ");
+            appendBool(out, node.enabled);
+            out.push_back('\n');
+        }
+
+        for (const BehaviorEdge& edge : behavior.edges()) {
+            out.append("\n[behavior_edge]\n");
+            out.append("from = ");
+            out.append(std::to_string(edge.fromNodeId));
+            out.push_back('\n');
+
+            out.append("to = ");
+            out.append(std::to_string(edge.toNodeId));
+            out.push_back('\n');
+        }
+
         return out;
     }
 
@@ -624,10 +845,22 @@ namespace aru::engine {
         Scene                          tempScene{};
         std::string                    parsedSceneName{"Untitled"};
         std::vector<PendingParentLink> parentLinks{};
+        std::vector<BehaviorEdge>      pendingEdges{};
         PendingEntityData              pendingEntity{};
+        PendingBehaviorNodeData        pendingBehaviorNode{};
+        PendingBehaviorEdgeData        pendingBehaviorEdge{};
         SectionKind                    section    = SectionKind::None;
         bool                           sawHeader  = false;
         size_t                         cursor     = 0u;
+
+        const auto commitPendingSection = [&]() -> aru::base::Result<void> {
+            commitPendingEntity(tempScene, pendingEntity, parentLinks);
+            auto nodeRes = commitPendingBehaviorNode(tempScene, pendingBehaviorNode);
+            if (!nodeRes) {
+                return nodeRes;
+            }
+            return commitPendingBehaviorEdge(pendingBehaviorEdge, pendingEdges);
+        };
 
         while (cursor < text.size()) {
             const size_t           lineEnd = text.find('\n', cursor);
@@ -653,7 +886,10 @@ namespace aru::engine {
                 if (line.back() != ']') {
                     return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Malformed ARUCSN section header.");
                 }
-                commitPendingEntity(tempScene, pendingEntity, parentLinks);
+                auto commitRes = commitPendingSection();
+                if (!commitRes) {
+                    return commitRes;
+                }
 
                 const std::string_view header = trimView(line.substr(1u, line.size() - 2u));
                 if (header == "scene") {
@@ -673,6 +909,29 @@ namespace aru::engine {
                     pendingEntity    = PendingEntityData{};
                     pendingEntity.id = tempScene.createEntityWithUid(*uidResult, "Entity");
                     section          = SectionKind::Entity;
+                    continue;
+                }
+
+                constexpr std::string_view behaviorNodePrefix = "behavior_node ";
+                if (header.starts_with(behaviorNodePrefix)) {
+                    auto nodeIdResult = parseUint32(header.substr(behaviorNodePrefix.size()));
+                    if (!nodeIdResult || *nodeIdResult == 0u) {
+                        return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "ARUCSN behavior node ID must be a positive integer.");
+                    }
+                    if (tempScene.behaviorGraph().findNode(*nodeIdResult) != nullptr) {
+                        return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "ARUCSN contains duplicate behavior node ID.");
+                    }
+                    pendingBehaviorNode         = PendingBehaviorNodeData{};
+                    pendingBehaviorNode.active  = true;
+                    pendingBehaviorNode.node.id = *nodeIdResult;
+                    section                     = SectionKind::BehaviorNode;
+                    continue;
+                }
+
+                if (header == "behavior_edge") {
+                    pendingBehaviorEdge        = PendingBehaviorEdgeData{};
+                    pendingBehaviorEdge.active = true;
+                    section                    = SectionKind::BehaviorEdge;
                     continue;
                 }
 
@@ -700,6 +959,18 @@ namespace aru::engine {
                     return applyResult;
                 }
             }
+            else if (section == SectionKind::BehaviorNode) {
+                auto applyResult = applyBehaviorNodeProperty(pendingBehaviorNode, key, value);
+                if (!applyResult) {
+                    return applyResult;
+                }
+            }
+            else if (section == SectionKind::BehaviorEdge) {
+                auto applyResult = applyBehaviorEdgeProperty(pendingBehaviorEdge, key, value);
+                if (!applyResult) {
+                    return applyResult;
+                }
+            }
             else {
                 return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "ARUCSN property appeared outside any section.");
             }
@@ -709,7 +980,10 @@ namespace aru::engine {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "ARUCSN content is empty.");
         }
 
-        commitPendingEntity(tempScene, pendingEntity, parentLinks);
+        auto finalCommitRes = commitPendingSection();
+        if (!finalCommitRes) {
+            return finalCommitRes;
+        }
 
         for (const PendingParentLink& link : parentLinks) {
             const EntityId parentId = tempScene.findEntityByUid(link.parentUid);
@@ -718,6 +992,12 @@ namespace aru::engine {
             }
             if (!tempScene.setParent(link.child, parentId)) {
                 return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "ARUCSN parent hierarchy is invalid or cyclic.");
+            }
+        }
+
+        for (const BehaviorEdge& edge : pendingEdges) {
+            if (!tempScene.behaviorGraph().connect(edge.fromNodeId, edge.toNodeId)) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "ARUCSN behavior edge is invalid, duplicate, or cyclic.");
             }
         }
 

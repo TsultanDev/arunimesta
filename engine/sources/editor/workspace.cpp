@@ -11,6 +11,7 @@ module;
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 module aru.editor;
 
@@ -107,6 +108,146 @@ namespace aru::editor {
             state.transformUndoRecords.clear();
             state.visibilityUndoRecords.clear();
             state.entityUndoRecords.clear();
+            state.behaviorNodeUndoRecords.clear();
+            state.behaviorEdgeUndoRecords.clear();
+            state.behaviorEditUndoRecords.clear();
+            state.pendingLinkFromNodeId = 0u;
+        }
+
+        void markSceneDirtyIfEditing(EditorWorkspaceState& state) noexcept {
+            if (state.previewState == PreviewState::Editing) {
+                state.sceneDirty = true;
+            }
+        }
+
+        void resetPreviewState(EditorWorkspaceState& state) noexcept {
+            state.previewState          = PreviewState::Editing;
+            state.justEnteredPreview    = false;
+            state.previewSnapshotArucsn.clear();
+            state.selectedBehaviorNodeId = 0u;
+            state.pendingLinkFromNodeId  = 0u;
+            state.stepClock.reset();
+        }
+
+        [[nodiscard]] uint32_t allocateStableBehaviorNodeId(const EditorWorkspaceState& state) noexcept {
+            uint32_t maxId = 0u;
+            for (const aru::engine::BehaviorNode& node : state.scene.behaviorGraph().nodes()) {
+                maxId = std::max(maxId, node.id);
+            }
+            for (const BehaviorNodeSnapshotRecord& rec : state.behaviorNodeUndoRecords) {
+                maxId = std::max(maxId, rec.node.id);
+            }
+            return (maxId < 0xFFFFFFFFu) ? (maxId + 1u) : 1u;
+        }
+
+        [[nodiscard]] bool behaviorNodesEqual(
+            const aru::engine::BehaviorNode& a,
+            const aru::engine::BehaviorNode& b
+        ) noexcept {
+            return a.id == b.id &&
+                a.kind == b.kind &&
+                a.targetEntityUid == b.targetEntityUid &&
+                a.key == b.key &&
+                a.vecParam == b.vecParam &&
+                a.colorParam == b.colorParam &&
+                a.scalarA == b.scalarA &&
+                a.scalarB == b.scalarB &&
+                a.editorPosition == b.editorPosition &&
+                a.enabled == b.enabled;
+        }
+
+        [[nodiscard]] bool behaviorGraphHasEdge(
+            const aru::engine::BehaviorGraph& graph,
+            uint32_t                          fromNodeId,
+            uint32_t                          toNodeId
+        ) noexcept {
+            const aru::engine::BehaviorEdge target{.fromNodeId = fromNodeId, .toNodeId = toNodeId};
+            for (const aru::engine::BehaviorEdge& edge : graph.edges()) {
+                if (edge == target) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        [[nodiscard]] bool wouldBehaviorEdgeCreateCycle(
+            const aru::engine::BehaviorGraph& graph,
+            uint32_t                          fromNodeId,
+            uint32_t                          toNodeId
+        ) {
+            std::vector<uint32_t> queue{};
+            std::vector<uint32_t> visited{};
+            queue.push_back(toNodeId);
+            visited.push_back(toNodeId);
+            const auto edges = graph.edges();
+
+            for (size_t head = 0u; head < queue.size(); ++head) {
+                const uint32_t current = queue[head];
+                for (const aru::engine::BehaviorEdge& edge : edges) {
+                    if (edge.fromNodeId != current) {
+                        continue;
+                    }
+                    if (edge.toNodeId == fromNodeId) {
+                        return true;
+                    }
+                    if (std::find(visited.begin(), visited.end(), edge.toNodeId) == visited.end()) {
+                        visited.push_back(edge.toNodeId);
+                        queue.push_back(edge.toNodeId);
+                    }
+                }
+            }
+            return false;
+        }
+
+        [[nodiscard]] constexpr aru::windowing::KeyCode nextCycledBehaviorKey(aru::windowing::KeyCode key) noexcept {
+            switch (key) {
+                case aru::windowing::KeyCode::Space:
+                    return aru::windowing::KeyCode::W;
+                case aru::windowing::KeyCode::W:
+                    return aru::windowing::KeyCode::A;
+                case aru::windowing::KeyCode::A:
+                    return aru::windowing::KeyCode::S;
+                case aru::windowing::KeyCode::S:
+                    return aru::windowing::KeyCode::D;
+                case aru::windowing::KeyCode::D:
+                default:
+                    return aru::windowing::KeyCode::Space;
+            }
+        }
+
+        [[nodiscard]] std::string formatBehaviorNodeSubtitle(
+            const aru::engine::Scene&        scene,
+            const aru::engine::BehaviorNode& node
+        ) {
+            switch (node.kind) {
+                case aru::engine::BehaviorNodeKind::OnPlay:
+                    return "When Preview starts";
+                case aru::engine::BehaviorNodeKind::OnTick:
+                    return "Every fixed tick";
+                case aru::engine::BehaviorNodeKind::OnKeyHeld:
+                    return std::format("Hold: {}", aru::engine::behaviorKeyName(node.key));
+                case aru::engine::BehaviorNodeKind::OnKeyPressed:
+                    return std::format("Press: {}", aru::engine::behaviorKeyName(node.key));
+                default:
+                    break;
+            }
+
+            const aru::engine::EntityId target     = scene.findEntityByUid(node.targetEntityUid);
+            const std::string_view      targetName = target.isValid() ? entityDisplayName(scene, target) : std::string_view{"No target"};
+            switch (node.kind) {
+                case aru::engine::BehaviorNodeKind::RotateEntity:
+                case aru::engine::BehaviorNodeKind::MoveEntity:
+                case aru::engine::BehaviorNodeKind::PulseScale:
+                    return std::format("{} | {:.2f}", targetName, node.scalarA);
+                case aru::engine::BehaviorNodeKind::OrbitAround:
+                    return std::format("{} | R={:.2f}", targetName, node.scalarA);
+                case aru::engine::BehaviorNodeKind::SetColor:
+                    return std::format("{} | Color", targetName);
+                case aru::engine::BehaviorNodeKind::ToggleVisible:
+                    return std::format("{} | Toggle", targetName);
+                default:
+                    return std::string{targetName};
+            }
         }
 
         void resetGizmoDragState(EditorWorkspaceState& state) noexcept {
@@ -316,33 +457,235 @@ namespace aru::editor {
             return {};
         }
 
-        [[nodiscard]] aru::base::Result<void> applyPlaying(void* userState, const aru::ui::CommandPayload& payload) {
-            const auto stateRes = validateState<bool>(userState);
+        [[nodiscard]] aru::base::Result<void> applyAddBehaviorNode(void* userState, const aru::ui::CommandPayload& payload) {
+            const auto stateRes = validateState<RecordIndexPayload>(userState);
             if (!stateRes.has_value()) {
                 return std::unexpected(stateRes.error());
             }
-            const auto data = aru::ui::unpackCommandPayload<ValueTransition<bool>>(payload);
+            const auto data = aru::ui::unpackCommandPayload<RecordIndexPayload>(payload);
             if (!data.has_value()) {
-                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Invalid playing command payload.");
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Invalid add behavior node command payload.");
             }
             EditorWorkspaceState& state = *stateRes.value();
-            state.playing               = data->newValue;
-            appendConsoleLog(state, state.playing ? "[Editor] Playback: Playing" : "[Editor] Playback: Paused");
+            if (data->recordIndex >= state.behaviorNodeUndoRecords.size()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Behavior node record index out of range.");
+            }
+            const BehaviorNodeSnapshotRecord& rec = state.behaviorNodeUndoRecords[data->recordIndex];
+            const uint32_t                    id  = state.scene.behaviorGraph().addNodeWithId(rec.node.id, rec.node);
+            state.selectedBehaviorNodeId          = id;
+            markSceneDirtyIfEditing(state);
+            appendConsoleLog(state, std::format("[Behavior] Add Node #{} ({})", id, aru::engine::behaviorNodeKindName(rec.node.kind)));
             return {};
         }
 
-        [[nodiscard]] aru::base::Result<void> undoPlaying(void* userState, const aru::ui::CommandPayload& payload) {
-            const auto stateRes = validateState<bool>(userState);
+        [[nodiscard]] aru::base::Result<void> undoAddBehaviorNode(void* userState, const aru::ui::CommandPayload& payload) {
+            const auto stateRes = validateState<RecordIndexPayload>(userState);
             if (!stateRes.has_value()) {
                 return std::unexpected(stateRes.error());
             }
-            const auto data = aru::ui::unpackCommandPayload<ValueTransition<bool>>(payload);
+            const auto data = aru::ui::unpackCommandPayload<RecordIndexPayload>(payload);
             if (!data.has_value()) {
-                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Invalid playing command payload.");
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Invalid add behavior node command payload.");
             }
             EditorWorkspaceState& state = *stateRes.value();
-            state.playing               = data->oldValue;
-            appendConsoleLog(state, state.playing ? "[Undo] Playback: Playing" : "[Undo] Playback: Paused");
+            if (data->recordIndex >= state.behaviorNodeUndoRecords.size()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Behavior node record index out of range.");
+            }
+            const BehaviorNodeSnapshotRecord& rec = state.behaviorNodeUndoRecords[data->recordIndex];
+            static_cast<void>(state.scene.behaviorGraph().removeNode(rec.node.id));
+            if (state.selectedBehaviorNodeId == rec.node.id) {
+                state.selectedBehaviorNodeId = 0u;
+            }
+            if (state.pendingLinkFromNodeId == rec.node.id) {
+                state.pendingLinkFromNodeId = 0u;
+            }
+            markSceneDirtyIfEditing(state);
+            appendConsoleLog(state, std::format("[Undo] Remove Node #{} ({})", rec.node.id, aru::engine::behaviorNodeKindName(rec.node.kind)));
+            return {};
+        }
+
+        [[nodiscard]] aru::base::Result<void> applyRemoveBehaviorNode(void* userState, const aru::ui::CommandPayload& payload) {
+            const auto stateRes = validateState<RecordIndexPayload>(userState);
+            if (!stateRes.has_value()) {
+                return std::unexpected(stateRes.error());
+            }
+            const auto data = aru::ui::unpackCommandPayload<RecordIndexPayload>(payload);
+            if (!data.has_value()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Invalid remove behavior node command payload.");
+            }
+            EditorWorkspaceState& state = *stateRes.value();
+            if (data->recordIndex >= state.behaviorNodeUndoRecords.size()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Behavior node record index out of range.");
+            }
+            const BehaviorNodeSnapshotRecord& rec = state.behaviorNodeUndoRecords[data->recordIndex];
+            static_cast<void>(state.scene.behaviorGraph().removeNode(rec.node.id));
+            if (state.selectedBehaviorNodeId == rec.node.id) {
+                state.selectedBehaviorNodeId = 0u;
+            }
+            if (state.pendingLinkFromNodeId == rec.node.id) {
+                state.pendingLinkFromNodeId = 0u;
+            }
+            markSceneDirtyIfEditing(state);
+            appendConsoleLog(state, std::format("[Behavior] Remove Node #{} ({})", rec.node.id, aru::engine::behaviorNodeKindName(rec.node.kind)));
+            return {};
+        }
+
+        [[nodiscard]] aru::base::Result<void> undoRemoveBehaviorNode(void* userState, const aru::ui::CommandPayload& payload) {
+            const auto stateRes = validateState<RecordIndexPayload>(userState);
+            if (!stateRes.has_value()) {
+                return std::unexpected(stateRes.error());
+            }
+            const auto data = aru::ui::unpackCommandPayload<RecordIndexPayload>(payload);
+            if (!data.has_value()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Invalid remove behavior node command payload.");
+            }
+            EditorWorkspaceState& state = *stateRes.value();
+            if (data->recordIndex >= state.behaviorNodeUndoRecords.size()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Behavior node record index out of range.");
+            }
+            const BehaviorNodeSnapshotRecord& rec   = state.behaviorNodeUndoRecords[data->recordIndex];
+            aru::engine::BehaviorGraph&       graph = state.scene.behaviorGraph();
+            const uint32_t                    id    = graph.addNodeWithId(rec.node.id, rec.node);
+            for (const aru::engine::BehaviorEdge& edge : rec.incidentEdges) {
+                static_cast<void>(graph.connect(edge.fromNodeId, edge.toNodeId));
+            }
+            state.selectedBehaviorNodeId = id;
+            markSceneDirtyIfEditing(state);
+            appendConsoleLog(state, std::format("[Undo] Restore Node #{} ({})", id, aru::engine::behaviorNodeKindName(rec.node.kind)));
+            return {};
+        }
+
+        [[nodiscard]] aru::base::Result<void> applyConnectBehaviorNodes(void* userState, const aru::ui::CommandPayload& payload) {
+            const auto stateRes = validateState<RecordIndexPayload>(userState);
+            if (!stateRes.has_value()) {
+                return std::unexpected(stateRes.error());
+            }
+            const auto data = aru::ui::unpackCommandPayload<RecordIndexPayload>(payload);
+            if (!data.has_value()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Invalid connect behavior nodes command payload.");
+            }
+            EditorWorkspaceState& state = *stateRes.value();
+            if (data->recordIndex >= state.behaviorEdgeUndoRecords.size()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Behavior edge record index out of range.");
+            }
+            const BehaviorEdgeRecord& rec = state.behaviorEdgeUndoRecords[data->recordIndex];
+            if (!state.scene.behaviorGraph().connect(rec.edge.fromNodeId, rec.edge.toNodeId)) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Failed to connect behavior nodes.");
+            }
+            markSceneDirtyIfEditing(state);
+            appendConsoleLog(state, std::format("[Behavior] Link #{} -> #{}", rec.edge.fromNodeId, rec.edge.toNodeId));
+            return {};
+        }
+
+        [[nodiscard]] aru::base::Result<void> undoConnectBehaviorNodes(void* userState, const aru::ui::CommandPayload& payload) {
+            const auto stateRes = validateState<RecordIndexPayload>(userState);
+            if (!stateRes.has_value()) {
+                return std::unexpected(stateRes.error());
+            }
+            const auto data = aru::ui::unpackCommandPayload<RecordIndexPayload>(payload);
+            if (!data.has_value()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Invalid connect behavior nodes command payload.");
+            }
+            EditorWorkspaceState& state = *stateRes.value();
+            if (data->recordIndex >= state.behaviorEdgeUndoRecords.size()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Behavior edge record index out of range.");
+            }
+            const BehaviorEdgeRecord& rec = state.behaviorEdgeUndoRecords[data->recordIndex];
+            static_cast<void>(state.scene.behaviorGraph().disconnect(rec.edge.fromNodeId, rec.edge.toNodeId));
+            markSceneDirtyIfEditing(state);
+            appendConsoleLog(state, std::format("[Undo] Unlink #{} -> #{}", rec.edge.fromNodeId, rec.edge.toNodeId));
+            return {};
+        }
+
+        [[nodiscard]] aru::base::Result<void> applyDisconnectBehaviorNodes(void* userState, const aru::ui::CommandPayload& payload) {
+            const auto stateRes = validateState<RecordIndexPayload>(userState);
+            if (!stateRes.has_value()) {
+                return std::unexpected(stateRes.error());
+            }
+            const auto data = aru::ui::unpackCommandPayload<RecordIndexPayload>(payload);
+            if (!data.has_value()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Invalid disconnect behavior nodes command payload.");
+            }
+            EditorWorkspaceState& state = *stateRes.value();
+            if (data->recordIndex >= state.behaviorEdgeUndoRecords.size()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Behavior edge record index out of range.");
+            }
+            const BehaviorEdgeRecord& rec = state.behaviorEdgeUndoRecords[data->recordIndex];
+            if (!state.scene.behaviorGraph().disconnect(rec.edge.fromNodeId, rec.edge.toNodeId)) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Behavior edge not found.");
+            }
+            markSceneDirtyIfEditing(state);
+            appendConsoleLog(state, std::format("[Behavior] Unlink #{} -> #{}", rec.edge.fromNodeId, rec.edge.toNodeId));
+            return {};
+        }
+
+        [[nodiscard]] aru::base::Result<void> undoDisconnectBehaviorNodes(void* userState, const aru::ui::CommandPayload& payload) {
+            const auto stateRes = validateState<RecordIndexPayload>(userState);
+            if (!stateRes.has_value()) {
+                return std::unexpected(stateRes.error());
+            }
+            const auto data = aru::ui::unpackCommandPayload<RecordIndexPayload>(payload);
+            if (!data.has_value()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Invalid disconnect behavior nodes command payload.");
+            }
+            EditorWorkspaceState& state = *stateRes.value();
+            if (data->recordIndex >= state.behaviorEdgeUndoRecords.size()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Behavior edge record index out of range.");
+            }
+            const BehaviorEdgeRecord& rec = state.behaviorEdgeUndoRecords[data->recordIndex];
+            if (!state.scene.behaviorGraph().connect(rec.edge.fromNodeId, rec.edge.toNodeId)) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Failed to restore behavior edge.");
+            }
+            markSceneDirtyIfEditing(state);
+            appendConsoleLog(state, std::format("[Undo] Link #{} -> #{}", rec.edge.fromNodeId, rec.edge.toNodeId));
+            return {};
+        }
+
+        [[nodiscard]] aru::base::Result<void> applyUpdateBehaviorNode(void* userState, const aru::ui::CommandPayload& payload) {
+            const auto stateRes = validateState<RecordIndexPayload>(userState);
+            if (!stateRes.has_value()) {
+                return std::unexpected(stateRes.error());
+            }
+            const auto data = aru::ui::unpackCommandPayload<RecordIndexPayload>(payload);
+            if (!data.has_value()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Invalid update behavior node command payload.");
+            }
+            EditorWorkspaceState& state = *stateRes.value();
+            if (data->recordIndex >= state.behaviorEditUndoRecords.size()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Behavior edit record index out of range.");
+            }
+            const BehaviorNodeEditRecord& rec  = state.behaviorEditUndoRecords[data->recordIndex];
+            aru::engine::BehaviorNode*    node = state.scene.behaviorGraph().findNode(rec.newNode.id);
+            if (node == nullptr) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Behavior node not found.");
+            }
+            *node = rec.newNode;
+            markSceneDirtyIfEditing(state);
+            appendConsoleLog(state, std::format("[Behavior] Edit Node #{} ({})", rec.newNode.id, aru::engine::behaviorNodeKindName(rec.newNode.kind)));
+            return {};
+        }
+
+        [[nodiscard]] aru::base::Result<void> undoUpdateBehaviorNode(void* userState, const aru::ui::CommandPayload& payload) {
+            const auto stateRes = validateState<RecordIndexPayload>(userState);
+            if (!stateRes.has_value()) {
+                return std::unexpected(stateRes.error());
+            }
+            const auto data = aru::ui::unpackCommandPayload<RecordIndexPayload>(payload);
+            if (!data.has_value()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Invalid update behavior node command payload.");
+            }
+            EditorWorkspaceState& state = *stateRes.value();
+            if (data->recordIndex >= state.behaviorEditUndoRecords.size()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Behavior edit record index out of range.");
+            }
+            const BehaviorNodeEditRecord& rec  = state.behaviorEditUndoRecords[data->recordIndex];
+            aru::engine::BehaviorNode*    node = state.scene.behaviorGraph().findNode(rec.oldNode.id);
+            if (node == nullptr) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Behavior node not found.");
+            }
+            *node = rec.oldNode;
+            markSceneDirtyIfEditing(state);
+            appendConsoleLog(state, std::format("[Undo] Edit Node #{} ({})", rec.oldNode.id, aru::engine::behaviorNodeKindName(rec.oldNode.kind)));
             return {};
         }
 
@@ -565,6 +908,7 @@ namespace aru::editor {
                 return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Failed to create entity from snapshot.");
             }
             state.selectedEntity = restored;
+            markSceneDirtyIfEditing(state);
             appendConsoleLog(state, std::format("[Editor] Add Entity -> {} (#{})", snap.name, snap.uid));
             return {};
         }
@@ -590,6 +934,7 @@ namespace aru::editor {
             if (!state.scene.isAlive(state.selectedEntity)) {
                 selectPreferredEntity(state);
             }
+            markSceneDirtyIfEditing(state);
             appendConsoleLog(state, std::format("[Undo] Remove Entity -> {} (#{})", snap.name, snap.uid));
             return {};
         }
@@ -615,6 +960,7 @@ namespace aru::editor {
             if (!state.scene.isAlive(state.selectedEntity)) {
                 selectPreferredEntity(state);
             }
+            markSceneDirtyIfEditing(state);
             appendConsoleLog(state, std::format("[Editor] Delete Entity -> {} (#{})", snap.name, snap.uid));
             return {};
         }
@@ -638,6 +984,7 @@ namespace aru::editor {
                 return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Failed to restore entity from snapshot.");
             }
             state.selectedEntity = restored;
+            markSceneDirtyIfEditing(state);
             appendConsoleLog(state, std::format("[Undo] Restore Entity -> {} (#{})", snap.name, snap.uid));
             return {};
         }
@@ -662,6 +1009,7 @@ namespace aru::editor {
                 return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Entity transform not found.");
             }
             *tr = rec.newTransform;
+            markSceneDirtyIfEditing(state);
             appendConsoleLog(state, std::format("[Editor] Transform -> {} (#{})", entityDisplayName(state.scene, target), rec.entityUid));
             return {};
         }
@@ -686,6 +1034,7 @@ namespace aru::editor {
                 return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Entity transform not found.");
             }
             *tr = rec.oldTransform;
+            markSceneDirtyIfEditing(state);
             appendConsoleLog(state, std::format("[Undo] Transform -> {} (#{})", entityDisplayName(state.scene, target), rec.entityUid));
             return {};
         }
@@ -708,6 +1057,7 @@ namespace aru::editor {
             if (!target.isValid() || !applyVisibilityToEntity(state.scene, target, rec.newVisible)) {
                 return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Renderable entity not found.");
             }
+            markSceneDirtyIfEditing(state);
             appendConsoleLog(state, std::format("[Editor] Visible '{}' -> {}", entityDisplayName(state.scene, target), rec.newVisible ? "ON" : "OFF"));
             return {};
         }
@@ -730,42 +1080,173 @@ namespace aru::editor {
             if (!target.isValid() || !applyVisibilityToEntity(state.scene, target, rec.oldVisible)) {
                 return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Renderable entity not found.");
             }
+            markSceneDirtyIfEditing(state);
             appendConsoleLog(state, std::format("[Undo] Visible '{}' -> {}", entityDisplayName(state.scene, target), rec.oldVisible ? "ON" : "OFF"));
             return {};
         }
 
-        void buildNodeChain(
-            aru::ui::handle::UiContext&   ui,
-            std::string_view              canvasId,
-            std::vector<EditorGraphNode>& nodes
+        void buildBehaviorGraphCanvas(
+            aru::ui::handle::UiContext& ui,
+            EditorWorkspaceState&       state
         ) {
-            constexpr aru::math::Vec2  nodeSize{160.0f, 64.0f};
+            constexpr aru::math::Vec2  nodeSize{180.0f, 68.0f};
             const aru::ui::ThemeTokens theme = ui.theme();
-            aru::ui::beginGraphCanvas(ui, canvasId);
-            for (size_t i = 0u; i + 1u < nodes.size(); ++i) {
-                const aru::math::Vec2 fromPos{nodes[i].position.x + nodeSize.x, nodes[i].position.y + nodeSize.y * 0.5f};
-                const aru::math::Vec2 toPos{nodes[i + 1u].position.x, nodes[i + 1u].position.y + nodeSize.y * 0.5f};
-                aru::ui::graphEdge(ui, fromPos, toPos);
+
+            aru::ui::beginPanel(ui, "BehaviorToolbar", aru::ui::PanelDesc{
+                .direction      = aru::ui::LayoutDirection::Row,
+                .width          = aru::ui::SizeSpec::fill(),
+                .height         = aru::ui::SizeSpec::fixed(28.0f),
+                .padding        = aru::math::EdgeInsets::symmetric(4.0f, 2.0f),
+                .gap            = 4.0f,
+                .drawBackground = true,
+                .drawBorder     = true,
+                .elevated       = false
+            });
+
+            const bool isPreviewing = (state.previewState == PreviewState::Previewing);
+            const bool isPaused     = (state.previewState == PreviewState::Paused);
+            if (aru::ui::button(ui, "Preview", aru::ui::ButtonDesc{.selected = isPreviewing, .tone = isPreviewing ? aru::ui::ButtonTone::Primary : aru::ui::ButtonTone::Default}).clicked) {
+                static_cast<void>(startPreview(state));
             }
-            for (size_t i = 0u; i < nodes.size(); ++i) {
-                EditorGraphNode& node = nodes[i];
-                const bool       isFirst = (i == 0u);
-                const bool       isLast  = (i + 1u == nodes.size());
+            if (aru::ui::button(ui, "Pause", aru::ui::ButtonDesc{.selected = isPaused, .tone = isPaused ? aru::ui::ButtonTone::Secondary : aru::ui::ButtonTone::Default}).clicked) {
+                pausePreview(state);
+            }
+            if (aru::ui::button(ui, "Stop", aru::ui::ButtonDesc{.selected = false, .tone = aru::ui::ButtonTone::Default}).clicked) {
+                static_cast<void>(stopPreview(state));
+            }
+            aru::ui::separatorVertical(ui, 18.0f);
+
+            if (aru::ui::button(ui, "+Tick").clicked) {
+                static_cast<void>(addBehaviorNode(state, aru::engine::BehaviorNodeKind::OnTick));
+            }
+            if (aru::ui::button(ui, "+Hold").clicked) {
+                static_cast<void>(addBehaviorNode(state, aru::engine::BehaviorNodeKind::OnKeyHeld));
+            }
+            if (aru::ui::button(ui, "+Press").clicked) {
+                static_cast<void>(addBehaviorNode(state, aru::engine::BehaviorNodeKind::OnKeyPressed));
+            }
+            if (aru::ui::button(ui, "+Rot").clicked) {
+                static_cast<void>(addBehaviorNode(state, aru::engine::BehaviorNodeKind::RotateEntity));
+            }
+            if (aru::ui::button(ui, "+Mov").clicked) {
+                static_cast<void>(addBehaviorNode(state, aru::engine::BehaviorNodeKind::MoveEntity));
+            }
+            if (aru::ui::button(ui, "+Clr").clicked) {
+                static_cast<void>(addBehaviorNode(state, aru::engine::BehaviorNodeKind::SetColor));
+            }
+            if (aru::ui::button(ui, "+Vis").clicked) {
+                static_cast<void>(addBehaviorNode(state, aru::engine::BehaviorNodeKind::ToggleVisible));
+            }
+            aru::ui::separatorVertical(ui, 18.0f);
+
+            const bool linkPending = (state.pendingLinkFromNodeId != 0u);
+            if (aru::ui::button(ui, "Link", aru::ui::ButtonDesc{
+                    .selected = linkPending,
+                    .tone     = linkPending ? aru::ui::ButtonTone::Primary : aru::ui::ButtonTone::Default
+                }).clicked) {
+                if (linkPending) {
+                    state.pendingLinkFromNodeId = 0u;
+                }
+                else if (state.selectedBehaviorNodeId != 0u &&
+                         state.scene.behaviorGraph().findNode(state.selectedBehaviorNodeId) != nullptr) {
+                    state.pendingLinkFromNodeId = state.selectedBehaviorNodeId;
+                    appendConsoleLog(state, std::format("[Behavior] Select target node to link from #{}", state.pendingLinkFromNodeId));
+                }
+            }
+            if (aru::ui::button(ui, "Unlink").clicked) {
+                if (state.selectedBehaviorNodeId != 0u) {
+                    std::vector<aru::engine::BehaviorEdge> outgoing{};
+                    for (const aru::engine::BehaviorEdge& edge : state.scene.behaviorGraph().edges()) {
+                        if (edge.fromNodeId == state.selectedBehaviorNodeId) {
+                            outgoing.push_back(edge);
+                        }
+                    }
+                    for (const aru::engine::BehaviorEdge& edge : outgoing) {
+                        static_cast<void>(disconnectBehaviorNodes(state, edge.fromNodeId, edge.toNodeId));
+                    }
+                }
+            }
+            if (aru::ui::button(ui, "Del").clicked) {
+                if (state.selectedBehaviorNodeId != 0u) {
+                    static_cast<void>(removeBehaviorNode(state, state.selectedBehaviorNodeId));
+                }
+            }
+            aru::ui::endPanel(ui);
+
+            const auto                            nodesSpan = state.scene.behaviorGraph().nodes();
+            const auto                            edgesSpan = state.scene.behaviorGraph().edges();
+            std::vector<aru::engine::BehaviorNode> nodesSnapshot(nodesSpan.begin(), nodesSpan.end());
+            std::vector<aru::engine::BehaviorEdge> edgesSnapshot(edgesSpan.begin(), edgesSpan.end());
+
+            auto findSnapshotPos = [&](uint32_t nodeId, aru::math::Vec2& outPos) noexcept -> bool {
+                for (const aru::engine::BehaviorNode& n : nodesSnapshot) {
+                    if (n.id == nodeId) {
+                        outPos = n.editorPosition;
+                        return true;
+                    }
+                }
+                return false;
+            };
+
+            aru::ui::beginGraphCanvas(ui, "BehaviorCanvas");
+            for (const aru::engine::BehaviorEdge& edge : edgesSnapshot) {
+                aru::math::Vec2 fromOrigin{};
+                aru::math::Vec2 toOrigin{};
+                if (findSnapshotPos(edge.fromNodeId, fromOrigin) && findSnapshotPos(edge.toNodeId, toOrigin)) {
+                    const aru::math::Vec2 fromPos{fromOrigin.x + nodeSize.x, fromOrigin.y + nodeSize.y * 0.5f};
+                    const aru::math::Vec2 toPos{toOrigin.x, toOrigin.y + nodeSize.y * 0.5f};
+                    aru::ui::graphEdge(ui, fromPos, toPos);
+                }
+            }
+
+            for (const aru::engine::BehaviorNode& node : nodesSnapshot) {
+                const bool        isTrigger  = aru::engine::isBehaviorTrigger(node.kind);
+                const bool        isSelected = (state.selectedBehaviorNodeId == node.id);
+                const std::string nodeIdStr  = std::format("bnode_{}", node.id);
+                const std::string subtitle   = formatBehaviorNodeSubtitle(state.scene, node);
+                aru::math::Vec2   pos        = node.editorPosition;
 
                 aru::ui::GraphNodeDesc nodeDesc{};
+                nodeDesc.subtitle             = subtitle;
                 nodeDesc.useCustomHeaderColor = true;
-                nodeDesc.hasInputPort         = !isFirst;
-                nodeDesc.hasOutputPort        = !isLast;
-                if (isFirst) {
-                    nodeDesc.headerColor = theme.accentSecondary;
+                nodeDesc.hasInputPort         = !isTrigger;
+                nodeDesc.hasOutputPort        = true;
+                if (!node.enabled) {
+                    nodeDesc.headerColor = theme.borderStrong;
                 }
-                else if (isLast) {
-                    nodeDesc.headerColor = theme.accentWarm;
+                else if (isTrigger) {
+                    const bool isKeyTrigger = (node.kind == aru::engine::BehaviorNodeKind::OnKeyHeld) ||
+                                              (node.kind == aru::engine::BehaviorNodeKind::OnKeyPressed);
+                    nodeDesc.headerColor = isKeyTrigger ? theme.accentWarm : theme.accentSecondary;
                 }
                 else {
-                    nodeDesc.headerColor = theme.accentPrimary;
+                    nodeDesc.headerColor = isSelected ? theme.accentPrimary : theme.accentMuted;
                 }
-                static_cast<void>(aru::ui::graphNode(ui, node.id, node.title, node.position, nodeSize, nodeDesc));
+
+                const aru::ui::GraphNodeResult nodeRes = aru::ui::graphNode(
+                    ui,
+                    nodeIdStr,
+                    aru::engine::behaviorNodeKindName(node.kind),
+                    pos,
+                    nodeSize,
+                    nodeDesc
+                );
+                if (nodeRes.dragged) {
+                    if (aru::engine::BehaviorNode* mutableNode = state.scene.behaviorGraph().findNode(node.id); mutableNode != nullptr) {
+                        mutableNode->editorPosition = pos;
+                        markSceneDirtyIfEditing(state);
+                    }
+                }
+                if (nodeRes.clicked) {
+                    if (state.pendingLinkFromNodeId != 0u && state.pendingLinkFromNodeId != node.id) {
+                        const auto linkRes = connectBehaviorNodes(state, state.pendingLinkFromNodeId, node.id);
+                        if (!linkRes.has_value()) {
+                            appendConsoleLog(state, std::format("[Behavior] Link rejected: {}", linkRes.error().message));
+                        }
+                        state.pendingLinkFromNodeId = 0u;
+                    }
+                    state.selectedBehaviorNodeId = node.id;
+                }
             }
             aru::ui::endGraphCanvas(ui);
         }
@@ -823,10 +1304,9 @@ namespace aru::editor {
     }
 
     aru::base::Result<void> initEditorWorkspace(EditorWorkspaceState& state) {
-        const std::array<aru::ui::CommandHandler, 13> handlers{
+        const std::array<aru::ui::CommandHandler, 17> handlers{
             aru::ui::CommandHandler{.typeId = cmdSetLayerMode, .apply = &applyLayerMode, .undo = &undoLayerMode, .userState = &state},
             aru::ui::CommandHandler{.typeId = cmdSetTargetProfile, .apply = &applyTargetProfile, .undo = &undoTargetProfile, .userState = &state},
-            aru::ui::CommandHandler{.typeId = cmdSetPlaying, .apply = &applyPlaying, .undo = &undoPlaying, .userState = &state},
             aru::ui::CommandHandler{.typeId = cmdSetTriangleSpeed, .apply = &applyTriangleSpeed, .undo = &undoTriangleSpeed, .userState = &state},
             aru::ui::CommandHandler{.typeId = cmdSetTriangleScale, .apply = &applyTriangleScale, .undo = &undoTriangleScale, .userState = &state},
             aru::ui::CommandHandler{.typeId = cmdSetDarkTheme, .apply = &applyDarkTheme, .undo = &undoDarkTheme, .userState = &state},
@@ -836,7 +1316,12 @@ namespace aru::editor {
             aru::ui::CommandHandler{.typeId = cmdAddEntity, .apply = &applyAddEntity, .undo = &undoAddEntity, .userState = &state},
             aru::ui::CommandHandler{.typeId = cmdDeleteEntity, .apply = &applyDeleteEntity, .undo = &undoDeleteEntity, .userState = &state},
             aru::ui::CommandHandler{.typeId = cmdSetEntityTransform, .apply = &applySetEntityTransform, .undo = &undoSetEntityTransform, .userState = &state},
-            aru::ui::CommandHandler{.typeId = cmdSetEntityVisible, .apply = &applySetEntityVisible, .undo = &undoSetEntityVisible, .userState = &state}
+            aru::ui::CommandHandler{.typeId = cmdSetEntityVisible, .apply = &applySetEntityVisible, .undo = &undoSetEntityVisible, .userState = &state},
+            aru::ui::CommandHandler{.typeId = cmdAddBehaviorNode, .apply = &applyAddBehaviorNode, .undo = &undoAddBehaviorNode, .userState = &state},
+            aru::ui::CommandHandler{.typeId = cmdRemoveBehaviorNode, .apply = &applyRemoveBehaviorNode, .undo = &undoRemoveBehaviorNode, .userState = &state},
+            aru::ui::CommandHandler{.typeId = cmdConnectBehaviorNodes, .apply = &applyConnectBehaviorNodes, .undo = &undoConnectBehaviorNodes, .userState = &state},
+            aru::ui::CommandHandler{.typeId = cmdDisconnectBehaviorNodes, .apply = &applyDisconnectBehaviorNodes, .undo = &undoDisconnectBehaviorNodes, .userState = &state},
+            aru::ui::CommandHandler{.typeId = cmdUpdateBehaviorNode, .apply = &applyUpdateBehaviorNode, .undo = &undoUpdateBehaviorNode, .userState = &state}
         };
 
         for (const aru::ui::CommandHandler& handler : handlers) {
@@ -847,7 +1332,9 @@ namespace aru::editor {
 
         clearUndoState(state);
         resetGizmoDragState(state);
-        state.stepClock.reset();
+        resetPreviewState(state);
+        state.runtimeGameRunning = false;
+        state.sceneDirty         = false;
         aru::engine::seedDefaultShowcaseScene(state.scene);
         state.sceneName = "Default Showcase";
         selectPreferredEntity(state);
@@ -892,11 +1379,6 @@ namespace aru::editor {
         });
         state.selectedPassIndex = 0u;
 
-        state.behaviorNodes.clear();
-        state.behaviorNodes.push_back(EditorGraphNode{.id = "behavior_play", .title = "When: Play", .position = {24.0f, 14.0f}});
-        state.behaviorNodes.push_back(EditorGraphNode{.id = "behavior_rotate", .title = "Rotate Pyramid", .position = {244.0f, 10.0f}});
-        state.behaviorNodes.push_back(EditorGraphNode{.id = "behavior_tint", .title = "Tint RGB", .position = {464.0f, 20.0f}});
-
         state.renderGraphNodes.clear();
         state.renderGraphNodes.push_back(EditorGraphNode{.id = "rg_scene3d", .title = "Scene3DPass", .position = {16.0f, 14.0f}});
         state.renderGraphNodes.push_back(EditorGraphNode{.id = "rg_grid3d", .title = "Grid3DPass", .position = {200.0f, 14.0f}});
@@ -934,15 +1416,225 @@ namespace aru::editor {
         });
     }
 
-    aru::base::Result<void> setPlaying(EditorWorkspaceState& state, bool playing) {
-        if (state.playing == playing) {
+    aru::base::Result<void> startPreview(EditorWorkspaceState& state) {
+        if (state.previewState == PreviewState::Editing) {
+            state.previewSnapshotArucsn = aru::engine::serializeSceneToArucsn(state.scene, state.sceneName);
+            state.stepClock.reset();
+            state.previewState       = PreviewState::Previewing;
+            state.justEnteredPreview = true;
+            appendConsoleLog(state, "[Preview] Started (snapshot saved)");
             return {};
         }
-        const ValueTransition<bool> transition{.oldValue = state.playing, .newValue = playing};
+        if (state.previewState == PreviewState::Paused) {
+            state.previewState = PreviewState::Previewing;
+            appendConsoleLog(state, "[Preview] Resumed");
+            return {};
+        }
+        return {};
+    }
+
+    void pausePreview(EditorWorkspaceState& state) noexcept {
+        if (state.previewState == PreviewState::Previewing) {
+            state.previewState = PreviewState::Paused;
+            appendConsoleLog(state, "[Preview] Paused");
+        }
+    }
+
+    aru::base::Result<void> stopPreview(EditorWorkspaceState& state) {
+        if (state.previewState == PreviewState::Editing) {
+            return {};
+        }
+
+        const uint64_t selectedUid = state.scene.entityUid(state.selectedEntity);
+        if (!state.previewSnapshotArucsn.empty()) {
+            aru::engine::Scene restoredScene{};
+            const auto         res = aru::engine::deserializeSceneFromArucsn(state.previewSnapshotArucsn, restoredScene, nullptr);
+            if (!res.has_value()) {
+                appendConsoleLog(state, std::format("[Error] Preview restore failed: {}", res.error().message));
+                return res;
+            }
+            state.scene.swap(restoredScene);
+        }
+
+        const aru::engine::EntityId restoredSel = (selectedUid != 0u) ? state.scene.findEntityByUid(selectedUid) : aru::engine::EntityId{};
+        if (restoredSel.isValid()) {
+            state.selectedEntity = restoredSel;
+        }
+        else {
+            selectPreferredEntity(state);
+        }
+        if (state.selectedBehaviorNodeId != 0u && state.scene.behaviorGraph().findNode(state.selectedBehaviorNodeId) == nullptr) {
+            state.selectedBehaviorNodeId = 0u;
+        }
+
+        state.previewSnapshotArucsn.clear();
+        state.previewState          = PreviewState::Editing;
+        state.justEnteredPreview    = false;
+        state.pendingLinkFromNodeId = 0u;
+        resetGizmoDragState(state);
+        state.stepClock.reset();
+        appendConsoleLog(state, "[Preview] Stopped (scene restored)");
+        return {};
+    }
+
+    aru::base::Result<uint32_t> addBehaviorNode(EditorWorkspaceState& state, aru::engine::BehaviorNodeKind kind) {
+        const bool isTrigger = aru::engine::isBehaviorTrigger(kind);
+
+        aru::math::Vec2 pos{isTrigger ? 24.0f : 240.0f, 12.0f};
+        for (uint32_t attempt = 0u; attempt < 64u; ++attempt) {
+            bool overlaps = false;
+            for (const aru::engine::BehaviorNode& existing : state.scene.behaviorGraph().nodes()) {
+                if (std::abs(existing.editorPosition.x - pos.x) < 175.0f &&
+                    std::abs(existing.editorPosition.y - pos.y) < 72.0f) {
+                    overlaps = true;
+                    break;
+                }
+            }
+            if (!overlaps) {
+                break;
+            }
+            pos.y += 82.0f;
+            if (pos.y > 240.0f) {
+                pos.y = 12.0f;
+                pos.x += 200.0f;
+            }
+        }
+
+        aru::engine::BehaviorNode node{};
+        node.id             = allocateStableBehaviorNodeId(state);
+        node.kind           = kind;
+        node.editorPosition = pos;
+        node.enabled        = true;
+        if (kind == aru::engine::BehaviorNodeKind::OnKeyHeld) {
+            node.key = aru::windowing::KeyCode::W;
+        }
+        else if (kind == aru::engine::BehaviorNodeKind::OnKeyPressed) {
+            node.key = aru::windowing::KeyCode::Space;
+        }
+        else if (kind == aru::engine::BehaviorNodeKind::RotateEntity) {
+            node.vecParam = {0.0f, 1.0f, 0.0f};
+            node.scalarA  = 0.85f;
+        }
+        else if (kind == aru::engine::BehaviorNodeKind::MoveEntity) {
+            node.vecParam = {0.0f, 0.0f, -1.0f};
+            node.scalarA  = 1.5f;
+        }
+        else if (kind == aru::engine::BehaviorNodeKind::OrbitAround) {
+            node.vecParam = {0.0f, 1.05f, 0.0f};
+            node.scalarA  = 1.55f;
+            node.scalarB  = 0.90f;
+        }
+        else if (kind == aru::engine::BehaviorNodeKind::PulseScale) {
+            node.scalarA = 1.0f;
+            node.scalarB = 0.25f;
+        }
+        else if (kind == aru::engine::BehaviorNodeKind::SetColor) {
+            node.colorParam = {1.0f, 0.55f, 0.20f, 1.0f};
+        }
+
+        if (!isTrigger && state.scene.isAlive(state.selectedEntity)) {
+            node.targetEntityUid = state.scene.entityUid(state.selectedEntity);
+        }
+
+        const auto recordIndex = static_cast<uint32_t>(state.behaviorNodeUndoRecords.size());
+        state.behaviorNodeUndoRecords.push_back(BehaviorNodeSnapshotRecord{.node = node, .incidentEdges = {}});
+        const auto res = state.commandHistory.execute(aru::ui::Command{
+            .typeId  = cmdAddBehaviorNode,
+            .label   = "AddBehaviorNode",
+            .payload = aru::ui::packCommandPayload(RecordIndexPayload{.recordIndex = recordIndex})
+        });
+        if (!res.has_value()) {
+            return std::unexpected(res.error());
+        }
+        return node.id;
+    }
+
+    aru::base::Result<void> removeBehaviorNode(EditorWorkspaceState& state, uint32_t nodeId) {
+        const aru::engine::BehaviorGraph& graph    = state.scene.behaviorGraph();
+        const aru::engine::BehaviorNode*  existing = graph.findNode(nodeId);
+        if (existing == nullptr) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Behavior node not found.");
+        }
+
+        BehaviorNodeSnapshotRecord snap{};
+        snap.node = *existing;
+        for (const aru::engine::BehaviorEdge& edge : graph.edges()) {
+            if (edge.fromNodeId == nodeId || edge.toNodeId == nodeId) {
+                snap.incidentEdges.push_back(edge);
+            }
+        }
+
+        const auto recordIndex = static_cast<uint32_t>(state.behaviorNodeUndoRecords.size());
+        state.behaviorNodeUndoRecords.push_back(std::move(snap));
         return state.commandHistory.execute(aru::ui::Command{
-            .typeId  = cmdSetPlaying,
-            .label   = "SetPlaying",
-            .payload = aru::ui::packCommandPayload(transition)
+            .typeId  = cmdRemoveBehaviorNode,
+            .label   = "RemoveBehaviorNode",
+            .payload = aru::ui::packCommandPayload(RecordIndexPayload{.recordIndex = recordIndex})
+        });
+    }
+
+    aru::base::Result<void> connectBehaviorNodes(EditorWorkspaceState& state, uint32_t fromNodeId, uint32_t toNodeId) {
+        if (fromNodeId == 0u || toNodeId == 0u) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Behavior node IDs must be non-zero.");
+        }
+        if (fromNodeId == toNodeId) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Cannot connect a behavior node to itself.");
+        }
+        const aru::engine::BehaviorGraph& graph = state.scene.behaviorGraph();
+        if (graph.findNode(fromNodeId) == nullptr || graph.findNode(toNodeId) == nullptr) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Source or target behavior node does not exist.");
+        }
+        if (behaviorGraphHasEdge(graph, fromNodeId, toNodeId)) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Behavior edge already exists.");
+        }
+        if (wouldBehaviorEdgeCreateCycle(graph, fromNodeId, toNodeId)) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Behavior edge would introduce a cycle.");
+        }
+
+        const auto recordIndex = static_cast<uint32_t>(state.behaviorEdgeUndoRecords.size());
+        state.behaviorEdgeUndoRecords.push_back(BehaviorEdgeRecord{.edge = {.fromNodeId = fromNodeId, .toNodeId = toNodeId}});
+        return state.commandHistory.execute(aru::ui::Command{
+            .typeId  = cmdConnectBehaviorNodes,
+            .label   = "ConnectBehaviorNodes",
+            .payload = aru::ui::packCommandPayload(RecordIndexPayload{.recordIndex = recordIndex})
+        });
+    }
+
+    aru::base::Result<void> disconnectBehaviorNodes(EditorWorkspaceState& state, uint32_t fromNodeId, uint32_t toNodeId) {
+        if (!behaviorGraphHasEdge(state.scene.behaviorGraph(), fromNodeId, toNodeId)) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Behavior edge not found.");
+        }
+
+        const auto recordIndex = static_cast<uint32_t>(state.behaviorEdgeUndoRecords.size());
+        state.behaviorEdgeUndoRecords.push_back(BehaviorEdgeRecord{.edge = {.fromNodeId = fromNodeId, .toNodeId = toNodeId}});
+        return state.commandHistory.execute(aru::ui::Command{
+            .typeId  = cmdDisconnectBehaviorNodes,
+            .label   = "DisconnectBehaviorNodes",
+            .payload = aru::ui::packCommandPayload(RecordIndexPayload{.recordIndex = recordIndex})
+        });
+    }
+
+    aru::base::Result<void> updateBehaviorNode(
+        EditorWorkspaceState&            state,
+        const aru::engine::BehaviorNode& oldNode,
+        const aru::engine::BehaviorNode& newNode
+    ) {
+        if (newNode.id == 0u || oldNode.id != newNode.id) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Behavior node ID mismatch.");
+        }
+        if (state.scene.behaviorGraph().findNode(newNode.id) == nullptr) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Behavior node not found.");
+        }
+        if (behaviorNodesEqual(oldNode, newNode)) {
+            return {};
+        }
+
+        const auto recordIndex = static_cast<uint32_t>(state.behaviorEditUndoRecords.size());
+        state.behaviorEditUndoRecords.push_back(BehaviorNodeEditRecord{.oldNode = oldNode, .newNode = newNode});
+        return state.commandHistory.execute(aru::ui::Command{
+            .typeId  = cmdUpdateBehaviorNode,
+            .label   = "UpdateBehaviorNode",
+            .payload = aru::ui::packCommandPayload(RecordIndexPayload{.recordIndex = recordIndex})
         });
     }
 
@@ -1151,6 +1843,7 @@ namespace aru::editor {
         if (!pathOverride.empty()) {
             state.activeScenePath = targetPath;
         }
+        state.sceneDirty = false;
         appendConsoleLog(state, std::format("[Editor] Saved scene -> {}", targetPath));
         return {};
     }
@@ -1178,6 +1871,8 @@ namespace aru::editor {
         }
         clearUndoState(state);
         resetGizmoDragState(state);
+        resetPreviewState(state);
+        state.sceneDirty = false;
         selectPreferredEntity(state);
         appendConsoleLog(state, std::format("[Editor] Loaded scene -> {} ({} entities)", targetPath, state.scene.entityCount()));
         return {};
@@ -1197,12 +1892,12 @@ namespace aru::editor {
             if (aru::ui::menuItem(ui, "New Scene")) {
                 clearUndoState(state);
                 resetGizmoDragState(state);
-                state.stepClock.reset();
+                resetPreviewState(state);
+                state.sceneDirty = false;
                 aru::engine::seedDefaultShowcaseScene(state.scene);
                 state.sceneName     = "Default Showcase";
                 state.triangleSpeed = 1.0f;
                 state.triangleScale = 1.0f;
-                state.playing       = true;
                 selectPreferredEntity(state);
                 appendConsoleLog(state, "[Editor] New Scene reset");
             }
@@ -1238,8 +1933,19 @@ namespace aru::editor {
             aru::ui::endMenu(ui);
         }
         if (aru::ui::beginMenu(ui, "Scene")) {
-            if (aru::ui::menuItem(ui, "Play / Pause", "Space")) {
-                static_cast<void>(setPlaying(state, !state.playing));
+            if (aru::ui::menuItem(ui, "Play Scene (Window)")) {
+                result.requestLaunchRuntime = true;
+            }
+            if (aru::ui::menuItem(ui, "Preview / Pause", "Space")) {
+                if (state.previewState == PreviewState::Previewing) {
+                    pausePreview(state);
+                }
+                else {
+                    static_cast<void>(startPreview(state));
+                }
+            }
+            if (aru::ui::menuItem(ui, "Stop Preview")) {
+                static_cast<void>(stopPreview(state));
             }
             if (aru::ui::menuItem(ui, "Toggle Grid")) {
                 static_cast<void>(setPassEnabled(state, state.grid3dPassId, !state.gridEnabled));
@@ -1296,7 +2002,7 @@ namespace aru::editor {
         }
         if (aru::ui::beginMenu(ui, "Help")) {
             if (aru::ui::menuItem(ui, "About Arunimesta")) {
-                appendConsoleLog(state, "[Help] Arunimesta Engine — Editor Phase 7A");
+                appendConsoleLog(state, "[Help] Arunimesta Engine — Editor Phase 7B");
             }
             aru::ui::endMenu(ui);
         }
@@ -1346,11 +2052,28 @@ namespace aru::editor {
         }
         aru::ui::separatorVertical(ui, 20.0f);
 
-        if (aru::ui::button(ui, "Play", aru::ui::ButtonDesc{.selected = state.playing, .tone = state.playing ? aru::ui::ButtonTone::Primary : aru::ui::ButtonTone::Default}).clicked) {
-            static_cast<void>(setPlaying(state, true));
+        if (!state.runtimeGameRunning) {
+            if (aru::ui::button(ui, "Play Scene", aru::ui::ButtonDesc{.selected = true, .tone = aru::ui::ButtonTone::Primary}).clicked) {
+                result.requestLaunchRuntime = true;
+            }
         }
-        if (aru::ui::button(ui, "Pause", aru::ui::ButtonDesc{.selected = !state.playing, .tone = (!state.playing) ? aru::ui::ButtonTone::Secondary : aru::ui::ButtonTone::Default}).clicked) {
-            static_cast<void>(setPlaying(state, false));
+        else {
+            if (aru::ui::button(ui, "Stop Game", aru::ui::ButtonDesc{.selected = true, .tone = aru::ui::ButtonTone::Secondary}).clicked) {
+                result.requestStopRuntime = true;
+            }
+        }
+        aru::ui::separatorVertical(ui, 20.0f);
+
+        const bool isPreviewing = (state.previewState == PreviewState::Previewing);
+        const bool isPaused     = (state.previewState == PreviewState::Paused);
+        if (aru::ui::button(ui, "Preview", aru::ui::ButtonDesc{.selected = isPreviewing, .tone = isPreviewing ? aru::ui::ButtonTone::Primary : aru::ui::ButtonTone::Default}).clicked) {
+            static_cast<void>(startPreview(state));
+        }
+        if (aru::ui::button(ui, "Pause", aru::ui::ButtonDesc{.selected = isPaused, .tone = isPaused ? aru::ui::ButtonTone::Secondary : aru::ui::ButtonTone::Default}).clicked) {
+            pausePreview(state);
+        }
+        if (aru::ui::button(ui, "Stop", aru::ui::ButtonDesc{.selected = false, .tone = aru::ui::ButtonTone::Default}).clicked) {
+            static_cast<void>(stopPreview(state));
         }
         if (aru::ui::button(ui, "Undo", aru::ui::ButtonDesc{.selected = false, .tone = aru::ui::ButtonTone::Default}).clicked) {
             static_cast<void>(state.commandHistory.undo());
@@ -1566,11 +2289,15 @@ namespace aru::editor {
         if (aru::ui::button(ui, "2D", aru::ui::ButtonDesc{.selected = is2D, .tone = is2D ? aru::ui::ButtonTone::Primary : aru::ui::ButtonTone::Default}).clicked) {
             static_cast<void>(setViewportDimension(state, ViewportDimension::Mode2D));
         }
+        const std::string_view dirtySuffix = state.sceneDirty ? "*" : "";
         if (is3D) {
             aru::ui::label(
                 ui,
                 std::format(
-                    "Perspective | Lit | {} | Grid [{}] | Gizmo [{}] | Dist: {:.1f}m",
+                    "[{}] {}{} | Perspective | Lit | {} | Grid [{}] | Gizmo [{}] | Dist: {:.1f}m",
+                    previewStateName(state.previewState),
+                    state.sceneName,
+                    dirtySuffix,
                     state.wireframePipeline ? "Wire" : "Shaded",
                     state.gridEnabled ? "On" : "Off",
                     state.gizmoEnabled ? "On" : "Off",
@@ -1582,7 +2309,10 @@ namespace aru::editor {
             aru::ui::label(
                 ui,
                 std::format(
-                    "Ortho | Zoom: {:.2f}x | Sprites: {}",
+                    "[{}] {}{} | Ortho | Zoom: {:.2f}x | Sprites: {}",
+                    previewStateName(state.previewState),
+                    state.sceneName,
+                    dirtySuffix,
                     state.camera2D.safeZoom(),
                     state.spriteCountTarget
                 )
@@ -1630,11 +2360,16 @@ namespace aru::editor {
             }
 
             if (aru::ui::collapsingHeader(ui, "State & Playback", state.secPlaybackOpen)) {
-                bool playingToggle = state.playing;
-                if (aru::ui::toggle(ui, "Playing", playingToggle)) {
-                    static_cast<void>(setPlaying(state, playingToggle));
+                aru::ui::label(ui, std::format("State: {}", previewStateName(state.previewState)));
+                bool previewToggle = (state.previewState == PreviewState::Previewing);
+                if (aru::ui::toggle(ui, "Preview", previewToggle)) {
+                    if (previewToggle) {
+                        static_cast<void>(startPreview(state));
+                    }
+                    else {
+                        pausePreview(state);
+                    }
                 }
-                static_cast<void>(aru::ui::sliderFloatRow(ui, "Speed", state.triangleSpeed, 0.0f, 3.0f, std::format("{:.2f}x", state.triangleSpeed)));
             }
 
             if (state.scene.isAlive(state.selectedEntity)) {
@@ -1671,7 +2406,58 @@ namespace aru::editor {
                     aru::ui::label(ui, std::format("Mesh: {}", aru::engine::primitiveMeshKindName(mesh->meshKind)));
                 }
                 if (aru::engine::LightComponent* light = state.scene.lights().get(state.selectedEntity)) {
-                    static_cast<void>(aru::ui::sliderFloatRow(ui, "Intensity", light->intensity, 0.0f, 4.0f, std::format("{:.2f}", light->intensity)));
+                    if (aru::ui::sliderFloatRow(ui, "Intensity", light->intensity, 0.0f, 4.0f, std::format("{:.2f}", light->intensity))) {
+                        markSceneDirtyIfEditing(state);
+                    }
+                }
+            }
+
+            if (const aru::engine::BehaviorNode* bnode = state.scene.behaviorGraph().findNode(state.selectedBehaviorNodeId)) {
+                if (aru::ui::collapsingHeader(ui, "Behavior Node", state.secBehaviorOpen)) {
+                    ui.pushId("BehaviorNodeSection");
+                    const aru::engine::BehaviorNode oldNode = *bnode;
+                    aru::engine::BehaviorNode       edited  = oldNode;
+                    bool                            changed = false;
+
+                    aru::ui::label(ui, std::format("Node #{}: {}", oldNode.id, aru::engine::behaviorNodeKindName(oldNode.kind)));
+                    if (aru::ui::toggle(ui, "Enabled", edited.enabled)) {
+                        changed = true;
+                    }
+
+                    if (oldNode.kind == aru::engine::BehaviorNodeKind::OnKeyHeld ||
+                        oldNode.kind == aru::engine::BehaviorNodeKind::OnKeyPressed) {
+                        const bool        isHold    = (oldNode.kind == aru::engine::BehaviorNodeKind::OnKeyHeld);
+                        const std::string modeLabel = isHold ? std::string{"Mode: Hold"} : std::string{"Mode: Press"};
+                        if (aru::ui::button(ui, modeLabel).clicked) {
+                            edited.kind = isHold ? aru::engine::BehaviorNodeKind::OnKeyPressed : aru::engine::BehaviorNodeKind::OnKeyHeld;
+                            changed     = true;
+                        }
+                        const std::string keyLabel = std::format("Key: {}", aru::engine::behaviorKeyName(oldNode.key));
+                        if (aru::ui::button(ui, keyLabel).clicked) {
+                            edited.key = nextCycledBehaviorKey(oldNode.key);
+                            changed    = true;
+                        }
+                    }
+
+                    if (!aru::engine::isBehaviorTrigger(oldNode.kind)) {
+                        const aru::engine::EntityId target     = state.scene.findEntityByUid(oldNode.targetEntityUid);
+                        const std::string_view      targetName = target.isValid() ? entityDisplayName(state.scene, target) : std::string_view{"<none>"};
+                        aru::ui::label(ui, std::format("Target: {}", targetName));
+                        if (aru::ui::button(ui, "Bind Selected").clicked) {
+                            if (state.scene.isAlive(state.selectedEntity)) {
+                                edited.targetEntityUid = state.scene.entityUid(state.selectedEntity);
+                                changed                = true;
+                            }
+                        }
+                        if (aru::ui::sliderFloatRow(ui, "Param A", edited.scalarA, -4.0f, 4.0f, std::format("{:.2f}", edited.scalarA))) {
+                            changed = true;
+                        }
+                    }
+
+                    if (changed) {
+                        static_cast<void>(updateBehaviorNode(state, oldNode, edited));
+                    }
+                    ui.popId();
                 }
             }
 
@@ -1763,7 +2549,7 @@ namespace aru::editor {
             constexpr std::array<std::string_view, 3> creatorTabs{"Visual Behavior", "Assets", "Sprite Micro-Editor"};
             static_cast<void>(aru::ui::tabBar(ui, "CreatorTabs", creatorTabs, state.bottomTabIndex));
             if (state.bottomTabIndex == 0u) {
-                buildNodeChain(ui, "BehaviorCanvas", state.behaviorNodes);
+                buildBehaviorGraphCanvas(ui, state);
             }
             else if (state.bottomTabIndex == 1u) {
                 buildAssetList(ui);

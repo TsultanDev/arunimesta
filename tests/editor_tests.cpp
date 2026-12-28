@@ -124,6 +124,7 @@ static_assert(!std::is_polymorphic_v<ed::EditorFrameStats>);
 static_assert(!std::is_polymorphic_v<ed::EditorGraphNode>);
 static_assert(!std::is_polymorphic_v<ed::EditorBuildResult>);
 static_assert(!std::is_polymorphic_v<ed::ViewportDimension>);
+static_assert(!std::is_polymorphic_v<ed::PreviewState>);
 static_assert(!std::is_polymorphic_v<ed::GizmoAxis>);
 
 ARU_TEST("editor.initEditorWorkspace and CommandHistory Undo/Redo") {
@@ -139,7 +140,8 @@ ARU_TEST("editor.initEditorWorkspace and CommandHistory Undo/Redo") {
     ARU_EXPECT_EQ(state.targetProfile, ed::TargetBuildProfile::Portable);
     ARU_EXPECT_EQ(state.viewportDimension, ed::ViewportDimension::Mode3D);
     ARU_EXPECT(state.darkTheme);
-    ARU_EXPECT(state.playing);
+    ARU_EXPECT_EQ(state.previewState, ed::PreviewState::Editing);
+    ARU_EXPECT(!state.sceneDirty);
     ARU_EXPECT(!state.wireframePipeline);
     ARU_EXPECT(state.gizmoEnabled);
     ARU_EXPECT(state.gridEnabled);
@@ -147,7 +149,8 @@ ARU_TEST("editor.initEditorWorkspace and CommandHistory Undo/Redo") {
     const engine::EntityId pyramid = state.scene.findEntityByName("Pyramid3D");
     ARU_EXPECT(pyramid.isValid());
     ARU_EXPECT_EQ(state.selectedEntity, pyramid);
-    ARU_EXPECT_EQ(state.behaviorNodes.size(), static_cast<size_t>(3u));
+    ARU_EXPECT_EQ(state.scene.behaviorGraph().nodeCount(), static_cast<size_t>(7u));
+    ARU_EXPECT_EQ(state.scene.behaviorGraph().edgeCount(), static_cast<size_t>(4u));
     ARU_EXPECT_EQ(state.renderGraphNodes.size(), static_cast<size_t>(5u));
     ARU_EXPECT_EQ(state.renderGraph.passCount(), static_cast<size_t>(5u));
     const auto* pScene3d  = state.renderGraph.findPassByName("Scene3DPass");
@@ -173,16 +176,13 @@ ARU_TEST("editor.initEditorWorkspace and CommandHistory Undo/Redo") {
     ARU_EXPECT(ed::setTargetProfile(state, ed::TargetBuildProfile::DedicatedVulkan).has_value());
     ARU_EXPECT_EQ(state.targetProfile, ed::TargetBuildProfile::DedicatedVulkan);
 
-    ARU_EXPECT(ed::setPlaying(state, false).has_value());
-    ARU_EXPECT(!state.playing);
-
     ARU_EXPECT(ed::setDarkTheme(state, false).has_value());
     ARU_EXPECT(!state.darkTheme);
 
     ARU_EXPECT(ed::setWireframe(state, true).has_value());
     ARU_EXPECT(state.wireframePipeline);
 
-    ARU_EXPECT_EQ(state.commandHistory.undoCount(), static_cast<size_t>(6u));
+    ARU_EXPECT_EQ(state.commandHistory.undoCount(), static_cast<size_t>(5u));
     ARU_EXPECT_EQ(state.commandHistory.redoCount(), static_cast<size_t>(0u));
 
     // Undo step by step and verify exact state restoration
@@ -196,22 +196,18 @@ ARU_TEST("editor.initEditorWorkspace and CommandHistory Undo/Redo") {
 
     const auto u3 = state.commandHistory.undo();
     ARU_EXPECT(u3.has_value() && u3.value());
-    ARU_EXPECT(state.playing);
+    ARU_EXPECT_EQ(state.targetProfile, ed::TargetBuildProfile::Portable);
 
     const auto u4 = state.commandHistory.undo();
     ARU_EXPECT(u4.has_value() && u4.value());
-    ARU_EXPECT_EQ(state.targetProfile, ed::TargetBuildProfile::Portable);
+    ARU_EXPECT_EQ(state.layerMode, ed::EditorLayerMode::Builder);
 
     const auto u5 = state.commandHistory.undo();
     ARU_EXPECT(u5.has_value() && u5.value());
-    ARU_EXPECT_EQ(state.layerMode, ed::EditorLayerMode::Builder);
-
-    const auto u6 = state.commandHistory.undo();
-    ARU_EXPECT(u6.has_value() && u6.value());
     ARU_EXPECT_EQ(state.layerMode, ed::EditorLayerMode::Creator);
 
     ARU_EXPECT_EQ(state.commandHistory.undoCount(), static_cast<size_t>(0u));
-    ARU_EXPECT_EQ(state.commandHistory.redoCount(), static_cast<size_t>(6u));
+    ARU_EXPECT_EQ(state.commandHistory.redoCount(), static_cast<size_t>(5u));
     const auto uExtra = state.commandHistory.undo();
     ARU_EXPECT(uExtra.has_value() && !uExtra.value());
 
@@ -230,17 +226,13 @@ ARU_TEST("editor.initEditorWorkspace and CommandHistory Undo/Redo") {
 
     const auto r4 = state.commandHistory.redo();
     ARU_EXPECT(r4.has_value() && r4.value());
-    ARU_EXPECT(!state.playing);
+    ARU_EXPECT(!state.darkTheme);
 
     const auto r5 = state.commandHistory.redo();
     ARU_EXPECT(r5.has_value() && r5.value());
-    ARU_EXPECT(!state.darkTheme);
-
-    const auto r6 = state.commandHistory.redo();
-    ARU_EXPECT(r6.has_value() && r6.value());
     ARU_EXPECT(state.wireframePipeline);
 
-    ARU_EXPECT_EQ(state.commandHistory.undoCount(), static_cast<size_t>(6u));
+    ARU_EXPECT_EQ(state.commandHistory.undoCount(), static_cast<size_t>(5u));
     ARU_EXPECT_EQ(state.commandHistory.redoCount(), static_cast<size_t>(0u));
     const auto rExtra = state.commandHistory.redo();
     ARU_EXPECT(rExtra.has_value() && !rExtra.value());
@@ -502,7 +494,15 @@ ARU_TEST("editor.buildEditorWorkspace 3 modes and DrawCommands") {
     ARU_EXPECT(!creatorBuild.requestExit);
     ARU_EXPECT(hasViewportTextureCommand(uiCtx, viewportTexId));
     ARU_EXPECT(countDrawCommandsOfKind(uiCtx, ui::DrawPrimitiveKind::DotGrid) >= static_cast<size_t>(1u));
-    ARU_EXPECT(countDrawCommandsOfKind(uiCtx, ui::DrawPrimitiveKind::BezierEdge) >= static_cast<size_t>(2u));
+    ARU_EXPECT(countDrawCommandsOfKind(uiCtx, ui::DrawPrimitiveKind::BezierEdge) >= static_cast<size_t>(4u));
+    ARU_EXPECT(hasTextContaining(uiCtx, "+Hold"));
+    ARU_EXPECT(hasTextContaining(uiCtx, "+Press"));
+    ARU_EXPECT(!hasTextContaining(uiCtx, "+Key"));
+    ARU_EXPECT(hasTextContaining(uiCtx, "Hold: W"));
+    ARU_EXPECT(hasTextContaining(uiCtx, "Press: Space"));
+    ARU_EXPECT(hasTextContaining(uiCtx, "Pyramid3D | 0.85"));
+    ARU_EXPECT(hasTextContaining(uiCtx, "OrbitSphere | R=1.55"));
+    ARU_EXPECT(hasTextContaining(uiCtx, "Every fixed tick"));
     ARU_EXPECT(hasTextContaining(uiCtx, "Pyramid3D"));
     ARU_EXPECT(hasTextContaining(uiCtx, "PedestalCube"));
     ARU_EXPECT(hasTextContaining(uiCtx, "OrbitSphere"));
@@ -689,6 +689,308 @@ ARU_TEST("editor.sceneSearchFilter and File Exit menu flow") {
     const ed::EditorBuildResult exitBuild = runFrame(clickExitEv);
     ARU_EXPECT(exitBuild.requestExit);
     ARU_EXPECT(!uiCtx.focusedId().isValid());
+}
+
+ARU_TEST("editor.OpsiC preview lifecycle, behavior Undo/Redo, dirty flag, and TopBar launch") {
+    ed::EditorWorkspaceState state{};
+    ARU_EXPECT(ed::initEditorWorkspace(state).has_value());
+
+    // Default state: frozen Edit mode, clean scene, 7 seeded behavior nodes & 4 edges.
+    ARU_EXPECT_EQ(state.previewState, ed::PreviewState::Editing);
+    ARU_EXPECT(!state.sceneDirty);
+    ARU_EXPECT_EQ(state.scene.behaviorGraph().nodeCount(), static_cast<size_t>(7u));
+    ARU_EXPECT_EQ(state.scene.behaviorGraph().edgeCount(), static_cast<size_t>(4u));
+
+    const engine::EntityId pyramid = state.scene.findEntityByName("Pyramid3D");
+    ARU_EXPECT(pyramid.isValid());
+    if (!pyramid.isValid()) {
+        return;
+    }
+    ARU_EXPECT(approxEq(state.scene.transforms().get(pyramid)->rotationEuler.y, 0.0f));
+
+    // Preview lifecycle: startPreview -> evaluateBehaviorStep mutates Pyramid3D -> pausePreview freezes -> stopPreview restores exact 0.0f.
+    ARU_EXPECT(ed::startPreview(state).has_value());
+    ARU_EXPECT_EQ(state.previewState, ed::PreviewState::Previewing);
+    ARU_EXPECT(state.justEnteredPreview);
+    static_cast<void>(engine::evaluateBehaviorStep(state.scene, engine::BehaviorInputState{}, 0.5f, 0.5f, state.justEnteredPreview));
+    state.justEnteredPreview = false;
+    const float mutatedRotY  = state.scene.transforms().get(pyramid)->rotationEuler.y;
+    ARU_EXPECT(std::fabs(mutatedRotY) > 0.1f);
+
+    ed::pausePreview(state);
+    ARU_EXPECT_EQ(state.previewState, ed::PreviewState::Paused);
+    ARU_EXPECT(approxEq(state.scene.transforms().get(pyramid)->rotationEuler.y, mutatedRotY));
+
+    ARU_EXPECT(ed::stopPreview(state).has_value());
+    ARU_EXPECT_EQ(state.previewState, ed::PreviewState::Editing);
+    const engine::EntityId pyramidAfterStop = state.scene.findEntityByName("Pyramid3D");
+    ARU_EXPECT(pyramidAfterStop.isValid());
+    if (pyramidAfterStop.isValid()) {
+        ARU_EXPECT(approxEq(state.scene.transforms().get(pyramidAfterStop)->rotationEuler.y, 0.0f));
+    }
+    ARU_EXPECT(!state.sceneDirty);
+
+    // All 5 behavior Undo/Redo commands + dirty flag tracking.
+    const auto trigRes = ed::addBehaviorNode(state, engine::BehaviorNodeKind::OnPlay);
+    ARU_EXPECT(trigRes.has_value());
+    const auto actRes = ed::addBehaviorNode(state, engine::BehaviorNodeKind::PulseScale);
+    ARU_EXPECT(actRes.has_value());
+    const auto midRes = ed::addBehaviorNode(state, engine::BehaviorNodeKind::MoveEntity);
+    ARU_EXPECT(midRes.has_value());
+    if (!trigRes || !actRes || !midRes) {
+        return;
+    }
+    const uint32_t trigId = *trigRes;
+    const uint32_t actId  = *actRes;
+    const uint32_t midId  = *midRes;
+    ARU_EXPECT(state.sceneDirty);
+    ARU_EXPECT_EQ(state.scene.behaviorGraph().nodeCount(), static_cast<size_t>(10u));
+
+    // Reject self-loop without pushing to CommandHistory.
+    const size_t undoBeforeReject = state.commandHistory.undoCount();
+    const auto   selfRes          = ed::connectBehaviorNodes(state, trigId, trigId);
+    ARU_EXPECT(!selfRes.has_value());
+    ARU_EXPECT_EQ(state.commandHistory.undoCount(), undoBeforeReject);
+
+    // Connect trig -> mid -> act.
+    ARU_EXPECT(ed::connectBehaviorNodes(state, trigId, midId).has_value());
+    ARU_EXPECT(ed::connectBehaviorNodes(state, midId, actId).has_value());
+    ARU_EXPECT_EQ(state.scene.behaviorGraph().edgeCount(), static_cast<size_t>(6u));
+
+    // Reject duplicate and 2-node/3-node cycles without pushing to CommandHistory.
+    const size_t undoBeforeEdgeReject = state.commandHistory.undoCount();
+    ARU_EXPECT(!ed::connectBehaviorNodes(state, trigId, midId).has_value()); // duplicate
+    ARU_EXPECT(!ed::connectBehaviorNodes(state, midId, trigId).has_value()); // 2-node cycle
+    ARU_EXPECT(!ed::connectBehaviorNodes(state, actId, trigId).has_value()); // 3-node cycle
+    ARU_EXPECT_EQ(state.commandHistory.undoCount(), undoBeforeEdgeReject);
+    ARU_EXPECT_EQ(state.scene.behaviorGraph().edgeCount(), static_cast<size_t>(6u));
+
+    // UpdateBehaviorNode Undo/Redo.
+    const engine::BehaviorNode* oldPtr = state.scene.behaviorGraph().findNode(midId);
+    ARU_EXPECT(oldPtr != nullptr);
+    if (oldPtr == nullptr) {
+        return;
+    }
+    const engine::BehaviorNode oldNode = *oldPtr;
+    engine::BehaviorNode       newNode = oldNode;
+    newNode.scalarA                    = 3.25f;
+    newNode.enabled                    = false;
+    ARU_EXPECT(ed::updateBehaviorNode(state, oldNode, newNode).has_value());
+    ARU_EXPECT(approxEq(state.scene.behaviorGraph().findNode(midId)->scalarA, 3.25f));
+    ARU_EXPECT(!state.scene.behaviorGraph().findNode(midId)->enabled);
+    ARU_EXPECT(state.commandHistory.undo().value_or(false));
+    ARU_EXPECT(approxEq(state.scene.behaviorGraph().findNode(midId)->scalarA, oldNode.scalarA));
+    ARU_EXPECT(state.scene.behaviorGraph().findNode(midId)->enabled);
+    ARU_EXPECT(state.commandHistory.redo().value_or(false));
+    ARU_EXPECT(approxEq(state.scene.behaviorGraph().findNode(midId)->scalarA, 3.25f));
+    ARU_EXPECT(!state.scene.behaviorGraph().findNode(midId)->enabled);
+
+    // DisconnectBehaviorNodes Undo/Redo.
+    ARU_EXPECT(ed::disconnectBehaviorNodes(state, midId, actId).has_value());
+    ARU_EXPECT_EQ(state.scene.behaviorGraph().edgeCount(), static_cast<size_t>(5u));
+    ARU_EXPECT(state.commandHistory.undo().value_or(false));
+    ARU_EXPECT_EQ(state.scene.behaviorGraph().edgeCount(), static_cast<size_t>(6u));
+    ARU_EXPECT(state.commandHistory.redo().value_or(false));
+    ARU_EXPECT_EQ(state.scene.behaviorGraph().edgeCount(), static_cast<size_t>(5u));
+    // Reconnect mid -> act via undo so removeBehaviorNode(midId) captures 2 incident edges!
+    ARU_EXPECT(state.commandHistory.undo().value_or(false));
+    ARU_EXPECT_EQ(state.scene.behaviorGraph().edgeCount(), static_cast<size_t>(6u));
+
+    // RemoveBehaviorNode removes node + 2 incident edges; Undo restores node AND both incident edges!
+    ARU_EXPECT(ed::removeBehaviorNode(state, midId).has_value());
+    ARU_EXPECT(state.scene.behaviorGraph().findNode(midId) == nullptr);
+    ARU_EXPECT_EQ(state.scene.behaviorGraph().nodeCount(), static_cast<size_t>(9u));
+    ARU_EXPECT_EQ(state.scene.behaviorGraph().edgeCount(), static_cast<size_t>(4u));
+    ARU_EXPECT(state.commandHistory.undo().value_or(false));
+    ARU_EXPECT(state.scene.behaviorGraph().findNode(midId) != nullptr);
+    ARU_EXPECT_EQ(state.scene.behaviorGraph().nodeCount(), static_cast<size_t>(10u));
+    ARU_EXPECT_EQ(state.scene.behaviorGraph().edgeCount(), static_cast<size_t>(6u));
+    ARU_EXPECT(state.commandHistory.redo().value_or(false));
+    ARU_EXPECT(state.scene.behaviorGraph().findNode(midId) == nullptr);
+    ARU_EXPECT_EQ(state.scene.behaviorGraph().edgeCount(), static_cast<size_t>(4u));
+
+    // Undo back through remove(midId), update(midId), connect(midId, actId), connect(trigId, midId), and add(midId).
+    ARU_EXPECT(state.commandHistory.undo().value_or(false)); // undo remove(midId)
+    ARU_EXPECT(state.commandHistory.undo().value_or(false)); // undo update(midId)
+    ARU_EXPECT(state.commandHistory.undo().value_or(false)); // undo connect(midId, actId)
+    ARU_EXPECT(state.commandHistory.undo().value_or(false)); // undo connect(trigId, midId)
+    ARU_EXPECT(state.commandHistory.undo().value_or(false)); // undo add(midId)
+    ARU_EXPECT(state.scene.behaviorGraph().findNode(midId) == nullptr);
+    ARU_EXPECT_EQ(state.scene.behaviorGraph().nodeCount(), static_cast<size_t>(9u));
+    ARU_EXPECT(state.commandHistory.redo().value_or(false)); // redo add(mid)
+    ARU_EXPECT(state.scene.behaviorGraph().findNode(midId) != nullptr);
+    ARU_EXPECT_EQ(state.scene.behaviorGraph().nodeCount(), static_cast<size_t>(10u));
+
+    // sceneDirty clears on saveActiveScene and loadActiveScene.
+    TempFileGuard tempFile{.path = makeTempArucsnPath("dirty_flag")};
+    ARU_EXPECT(!tempFile.path.empty());
+    if (!tempFile.path.empty()) {
+        ARU_EXPECT(state.sceneDirty);
+        ARU_EXPECT(ed::saveActiveScene(state, tempFile.path).has_value());
+        ARU_EXPECT(!state.sceneDirty);
+
+        ARU_EXPECT(ed::addPrimitiveEntity(state, engine::PrimitiveMeshKind::Sphere).has_value());
+        ARU_EXPECT(state.sceneDirty);
+        ARU_EXPECT(ed::loadActiveScene(state, tempFile.path).has_value());
+        ARU_EXPECT(!state.sceneDirty);
+    }
+
+    // Dirty flag clears on File -> New Scene, and TopBar Play Scene / Stop Game buttons set runtime flags.
+    ARU_EXPECT(ed::addPrimitiveEntity(state, engine::PrimitiveMeshKind::Cube).has_value());
+    ARU_EXPECT(state.sceneDirty);
+
+    auto uiOwnerResult = ui::createUiContext(ui::darkDefaultTheme());
+    ARU_EXPECT(uiOwnerResult.has_value());
+    if (!uiOwnerResult.has_value()) {
+        return;
+    }
+    ui::UiContextOwner         uiOwner = std::move(uiOwnerResult.value());
+    ui::handle::UiContext      uiCtx{*uiOwner};
+    const math::Rect           viewport{0.0f, 0.0f, 1280.0f, 720.0f};
+    const ed::EditorFrameStats stats{.gpuDrawCalls = 2u};
+
+    const auto runFrame = [&](std::span<const aru::windowing::Event> events) -> ed::EditorBuildResult {
+        uiCtx.feedEvents(events);
+        uiCtx.beginFrame(viewport, 1.0f / 60.0f);
+        const ed::EditorBuildResult res = ed::buildEditorWorkspace(uiCtx, state, 77u, stats);
+        uiCtx.endFrame();
+        return res;
+    };
+
+    const auto clickRectCenter = [&](const math::Rect& rect) -> ed::EditorBuildResult {
+        const math::Vec2 c = rect.center();
+        const std::array<aru::windowing::Event, 2> pressEv{{
+            {.type = aru::windowing::EventType::MouseMoved, .mouseX = static_cast<int32_t>(c.x), .mouseY = static_cast<int32_t>(c.y)},
+            {.type = aru::windowing::EventType::MouseButtonDown, .mouseButton = aru::windowing::MouseButton::Left}
+        }};
+        static_cast<void>(runFrame(pressEv));
+        const std::array<aru::windowing::Event, 1> relEv{{
+            {.type = aru::windowing::EventType::MouseButtonUp, .mouseButton = aru::windowing::MouseButton::Left}
+        }};
+        return runFrame(relEv);
+    };
+
+    // Frame 1: cache rects; click File -> New Scene to verify sceneDirty clears.
+    static_cast<void>(runFrame({}));
+    const ui::WidgetId topBarId = ui::makeWidgetId("TopBar");
+    const ui::WidgetId fileId   = ui::makeWidgetId("File", ui::makeWidgetId("MainMenuBar"));
+    const auto         fileRect = uiCtx.findWidgetRect(fileId);
+    ARU_EXPECT(fileRect.has_value() && !fileRect->empty());
+    if (fileRect.has_value()) {
+        const math::Vec2 fileCenter = fileRect->center();
+        const std::array<aru::windowing::Event, 2> openFileEv{{
+            {.type = aru::windowing::EventType::MouseMoved, .mouseX = static_cast<int32_t>(fileCenter.x), .mouseY = static_cast<int32_t>(fileCenter.y)},
+            {.type = aru::windowing::EventType::MouseButtonDown, .mouseButton = aru::windowing::MouseButton::Left}
+        }};
+        static_cast<void>(runFrame(openFileEv));
+        math::Rect newSceneRect{};
+        bool       foundNewScene = false;
+        for (const ui::UiDrawCommand& cmd : uiCtx.drawCommands()) {
+            if (cmd.kind == ui::DrawPrimitiveKind::TextGlyph && uiCtx.commandText(cmd) == "New Scene") {
+                newSceneRect  = cmd.bounds;
+                foundNewScene = true;
+                break;
+            }
+        }
+        ARU_EXPECT(foundNewScene);
+        if (foundNewScene) {
+            const std::array<aru::windowing::Event, 1> relEv{{
+                {.type = aru::windowing::EventType::MouseButtonUp, .mouseButton = aru::windowing::MouseButton::Left}
+            }};
+            static_cast<void>(runFrame(relEv));
+            const math::Vec2 nsCenter = newSceneRect.center();
+            const std::array<aru::windowing::Event, 2> clickNewScene{{
+                {.type = aru::windowing::EventType::MouseMoved, .mouseX = static_cast<int32_t>(nsCenter.x), .mouseY = static_cast<int32_t>(nsCenter.y)},
+                {.type = aru::windowing::EventType::MouseButtonDown, .mouseButton = aru::windowing::MouseButton::Left}
+            }};
+            static_cast<void>(runFrame(clickNewScene));
+            static_cast<void>(runFrame(relEv));
+            ARU_EXPECT(!state.sceneDirty);
+        }
+    }
+
+    // TopBar Play Scene button click -> requestLaunchRuntime == true.
+    state.runtimeGameRunning = false;
+    static_cast<void>(runFrame({}));
+    const auto playRect = uiCtx.findWidgetRect(ui::makeWidgetId("Play Scene", topBarId));
+    ARU_EXPECT(playRect.has_value() && !playRect->empty());
+    if (playRect.has_value()) {
+        const ed::EditorBuildResult playRes = clickRectCenter(*playRect);
+        ARU_EXPECT(playRes.requestLaunchRuntime);
+        ARU_EXPECT(!playRes.requestStopRuntime);
+    }
+
+    // TopBar Stop Game button click (when runtimeGameRunning == true) -> requestStopRuntime == true.
+    state.runtimeGameRunning = true;
+    static_cast<void>(runFrame({}));
+    const auto stopGameRect = uiCtx.findWidgetRect(ui::makeWidgetId("Stop Game", topBarId));
+    ARU_EXPECT(stopGameRect.has_value() && !stopGameRect->empty());
+    if (stopGameRect.has_value()) {
+        const ed::EditorBuildResult stopRes = clickRectCenter(*stopGameRect);
+        ARU_EXPECT(stopRes.requestStopRuntime);
+        ARU_EXPECT(!stopRes.requestLaunchRuntime);
+    }
+
+    // Visual Behavior toolbar emits +Hold and +Press (never +Key), and Inspector Mode button toggles Hold <-> Press with Undo.
+    state.runtimeGameRunning = false;
+    state.layerMode          = ed::EditorLayerMode::Creator;
+    state.bottomTabIndex     = 0u;
+    state.inspectorTabIndex  = 0u;
+    state.secTransformOpen   = false;
+    state.secBehaviorOpen    = true;
+
+    uint32_t holdNodeId = 0u;
+    for (const engine::BehaviorNode& node : state.scene.behaviorGraph().nodes()) {
+        if (node.kind == engine::BehaviorNodeKind::OnKeyHeld) {
+            holdNodeId = node.id;
+            break;
+        }
+    }
+    ARU_EXPECT(holdNodeId != 0u);
+    if (holdNodeId != 0u) {
+        const aru::windowing::KeyCode holdKey = state.scene.behaviorGraph().findNode(holdNodeId)->key;
+        const std::string             holdSub = std::string{"Hold: "} + std::string{engine::behaviorKeyName(holdKey)};
+        const std::string             pressSub = std::string{"Press: "} + std::string{engine::behaviorKeyName(holdKey)};
+
+        state.selectedBehaviorNodeId = holdNodeId;
+        static_cast<void>(runFrame({}));
+
+        ARU_EXPECT(hasTextContaining(uiCtx, "+Hold"));
+        ARU_EXPECT(hasTextContaining(uiCtx, "+Press"));
+        ARU_EXPECT(!hasTextContaining(uiCtx, "+Key"));
+        ARU_EXPECT(hasTextContaining(uiCtx, "Mode: Hold"));
+        ARU_EXPECT(hasTextContaining(uiCtx, holdSub));
+
+        math::Rect modeHoldRect{};
+        bool       foundModeHold = false;
+        for (const ui::UiDrawCommand& cmd : uiCtx.drawCommands()) {
+            if (cmd.kind == ui::DrawPrimitiveKind::TextGlyph && uiCtx.commandText(cmd) == "Mode: Hold") {
+                modeHoldRect  = cmd.bounds;
+                foundModeHold = true;
+                break;
+            }
+        }
+        ARU_EXPECT(foundModeHold);
+        if (foundModeHold) {
+            static_cast<void>(clickRectCenter(modeHoldRect));
+            static_cast<void>(runFrame({}));
+
+            const engine::BehaviorNode* afterToggle = state.scene.behaviorGraph().findNode(holdNodeId);
+            ARU_EXPECT(afterToggle != nullptr && afterToggle->kind == engine::BehaviorNodeKind::OnKeyPressed);
+            ARU_EXPECT(hasTextContaining(uiCtx, "Mode: Press"));
+            ARU_EXPECT(hasTextContaining(uiCtx, pressSub));
+            ARU_EXPECT(!hasTextContaining(uiCtx, "Mode: Hold"));
+
+            const auto undoMode = state.commandHistory.undo();
+            ARU_EXPECT(undoMode.has_value() && undoMode.value());
+            static_cast<void>(runFrame({}));
+
+            const engine::BehaviorNode* afterUndo = state.scene.behaviorGraph().findNode(holdNodeId);
+            ARU_EXPECT(afterUndo != nullptr && afterUndo->kind == engine::BehaviorNodeKind::OnKeyHeld);
+            ARU_EXPECT(hasTextContaining(uiCtx, "Mode: Hold"));
+            ARU_EXPECT(hasTextContaining(uiCtx, holdSub));
+        }
+    }
 }
 
 int main() {

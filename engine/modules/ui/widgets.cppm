@@ -60,16 +60,18 @@ export namespace aru::ui {
     };
 
     struct GraphNodeDesc {
-        Color headerColor{};
-        bool  useCustomHeaderColor{false};
-        bool  hasInputPort{true};
-        bool  hasOutputPort{true};
+        Color            headerColor{};
+        std::string_view subtitle{};
+        bool             useCustomHeaderColor{false};
+        bool             hasInputPort{true};
+        bool             hasOutputPort{true};
     };
 
     struct GraphNodeResult {
         aru::math::Rect screenRect{};
         bool            selected{false};
         bool            dragged{false};
+        bool            clicked{false};
     };
 
     void beginPanel(handle::UiContext& ui, std::string_view id, const PanelDesc& desc = {});

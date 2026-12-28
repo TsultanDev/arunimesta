@@ -12,6 +12,7 @@ module;
 module aru.engine;
 
 import aru.core;
+import :Behavior;
 import :Scene;
 
 namespace {
@@ -165,6 +166,7 @@ namespace aru::engine {
         spritePool.clear();
         cameraPool.clear();
         lightPool.clear();
+        behavior.clear();
         aliveOrder.clear();
         freeIndices.clear();
 
@@ -192,6 +194,7 @@ namespace aru::engine {
         spritePool.swap(other.spritePool);
         cameraPool.swap(other.cameraPool);
         lightPool.swap(other.lightPool);
+        behavior.swap(other.behavior);
     }
 
     bool Scene::setParent(EntityId child, EntityId parent) noexcept {
@@ -344,6 +347,14 @@ namespace aru::engine {
         return lightPool.emplace(entity, component) != nullptr;
     }
 
+    BehaviorGraph& Scene::behaviorGraph() noexcept {
+        return behavior;
+    }
+
+    const BehaviorGraph& Scene::behaviorGraph() const noexcept {
+        return behavior;
+    }
+
     void seedDefaultShowcaseScene(Scene& scene) {
         scene.clear();
 
@@ -411,5 +422,53 @@ namespace aru::engine {
             .useIconTexture = true,
             .visible        = true
         });
+
+        BehaviorGraph& graph       = scene.behaviorGraph();
+        const uint32_t nTick       = graph.addNode(BehaviorNode{
+            .kind           = BehaviorNodeKind::OnTick,
+            .editorPosition = {20.0f, 12.0f}
+        });
+        const uint32_t nRotPyr     = graph.addNode(BehaviorNode{
+            .kind            = BehaviorNodeKind::RotateEntity,
+            .targetEntityUid = scene.entityUid(pyramid),
+            .vecParam        = {0.0f, 1.0f, 0.0f},
+            .scalarA         = 0.85f,
+            .editorPosition  = {220.0f, 12.0f}
+        });
+        const uint32_t nOrbitSph   = graph.addNode(BehaviorNode{
+            .kind            = BehaviorNodeKind::OrbitAround,
+            .targetEntityUid = scene.entityUid(sphere),
+            .vecParam        = {0.0f, 1.05f, 0.0f},
+            .scalarA         = 1.55f,
+            .scalarB         = 0.90f,
+            .editorPosition  = {220.0f, 94.0f}
+        });
+        const uint32_t nKeyW       = graph.addNode(BehaviorNode{
+            .kind           = BehaviorNodeKind::OnKeyHeld,
+            .key            = aru::windowing::KeyCode::W,
+            .editorPosition = {440.0f, 12.0f}
+        });
+        const uint32_t nMovePyr    = graph.addNode(BehaviorNode{
+            .kind            = BehaviorNodeKind::MoveEntity,
+            .targetEntityUid = scene.entityUid(pyramid),
+            .vecParam        = {0.0f, 0.0f, -1.0f},
+            .scalarA         = 2.0f,
+            .editorPosition  = {640.0f, 12.0f}
+        });
+        const uint32_t nKeySpace   = graph.addNode(BehaviorNode{
+            .kind           = BehaviorNodeKind::OnKeyPressed,
+            .key            = aru::windowing::KeyCode::Space,
+            .editorPosition = {440.0f, 94.0f}
+        });
+        const uint32_t nToggleSph  = graph.addNode(BehaviorNode{
+            .kind            = BehaviorNodeKind::ToggleVisible,
+            .targetEntityUid = scene.entityUid(sphere),
+            .editorPosition  = {640.0f, 94.0f}
+        });
+
+        static_cast<void>(graph.connect(nTick, nRotPyr));
+        static_cast<void>(graph.connect(nTick, nOrbitSph));
+        static_cast<void>(graph.connect(nKeyW, nMovePyr));
+        static_cast<void>(graph.connect(nKeySpace, nToggleSph));
     }
 }

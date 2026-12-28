@@ -10,6 +10,7 @@ module;
 export module aru.engine:Scene;
 
 import aru.core;
+import :Behavior;
 
 export namespace aru::engine {
     struct EntityTag {};
@@ -212,6 +213,7 @@ export namespace aru::engine {
         ComponentPool<SpriteRendererComponent> spritePool{};
         ComponentPool<CameraComponent>         cameraPool{};
         ComponentPool<LightComponent>          lightPool{};
+        BehaviorGraph                          behavior{};
 
         public:
         Scene() = default;
@@ -251,7 +253,18 @@ export namespace aru::engine {
         bool addSpriteRenderer(EntityId entity, const SpriteRendererComponent& component);
         bool addCamera(EntityId entity, const CameraComponent& component);
         bool addLight(EntityId entity, const LightComponent& component);
+
+        [[nodiscard]] BehaviorGraph&       behaviorGraph() noexcept;
+        [[nodiscard]] const BehaviorGraph& behaviorGraph() const noexcept;
     };
+
+    uint32_t evaluateBehaviorStep(
+        Scene&                    scene,
+        const BehaviorInputState& input,
+        float                     fixedDeltaSeconds,
+        float                     elapsedSeconds,
+        bool                      justEnteredPlay
+    ) noexcept;
 
     void seedDefaultShowcaseScene(Scene& scene);
 }

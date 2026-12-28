@@ -63,6 +63,25 @@ export namespace aru::editor {
         }
     }
 
+    enum class PreviewState : uint32_t {
+        Editing    = 0,
+        Previewing = 1,
+        Paused     = 2
+    };
+
+    [[nodiscard]] constexpr std::string_view previewStateName(PreviewState state) noexcept {
+        switch (state) {
+            case PreviewState::Editing:
+                return "EDIT";
+            case PreviewState::Previewing:
+                return "PREVIEW";
+            case PreviewState::Paused:
+                return "PAUSED";
+            default:
+                return "Unknown";
+        }
+    }
+
     struct EditorFrameStats {
         float                     fps{0.0f};
         uint32_t                  drawCommands{0u};
@@ -92,8 +111,13 @@ export namespace aru::editor {
     inline constexpr aru::ui::CommandTypeId cmdSetViewportDimension = 9u;
     inline constexpr aru::ui::CommandTypeId cmdAddEntity            = 10u;
     inline constexpr aru::ui::CommandTypeId cmdDeleteEntity         = 11u;
-    inline constexpr aru::ui::CommandTypeId cmdSetEntityTransform   = 12u;
-    inline constexpr aru::ui::CommandTypeId cmdSetEntityVisible     = 13u;
+    inline constexpr aru::ui::CommandTypeId cmdSetEntityTransform      = 12u;
+    inline constexpr aru::ui::CommandTypeId cmdSetEntityVisible        = 13u;
+    inline constexpr aru::ui::CommandTypeId cmdAddBehaviorNode         = 14u;
+    inline constexpr aru::ui::CommandTypeId cmdRemoveBehaviorNode      = 15u;
+    inline constexpr aru::ui::CommandTypeId cmdConnectBehaviorNodes    = 16u;
+    inline constexpr aru::ui::CommandTypeId cmdDisconnectBehaviorNodes = 17u;
+    inline constexpr aru::ui::CommandTypeId cmdUpdateBehaviorNode      = 18u;
 
     struct EntityTransformRecord {
         uint64_t                        entityUid{0u};
@@ -122,53 +146,76 @@ export namespace aru::editor {
         aru::engine::LightComponent          light{};
     };
 
+    struct BehaviorNodeSnapshotRecord {
+        aru::engine::BehaviorNode              node{};
+        std::vector<aru::engine::BehaviorEdge> incidentEdges{};
+    };
+
+    struct BehaviorEdgeRecord {
+        aru::engine::BehaviorEdge edge{};
+    };
+
+    struct BehaviorNodeEditRecord {
+        aru::engine::BehaviorNode oldNode{};
+        aru::engine::BehaviorNode newNode{};
+    };
+
     struct EditorWorkspaceState {
-        EditorLayerMode                     layerMode{EditorLayerMode::Creator};
-        TargetBuildProfile                  targetProfile{TargetBuildProfile::Portable};
-        ViewportDimension                   viewportDimension{ViewportDimension::Mode3D};
-        bool                                darkTheme{true};
-        bool                                playing{true};
-        bool                                wireframePipeline{false};
-        bool                                gridEnabled{true};
-        bool                                gizmoEnabled{true};
-        bool                                hasIconTexture{false};
-        bool                                secPlaybackOpen{true};
-        bool                                secTransformOpen{true};
-        bool                                secGraphicsOpen{true};
-        float                               triangleSpeed{1.0f};
-        float                               triangleScale{1.0f};
-        float                               leftSplitRatio{0.22f};
-        float                               rightSplitRatio{0.76f};
-        float                               bottomSplitRatio{0.68f};
-        uint32_t                            selectedPassIndex{0u};
-        uint32_t                            spriteCountTarget{64u};
-        uint32_t                            bottomTabIndex{0u};
-        uint32_t                            inspectorTabIndex{0u};
-        uint32_t                            activeTransformTool{0u};
-        uint32_t                            hoveredGizmoAxis{0u};
-        uint32_t                            draggingGizmoAxis{0u};
-        float                               gizmoDragStartParam{0.0f};
-        aru::engine::TransformComponent     gizmoDragStartTransform{};
-        aru::engine::Scene                  scene{};
-        aru::engine::EntityId               selectedEntity{};
-        std::string                         sceneName{"Default Showcase"};
-        std::string                         activeScenePath{"scene_default.arucsn"};
-        aru::engine::FixedStepClock         stepClock{};
-        std::vector<EntityTransformRecord>  transformUndoRecords{};
-        std::vector<EntityVisibilityRecord> visibilityUndoRecords{};
-        std::vector<EntitySnapshotRecord>   entityUndoRecords{};
-        std::string                         sceneSearchFilter{};
-        aru::renderer::RenderGraph          renderGraph{};
-        aru::render3d::Camera3D             camera3D{};
-        aru::render2d::Camera2D             camera2D{};
-        aru::renderer::RenderPassId         scene3dPassId{aru::renderer::invalidRenderPassId};
-        aru::renderer::RenderPassId         grid3dPassId{aru::renderer::invalidRenderPassId};
-        aru::renderer::RenderPassId         gizmo3dPassId{aru::renderer::invalidRenderPassId};
-        aru::renderer::RenderPassId         sprite2dPassId{aru::renderer::invalidRenderPassId};
-        aru::renderer::RenderPassId         uiPassId{aru::renderer::invalidRenderPassId};
-        std::vector<EditorGraphNode>        behaviorNodes{};
-        std::vector<EditorGraphNode>        renderGraphNodes{};
-        aru::ui::CommandHistory             commandHistory{128u};
-        std::vector<std::string>            consoleLogs{};
+        EditorLayerMode                         layerMode{EditorLayerMode::Creator};
+        TargetBuildProfile                      targetProfile{TargetBuildProfile::Portable};
+        ViewportDimension                       viewportDimension{ViewportDimension::Mode3D};
+        PreviewState                            previewState{PreviewState::Editing};
+        bool                                    darkTheme{true};
+        bool                                    sceneDirty{false};
+        bool                                    runtimeGameRunning{false};
+        bool                                    justEnteredPreview{false};
+        bool                                    wireframePipeline{false};
+        bool                                    gridEnabled{true};
+        bool                                    gizmoEnabled{true};
+        bool                                    hasIconTexture{false};
+        bool                                    secPlaybackOpen{true};
+        bool                                    secTransformOpen{true};
+        bool                                    secGraphicsOpen{true};
+        bool                                    secBehaviorOpen{true};
+        float                                   triangleSpeed{1.0f};
+        float                                   triangleScale{1.0f};
+        float                                   leftSplitRatio{0.22f};
+        float                                   rightSplitRatio{0.76f};
+        float                                   bottomSplitRatio{0.68f};
+        uint32_t                                selectedPassIndex{0u};
+        uint32_t                                spriteCountTarget{64u};
+        uint32_t                                bottomTabIndex{0u};
+        uint32_t                                inspectorTabIndex{0u};
+        uint32_t                                activeTransformTool{0u};
+        uint32_t                                hoveredGizmoAxis{0u};
+        uint32_t                                draggingGizmoAxis{0u};
+        uint32_t                                selectedBehaviorNodeId{0u};
+        uint32_t                                pendingLinkFromNodeId{0u};
+        float                                   gizmoDragStartParam{0.0f};
+        aru::engine::TransformComponent         gizmoDragStartTransform{};
+        aru::engine::Scene                      scene{};
+        aru::engine::EntityId                   selectedEntity{};
+        std::string                             sceneName{"Default Showcase"};
+        std::string                             activeScenePath{"scene_default.arucsn"};
+        std::string                             previewSnapshotArucsn{};
+        aru::engine::FixedStepClock             stepClock{};
+        std::vector<EntityTransformRecord>      transformUndoRecords{};
+        std::vector<EntityVisibilityRecord>     visibilityUndoRecords{};
+        std::vector<EntitySnapshotRecord>       entityUndoRecords{};
+        std::vector<BehaviorNodeSnapshotRecord> behaviorNodeUndoRecords{};
+        std::vector<BehaviorEdgeRecord>         behaviorEdgeUndoRecords{};
+        std::vector<BehaviorNodeEditRecord>     behaviorEditUndoRecords{};
+        std::string                             sceneSearchFilter{};
+        aru::renderer::RenderGraph              renderGraph{};
+        aru::render3d::Camera3D                 camera3D{};
+        aru::render2d::Camera2D                 camera2D{};
+        aru::renderer::RenderPassId             scene3dPassId{aru::renderer::invalidRenderPassId};
+        aru::renderer::RenderPassId             grid3dPassId{aru::renderer::invalidRenderPassId};
+        aru::renderer::RenderPassId             gizmo3dPassId{aru::renderer::invalidRenderPassId};
+        aru::renderer::RenderPassId             sprite2dPassId{aru::renderer::invalidRenderPassId};
+        aru::renderer::RenderPassId             uiPassId{aru::renderer::invalidRenderPassId};
+        std::vector<EditorGraphNode>            renderGraphNodes{};
+        aru::ui::CommandHistory                 commandHistory{128u};
+        std::vector<std::string>                consoleLogs{};
     };
 }

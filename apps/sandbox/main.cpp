@@ -1197,17 +1197,850 @@ namespace {
         base::logInfo("Sandbox", "Sandbox exiting cleanly (destroyed={}, remainingWindows={})", destroyed, context.windowCount());
         return exitCode;
     }
-}
+    struct SceneRuntimeResources {
+        aru::graphics::ImageHandle     depthImage{};
+        aru::graphics::Extent2D        depthExtent{};
+        aru::render3d::Renderer3DOwner renderer3dOwner{};
+        aru::graphics::Format          rendererColorFormat{aru::graphics::Format::Unknown};
+        aru::render3d::GpuMesh         pyramidMesh{};
+        aru::render3d::GpuMesh         cubeMesh{};
+        aru::render3d::GpuMesh         sphereMesh{};
+        aru::render3d::GpuMesh         planeMesh{};
+        std::vector<uint32_t>          meshSpirv{};
+        std::vector<uint32_t>          gridSpirv{};
+        std::vector<uint32_t>          gizmoSpirv{};
+    };
 
-int main(int argc, char* argv[]) {
-    bool smokeMode = false;
-    for (int i = 1; i < argc; ++i) {
-        if (std::string_view{argv[i]} == "--smoke") {
-            smokeMode = true;
-            break;
+    void destroySceneDepthImage(aru::graphics::handle::Device& device, SceneRuntimeResources& resources) noexcept {
+        if (resources.depthImage.isValid()) {
+            static_cast<void>(device.destroyImage(resources.depthImage));
+            resources.depthImage = {};
+        }
+        resources.depthExtent = {};
+    }
+
+    [[nodiscard]] bool ensureSceneDepthImage(
+        aru::graphics::handle::Device& device,
+        aru::graphics::Extent2D        extent,
+        SceneRuntimeResources&         resources
+    ) {
+        namespace base = aru::base;
+        namespace gfx  = aru::graphics;
+
+        if (resources.depthImage.isValid() && resources.depthExtent == extent) {
+            return true;
+        }
+        if (extent.width == 0u || extent.height == 0u) {
+            return false;
+        }
+
+        if (resources.depthImage.isValid()) {
+            if (const auto waitResult = device.waitIdle(); !waitResult.has_value()) {
+                base::logError("Sandbox", "device.waitIdle failed before depth image recreate: {}", waitResult.error().format());
+                return false;
+            }
+            destroySceneDepthImage(device, resources);
+        }
+
+        const auto depthResult = device.createImage(gfx::ImageDesc{
+            .extent = extent,
+            .format = gfx::Format::D32Sfloat,
+            .usage  = base::Flags<gfx::ImageUsageFlag>{gfx::ImageUsageFlag::DepthStencilAttachment}
+        });
+        if (!depthResult.has_value()) {
+            base::logError("Sandbox", "Failed to create runtime depth image ({}x{}): {}", extent.width, extent.height, depthResult.error().format());
+            return false;
+        }
+
+        resources.depthImage  = depthResult.value();
+        resources.depthExtent = extent;
+        return true;
+    }
+
+    [[nodiscard]] bool ensureSceneRendererFormat(
+        aru::graphics::handle::Device& device,
+        aru::graphics::Format          colorFormat,
+        SceneRuntimeResources&         resources
+    ) {
+        namespace base = aru::base;
+        namespace gfx  = aru::graphics;
+
+        if (resources.renderer3dOwner && resources.rendererColorFormat == colorFormat) {
+            return true;
+        }
+
+        if (resources.renderer3dOwner) {
+            if (const auto waitResult = device.waitIdle(); !waitResult.has_value()) {
+                base::logError("Sandbox", "device.waitIdle failed before Renderer3D recreate: {}", waitResult.error().format());
+                return false;
+            }
+            aru::render3d::handle::Renderer3D{*resources.renderer3dOwner}.destroy(device);
+            resources.renderer3dOwner.reset();
+            resources.rendererColorFormat = gfx::Format::Unknown;
+        }
+
+        auto rendererResult = aru::render3d::createRenderer3D(device, aru::render3d::Renderer3DDesc{
+            .colorFormat         = colorFormat,
+            .depthFormat         = gfx::Format::D32Sfloat,
+            .meshSpirvWords      = std::span{resources.meshSpirv},
+            .gridSpirvWords      = std::span{resources.gridSpirv},
+            .gizmoSpirvWords     = std::span{resources.gizmoSpirv},
+            .maxFramesInFlight   = maxFramesInFlight,
+            .initialDrawCapacity = 256u
+        });
+        if (!rendererResult.has_value()) {
+            base::logError("Sandbox", "Failed to create runtime Renderer3D: {}", rendererResult.error().format());
+            return false;
+        }
+
+        resources.renderer3dOwner     = std::move(rendererResult.value());
+        resources.rendererColorFormat = colorFormat;
+        return true;
+    }
+
+    [[nodiscard]] bool initSceneRuntimeResources(
+        aru::graphics::handle::Device& device,
+        aru::graphics::Format          colorFormat,
+        aru::graphics::Extent2D        extent,
+        SceneRuntimeResources&         resources
+    ) {
+        resources.meshSpirv  = loadShaderSpirv("mesh3d.spv");
+        resources.gridSpirv  = loadShaderSpirv("grid3d.spv");
+        resources.gizmoSpirv = loadShaderSpirv("gizmo3d.spv");
+        if (resources.meshSpirv.empty() || resources.gridSpirv.empty() || resources.gizmoSpirv.empty()) {
+            aru::base::logError("Sandbox", "Failed to load mesh3d/grid3d/gizmo3d SPIR-V shaders for runtime mode");
+            return false;
+        }
+
+        if (!ensureSceneDepthImage(device, extent, resources)) {
+            return false;
+        }
+        if (!ensureSceneRendererFormat(device, colorFormat, resources)) {
+            return false;
+        }
+
+        const auto uploadOne = [&](const aru::render3d::MeshData& data, aru::render3d::GpuMesh& outMesh, std::string_view label) -> bool {
+            auto result = aru::render3d::uploadMesh(device, data);
+            if (!result.has_value()) {
+                aru::base::logError("Sandbox", "Failed to upload {} mesh: {}", label, result.error().format());
+                return false;
+            }
+            outMesh = result.value();
+            return true;
+        };
+
+        return uploadOne(aru::render3d::makePyramidMesh(), resources.pyramidMesh, "pyramid") &&
+               uploadOne(aru::render3d::makeCubeMesh(), resources.cubeMesh, "cube") &&
+               uploadOne(aru::render3d::makeUvSphereMesh(), resources.sphereMesh, "sphere") &&
+               uploadOne(aru::render3d::makePlaneMesh(), resources.planeMesh, "plane");
+    }
+
+    void destroySceneRuntimeResources(aru::graphics::handle::Device& device, SceneRuntimeResources& resources) noexcept {
+        aru::render3d::destroyMesh(device, resources.planeMesh);
+        aru::render3d::destroyMesh(device, resources.sphereMesh);
+        aru::render3d::destroyMesh(device, resources.cubeMesh);
+        aru::render3d::destroyMesh(device, resources.pyramidMesh);
+        if (resources.renderer3dOwner) {
+            aru::render3d::handle::Renderer3D{*resources.renderer3dOwner}.destroy(device);
+            resources.renderer3dOwner.reset();
+        }
+        resources.rendererColorFormat = aru::graphics::Format::Unknown;
+        destroySceneDepthImage(device, resources);
+    }
+
+    [[nodiscard]] const aru::render3d::GpuMesh* resolveRuntimePrimitiveMesh(
+        const SceneRuntimeResources&   resources,
+        aru::engine::PrimitiveMeshKind kind
+    ) noexcept {
+        switch (kind) {
+            case aru::engine::PrimitiveMeshKind::Pyramid:
+                return &resources.pyramidMesh;
+            case aru::engine::PrimitiveMeshKind::Cube:
+                return &resources.cubeMesh;
+            case aru::engine::PrimitiveMeshKind::Sphere:
+                return &resources.sphereMesh;
+            case aru::engine::PrimitiveMeshKind::Plane:
+                return &resources.planeMesh;
+            case aru::engine::PrimitiveMeshKind::None:
+            default:
+                return nullptr;
         }
     }
 
+    [[nodiscard]] FrameOutcome renderSceneRuntimeFrame(
+        aru::graphics::handle::Device&                  device,
+        aru::graphics::handle::Swapchain&               swapchain,
+        const aru::graphics::handle::Queue&             graphicsQueue,
+        const aru::graphics::handle::Queue&             presentQueue,
+        const aru::graphics::handle::TimelineSemaphore& frameTimeline,
+        FrameSyncState&                                 frameState,
+        SceneRuntimeResources&                          resources,
+        const aru::engine::Scene&                       scene,
+        const aru::render3d::Camera3D&                  baseCamera,
+        bool&                                           needsRecreate
+    ) {
+        namespace base = aru::base;
+        namespace gfx  = aru::graphics;
+
+        const uint32_t slot = frameState.slot;
+
+        if (frameState.slotTimelineValues[slot] > 0u) {
+            const auto waitResult = frameTimeline.wait(frameState.slotTimelineValues[slot]);
+            if (!waitResult.has_value()) {
+                base::logError("Sandbox", "Runtime timeline semaphore wait failed: {}", waitResult.error().format());
+                return FrameOutcome::Failed;
+            }
+        }
+
+        auto acquireResult = swapchain.acquireNextImage(frameState.acquireSemaphores[slot]);
+        if (!acquireResult.has_value()) {
+            base::logError("Sandbox", "Runtime acquireNextImage failed: {}", acquireResult.error().format());
+            return FrameOutcome::Failed;
+        }
+
+        const gfx::AcquiredImage acquired = acquireResult.value();
+        if (acquired.status == gfx::SwapchainStatus::OutOfDate) {
+            needsRecreate = true;
+            return FrameOutcome::NeedsRecreate;
+        }
+
+        const bool suboptimalAcquire = (acquired.status == gfx::SwapchainStatus::Suboptimal);
+
+        auto renderFinishedResult = swapchain.renderFinishedSemaphore(acquired.imageIndex);
+        if (!renderFinishedResult.has_value()) {
+            base::logError("Sandbox", "Runtime renderFinishedSemaphore failed: {}", renderFinishedResult.error().format());
+            return FrameOutcome::Failed;
+        }
+        gfx::handle::BinarySemaphore renderFinished = renderFinishedResult.value();
+
+        if (const auto resetResult = frameState.commandPools[slot].reset(); !resetResult.has_value()) {
+            base::logError("Sandbox", "Runtime CommandPool reset failed: {}", resetResult.error().format());
+            return FrameOutcome::Failed;
+        }
+
+        const gfx::handle::CommandBuffer& cmd = frameState.commandBuffers[slot];
+        if (const auto beginResult = cmd.begin(gfx::CommandBufferUsageFlag::OneTimeSubmit); !beginResult.has_value()) {
+            base::logError("Sandbox", "Runtime CommandBuffer begin failed: {}", beginResult.error().format());
+            return FrameOutcome::Failed;
+        }
+
+        if (const auto barrierResult = cmd.transitionSwapchainImage(swapchain, acquired.imageIndex, gfx::ImageLayout::Undefined, gfx::ImageLayout::ColorAttachment); !barrierResult.has_value()) {
+            base::logError("Sandbox", "Runtime color transition Undefined -> ColorAttachment failed: {}", barrierResult.error().format());
+            return FrameOutcome::Failed;
+        }
+        if (const auto depthBarrier = cmd.transitionImage(resources.depthImage, gfx::ImageLayout::Undefined, gfx::ImageLayout::DepthStencilAttachment); !depthBarrier.has_value()) {
+            base::logError("Sandbox", "Runtime depth transition Undefined -> DepthStencilAttachment failed: {}", depthBarrier.error().format());
+            return FrameOutcome::Failed;
+        }
+
+        const gfx::ColorAttachmentDesc colorAttachment{
+            .loadOp     = gfx::LoadOp::Clear,
+            .storeOp    = gfx::StoreOp::Store,
+            .clearColor = {0.06f, 0.08f, 0.12f, 1.0f}
+        };
+        const gfx::DepthAttachmentDesc depthAttachment{
+            .loadOp     = gfx::LoadOp::Clear,
+            .storeOp    = gfx::StoreOp::DontCare,
+            .clearValue = gfx::ClearDepthStencil{.depth = 1.0f, .stencil = 0u}
+        };
+        if (const auto renderResult = cmd.beginSwapchainRendering(swapchain, acquired.imageIndex, colorAttachment, resources.depthImage, depthAttachment); !renderResult.has_value()) {
+            base::logError("Sandbox", "Runtime beginSwapchainRendering failed: {}", renderResult.error().format());
+            return FrameOutcome::Failed;
+        }
+
+        const gfx::Extent2D     extent = swapchain.extent();
+        aru::render3d::Camera3D camera = baseCamera;
+        if (extent.width > 0u && extent.height > 0u) {
+            camera.viewportSize = {static_cast<float>(extent.width), static_cast<float>(extent.height)};
+        }
+
+        aru::render3d::SceneLighting3D lighting{};
+        for (const aru::engine::LightComponent& light : scene.lights().data()) {
+            if (light.enabled) {
+                lighting.lightDirection = light.direction;
+                lighting.lightIntensity = light.intensity;
+                lighting.skyColor       = light.skyColor;
+                lighting.groundColor    = light.groundColor;
+                break;
+            }
+        }
+
+        aru::render3d::handle::Renderer3D renderer3d{*resources.renderer3dOwner};
+        renderer3d.begin(camera, lighting);
+
+        for (const aru::engine::EntityId entity : scene.entities()) {
+            const aru::engine::MeshRendererComponent* mesh = scene.meshRenderers().get(entity);
+            if (mesh == nullptr || !mesh->visible || mesh->meshKind == aru::engine::PrimitiveMeshKind::None) {
+                continue;
+            }
+            const aru::render3d::GpuMesh* gpuMesh = resolveRuntimePrimitiveMesh(resources, mesh->meshKind);
+            if (gpuMesh == nullptr || !gpuMesh->isValid()) {
+                continue;
+            }
+            renderer3d.drawMesh(*gpuMesh, aru::render3d::MeshDrawDesc{
+                .modelMatrix = scene.worldMatrix(entity),
+                .baseColor   = mesh->color,
+                .rimColor    = mesh->rimColor,
+                .rimPower    = mesh->rimPower
+            });
+        }
+
+        renderer3d.end();
+        if (const auto uploadRes = renderer3d.uploadFrameData(device, slot); !uploadRes.has_value()) {
+            base::logError("Sandbox", "Runtime Renderer3D::uploadFrameData failed: {}", uploadRes.error().format());
+            cmd.endRendering();
+            return FrameOutcome::Failed;
+        }
+        if (const auto flushRes = renderer3d.flushMeshes(device, cmd, slot, extent, false); !flushRes.has_value()) {
+            base::logError("Sandbox", "Runtime Renderer3D::flushMeshes failed: {}", flushRes.error().format());
+            cmd.endRendering();
+            return FrameOutcome::Failed;
+        }
+
+        cmd.endRendering();
+
+        if (const auto barrierResult = cmd.transitionSwapchainImage(swapchain, acquired.imageIndex, gfx::ImageLayout::ColorAttachment, gfx::ImageLayout::PresentSrc); !barrierResult.has_value()) {
+            base::logError("Sandbox", "Runtime color transition ColorAttachment -> PresentSrc failed: {}", barrierResult.error().format());
+            return FrameOutcome::Failed;
+        }
+
+        if (const auto endResult = cmd.end(); !endResult.has_value()) {
+            base::logError("Sandbox", "Runtime CommandBuffer end failed: {}", endResult.error().format());
+            return FrameOutcome::Failed;
+        }
+
+        const uint64_t signalValue = frameState.nextTimelineValue;
+
+        const std::array<gfx::handle::CommandBuffer, 1> cmdBuffers{cmd};
+        const std::array<gfx::BinarySemaphoreOp, 1>     waitBinary{
+            gfx::BinarySemaphoreOp{
+                .semaphore = frameState.acquireSemaphores[slot],
+                .stage     = gfx::PipelineStageFlag::ColorAttachmentOutput
+            }
+        };
+        const std::array<gfx::BinarySemaphoreOp, 1> signalBinary{
+            gfx::BinarySemaphoreOp{
+                .semaphore = renderFinished,
+                .stage     = gfx::PipelineStageFlag::AllCommands
+            }
+        };
+        const std::array<gfx::TimelineSemaphoreOp, 1> signalTimeline{
+            gfx::TimelineSemaphoreOp{
+                .semaphore = frameTimeline,
+                .value     = signalValue,
+                .stage     = gfx::PipelineStageFlag::AllCommands
+            }
+        };
+
+        const gfx::QueueSubmitDesc submitDesc{
+            .commandBuffers           = std::span{cmdBuffers},
+            .waitBinarySemaphores     = std::span{waitBinary},
+            .signalBinarySemaphores   = std::span{signalBinary},
+            .signalTimelineSemaphores = std::span{signalTimeline}
+        };
+
+        if (const auto submitResult = graphicsQueue.submit(submitDesc); !submitResult.has_value()) {
+            base::logError("Sandbox", "Runtime graphicsQueue.submit failed: {}", submitResult.error().format());
+            return FrameOutcome::Failed;
+        }
+
+        const std::array<gfx::handle::BinarySemaphore, 1> presentWaits{renderFinished};
+        const gfx::QueuePresentDesc                       presentDesc{
+            .swapchain      = &swapchain,
+            .imageIndex     = acquired.imageIndex,
+            .waitSemaphores = std::span{presentWaits}
+        };
+
+        const auto presentResult = presentQueue.present(presentDesc);
+        if (!presentResult.has_value()) {
+            base::logError("Sandbox", "Runtime presentQueue.present failed: {}", presentResult.error().format());
+            return FrameOutcome::Failed;
+        }
+
+        frameState.slotTimelineValues[slot] = signalValue;
+        ++frameState.nextTimelineValue;
+        frameState.slot = (slot + 1u) % maxFramesInFlight;
+
+        const gfx::SwapchainStatus presentStatus = presentResult.value();
+        if (suboptimalAcquire || presentStatus == gfx::SwapchainStatus::OutOfDate || presentStatus == gfx::SwapchainStatus::Suboptimal) {
+            needsRecreate = true;
+            return FrameOutcome::NeedsRecreate;
+        }
+
+        return FrameOutcome::Presented;
+    }
+
+    struct SceneRuntimeAppState {
+        aru::engine::Scene*                       scene{};
+        aru::windowing::handle::Context*          context{};
+        aru::windowing::handle::Window*           window{};
+        aru::graphics::handle::Device*            device{};
+        aru::graphics::handle::Swapchain*         swapchain{};
+        const aru::graphics::handle::Queue*       graphicsQueue{};
+        const aru::graphics::handle::Queue*       presentQueue{};
+        const aru::graphics::handle::TimelineSemaphore* frameTimeline{};
+        FrameSyncState*                           frameState{};
+        SceneRuntimeResources*                    resources{};
+        aru::graphics::SwapchainDesc*             swapchainDesc{};
+        aru::render3d::Camera3D                   camera{};
+        aru::engine::BehaviorInputState           latchedInput{};
+        double                                    simElapsed{0.0};
+        uint64_t                                  totalActionsExecuted{0u};
+        uint32_t                                  framesCompleted{0u};
+        uint32_t                                  recreateCount{0u};
+        bool                                      justEnteredPlay{true};
+        bool                                      needsRecreate{false};
+        bool                                      smokeMode{false};
+    };
+
+    [[nodiscard]] aru::engine::StepStatus onSceneRuntimeFixedTick(void* userState, float fixedDeltaSeconds) {
+        auto* state = static_cast<SceneRuntimeAppState*>(userState);
+        if (state == nullptr || state->scene == nullptr || state->window == nullptr) {
+            return aru::engine::StepStatus::Exit;
+        }
+        state->simElapsed += static_cast<double>(fixedDeltaSeconds);
+        const uint32_t executed = aru::engine::evaluateBehaviorStep(
+            *state->scene,
+            state->latchedInput,
+            fixedDeltaSeconds,
+            static_cast<float>(state->simElapsed),
+            state->justEnteredPlay
+        );
+        state->latchedInput.clearPressed();
+        state->totalActionsExecuted += static_cast<uint64_t>(executed);
+        state->justEnteredPlay       = false;
+        return aru::engine::StepStatus::Continue;
+    }
+
+    [[nodiscard]] aru::engine::StepStatus onSceneRuntimeUpdate(void* userState, const aru::engine::FrameContext&) {
+        auto* state = static_cast<SceneRuntimeAppState*>(userState);
+        if (state == nullptr || state->window == nullptr) {
+            return aru::engine::StepStatus::Exit;
+        }
+        if (state->smokeMode) {
+            return aru::engine::StepStatus::Continue;
+        }
+
+        const aru::windowing::InputState& input = state->window->input();
+        if (input.isKeyPressed(aru::windowing::KeyCode::Escape)) {
+            state->window->requestClose();
+            return aru::engine::StepStatus::Exit;
+        }
+        if (input.isMouseButtonDown(aru::windowing::MouseButton::Right)) {
+            const float dx = static_cast<float>(input.mouseDeltaX());
+            const float dy = static_cast<float>(input.mouseDeltaY());
+            state->camera.orbit(-dx * 0.006f, dy * 0.006f);
+        }
+        if (input.scrollDeltaY() != 0.0f) {
+            state->camera.zoom(std::pow(0.90f, input.scrollDeltaY()));
+        }
+        return state->window->shouldClose() ? aru::engine::StepStatus::Exit : aru::engine::StepStatus::Continue;
+    }
+
+    [[nodiscard]] aru::base::Result<void> onSceneRuntimeRender(void* userState, const aru::engine::FrameContext&) {
+        namespace base = aru::base;
+        namespace gfx  = aru::graphics;
+        namespace win  = aru::windowing;
+
+        auto* state = static_cast<SceneRuntimeAppState*>(userState);
+        if (state == nullptr) {
+            return base::makeUnexpected(base::ErrorCode::InvalidState, "Runtime app state is null.");
+        }
+
+        if (!state->smokeMode) {
+            if (state->window->shouldClose()) {
+                return {};
+            }
+            const win::WindowExtent currentWinExtent = state->window->extent();
+            if (state->window->isMinimized() || currentWinExtent.width == 0u || currentWinExtent.height == 0u) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(16));
+                return {};
+            }
+            const gfx::Extent2D currentSwapExtent = state->swapchain->extent();
+            if (state->needsRecreate || currentWinExtent.width != currentSwapExtent.width || currentWinExtent.height != currentSwapExtent.height) {
+                state->swapchainDesc->desiredExtent = gfx::Extent2D{.width = currentWinExtent.width, .height = currentWinExtent.height};
+                const auto recreateResult = state->swapchain->recreate(*state->swapchainDesc);
+                if (!recreateResult.has_value()) {
+                    if (recreateResult.error().code == base::ErrorCode::InvalidArgument) {
+                        state->needsRecreate = true;
+                        std::this_thread::sleep_for(std::chrono::milliseconds(16));
+                        return {};
+                    }
+                    return std::unexpected(recreateResult.error());
+                }
+                if (!ensureSceneDepthImage(*state->device, state->swapchain->extent(), *state->resources) ||
+                    !ensureSceneRendererFormat(*state->device, state->swapchain->format(), *state->resources)) {
+                    return base::makeUnexpected(base::ErrorCode::GraphicsFailure, "Failed to rebuild runtime depth/renderer resources after swapchain recreate.");
+                }
+                ++state->recreateCount;
+                state->needsRecreate = false;
+            }
+        }
+        else if (state->needsRecreate) {
+            state->swapchainDesc->desiredExtent = gfx::Extent2D{.width = state->window->extent().width, .height = state->window->extent().height};
+            const auto recreateResult = state->swapchain->recreate(*state->swapchainDesc);
+            if (!recreateResult.has_value()) {
+                return std::unexpected(recreateResult.error());
+            }
+            if (!ensureSceneDepthImage(*state->device, state->swapchain->extent(), *state->resources) ||
+                !ensureSceneRendererFormat(*state->device, state->swapchain->format(), *state->resources)) {
+                return base::makeUnexpected(base::ErrorCode::GraphicsFailure, "Failed to rebuild runtime depth/renderer resources in smoke mode.");
+            }
+            ++state->recreateCount;
+            state->needsRecreate = false;
+        }
+
+        const uint64_t prevNextTimeline = state->frameState->nextTimelineValue;
+        const FrameOutcome outcome = renderSceneRuntimeFrame(
+            *state->device,
+            *state->swapchain,
+            *state->graphicsQueue,
+            *state->presentQueue,
+            *state->frameTimeline,
+            *state->frameState,
+            *state->resources,
+            *state->scene,
+            state->camera,
+            state->needsRecreate
+        );
+        if (outcome == FrameOutcome::Failed) {
+            return base::makeUnexpected(base::ErrorCode::GraphicsFailure, "Runtime frame rendering failed.");
+        }
+        if (state->frameState->nextTimelineValue > prevNextTimeline) {
+            ++state->framesCompleted;
+        }
+        return {};
+    }
+
+    [[nodiscard]] bool sceneHasActiveTickBehavior(const aru::engine::Scene& scene) noexcept {
+        const aru::engine::BehaviorGraph& graph = scene.behaviorGraph();
+        for (const aru::engine::BehaviorNode& node : graph.nodes()) {
+            if (!node.enabled || node.kind != aru::engine::BehaviorNodeKind::OnTick) {
+                continue;
+            }
+            for (const aru::engine::BehaviorEdge& edge : graph.edges()) {
+                if (edge.fromNodeId == node.id) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    [[nodiscard]] int runSceneRuntimeMode(std::string_view scenePath, bool smokeMode) {
+        namespace base = aru::base;
+        namespace win  = aru::windowing;
+        namespace gfx  = aru::graphics;
+
+        aru::engine::Scene scene{};
+        std::string        sceneName{"Untitled"};
+        const auto         loadResult = aru::engine::loadSceneFile(scenePath, scene, &sceneName);
+        if (!loadResult.has_value()) {
+            base::logError("Sandbox", "Failed to load scene '{}': {}", scenePath, loadResult.error().format());
+            return 1;
+        }
+        if (smokeMode && scene.entityCount() == 0u) {
+            base::logError("Sandbox", "Runtime smoke failed: loaded scene '{}' contains 0 entities", scenePath);
+            return 1;
+        }
+
+        const bool expectTickActions = sceneHasActiveTickBehavior(scene);
+
+        auto contextResult = win::createContext();
+        if (!contextResult.has_value()) {
+            base::logError("Sandbox", "Failed to create context: {}", contextResult.error().format());
+            return 1;
+        }
+        win::handle::Context context{*contextResult.value()};
+
+        const base::Flags<win::WindowFlag> windowFlags = smokeMode
+            ? base::Flags<win::WindowFlag>{win::WindowFlag::Resizable}
+            : (win::WindowFlag::Resizable | (win::WindowFlag::Visible | (win::WindowFlag::Centered | base::Flags<win::WindowFlag>{win::WindowFlag::HighDpi})));
+        const win::WindowDesc desc{
+            .title  = std::string{"Arunimesta Runtime — "} + sceneName,
+            .extent = smokeMode ? win::WindowExtent{.width = 640u, .height = 360u} : win::WindowExtent{.width = 1280u, .height = 720u},
+            .flags  = windowFlags
+        };
+
+        auto windowResult = context.createWindow(desc);
+        if (!windowResult.has_value()) {
+            base::logError("Sandbox", "Failed to create runtime window: {}", windowResult.error().format());
+            return 1;
+        }
+        win::handle::Window window = windowResult.value();
+
+        int exitCode = 0;
+
+        // Inner scope guarantees graphics objects are destroyed before Window and Context.
+        {
+            const gfx::InstanceDesc instanceDesc{
+                .applicationName = smokeMode ? "Arunimesta Runtime Smoke" : "Arunimesta Runtime"
+            };
+            auto instanceResult = gfx::createInstance(instanceDesc);
+            if (!instanceResult.has_value()) {
+                base::logError("Sandbox", "Failed to create graphics instance: {}", instanceResult.error().format());
+                return 1;
+            }
+            gfx::handle::Instance instance{*instanceResult.value()};
+
+            auto surfaceResult = instance.createSurface(window.nativeSurfaceHandle());
+            if (!surfaceResult.has_value()) {
+                base::logError("Sandbox", "Failed to create graphics surface: {}", surfaceResult.error().format());
+                return 1;
+            }
+            gfx::handle::Surface surface = surfaceResult.value();
+
+            auto adapterResult = instance.selectBestAdapter(gfx::AdapterPreference::HighPerformance, &surface);
+            if (!adapterResult.has_value()) {
+                base::logError("Sandbox", "Failed to select graphics adapter: {}", adapterResult.error().format());
+                return 1;
+            }
+            const gfx::AdapterInfo& info = adapterResult.value().info();
+
+            auto deviceResult = instance.createDevice(gfx::DeviceDesc{.adapterIndex = info.adapterIndex}, &surface);
+            if (!deviceResult.has_value()) {
+                base::logError("Sandbox", "Failed to create graphics device: {}", deviceResult.error().format());
+                return 1;
+            }
+            gfx::handle::Device device = deviceResult.value();
+
+            auto graphicsQueueResult = device.graphicsQueue();
+            auto presentQueueResult  = device.presentQueue();
+            if (!graphicsQueueResult.has_value() || !presentQueueResult.has_value()) {
+                base::logError("Sandbox", "Failed to acquire graphics/present queues for runtime mode");
+                return 1;
+            }
+            gfx::handle::Queue graphicsQueue = graphicsQueueResult.value();
+            gfx::handle::Queue presentQueue  = presentQueueResult.value();
+
+            gfx::SwapchainDesc swapchainDesc{
+                .desiredExtent = gfx::Extent2D{.width = window.extent().width, .height = window.extent().height}
+            };
+            auto swapchainResult = device.createSwapchain(surface, swapchainDesc);
+            if (!swapchainResult.has_value()) {
+                base::logError("Sandbox", "Failed to create runtime swapchain: {}", swapchainResult.error().format());
+                return 1;
+            }
+            gfx::handle::Swapchain swapchain = swapchainResult.value();
+
+            auto timelineResult = device.createTimelineSemaphore(0u);
+            if (!timelineResult.has_value()) {
+                base::logError("Sandbox", "Failed to create runtime timeline semaphore: {}", timelineResult.error().format());
+                return 1;
+            }
+            gfx::handle::TimelineSemaphore frameTimeline = timelineResult.value();
+
+            FrameSyncState frameState{};
+            if (!initFrameSyncState(device, frameState)) {
+                return 1;
+            }
+
+            SceneRuntimeResources resources{};
+            if (!initSceneRuntimeResources(device, swapchain.format(), swapchain.extent(), resources)) {
+                destroySceneRuntimeResources(device, resources);
+                return 1;
+            }
+
+            SceneRuntimeAppState appState{
+                .scene         = &scene,
+                .context       = &context,
+                .window        = &window,
+                .device        = &device,
+                .swapchain     = &swapchain,
+                .graphicsQueue = &graphicsQueue,
+                .presentQueue  = &presentQueue,
+                .frameTimeline = &frameTimeline,
+                .frameState    = &frameState,
+                .resources     = &resources,
+                .swapchainDesc = &swapchainDesc,
+                .smokeMode     = smokeMode
+            };
+
+            for (const aru::engine::EntityId entity : scene.entities()) {
+                const aru::engine::CameraComponent* cam = scene.cameras().get(entity);
+                if (cam != nullptr && cam->primary) {
+                    appState.camera.fovYRadians = cam->fovYRadians;
+                    appState.camera.nearPlane   = cam->nearPlane;
+                    appState.camera.farPlane    = cam->farPlane;
+                    break;
+                }
+            }
+
+            aru::engine::StepApp stepApp{
+                aru::engine::AppCallbacks{
+                    .onFixedTick = onSceneRuntimeFixedTick,
+                    .onUpdate    = onSceneRuntimeUpdate,
+                    .onRender    = onSceneRuntimeRender,
+                    .userState   = &appState
+                },
+                1.0f / 60.0f
+            };
+            if (const auto initRes = stepApp.init(); !initRes.has_value()) {
+                base::logError("Sandbox", "Runtime StepApp::init failed: {}", initRes.error().format());
+                static_cast<void>(device.waitIdle());
+                destroySceneRuntimeResources(device, resources);
+                return 1;
+            }
+
+            if (smokeMode) {
+                uint32_t retries = 0u;
+                while (appState.framesCompleted < 8u) {
+                    context.pollEvents();
+                    appState.latchedInput.latchFromInputState(window.input());
+                    device.collectDeferredDestructions();
+
+                    if (appState.framesCompleted == 5u && appState.recreateCount == 0u) {
+                        swapchainDesc.desiredExtent = gfx::Extent2D{.width = window.extent().width, .height = window.extent().height};
+                        if (const auto recRes = swapchain.recreate(swapchainDesc); !recRes.has_value()) {
+                            base::logError("Sandbox", "Explicit runtime smoke swapchain recreate failed: {}", recRes.error().format());
+                            exitCode = 1;
+                            break;
+                        }
+                        if (!ensureSceneDepthImage(device, swapchain.extent(), resources) ||
+                            !ensureSceneRendererFormat(device, swapchain.format(), resources)) {
+                            exitCode = 1;
+                            break;
+                        }
+                        ++appState.recreateCount;
+                        appState.needsRecreate = false;
+                    }
+
+                    const uint32_t beforeFrames = appState.framesCompleted;
+                    const auto     stepRes      = stepApp.step(1.0f / 60.0f);
+                    if (!stepRes.has_value()) {
+                        base::logError("Sandbox", "Runtime smoke StepApp::step failed: {}", stepRes.error().format());
+                        exitCode = 1;
+                        break;
+                    }
+                    if (appState.framesCompleted == beforeFrames) {
+                        if (++retries > 8u) {
+                            base::logError("Sandbox", "Runtime smoke exceeded frame retry limit");
+                            exitCode = 1;
+                            break;
+                        }
+                    }
+                    else {
+                        retries = 0u;
+                    }
+                }
+            }
+            else {
+                auto prevTime = std::chrono::steady_clock::now();
+                while (!window.shouldClose()) {
+                    context.pollEvents();
+                    appState.latchedInput.latchFromInputState(window.input());
+                    device.collectDeferredDestructions();
+
+                    const auto  now = std::chrono::steady_clock::now();
+                    const float dt  = std::chrono::duration<float>(now - prevTime).count();
+                    prevTime        = now;
+
+                    const auto stepRes = stepApp.step(dt);
+                    if (!stepRes.has_value()) {
+                        base::logError("Sandbox", "Runtime StepApp::step failed: {}", stepRes.error().format());
+                        exitCode = 1;
+                        break;
+                    }
+                    if (stepRes.value() == aru::engine::StepStatus::Exit) {
+                        break;
+                    }
+                }
+            }
+
+            stepApp.shutdown();
+
+            if (const auto waitResult = device.waitIdle(); !waitResult.has_value()) {
+                base::logError("Sandbox", "Runtime device.waitIdle failed on exit: {}", waitResult.error().format());
+                exitCode = 1;
+            }
+
+            destroySceneRuntimeResources(device, resources);
+
+            const gfx::MemoryStats stats       = device.memoryStats();
+            const uint64_t         valErrors   = instance.validationErrorCount();
+            const uint64_t         valWarnings = instance.validationWarningCount();
+
+            if (smokeMode) {
+                if (expectTickActions && appState.totalActionsExecuted == 0u) {
+                    base::logError("Sandbox", "Runtime smoke expected tick behavior actions to run, got 0");
+                    exitCode = 1;
+                }
+                if (device.imageCount() != 0u || device.samplerCount() != 0u || device.bindlessTextureCount() != 0u ||
+                    device.pipelineCount() != 0u || device.shaderCount() != 0u || device.bufferCount() != 0u ||
+                    stats.allocationCount != 0u) {
+                    base::logError(
+                        "Sandbox",
+                        "Runtime smoke resource leak detected (images={}, samplers={}, bindless={}, pipelines={}, shaders={}, buffers={}, allocations={})",
+                        device.imageCount(),
+                        device.samplerCount(),
+                        device.bindlessTextureCount(),
+                        device.pipelineCount(),
+                        device.shaderCount(),
+                        device.bufferCount(),
+                        stats.allocationCount
+                    );
+                    exitCode = 1;
+                }
+                if (valErrors > 0u || valWarnings > 0u) {
+                    base::logError("Sandbox", "Runtime smoke failed with {} validation error(s) and {} warning(s)", valErrors, valWarnings);
+                    exitCode = 1;
+                }
+                if (exitCode == 0) {
+                    base::logInfo(
+                        "Sandbox",
+                        "Scene runtime smoke passed (scene='{}', entities={}, behaviorNodes={}, actionsExecuted={}, frames={}, recreates={}, images={}, pipelines={}, shaders={}, buffers={}, allocations={}, validationErrors={}, validationWarnings={})",
+                        sceneName,
+                        scene.entityCount(),
+                        scene.behaviorGraph().nodeCount(),
+                        appState.totalActionsExecuted,
+                        appState.framesCompleted,
+                        appState.recreateCount,
+                        device.imageCount(),
+                        device.pipelineCount(),
+                        device.shaderCount(),
+                        device.bufferCount(),
+                        stats.allocationCount,
+                        valErrors,
+                        valWarnings
+                    );
+                }
+            }
+            else if (valErrors > 0u) {
+                base::logError("Sandbox", "Runtime exiting with {} Vulkan validation error(s)", valErrors);
+                exitCode = 1;
+            }
+        }
+
+        const bool destroyed = context.destroyWindow(window.id());
+        if (!destroyed || context.windowCount() != 0u) {
+            base::logError("Sandbox", "Failed to destroy runtime window cleanly");
+            return 1;
+        }
+        base::logInfo("Sandbox", "Scene runtime exiting cleanly (scene='{}', destroyed={}, remainingWindows={})", sceneName, destroyed, context.windowCount());
+        return exitCode;
+    }
+}
+
+int main(int argc, char* argv[]) {
+    bool             smokeMode = false;
+    std::string_view scenePath{};
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view arg{argv[i]};
+        if (arg == "--smoke") {
+            smokeMode = true;
+        }
+        else if (arg == "--scene") {
+            if (i + 1 >= argc) {
+                aru::base::logError("Sandbox", "Missing scene path after --scene");
+                return 1;
+            }
+            scenePath = std::string_view{argv[++i]};
+        }
+    }
+
+    if (!scenePath.empty()) {
+        return runSceneRuntimeMode(scenePath, smokeMode);
+    }
     if (smokeMode) {
         return runSmokeMode();
     }

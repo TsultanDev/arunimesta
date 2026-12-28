@@ -15,13 +15,26 @@ export namespace aru::editor {
         aru::ui::ViewportSlotResult viewport{};
         bool                        themeChanged{false};
         bool                        requestExit{false};
+        bool                        requestLaunchRuntime{false};
+        bool                        requestStopRuntime{false};
     };
 
     [[nodiscard]] aru::base::Result<void> initEditorWorkspace(EditorWorkspaceState& state);
 
     [[nodiscard]] aru::base::Result<void> setLayerMode(EditorWorkspaceState& state, EditorLayerMode mode);
     [[nodiscard]] aru::base::Result<void> setTargetProfile(EditorWorkspaceState& state, TargetBuildProfile profile);
-    [[nodiscard]] aru::base::Result<void> setPlaying(EditorWorkspaceState& state, bool playing);
+    [[nodiscard]] aru::base::Result<void> startPreview(EditorWorkspaceState& state);
+    void                                  pausePreview(EditorWorkspaceState& state) noexcept;
+    [[nodiscard]] aru::base::Result<void> stopPreview(EditorWorkspaceState& state);
+    [[nodiscard]] aru::base::Result<uint32_t> addBehaviorNode(EditorWorkspaceState& state, aru::engine::BehaviorNodeKind kind);
+    [[nodiscard]] aru::base::Result<void>     removeBehaviorNode(EditorWorkspaceState& state, uint32_t nodeId);
+    [[nodiscard]] aru::base::Result<void>     connectBehaviorNodes(EditorWorkspaceState& state, uint32_t fromNodeId, uint32_t toNodeId);
+    [[nodiscard]] aru::base::Result<void>     disconnectBehaviorNodes(EditorWorkspaceState& state, uint32_t fromNodeId, uint32_t toNodeId);
+    [[nodiscard]] aru::base::Result<void>     updateBehaviorNode(
+        EditorWorkspaceState&            state,
+        const aru::engine::BehaviorNode& oldNode,
+        const aru::engine::BehaviorNode& newNode
+    );
     [[nodiscard]] aru::base::Result<void> setTriangleSpeed(EditorWorkspaceState& state, float speed);
     [[nodiscard]] aru::base::Result<void> setTriangleScale(EditorWorkspaceState& state, float scale);
     [[nodiscard]] aru::base::Result<void> setDarkTheme(EditorWorkspaceState& state, bool dark);
