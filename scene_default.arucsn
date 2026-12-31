@@ -1,0 +1,78 @@
+ARUCSN 1
+[scene]
+name = Default Showcase
+
+[entity 1]
+name = Pyramid3D
+parent = 0
+transform.pos = 0, 0.4, 0
+transform.rot = 0, 111.54115, 0
+transform.scale = 1, 1, 1
+mesh.kind = Pyramid
+mesh.color = 1, 1, 1, 1
+mesh.rimColor = 0.45, 0.75, 1, 0.5
+mesh.rimPower = 3
+mesh.visible = true
+mesh.spinSpeed = 0.75
+
+[entity 2]
+name = PedestalCube
+parent = 0
+transform.pos = 0, 0.2, 0
+transform.rot = 0, 0, 0
+transform.scale = 1.8, 0.4, 1.8
+mesh.kind = Cube
+mesh.color = 0.85, 0.9, 1, 1
+mesh.rimColor = 0.35, 0.52, 0.85, 0.28
+mesh.rimPower = 2.5
+mesh.visible = true
+mesh.spinSpeed = 0
+
+[entity 3]
+name = OrbitSphere
+parent = 0
+transform.pos = -0.56943446, 0.8172556, 1.4416116
+transform.rot = 0, 0, 0
+transform.scale = 2.0943782, 2.0943782, 2.0943782
+mesh.kind = Sphere
+mesh.color = 1, 0.86, 0.55, 1
+mesh.rimColor = 1, 0.72, 0.3, 0.55
+mesh.rimPower = 3.2
+mesh.visible = true
+mesh.spinSpeed = 0.9
+
+[entity 4]
+name = MainCamera
+parent = 0
+transform.pos = -0.37483025, 2.7138326, 0.8846246
+transform.rot = 0, -0.5803733, 0
+transform.scale = 1.4287156, 1.4287156, 1.4287156
+camera.fovY = 0.7853982
+camera.near = 0.1
+camera.far = 200
+camera.primary = true
+
+[entity 5]
+name = SunLight
+parent = 0
+transform.pos = 0, 1.1646614, -3.6546159
+transform.rot = 0, -1.8210279, 0
+transform.scale = 1, 1, 1
+light.dir = -0.45, -0.82, -0.35
+light.intensity = 1.15
+light.sky = 0.34, 0.44, 0.62, 1
+light.ground = 0.11, 0.1, 0.14, 1
+light.enabled = true
+
+[entity 6]
+name = HeroSprite
+parent = 0
+transform.pos = 0, 0, 0
+transform.rot = 0, 0, 0
+transform.scale = 1, 1, 1
+sprite.size = 160, 160
+sprite.origin = 0.5, 0.5
+sprite.color = 1, 1, 1, 1
+sprite.sortLayer = 2
+sprite.useIcon = true
+sprite.visible = true

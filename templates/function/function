@@ -1,0 +1,8 @@
+module;
+#include <cstdint>
+
+export module aru.core:templateNamespace.funct;
+
+export namespace aru::templateNamespace {
+    void funct();
+}
