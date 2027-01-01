@@ -16,19 +16,19 @@ export namespace aru::graphics {
     using ShaderHandle = aru::base::GenerationalHandle<ShaderTag>;
 
     struct ShaderDesc {
-        std::span<const uint32_t> spirvWords{};
+        std::span<const uint32_t> spirv_words{};
     };
 
     struct ShaderStageDesc {
         ShaderHandle     shader{};
         ShaderStageFlag  stage{ShaderStageFlag::Vertex};
-        std::string_view entryPoint{"main"};
+        std::string_view entry_point{"main"};
     };
 }
 
 namespace aru::graphics {
     struct ShaderRecord {
-        uint64_t nativeModule{0u};
-        size_t   codeSizeBytes{0u};
+        uint64_t native_module{0u};
+        size_t   code_size_bytes{0u};
     };
 }

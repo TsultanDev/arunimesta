@@ -205,7 +205,7 @@ namespace aru::render3d {
         return data;
     }
 
-    aru::base::Result<GpuMesh> uploadMesh(aru::graphics::handle::Device& device, const MeshData& data) {
+    aru::base::Result<GpuMesh> uploadMesh(aru::graphics::Device& device, const MeshData& data) {
         if (data.vertices.empty() || data.indices.empty()) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "MeshData vertices and indices must not be empty.");
         }
@@ -225,10 +225,10 @@ namespace aru::render3d {
         const uint64_t indexBytes  = static_cast<uint64_t>(data.indices.size()) * sizeof(uint32_t);
 
         const aru::graphics::BufferDesc vbDesc{
-            .size               = vertexBytes,
-            .usage              = aru::base::Flags<aru::graphics::BufferUsageFlag>{aru::graphics::BufferUsageFlag::Vertex} | aru::graphics::BufferUsageFlag::DeviceAddress | aru::graphics::BufferUsageFlag::TransferDst,
-            .memoryUsage        = aru::graphics::MemoryUsage::GpuOnly,
-            .persistentlyMapped = false
+            .size                = vertexBytes,
+            .usage               = aru::base::Flags<aru::graphics::BufferUsageFlag>{aru::graphics::BufferUsageFlag::Vertex} | aru::graphics::BufferUsageFlag::DeviceAddress | aru::graphics::BufferUsageFlag::TransferDst,
+            .memory_usage        = aru::graphics::MemoryUsage::GpuOnly,
+            .persistently_mapped = false
         };
         auto vbResult = device.createBuffer(vbDesc);
         if (!vbResult) {
@@ -237,7 +237,7 @@ namespace aru::render3d {
         const aru::graphics::BufferHandle vb = *vbResult;
 
         auto vbInfoResult = device.bufferInfo(vb);
-        if (!vbInfoResult || vbInfoResult->deviceAddress == 0u) {
+        if (!vbInfoResult || vbInfoResult->device_address == 0u) {
             static_cast<void>(device.destroyBuffer(vb));
             if (!vbInfoResult) {
                 return std::unexpected(std::move(vbInfoResult.error()));
@@ -252,10 +252,10 @@ namespace aru::render3d {
         }
 
         const aru::graphics::BufferDesc ibDesc{
-            .size               = indexBytes,
-            .usage              = aru::base::Flags<aru::graphics::BufferUsageFlag>{aru::graphics::BufferUsageFlag::Index} | aru::graphics::BufferUsageFlag::TransferDst,
-            .memoryUsage        = aru::graphics::MemoryUsage::GpuOnly,
-            .persistentlyMapped = false
+            .size                = indexBytes,
+            .usage               = aru::base::Flags<aru::graphics::BufferUsageFlag>{aru::graphics::BufferUsageFlag::Index} | aru::graphics::BufferUsageFlag::TransferDst,
+            .memory_usage        = aru::graphics::MemoryUsage::GpuOnly,
+            .persistently_mapped = false
         };
         auto ibResult = device.createBuffer(ibDesc);
         if (!ibResult) {
@@ -274,13 +274,13 @@ namespace aru::render3d {
         return GpuMesh{
             .vertexBuffer        = vb,
             .indexBuffer         = ib,
-            .vertexBufferAddress = vbInfoResult->deviceAddress,
+            .vertexBufferAddress = vbInfoResult->device_address,
             .vertexCount         = vertexCount,
             .indexCount          = indexCount
         };
     }
 
-    void destroyMesh(aru::graphics::handle::Device& device, GpuMesh& mesh) noexcept {
+    void destroyMesh(aru::graphics::Device& device, GpuMesh& mesh) noexcept {
         if (mesh.indexBuffer.isValid()) {
             static_cast<void>(device.destroyBuffer(mesh.indexBuffer));
         }

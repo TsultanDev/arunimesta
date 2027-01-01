@@ -3,7 +3,7 @@ module;
 
 export module aru.core:graphics.Surface;
 
-import :base.Owner;
+import :base.Handle;
 import :windowing.Window;
 
 namespace aru::graphics {
@@ -11,30 +11,21 @@ namespace aru::graphics {
 }
 
 export namespace aru::graphics {
-    namespace handle {
-        class Surface;
-        class Instance;
-        class Adapter;
-        class Device;
-    }
-
     class Instance;
     class Adapter;
     class Device;
 
     class Surface {
-        uint32_t                            id{0u};
-        uint64_t                            nativeHandle{0u};
-        void*                               ownerInstanceState{};
-        aru::windowing::NativeSurfaceHandle windowSurface{};
+        uint32_t                            surface_id{0u};
+        uint64_t                            native_handle{0u};
+        Instance*                           owner_instance{};
+        void*                               owner_instance_state{};
+        aru::windowing::NativeSurfaceHandle window_surface{};
 
-        Surface(uint32_t surfaceId, uint64_t rawHandle, void* instanceState, aru::windowing::NativeSurfaceHandle nativeWindowSurface) noexcept;
+        Surface(uint32_t id_value, uint64_t raw_handle, Instance* instance_ptr, void* instance_state, aru::windowing::NativeSurfaceHandle native_window_surface) noexcept;
+        void teardownResources() noexcept;
 
         friend struct SurfaceInternal;
-        friend class handle::Surface;
-        friend class handle::Instance;
-        friend class handle::Adapter;
-        friend class handle::Device;
         friend class Instance;
         friend class Adapter;
         friend class Device;
@@ -42,31 +33,15 @@ export namespace aru::graphics {
         public:
         ~Surface() noexcept;
 
-        Surface(const Surface&)            = delete;
-        Surface& operator=(const Surface&) = delete;
+        Surface(const Surface&)            = delete("Pinned engine object; manage via Handle<T>");
+        Surface& operator=(const Surface&) = delete("Pinned engine object; manage via Handle<T>");
 
-        Surface(Surface&&) noexcept            = delete;
-        Surface& operator=(Surface&&) noexcept = delete;
+        Surface(Surface&&) noexcept            = delete("Pinned engine object; manage via Handle<T>");
+        Surface& operator=(Surface&&) noexcept = delete("Pinned engine object; manage via Handle<T>");
+
+        [[nodiscard]] uint32_t id() const noexcept;
+        [[nodiscard]] bool     isValid() const noexcept;
     };
 
-    using SurfaceOwner = aru::base::Owner<Surface>;
-
-    namespace handle {
-        class Surface {
-            aru::graphics::Surface& baseSurface;
-
-            friend class Adapter;
-            friend class Device;
-            friend class Instance;
-
-            public:
-            explicit Surface(aru::graphics::Surface& target) noexcept;
-
-            Surface(const Surface&) noexcept = default;
-            Surface(Surface&&) noexcept      = default;
-
-            [[nodiscard]] uint32_t id() const noexcept;
-            [[nodiscard]] bool     isValid() const noexcept;
-        };
-    }
+    using SurfaceHandle = aru::base::Handle<Surface>;
 }

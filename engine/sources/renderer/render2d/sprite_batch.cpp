@@ -33,8 +33,8 @@ namespace {
     inline constexpr uint32_t maxSpriteCount = std::numeric_limits<uint32_t>::max() / 6u;
 
     [[nodiscard]] aru::base::Result<aru::render2d::SpriteInstanceBufferSlot> allocateInstanceSlot(
-        aru::graphics::handle::Device& device,
-        uint32_t                       spriteCapacity
+        aru::graphics::Device& device,
+        uint32_t               spriteCapacity
     ) {
         if (spriteCapacity == 0u) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "SpriteBatch buffer capacity must be greater than zero.");
@@ -46,10 +46,10 @@ namespace {
         }
 
         const aru::graphics::BufferDesc bufDesc{
-            .size               = static_cast<uint64_t>(spriteCapacity) * stride,
-            .usage              = aru::base::Flags<aru::graphics::BufferUsageFlag>{aru::graphics::BufferUsageFlag::Storage} | aru::graphics::BufferUsageFlag::DeviceAddress,
-            .memoryUsage        = aru::graphics::MemoryUsage::CpuToGpu,
-            .persistentlyMapped = true
+            .size                = static_cast<uint64_t>(spriteCapacity) * stride,
+            .usage               = aru::base::Flags<aru::graphics::BufferUsageFlag>{aru::graphics::BufferUsageFlag::Storage} | aru::graphics::BufferUsageFlag::DeviceAddress,
+            .memory_usage        = aru::graphics::MemoryUsage::CpuToGpu,
+            .persistently_mapped = true
         };
 
         auto bufferResult = device.createBuffer(bufDesc);
@@ -64,25 +64,25 @@ namespace {
             return std::unexpected(std::move(infoResult.error()));
         }
 
-        if (infoResult->deviceAddress == 0u) {
+        if (infoResult->device_address == 0u) {
             static_cast<void>(device.destroyBuffer(buffer));
             return aru::base::makeUnexpected(aru::base::ErrorCode::GraphicsFailure, "SpriteBatch instance buffer returned null device address.");
         }
 
         return aru::render2d::SpriteInstanceBufferSlot{
             .buffer          = buffer,
-            .deviceAddress   = infoResult->deviceAddress,
+            .deviceAddress   = infoResult->device_address,
             .capacitySprites = spriteCapacity
         };
     }
 
     [[nodiscard]] aru::base::Result<aru::graphics::PipelineHandle> createSpriteBatchPipeline(
-        aru::graphics::handle::Device& device,
-        aru::graphics::Format          colorFormat,
-        std::span<const uint32_t>      shaderSpirvWords
+        aru::graphics::Device&    device,
+        aru::graphics::Format     colorFormat,
+        std::span<const uint32_t> shaderSpirvWords
     ) {
         auto shaderResult = device.createShader(aru::graphics::ShaderDesc{
-            .spirvWords = shaderSpirvWords
+            .spirv_words = shaderSpirvWords
         });
         if (!shaderResult) {
             return std::unexpected(std::move(shaderResult.error()));
@@ -99,25 +99,25 @@ namespace {
         };
 
         aru::graphics::GraphicsPipelineDesc pipeDesc{};
-        pipeDesc.vertexStage = aru::graphics::ShaderStageDesc{
-            .shader     = shader,
-            .stage      = aru::graphics::ShaderStageFlag::Vertex,
-            .entryPoint = "vsMain"
+        pipeDesc.vertex_stage = aru::graphics::ShaderStageDesc{
+            .shader      = shader,
+            .stage       = aru::graphics::ShaderStageFlag::Vertex,
+            .entry_point = "vsMain"
         };
-        pipeDesc.fragmentStage = aru::graphics::ShaderStageDesc{
-            .shader     = shader,
-            .stage      = aru::graphics::ShaderStageFlag::Fragment,
-            .entryPoint = "fsMain"
+        pipeDesc.fragment_stage = aru::graphics::ShaderStageDesc{
+            .shader      = shader,
+            .stage       = aru::graphics::ShaderStageFlag::Fragment,
+            .entry_point = "fsMain"
         };
-        pipeDesc.colorAttachmentFormats = colorFormats;
-        pipeDesc.depthAttachmentFormat  = aru::graphics::Format::Unknown;
-        pipeDesc.pushConstantRanges     = pushRanges;
-        pipeDesc.topology               = aru::graphics::PrimitiveTopology::TriangleList;
-        pipeDesc.polygonMode            = aru::graphics::PolygonMode::Fill;
-        pipeDesc.cullMode               = aru::graphics::CullMode::None;
-        pipeDesc.frontFace              = aru::graphics::FrontFace::CounterClockwise;
-        pipeDesc.blendMode              = aru::graphics::BlendMode::AlphaBlend;
-        pipeDesc.useBindlessTextures    = true;
+        pipeDesc.color_attachment_formats = colorFormats;
+        pipeDesc.depth_attachment_format  = aru::graphics::Format::Unknown;
+        pipeDesc.push_constant_ranges     = pushRanges;
+        pipeDesc.topology                 = aru::graphics::PrimitiveTopology::TriangleList;
+        pipeDesc.polygon_mode             = aru::graphics::PolygonMode::Fill;
+        pipeDesc.cull_mode                = aru::graphics::CullMode::None;
+        pipeDesc.front_face               = aru::graphics::FrontFace::CounterClockwise;
+        pipeDesc.blend_mode               = aru::graphics::BlendMode::AlphaBlend;
+        pipeDesc.use_bindless_textures    = true;
 
         auto pipelineResult = device.createGraphicsPipeline(pipeDesc);
         static_cast<void>(device.destroyShader(shader));
@@ -129,8 +129,8 @@ namespace aru::render2d {
     SpriteBatch::~SpriteBatch() noexcept = default;
 
     aru::base::Result<SpriteBatchOwner> createSpriteBatch(
-        aru::graphics::handle::Device& device,
-        const SpriteBatchDesc&         desc
+        aru::graphics::Device& device,
+        const SpriteBatchDesc& desc
     ) {
         if (desc.shaderSpirvWords.empty()) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "SpriteBatch shader SPIR-V must not be empty.");
@@ -218,10 +218,10 @@ namespace aru::render2d {
         }
 
         aru::base::Result<uint32_t> SpriteBatch::flush(
-            aru::graphics::handle::Device&              device,
-            const aru::graphics::handle::CommandBuffer& cmd,
-            uint32_t                                    frameSlot,
-            aru::graphics::Extent2D                     targetExtent
+            aru::graphics::Device&              device,
+            const aru::graphics::CommandBuffer& cmd,
+            uint32_t                            frameSlot,
+            aru::graphics::Extent2D             targetExtent
         ) {
             if (!batch.pipeline.isValid() || !device.isPipelineAlive(batch.pipeline)) {
                 return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "SpriteBatch pipeline is not valid.");
@@ -293,12 +293,12 @@ namespace aru::render2d {
             }
 
             cmd.setViewport(aru::graphics::Viewport{
-                .x        = 0.0f,
-                .y        = 0.0f,
-                .width    = static_cast<float>(targetExtent.width),
-                .height   = static_cast<float>(targetExtent.height),
-                .minDepth = 0.0f,
-                .maxDepth = 1.0f
+                .x         = 0.0f,
+                .y         = 0.0f,
+                .width     = static_cast<float>(targetExtent.width),
+                .height    = static_cast<float>(targetExtent.height),
+                .min_depth = 0.0f,
+                .max_depth = 1.0f
             });
             cmd.setScissor(aru::graphics::Rect2D{
                 .x      = 0,
@@ -339,10 +339,10 @@ namespace aru::render2d {
         }
 
         aru::base::Result<void> SpriteBatch::reloadPipeline(
-            aru::graphics::handle::Device&                  device,
-            std::span<const uint32_t>                       shaderSpirvWords,
-            const aru::graphics::handle::TimelineSemaphore& retireTimeline,
-            uint64_t                                        retireValue
+            aru::graphics::Device&                  device,
+            std::span<const uint32_t>               shaderSpirvWords,
+            const aru::graphics::TimelineSemaphore& retireTimeline,
+            uint64_t                                retireValue
         ) {
             if (shaderSpirvWords.empty()) {
                 return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "SpriteBatch reload shader SPIR-V must not be empty.");
@@ -380,7 +380,7 @@ namespace aru::render2d {
             return batch.lastDrawCalls;
         }
 
-        void SpriteBatch::destroy(aru::graphics::handle::Device& device) noexcept {
+        void SpriteBatch::destroy(aru::graphics::Device& device) noexcept {
             for (SpriteInstanceBufferSlot& slot : batch.instanceBuffers) {
                 if (slot.buffer.isValid()) {
                     static_cast<void>(device.destroyBuffer(slot.buffer));

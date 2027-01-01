@@ -3,7 +3,7 @@ module;
 
 export module aru.core:graphics.Loader;
 
-import :base.Owner;
+import :base.Handle;
 import :base.Error;
 import :windowing.DynLib;
 import :graphics.Types;
@@ -13,53 +13,34 @@ namespace aru::graphics {
 }
 
 export namespace aru::graphics {
-    namespace handle {
-        class Loader;
-        class Instance;
-    }
-
     class Instance;
     class Loader;
-    using LoaderOwner = aru::base::Owner<Loader>;
+    using LoaderHandle = aru::base::Handle<Loader>;
 
-    [[nodiscard]] aru::base::Result<LoaderOwner> createLoader(std::string_view overrideLibraryPath = {});
+    [[nodiscard]] aru::base::Result<LoaderHandle> createLoader(std::string_view override_library_path = {});
 
     class Loader {
         aru::windowing::DynLibHandle library{};
-        void*                        nativeState{};
-        ApiVersion                   runtimeApiVersion{};
+        void*                        native_state{};
+        ApiVersion                   runtime_api_version{};
 
-        Loader(aru::windowing::DynLibHandle loadedLibrary, void* state, ApiVersion apiVersion) noexcept;
+        Loader(aru::windowing::DynLibHandle loaded_library, void* state, ApiVersion api_version) noexcept;
 
         friend struct LoaderInternal;
-        friend class handle::Loader;
         friend class Instance;
-        friend class handle::Instance;
-        friend aru::base::Result<LoaderOwner> createLoader(std::string_view overrideLibraryPath);
+        friend aru::base::Result<LoaderHandle> createLoader(std::string_view override_library_path);
 
         public:
         ~Loader() noexcept;
 
-        Loader(const Loader&)            = delete;
-        Loader& operator=(const Loader&) = delete;
+        Loader(const Loader&)            = delete("Pinned engine object; manage via Handle<T>");
+        Loader& operator=(const Loader&) = delete("Pinned engine object; manage via Handle<T>");
 
-        Loader(Loader&&) noexcept            = delete;
-        Loader& operator=(Loader&&) noexcept = delete;
+        Loader(Loader&&) noexcept            = delete("Pinned engine object; manage via Handle<T>");
+        Loader& operator=(Loader&&) noexcept = delete("Pinned engine object; manage via Handle<T>");
+
+        [[nodiscard]] bool             isLoaded() const noexcept;
+        [[nodiscard]] std::string_view libraryPath() const noexcept;
+        [[nodiscard]] ApiVersion       runtimeApiVersion() const noexcept;
     };
-
-    namespace handle {
-        class Loader {
-            aru::graphics::Loader& baseLoader;
-
-            public:
-            explicit Loader(aru::graphics::Loader& target) noexcept;
-
-            Loader(const Loader&) noexcept = default;
-            Loader(Loader&&) noexcept      = default;
-
-            [[nodiscard]] bool             isLoaded() const noexcept;
-            [[nodiscard]] std::string_view libraryPath() const noexcept;
-            [[nodiscard]] ApiVersion       runtimeApiVersion() const noexcept;
-        };
-    }
 }

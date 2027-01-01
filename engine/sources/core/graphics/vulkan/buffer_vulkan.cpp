@@ -33,10 +33,10 @@ namespace aru::graphics {
         static_assert(detail::toVkBufferUsageFlags(static_cast<uint32_t>(BufferUsageFlag::DeviceAddress)) == VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT);
         static_assert(detail::toVkPipelineStageFlags2(static_cast<uint32_t>(PipelineStageFlag::Host)) == VK_PIPELINE_STAGE_2_HOST_BIT);
 
-        inline constexpr uint32_t validBufferUsageMask = 0x000000FFu;
+        inline constexpr auto valid_buffer_usage_mask = uint32_t{0x000000FFu};
 
-        [[nodiscard]] constexpr bool isRangeWithin(uint64_t totalSize, uint64_t offset, uint64_t length) noexcept {
-            return (offset <= totalSize) && (length <= (totalSize - offset));
+        [[nodiscard]] constexpr bool isRangeWithin(uint64_t total_size, uint64_t offset, uint64_t length) noexcept {
+            return (offset <= total_size) && (length <= (total_size - offset));
         }
 
         [[nodiscard]] aru::base::ErrorCode mapAllocationErrorCode(VkResult result) noexcept {
@@ -46,26 +46,26 @@ namespace aru::graphics {
             return aru::base::ErrorCode::GraphicsFailure;
         }
 
-        [[nodiscard]] bool mapMemoryUsage(MemoryUsage usage, VmaAllocationCreateInfo& outInfo, bool& outHostVisible) noexcept {
-            outInfo = VmaAllocationCreateInfo{};
+        [[nodiscard]] bool mapMemoryUsage(MemoryUsage usage, VmaAllocationCreateInfo& out_info, bool& out_host_visible) noexcept {
+            out_info = VmaAllocationCreateInfo{};
             switch (usage) {
                 case MemoryUsage::GpuOnly:
-                    outInfo.usage  = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
-                    outInfo.flags  = 0u;
-                    outHostVisible = false;
+                    out_info.usage   = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+                    out_info.flags   = 0u;
+                    out_host_visible = false;
                     return true;
                 case MemoryUsage::CpuToGpu:
-                    outInfo.usage  = VMA_MEMORY_USAGE_AUTO;
-                    outInfo.flags  = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
-                    outHostVisible = true;
+                    out_info.usage   = VMA_MEMORY_USAGE_AUTO;
+                    out_info.flags   = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+                    out_host_visible = true;
                     return true;
                 case MemoryUsage::GpuToCpu:
-                    outInfo.usage  = VMA_MEMORY_USAGE_AUTO;
-                    outInfo.flags  = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
-                    outHostVisible = true;
+                    out_info.usage   = VMA_MEMORY_USAGE_AUTO;
+                    out_info.flags   = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+                    out_host_visible = true;
                     return true;
                 default:
-                    outHostVisible = false;
+                    out_host_visible = false;
                     return false;
             }
         }
@@ -74,11 +74,11 @@ namespace aru::graphics {
             VmaAllocator                  allocator{};
             VkDevice                      device{VK_NULL_HANDLE};
             const detail::DeviceDispatch* dispatch{};
-            VkBuffer                      stagingBuffer{VK_NULL_HANDLE};
-            VmaAllocation                 stagingAllocation{};
-            VkCommandPool                 commandPool{VK_NULL_HANDLE};
-            VkSemaphore                   timelineSemaphore{VK_NULL_HANDLE};
-            bool                          needsDeviceIdleOnAbort{false};
+            VkBuffer                      staging_buffer{VK_NULL_HANDLE};
+            VmaAllocation                 staging_allocation{};
+            VkCommandPool                 command_pool{VK_NULL_HANDLE};
+            VkSemaphore                   timeline_semaphore{VK_NULL_HANDLE};
+            bool                          needs_device_idle_on_abort{false};
 
             StagingUploadGuard(VmaAllocator alloc, VkDevice dev, const detail::DeviceDispatch* disp) noexcept
                 : allocator{alloc},
@@ -86,37 +86,37 @@ namespace aru::graphics {
                   dispatch{disp} {}
 
             ~StagingUploadGuard() noexcept {
-                if (needsDeviceIdleOnAbort && device != VK_NULL_HANDLE && dispatch != nullptr && dispatch->deviceWaitIdle != nullptr) {
+                if (needs_device_idle_on_abort && device != VK_NULL_HANDLE && dispatch != nullptr && dispatch->deviceWaitIdle != nullptr) {
                     static_cast<void>(dispatch->deviceWaitIdle(device));
                 }
-                if (timelineSemaphore != VK_NULL_HANDLE && device != VK_NULL_HANDLE && dispatch != nullptr && dispatch->destroySemaphore != nullptr) {
-                    dispatch->destroySemaphore(device, timelineSemaphore, nullptr);
-                    timelineSemaphore = VK_NULL_HANDLE;
+                if (timeline_semaphore != VK_NULL_HANDLE && device != VK_NULL_HANDLE && dispatch != nullptr && dispatch->destroySemaphore != nullptr) {
+                    dispatch->destroySemaphore(device, timeline_semaphore, nullptr);
+                    timeline_semaphore = VK_NULL_HANDLE;
                 }
-                if (commandPool != VK_NULL_HANDLE && device != VK_NULL_HANDLE && dispatch != nullptr && dispatch->destroyCommandPool != nullptr) {
-                    dispatch->destroyCommandPool(device, commandPool, nullptr);
-                    commandPool = VK_NULL_HANDLE;
+                if (command_pool != VK_NULL_HANDLE && device != VK_NULL_HANDLE && dispatch != nullptr && dispatch->destroyCommandPool != nullptr) {
+                    dispatch->destroyCommandPool(device, command_pool, nullptr);
+                    command_pool = VK_NULL_HANDLE;
                 }
-                if (stagingBuffer != VK_NULL_HANDLE && allocator != nullptr) {
-                    vmaDestroyBuffer(allocator, stagingBuffer, stagingAllocation);
-                    stagingBuffer     = VK_NULL_HANDLE;
-                    stagingAllocation = nullptr;
+                if (staging_buffer != VK_NULL_HANDLE && allocator != nullptr) {
+                    vmaDestroyBuffer(allocator, staging_buffer, staging_allocation);
+                    staging_buffer     = VK_NULL_HANDLE;
+                    staging_allocation = nullptr;
                 }
             }
 
-            StagingUploadGuard(const StagingUploadGuard&)            = delete;
-            StagingUploadGuard& operator=(const StagingUploadGuard&) = delete;
-            StagingUploadGuard(StagingUploadGuard&&)                 = delete;
-            StagingUploadGuard& operator=(StagingUploadGuard&&)      = delete;
+            StagingUploadGuard(const StagingUploadGuard&)            = delete("RAII guard is pinned");
+            StagingUploadGuard& operator=(const StagingUploadGuard&) = delete("RAII guard is pinned");
+            StagingUploadGuard(StagingUploadGuard&&)                 = delete("RAII guard is pinned");
+            StagingUploadGuard& operator=(StagingUploadGuard&&)      = delete("RAII guard is pinned");
         };
     }
 
-    aru::base::Result<BufferHandle> handle::Device::createBuffer(const BufferDesc& desc) {
-        if (baseDevice.nativeState == nullptr) {
+    aru::base::Result<BufferHandle> Device::createBuffer(const BufferDesc& desc) {
+        if (native_state == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Device is not initialized");
         }
 
-        auto* state     = static_cast<detail::DeviceNativeState*>(baseDevice.nativeState);
+        auto* state     = static_cast<detail::DeviceNativeState*>(native_state);
         auto  allocator = static_cast<VmaAllocator>(state->allocatorHandle);
         if (state->device == VK_NULL_HANDLE || allocator == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Device allocator is not initialized");
@@ -128,98 +128,98 @@ namespace aru::graphics {
         if (desc.usage.empty()) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Buffer usage flags must not be empty");
         }
-        if ((desc.usage.bits() & ~validBufferUsageMask) != 0u) {
+        if ((desc.usage.bits() & ~valid_buffer_usage_mask) != 0u) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Buffer usage contains unsupported flag bits");
         }
-        if (desc.memoryUsage == MemoryUsage::GpuOnly && desc.persistentlyMapped) {
+        if (desc.memory_usage == MemoryUsage::GpuOnly && desc.persistently_mapped) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "GpuOnly buffers cannot be persistently mapped");
         }
 
-        const bool requestDeviceAddress = desc.usage.has(BufferUsageFlag::DeviceAddress);
-        if (requestDeviceAddress && state->dispatch.getBufferDeviceAddress == nullptr) {
+        const auto request_device_address = desc.usage.has(BufferUsageFlag::DeviceAddress);
+        if (request_device_address && state->dispatch.getBufferDeviceAddress == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "vkGetBufferDeviceAddress is not resolved on device dispatch table");
         }
 
-        VmaAllocationCreateInfo allocCreateInfo{};
-        bool                    hostVisible = false;
-        if (!mapMemoryUsage(desc.memoryUsage, allocCreateInfo, hostVisible)) {
+        auto alloc_create_info = VmaAllocationCreateInfo{};
+        auto host_visible      = bool{false};
+        if (!mapMemoryUsage(desc.memory_usage, alloc_create_info, host_visible)) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Unsupported buffer memory usage");
         }
 
-        VkBufferCreateInfo bufferCreateInfo{};
-        bufferCreateInfo.sType       = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-        bufferCreateInfo.size        = static_cast<VkDeviceSize>(desc.size);
-        bufferCreateInfo.usage       = detail::toVkBufferUsageFlags(desc.usage.bits());
-        bufferCreateInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        auto buffer_create_info        = VkBufferCreateInfo{};
+        buffer_create_info.sType       = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+        buffer_create_info.size        = static_cast<VkDeviceSize>(desc.size);
+        buffer_create_info.usage       = detail::toVkBufferUsageFlags(desc.usage.bits());
+        buffer_create_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 
-        VkBuffer          vkBuffer       = VK_NULL_HANDLE;
-        VmaAllocation     allocation     = nullptr;
-        VmaAllocationInfo allocationInfo{};
+        auto vk_buffer       = VkBuffer{VK_NULL_HANDLE};
+        auto allocation      = VmaAllocation{nullptr};
+        auto allocation_info = VmaAllocationInfo{};
 
-        const VkResult createResult = vmaCreateBuffer(allocator, &bufferCreateInfo, &allocCreateInfo, &vkBuffer, &allocation, &allocationInfo);
-        if (createResult != VK_SUCCESS || vkBuffer == VK_NULL_HANDLE || allocation == nullptr) {
+        const auto create_result = vmaCreateBuffer(allocator, &buffer_create_info, &alloc_create_info, &vk_buffer, &allocation, &allocation_info);
+        if (create_result != VK_SUCCESS || vk_buffer == VK_NULL_HANDLE || allocation == nullptr) {
             return aru::base::makeUnexpected(
-                mapAllocationErrorCode(createResult),
-                std::string{"vmaCreateBuffer failed: "} + std::string{detail::vkResultName(createResult)},
-                static_cast<int64_t>(createResult)
+                mapAllocationErrorCode(create_result),
+                std::string{"vmaCreateBuffer failed: "} + std::string{detail::vkResultName(create_result)},
+                static_cast<int64_t>(create_result)
             );
         }
 
-        if (hostVisible && allocationInfo.pMappedData == nullptr) {
-            vmaDestroyBuffer(allocator, vkBuffer, allocation);
+        if (host_visible && allocation_info.pMappedData == nullptr) {
+            vmaDestroyBuffer(allocator, vk_buffer, allocation);
             return aru::base::makeUnexpected(aru::base::ErrorCode::GraphicsFailure, "VMA failed to return a mapped pointer for host-visible buffer");
         }
 
-        uint64_t deviceAddress = 0u;
-        if (requestDeviceAddress) {
-            VkBufferDeviceAddressInfo addressInfo{};
-            addressInfo.sType  = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO;
-            addressInfo.buffer = vkBuffer;
-            deviceAddress      = static_cast<uint64_t>(state->dispatch.getBufferDeviceAddress(state->device, &addressInfo));
-            if (deviceAddress == 0u) {
-                vmaDestroyBuffer(allocator, vkBuffer, allocation);
+        auto device_address = uint64_t{0u};
+        if (request_device_address) {
+            auto address_info   = VkBufferDeviceAddressInfo{};
+            address_info.sType  = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO;
+            address_info.buffer = vk_buffer;
+            device_address      = static_cast<uint64_t>(state->dispatch.getBufferDeviceAddress(state->device, &address_info));
+            if (device_address == 0u) {
+                vmaDestroyBuffer(allocator, vk_buffer, allocation);
                 return aru::base::makeUnexpected(aru::base::ErrorCode::GraphicsFailure, "vkGetBufferDeviceAddress returned 0 for DeviceAddress buffer");
             }
         }
 
-        const BufferRecord record{
-            .nativeBuffer     = detail::handleToUint64(vkBuffer),
-            .nativeAllocation = static_cast<void*>(allocation),
-            .mappedPointer    = hostVisible ? allocationInfo.pMappedData : nullptr,
-            .info             = BufferInfo{
-                .size          = desc.size,
-                .usage         = desc.usage,
-                .memoryUsage   = desc.memoryUsage,
-                .deviceAddress = deviceAddress,
-                .hostVisible   = hostVisible
+        const auto record = BufferRecord{
+            .native_buffer     = detail::handleToUint64(vk_buffer),
+            .native_allocation = static_cast<void*>(allocation),
+            .mapped_pointer    = host_visible ? allocation_info.pMappedData : nullptr,
+            .info              = BufferInfo{
+                .size           = desc.size,
+                .usage          = desc.usage,
+                .memory_usage   = desc.memory_usage,
+                .device_address = device_address,
+                .host_visible   = host_visible
             }
         };
 
-        return baseDevice.bufferPool.emplace(record);
+        return buffer_pool.emplace(record);
     }
 
-    bool handle::Device::isBufferAlive(BufferHandle buffer) const noexcept {
-        return baseDevice.bufferPool.isAlive(buffer);
+    bool Device::isBufferAlive(BufferHandle buffer) const noexcept {
+        return buffer_pool.isAlive(buffer);
     }
 
-    aru::base::Result<BufferInfo> handle::Device::bufferInfo(BufferHandle buffer) const {
-        const BufferRecord* record = baseDevice.bufferPool.get(buffer);
+    aru::base::Result<BufferInfo> Device::bufferInfo(BufferHandle buffer) const {
+        const auto* record = buffer_pool.get(buffer);
         if (record == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Buffer handle is invalid or expired");
         }
         return record->info;
     }
 
-    aru::base::Result<void> handle::Device::writeBuffer(BufferHandle buffer, uint64_t offset, std::span<const std::byte> data) const {
-        if (baseDevice.nativeState == nullptr) {
+    aru::base::Result<void> Device::writeBuffer(BufferHandle buffer, uint64_t offset, std::span<const std::byte> data) const {
+        if (native_state == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Device is not initialized");
         }
 
-        const BufferRecord* record = baseDevice.bufferPool.get(buffer);
+        const auto* record = buffer_pool.get(buffer);
         if (record == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Buffer handle is invalid or expired");
         }
-        if (!record->info.hostVisible || record->mappedPointer == nullptr) {
+        if (!record->info.host_visible || record->mapped_pointer == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::NotSupported, "Buffer is not host-visible and cannot be written directly");
         }
         if (!isRangeWithin(record->info.size, offset, static_cast<uint64_t>(data.size()))) {
@@ -229,341 +229,341 @@ namespace aru::graphics {
             return {};
         }
 
-        auto* state     = static_cast<detail::DeviceNativeState*>(baseDevice.nativeState);
+        auto* state     = static_cast<detail::DeviceNativeState*>(native_state);
         auto  allocator = static_cast<VmaAllocator>(state->allocatorHandle);
         if (allocator == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Device allocator is not initialized");
         }
 
-        std::memcpy(static_cast<std::byte*>(record->mappedPointer) + offset, data.data(), data.size());
+        std::memcpy(static_cast<std::byte*>(record->mapped_pointer) + offset, data.data(), data.size());
 
-        const VkResult flushResult = vmaFlushAllocation(
+        const auto flush_result = vmaFlushAllocation(
             allocator,
-            static_cast<VmaAllocation>(record->nativeAllocation),
+            static_cast<VmaAllocation>(record->native_allocation),
             static_cast<VkDeviceSize>(offset),
             static_cast<VkDeviceSize>(data.size())
         );
-        if (flushResult != VK_SUCCESS) {
+        if (flush_result != VK_SUCCESS) {
             return aru::base::makeUnexpected(
                 aru::base::ErrorCode::GraphicsFailure,
-                std::string{"vmaFlushAllocation failed: "} + std::string{detail::vkResultName(flushResult)},
-                static_cast<int64_t>(flushResult)
+                std::string{"vmaFlushAllocation failed: "} + std::string{detail::vkResultName(flush_result)},
+                static_cast<int64_t>(flush_result)
             );
         }
 
         return {};
     }
 
-    aru::base::Result<void> handle::Device::readBuffer(BufferHandle buffer, uint64_t offset, std::span<std::byte> outData) const {
-        if (baseDevice.nativeState == nullptr) {
+    aru::base::Result<void> Device::readBuffer(BufferHandle buffer, uint64_t offset, std::span<std::byte> out_data) const {
+        if (native_state == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Device is not initialized");
         }
 
-        const BufferRecord* record = baseDevice.bufferPool.get(buffer);
+        const auto* record = buffer_pool.get(buffer);
         if (record == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Buffer handle is invalid or expired");
         }
-        if (!record->info.hostVisible || record->mappedPointer == nullptr) {
+        if (!record->info.host_visible || record->mapped_pointer == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::NotSupported, "Buffer is not host-visible and cannot be read directly");
         }
-        if (!isRangeWithin(record->info.size, offset, static_cast<uint64_t>(outData.size()))) {
+        if (!isRangeWithin(record->info.size, offset, static_cast<uint64_t>(out_data.size()))) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "readBuffer range exceeds buffer bounds");
         }
-        if (outData.empty()) {
+        if (out_data.empty()) {
             return {};
         }
 
-        auto* state     = static_cast<detail::DeviceNativeState*>(baseDevice.nativeState);
+        auto* state     = static_cast<detail::DeviceNativeState*>(native_state);
         auto  allocator = static_cast<VmaAllocator>(state->allocatorHandle);
         if (allocator == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Device allocator is not initialized");
         }
 
-        const VkResult invalidateResult = vmaInvalidateAllocation(
+        const auto invalidate_result = vmaInvalidateAllocation(
             allocator,
-            static_cast<VmaAllocation>(record->nativeAllocation),
+            static_cast<VmaAllocation>(record->native_allocation),
             static_cast<VkDeviceSize>(offset),
-            static_cast<VkDeviceSize>(outData.size())
+            static_cast<VkDeviceSize>(out_data.size())
         );
-        if (invalidateResult != VK_SUCCESS) {
+        if (invalidate_result != VK_SUCCESS) {
             return aru::base::makeUnexpected(
                 aru::base::ErrorCode::GraphicsFailure,
-                std::string{"vmaInvalidateAllocation failed: "} + std::string{detail::vkResultName(invalidateResult)},
-                static_cast<int64_t>(invalidateResult)
+                std::string{"vmaInvalidateAllocation failed: "} + std::string{detail::vkResultName(invalidate_result)},
+                static_cast<int64_t>(invalidate_result)
             );
         }
 
-        std::memcpy(outData.data(), static_cast<const std::byte*>(record->mappedPointer) + offset, outData.size());
+        std::memcpy(out_data.data(), static_cast<const std::byte*>(record->mapped_pointer) + offset, out_data.size());
         return {};
     }
 
-    bool handle::Device::destroyBuffer(BufferHandle buffer) noexcept {
-        BufferRecord* record = baseDevice.bufferPool.get(buffer);
+    bool Device::destroyBuffer(BufferHandle buffer) noexcept {
+        auto* record = buffer_pool.get(buffer);
         if (record == nullptr) {
             return false;
         }
 
-        if (baseDevice.nativeState != nullptr) {
-            auto* state     = static_cast<detail::DeviceNativeState*>(baseDevice.nativeState);
+        if (native_state != nullptr) {
+            auto* state     = static_cast<detail::DeviceNativeState*>(native_state);
             auto  allocator = static_cast<VmaAllocator>(state->allocatorHandle);
-            if (allocator != nullptr && record->nativeBuffer != 0u) {
+            if (allocator != nullptr && record->native_buffer != 0u) {
                 vmaDestroyBuffer(
                     allocator,
-                    detail::uint64ToHandle<VkBuffer>(record->nativeBuffer),
-                    static_cast<VmaAllocation>(record->nativeAllocation)
+                    detail::uint64ToHandle<VkBuffer>(record->native_buffer),
+                    static_cast<VmaAllocation>(record->native_allocation)
                 );
-                record->nativeBuffer     = 0u;
-                record->nativeAllocation = nullptr;
-                record->mappedPointer    = nullptr;
+                record->native_buffer     = 0u;
+                record->native_allocation = nullptr;
+                record->mapped_pointer    = nullptr;
             }
         }
 
-        return baseDevice.bufferPool.destroy(buffer);
+        return buffer_pool.destroy(buffer);
     }
 
-    aru::base::Result<void> handle::Device::deferDestroyBuffer(BufferHandle buffer, const handle::TimelineSemaphore& timeline, uint64_t retireValue) {
-        if (baseDevice.nativeState == nullptr) {
+    aru::base::Result<void> Device::deferDestroyBuffer(BufferHandle buffer, const TimelineSemaphore& timeline, uint64_t retire_value) {
+        if (native_state == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Device is not initialized");
         }
 
-        const BufferRecord* record = baseDevice.bufferPool.get(buffer);
+        const auto* record = buffer_pool.get(buffer);
         if (record == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Buffer handle is invalid or expired");
         }
-        if (!timeline.isValid() || timeline.baseSemaphore.ownerDeviceState != baseDevice.nativeState) {
+        if (!timeline.isValid() || timeline.owner_device_state != native_state) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Timeline semaphore is invalid or does not belong to this device");
         }
 
-        baseDevice.deferredBufferDestructions.push_back(PendingBufferDestroy{
-            .nativeBuffer     = record->nativeBuffer,
-            .nativeAllocation = record->nativeAllocation,
-            .timelineId       = timeline.id(),
-            .retireValue      = retireValue
+        deferred_buffer_destructions.push_back(PendingBufferDestroy{
+            .native_buffer     = record->native_buffer,
+            .native_allocation = record->native_allocation,
+            .timeline_id       = timeline.id(),
+            .retire_value      = retire_value
         });
 
-        static_cast<void>(baseDevice.bufferPool.destroy(buffer));
+        static_cast<void>(buffer_pool.destroy(buffer));
         return {};
     }
 
-    aru::base::Result<void> handle::Device::uploadBufferData(BufferHandle dstBuffer, uint64_t dstOffset, std::span<const std::byte> data) const {
-        if (baseDevice.nativeState == nullptr) {
+    aru::base::Result<void> Device::uploadBufferData(BufferHandle dst_buffer, uint64_t dst_offset, std::span<const std::byte> data) const {
+        if (native_state == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Device is not initialized");
         }
 
-        auto* state     = static_cast<detail::DeviceNativeState*>(baseDevice.nativeState);
+        auto* state     = static_cast<detail::DeviceNativeState*>(native_state);
         auto  allocator = static_cast<VmaAllocator>(state->allocatorHandle);
         if (state->device == VK_NULL_HANDLE || allocator == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Device allocator is not initialized");
         }
 
-        const BufferRecord* dstRecord = baseDevice.bufferPool.get(dstBuffer);
-        if (dstRecord == nullptr) {
+        const auto* dst_record = buffer_pool.get(dst_buffer);
+        if (dst_record == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Destination buffer handle is invalid or expired");
         }
-        if (!dstRecord->info.usage.has(BufferUsageFlag::TransferDst)) {
+        if (!dst_record->info.usage.has(BufferUsageFlag::TransferDst)) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Destination buffer must be created with BufferUsageFlag::TransferDst");
         }
-        if (!isRangeWithin(dstRecord->info.size, dstOffset, static_cast<uint64_t>(data.size()))) {
+        if (!isRangeWithin(dst_record->info.size, dst_offset, static_cast<uint64_t>(data.size()))) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "uploadBufferData range exceeds destination buffer bounds");
         }
         if (data.empty()) {
             return {};
         }
 
-        const detail::DeviceDispatch& dispatch = state->dispatch;
+        const auto& dispatch = state->dispatch;
         if (dispatch.createCommandPool == nullptr || dispatch.destroyCommandPool == nullptr || dispatch.allocateCommandBuffers == nullptr || dispatch.beginCommandBuffer == nullptr || dispatch.endCommandBuffer == nullptr || dispatch.cmdCopyBuffer == nullptr || dispatch.createSemaphore == nullptr || dispatch.destroySemaphore == nullptr || dispatch.waitSemaphores == nullptr || dispatch.queueSubmit2 == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Required device dispatch functions for staging upload are missing");
         }
 
-        if (baseDevice.graphicsQueueIndex == aru::base::invalidIndex || baseDevice.graphicsQueueIndex >= baseDevice.queues.size()) {
+        if (graphics_queue_index == aru::base::invalid_index || graphics_queue_index >= queues.size()) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::NotFound, "Graphics queue is not available on this device");
         }
-        const aru::graphics::Queue& gfxQueue = *baseDevice.queues[baseDevice.graphicsQueueIndex];
-        if (gfxQueue.nativeHandle == nullptr) {
+        const auto& gfx_queue = *queues[graphics_queue_index];
+        if (gfx_queue.native_handle == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Graphics queue handle is null");
         }
 
-        StagingUploadGuard guard{allocator, state->device, &dispatch};
+        auto guard = StagingUploadGuard{allocator, state->device, &dispatch};
 
-        VkBufferCreateInfo stagingBufferInfo{};
-        stagingBufferInfo.sType       = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-        stagingBufferInfo.size        = static_cast<VkDeviceSize>(data.size());
-        stagingBufferInfo.usage       = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-        stagingBufferInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        auto staging_buffer_info        = VkBufferCreateInfo{};
+        staging_buffer_info.sType       = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+        staging_buffer_info.size        = static_cast<VkDeviceSize>(data.size());
+        staging_buffer_info.usage       = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+        staging_buffer_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 
-        VmaAllocationCreateInfo stagingAllocInfo{};
-        stagingAllocInfo.usage = VMA_MEMORY_USAGE_AUTO;
-        stagingAllocInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+        auto staging_alloc_info  = VmaAllocationCreateInfo{};
+        staging_alloc_info.usage = VMA_MEMORY_USAGE_AUTO;
+        staging_alloc_info.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
 
-        VmaAllocationInfo mappedInfo{};
-        const VkResult    stagingResult = vmaCreateBuffer(allocator, &stagingBufferInfo, &stagingAllocInfo, &guard.stagingBuffer, &guard.stagingAllocation, &mappedInfo);
-        if (stagingResult != VK_SUCCESS || guard.stagingBuffer == VK_NULL_HANDLE || guard.stagingAllocation == nullptr || mappedInfo.pMappedData == nullptr) {
+        auto       mapped_info    = VmaAllocationInfo{};
+        const auto staging_result = vmaCreateBuffer(allocator, &staging_buffer_info, &staging_alloc_info, &guard.staging_buffer, &guard.staging_allocation, &mapped_info);
+        if (staging_result != VK_SUCCESS || guard.staging_buffer == VK_NULL_HANDLE || guard.staging_allocation == nullptr || mapped_info.pMappedData == nullptr) {
             return aru::base::makeUnexpected(
-                mapAllocationErrorCode(stagingResult),
-                std::string{"Failed to allocate staging buffer: "} + std::string{detail::vkResultName(stagingResult)},
-                static_cast<int64_t>(stagingResult)
+                mapAllocationErrorCode(staging_result),
+                std::string{"Failed to allocate staging buffer: "} + std::string{detail::vkResultName(staging_result)},
+                static_cast<int64_t>(staging_result)
             );
         }
 
-        std::memcpy(mappedInfo.pMappedData, data.data(), data.size());
+        std::memcpy(mapped_info.pMappedData, data.data(), data.size());
 
-        const VkResult flushResult = vmaFlushAllocation(allocator, guard.stagingAllocation, 0u, static_cast<VkDeviceSize>(data.size()));
-        if (flushResult != VK_SUCCESS) {
-            return aru::base::makeUnexpected(
-                aru::base::ErrorCode::GraphicsFailure,
-                std::string{"vmaFlushAllocation (staging) failed: "} + std::string{detail::vkResultName(flushResult)},
-                static_cast<int64_t>(flushResult)
-            );
-        }
-
-        VkCommandPoolCreateInfo poolCreateInfo{};
-        poolCreateInfo.sType            = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
-        poolCreateInfo.flags            = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
-        poolCreateInfo.queueFamilyIndex = gfxQueue.familyIndex;
-
-        const VkResult poolResult = dispatch.createCommandPool(state->device, &poolCreateInfo, nullptr, &guard.commandPool);
-        if (poolResult != VK_SUCCESS || guard.commandPool == VK_NULL_HANDLE) {
+        const auto flush_result = vmaFlushAllocation(allocator, guard.staging_allocation, 0u, static_cast<VkDeviceSize>(data.size()));
+        if (flush_result != VK_SUCCESS) {
             return aru::base::makeUnexpected(
                 aru::base::ErrorCode::GraphicsFailure,
-                std::string{"vkCreateCommandPool (staging) failed: "} + std::string{detail::vkResultName(poolResult)},
-                static_cast<int64_t>(poolResult)
+                std::string{"vmaFlushAllocation (staging) failed: "} + std::string{detail::vkResultName(flush_result)},
+                static_cast<int64_t>(flush_result)
             );
         }
 
-        VkCommandBufferAllocateInfo cmdAllocInfo{};
-        cmdAllocInfo.sType              = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-        cmdAllocInfo.commandPool        = guard.commandPool;
-        cmdAllocInfo.level              = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-        cmdAllocInfo.commandBufferCount = 1u;
+        auto pool_create_info             = VkCommandPoolCreateInfo{};
+        pool_create_info.sType            = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+        pool_create_info.flags            = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
+        pool_create_info.queueFamilyIndex = gfx_queue.family_index;
 
-        VkCommandBuffer cmdBuffer   = VK_NULL_HANDLE;
-        const VkResult  allocResult = dispatch.allocateCommandBuffers(state->device, &cmdAllocInfo, &cmdBuffer);
-        if (allocResult != VK_SUCCESS || cmdBuffer == VK_NULL_HANDLE) {
+        const auto pool_result = dispatch.createCommandPool(state->device, &pool_create_info, nullptr, &guard.command_pool);
+        if (pool_result != VK_SUCCESS || guard.command_pool == VK_NULL_HANDLE) {
             return aru::base::makeUnexpected(
                 aru::base::ErrorCode::GraphicsFailure,
-                std::string{"vkAllocateCommandBuffers (staging) failed: "} + std::string{detail::vkResultName(allocResult)},
-                static_cast<int64_t>(allocResult)
+                std::string{"vkCreateCommandPool (staging) failed: "} + std::string{detail::vkResultName(pool_result)},
+                static_cast<int64_t>(pool_result)
             );
         }
 
-        VkCommandBufferBeginInfo beginInfo{};
-        beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-        beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        auto cmd_alloc_info               = VkCommandBufferAllocateInfo{};
+        cmd_alloc_info.sType              = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+        cmd_alloc_info.commandPool        = guard.command_pool;
+        cmd_alloc_info.level              = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        cmd_alloc_info.commandBufferCount = 1u;
 
-        const VkResult beginResult = dispatch.beginCommandBuffer(cmdBuffer, &beginInfo);
-        if (beginResult != VK_SUCCESS) {
+        auto       cmd_buffer   = VkCommandBuffer{VK_NULL_HANDLE};
+        const auto alloc_result = dispatch.allocateCommandBuffers(state->device, &cmd_alloc_info, &cmd_buffer);
+        if (alloc_result != VK_SUCCESS || cmd_buffer == VK_NULL_HANDLE) {
             return aru::base::makeUnexpected(
                 aru::base::ErrorCode::GraphicsFailure,
-                std::string{"vkBeginCommandBuffer (staging) failed: "} + std::string{detail::vkResultName(beginResult)},
-                static_cast<int64_t>(beginResult)
+                std::string{"vkAllocateCommandBuffers (staging) failed: "} + std::string{detail::vkResultName(alloc_result)},
+                static_cast<int64_t>(alloc_result)
             );
         }
 
-        const VkBufferCopy copyRegion{
+        auto begin_info  = VkCommandBufferBeginInfo{};
+        begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+        begin_info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+
+        const auto begin_result = dispatch.beginCommandBuffer(cmd_buffer, &begin_info);
+        if (begin_result != VK_SUCCESS) {
+            return aru::base::makeUnexpected(
+                aru::base::ErrorCode::GraphicsFailure,
+                std::string{"vkBeginCommandBuffer (staging) failed: "} + std::string{detail::vkResultName(begin_result)},
+                static_cast<int64_t>(begin_result)
+            );
+        }
+
+        const auto copy_region = VkBufferCopy{
             .srcOffset = 0u,
-            .dstOffset = static_cast<VkDeviceSize>(dstOffset),
+            .dstOffset = static_cast<VkDeviceSize>(dst_offset),
             .size      = static_cast<VkDeviceSize>(data.size())
         };
-        dispatch.cmdCopyBuffer(cmdBuffer, guard.stagingBuffer, detail::uint64ToHandle<VkBuffer>(dstRecord->nativeBuffer), 1u, &copyRegion);
+        dispatch.cmdCopyBuffer(cmd_buffer, guard.staging_buffer, detail::uint64ToHandle<VkBuffer>(dst_record->native_buffer), 1u, &copy_region);
 
-        const VkResult endResult = dispatch.endCommandBuffer(cmdBuffer);
-        if (endResult != VK_SUCCESS) {
+        const auto end_result = dispatch.endCommandBuffer(cmd_buffer);
+        if (end_result != VK_SUCCESS) {
             return aru::base::makeUnexpected(
                 aru::base::ErrorCode::GraphicsFailure,
-                std::string{"vkEndCommandBuffer (staging) failed: "} + std::string{detail::vkResultName(endResult)},
-                static_cast<int64_t>(endResult)
+                std::string{"vkEndCommandBuffer (staging) failed: "} + std::string{detail::vkResultName(end_result)},
+                static_cast<int64_t>(end_result)
             );
         }
 
-        VkSemaphoreTypeCreateInfo semTypeInfo{};
-        semTypeInfo.sType         = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO;
-        semTypeInfo.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
-        semTypeInfo.initialValue  = 0u;
+        auto sem_type_info          = VkSemaphoreTypeCreateInfo{};
+        sem_type_info.sType         = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO;
+        sem_type_info.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
+        sem_type_info.initialValue  = 0u;
 
-        VkSemaphoreCreateInfo semCreateInfo{};
-        semCreateInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
-        semCreateInfo.pNext = &semTypeInfo;
+        auto sem_create_info  = VkSemaphoreCreateInfo{};
+        sem_create_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+        sem_create_info.pNext = &sem_type_info;
 
-        const VkResult semResult = dispatch.createSemaphore(state->device, &semCreateInfo, nullptr, &guard.timelineSemaphore);
-        if (semResult != VK_SUCCESS || guard.timelineSemaphore == VK_NULL_HANDLE) {
+        const auto sem_result = dispatch.createSemaphore(state->device, &sem_create_info, nullptr, &guard.timeline_semaphore);
+        if (sem_result != VK_SUCCESS || guard.timeline_semaphore == VK_NULL_HANDLE) {
             return aru::base::makeUnexpected(
                 aru::base::ErrorCode::GraphicsFailure,
-                std::string{"vkCreateSemaphore (staging timeline) failed: "} + std::string{detail::vkResultName(semResult)},
-                static_cast<int64_t>(semResult)
+                std::string{"vkCreateSemaphore (staging timeline) failed: "} + std::string{detail::vkResultName(sem_result)},
+                static_cast<int64_t>(sem_result)
             );
         }
 
-        VkCommandBufferSubmitInfo cmdSubmitInfo{};
-        cmdSubmitInfo.sType         = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
-        cmdSubmitInfo.commandBuffer = cmdBuffer;
+        auto cmd_submit_info          = VkCommandBufferSubmitInfo{};
+        cmd_submit_info.sType         = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
+        cmd_submit_info.commandBuffer = cmd_buffer;
 
-        VkSemaphoreSubmitInfo signalInfo{};
-        signalInfo.sType     = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
-        signalInfo.semaphore = guard.timelineSemaphore;
-        signalInfo.value     = 1u;
-        signalInfo.stageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+        auto signal_info      = VkSemaphoreSubmitInfo{};
+        signal_info.sType     = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
+        signal_info.semaphore = guard.timeline_semaphore;
+        signal_info.value     = 1u;
+        signal_info.stageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
 
-        VkSubmitInfo2 submitInfo{};
-        submitInfo.sType                    = VK_STRUCTURE_TYPE_SUBMIT_INFO_2;
-        submitInfo.commandBufferInfoCount   = 1u;
-        submitInfo.pCommandBufferInfos      = &cmdSubmitInfo;
-        submitInfo.signalSemaphoreInfoCount = 1u;
-        submitInfo.pSignalSemaphoreInfos    = &signalInfo;
+        auto submit_info                     = VkSubmitInfo2{};
+        submit_info.sType                    = VK_STRUCTURE_TYPE_SUBMIT_INFO_2;
+        submit_info.commandBufferInfoCount   = 1u;
+        submit_info.pCommandBufferInfos      = &cmd_submit_info;
+        submit_info.signalSemaphoreInfoCount = 1u;
+        submit_info.pSignalSemaphoreInfos    = &signal_info;
 
-        const VkResult submitResult = dispatch.queueSubmit2(static_cast<VkQueue>(gfxQueue.nativeHandle), 1u, &submitInfo, VK_NULL_HANDLE);
-        if (submitResult != VK_SUCCESS) {
+        const auto submit_result = dispatch.queueSubmit2(static_cast<VkQueue>(gfx_queue.native_handle), 1u, &submit_info, VK_NULL_HANDLE);
+        if (submit_result != VK_SUCCESS) {
             return aru::base::makeUnexpected(
                 aru::base::ErrorCode::GraphicsFailure,
-                std::string{"vkQueueSubmit2 (staging) failed: "} + std::string{detail::vkResultName(submitResult)},
-                static_cast<int64_t>(submitResult)
+                std::string{"vkQueueSubmit2 (staging) failed: "} + std::string{detail::vkResultName(submit_result)},
+                static_cast<int64_t>(submit_result)
             );
         }
 
-        guard.needsDeviceIdleOnAbort = true;
+        guard.needs_device_idle_on_abort = true;
 
-        const uint64_t      waitValue = 1u;
-        VkSemaphoreWaitInfo waitInfo{};
-        waitInfo.sType          = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO;
-        waitInfo.semaphoreCount = 1u;
-        waitInfo.pSemaphores    = &guard.timelineSemaphore;
-        waitInfo.pValues        = &waitValue;
+        const auto wait_value      = uint64_t{1u};
+        auto       wait_info       = VkSemaphoreWaitInfo{};
+        wait_info.sType            = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO;
+        wait_info.semaphoreCount   = 1u;
+        wait_info.pSemaphores      = &guard.timeline_semaphore;
+        wait_info.pValues          = &wait_value;
 
-        const VkResult waitResult = dispatch.waitSemaphores(state->device, &waitInfo, infiniteTimeout);
-        if (waitResult != VK_SUCCESS) {
+        const auto wait_result = dispatch.waitSemaphores(state->device, &wait_info, infinite_timeout);
+        if (wait_result != VK_SUCCESS) {
             return aru::base::makeUnexpected(
                 aru::base::ErrorCode::GraphicsFailure,
-                std::string{"vkWaitSemaphores (staging) failed: "} + std::string{detail::vkResultName(waitResult)},
-                static_cast<int64_t>(waitResult)
+                std::string{"vkWaitSemaphores (staging) failed: "} + std::string{detail::vkResultName(wait_result)},
+                static_cast<int64_t>(wait_result)
             );
         }
 
-        guard.needsDeviceIdleOnAbort = false;
+        guard.needs_device_idle_on_abort = false;
         return {};
     }
 
-    size_t handle::Device::bufferCount() const noexcept {
-        return baseDevice.bufferPool.size();
+    size_t Device::bufferCount() const noexcept {
+        return buffer_pool.size();
     }
 
-    MemoryStats handle::Device::memoryStats() const noexcept {
-        MemoryStats stats{};
-        if (baseDevice.nativeState == nullptr) {
+    MemoryStats Device::memoryStats() const noexcept {
+        auto stats = MemoryStats{};
+        if (native_state == nullptr) {
             return stats;
         }
 
-        auto* state     = static_cast<detail::DeviceNativeState*>(baseDevice.nativeState);
+        auto* state     = static_cast<detail::DeviceNativeState*>(native_state);
         auto  allocator = static_cast<VmaAllocator>(state->allocatorHandle);
         if (allocator == nullptr) {
             return stats;
         }
 
-        VmaTotalStatistics totalStats{};
-        vmaCalculateStatistics(allocator, &totalStats);
+        auto total_stats = VmaTotalStatistics{};
+        vmaCalculateStatistics(allocator, &total_stats);
 
-        stats.allocationCount = static_cast<uint64_t>(totalStats.total.statistics.allocationCount);
-        stats.allocatedBytes  = static_cast<uint64_t>(totalStats.total.statistics.allocationBytes);
-        stats.blockCount      = static_cast<uint64_t>(totalStats.total.statistics.blockCount);
-        stats.blockBytes      = static_cast<uint64_t>(totalStats.total.statistics.blockBytes);
+        stats.allocation_count = static_cast<uint64_t>(total_stats.total.statistics.allocationCount);
+        stats.allocated_bytes  = static_cast<uint64_t>(total_stats.total.statistics.allocationBytes);
+        stats.block_count      = static_cast<uint64_t>(total_stats.total.statistics.blockCount);
+        stats.block_bytes      = static_cast<uint64_t>(total_stats.total.statistics.blockBytes);
         return stats;
     }
 }

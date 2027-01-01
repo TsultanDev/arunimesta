@@ -9,70 +9,76 @@ module;
 module aru.core;
 
 import :base.Types;
-import :base.Owner;
+import :base.Handle;
 import :base.Error;
 import :windowing.Window;
 import :graphics.Surface;
 import :graphics.Instance;
 
 namespace aru::graphics {
-    Surface::Surface(uint32_t surfaceId, uint64_t rawHandle, void* instanceState, aru::windowing::NativeSurfaceHandle nativeWindowSurface) noexcept
-        : id{surfaceId},
-          nativeHandle{rawHandle},
-          ownerInstanceState{instanceState},
-          windowSurface{nativeWindowSurface} {}
+    Surface::Surface(uint32_t id_value, uint64_t raw_handle, Instance* instance_ptr, void* instance_state, aru::windowing::NativeSurfaceHandle native_window_surface) noexcept
+        : surface_id{id_value},
+          native_handle{raw_handle},
+          owner_instance{instance_ptr},
+          owner_instance_state{instance_state},
+          window_surface{native_window_surface} {}
+
+    void Surface::teardownResources() noexcept {
+        if (native_handle != 0u && owner_instance_state != nullptr) {
+            auto* state = static_cast<detail::InstanceNativeState*>(owner_instance_state);
+            if (state->instance != VK_NULL_HANDLE && state->dispatch.destroySurfaceKhr != nullptr) {
+                state->dispatch.destroySurfaceKhr(state->instance, detail::uint64ToSurface(native_handle), nullptr);
+            }
+            native_handle = 0u;
+        }
+        owner_instance_state = nullptr;
+    }
 
     Surface::~Surface() noexcept {
-        if (nativeHandle != 0u && ownerInstanceState != nullptr) {
-            auto* state = static_cast<detail::InstanceNativeState*>(ownerInstanceState);
-            if (state->instance != VK_NULL_HANDLE && state->dispatch.destroySurfaceKhr != nullptr) {
-                state->dispatch.destroySurfaceKhr(state->instance, detail::uint64ToSurface(nativeHandle), nullptr);
-            }
-            nativeHandle = 0u;
+        teardownResources();
+        if (owner_instance != nullptr) {
+            InstanceInternal::detachSurface(*owner_instance, this);
+            owner_instance = nullptr;
         }
-        ownerInstanceState = nullptr;
     }
 
-    handle::Surface::Surface(aru::graphics::Surface& target) noexcept
-        : baseSurface{target} {}
-
-    uint32_t handle::Surface::id() const noexcept {
-        return baseSurface.id;
+    uint32_t Surface::id() const noexcept {
+        return surface_id;
     }
 
-    bool handle::Surface::isValid() const noexcept {
-        return baseSurface.nativeHandle != 0u;
+    bool Surface::isValid() const noexcept {
+        return native_handle != 0u;
     }
 
-    aru::base::Result<handle::Surface> handle::Instance::createSurface(const aru::windowing::NativeSurfaceHandle& windowSurface) {
-        if (!windowSurface.isValid()) {
+    aru::base::Result<SurfaceHandle> Instance::createSurface(const aru::windowing::NativeSurfaceHandle& window_surface) {
+        if (!window_surface.isValid()) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Native window surface handle is invalid");
         }
-        if (baseInstance.nativeState == nullptr) {
+        if (native_state == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Graphics instance is not initialized");
         }
 
-        auto* state = static_cast<detail::InstanceNativeState*>(baseInstance.nativeState);
+        auto* state = static_cast<detail::InstanceNativeState*>(native_state);
         if (state->instance == VK_NULL_HANDLE) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Vulkan instance handle is null");
         }
 
 #if defined(_WIN32)
-        if (windowSurface.platform != aru::base::Platform::Windows) {
+        if (window_surface.platform != aru::base::Platform::Windows) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::NotSupported, "Unsupported native surface platform for Win32 Vulkan backend");
         }
         if (state->dispatch.createWin32SurfaceKhr == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::NotSupported, "VK_KHR_win32_surface extension is not enabled on this instance");
         }
 
-        VkWin32SurfaceCreateInfoKHR createInfo{};
-        createInfo.sType     = VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR;
-        createInfo.hinstance = static_cast<HINSTANCE>(windowSurface.display_or_instance);
-        createInfo.hwnd      = static_cast<HWND>(windowSurface.window_or_surface);
+        auto create_info      = VkWin32SurfaceCreateInfoKHR{};
+        create_info.sType     = VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR;
+        create_info.hinstance = static_cast<HINSTANCE>(window_surface.display_or_instance);
+        create_info.hwnd      = static_cast<HWND>(window_surface.window_or_surface);
 
-        VkSurfaceKHR   vkSurface = VK_NULL_HANDLE;
-        const VkResult result    = state->dispatch.createWin32SurfaceKhr(state->instance, &createInfo, nullptr, &vkSurface);
-        if (result != VK_SUCCESS || vkSurface == VK_NULL_HANDLE) {
+        auto       vk_surface = VkSurfaceKHR{VK_NULL_HANDLE};
+        const auto result     = state->dispatch.createWin32SurfaceKhr(state->instance, &create_info, nullptr, &vk_surface);
+        if (result != VK_SUCCESS || vk_surface == VK_NULL_HANDLE) {
             return aru::base::makeUnexpected(
                 aru::base::ErrorCode::GraphicsFailure,
                 std::string{"vkCreateWin32SurfaceKHR failed: "} + std::string{detail::vkResultName(result)},
@@ -80,33 +86,24 @@ namespace aru::graphics {
             );
         }
 
-        const uint32_t surfaceId    = baseInstance.nextSurfaceId;
-        SurfaceOwner   surfaceOwner = aru::base::adoptOwner(new aru::graphics::Surface(
-            surfaceId,
-            detail::handleToUint64(vkSurface),
-            baseInstance.nativeState,
-            windowSurface
+        const auto id_value = next_surface_id;
+        auto       surface  = aru::base::adoptHandle(new Surface(
+            id_value,
+            detail::handleToUint64(vk_surface),
+            this,
+            native_state,
+            window_surface
         ));
-        ++baseInstance.nextSurfaceId;
-        baseInstance.surfaces.push_back(std::move(surfaceOwner));
+        ++next_surface_id;
+        surfaces.push_back(surface.get());
 
-        return handle::Surface{*baseInstance.surfaces.back()};
+        return surface;
 #else
         return aru::base::makeUnexpected(aru::base::ErrorCode::NotSupported, "Vulkan surface creation is not implemented for this platform");
 #endif
     }
 
-    bool handle::Instance::destroySurface(uint32_t surfaceId) noexcept {
-        for (size_t i = 0u; i < baseInstance.surfaces.size(); ++i) {
-            if (baseInstance.surfaces[i]->id == surfaceId) {
-                baseInstance.surfaces.erase(baseInstance.surfaces.begin() + static_cast<std::ptrdiff_t>(i));
-                return true;
-            }
-        }
-        return false;
-    }
-
-    size_t handle::Instance::surfaceCount() const noexcept {
-        return baseInstance.surfaces.size();
+    size_t Instance::surfaceCount() const noexcept {
+        return surfaces.size();
     }
 }

@@ -129,7 +129,7 @@ export namespace aru::render3d {
     class Renderer3D;
     using Renderer3DOwner = aru::base::Owner<Renderer3D>;
 
-    [[nodiscard]] aru::base::Result<Renderer3DOwner> createRenderer3D(aru::graphics::handle::Device& device, const Renderer3DDesc& desc);
+    [[nodiscard]] aru::base::Result<Renderer3DOwner> createRenderer3D(aru::graphics::Device& device, const Renderer3DDesc& desc);
 
     class Renderer3D {
         aru::graphics::PipelineHandle solidMeshPipeline{};
@@ -154,7 +154,7 @@ export namespace aru::render3d {
         Renderer3D() noexcept = default;
 
         friend class handle::Renderer3D;
-        friend aru::base::Result<Renderer3DOwner> createRenderer3D(aru::graphics::handle::Device& device, const Renderer3DDesc& desc);
+        friend aru::base::Result<Renderer3DOwner> createRenderer3D(aru::graphics::Device& device, const Renderer3DDesc& desc);
 
         public:
         ~Renderer3D() noexcept;
@@ -181,20 +181,20 @@ export namespace aru::render3d {
             void                                      begin(const Camera3D& camera, const SceneLighting3D& lighting = {}) noexcept;
             void                                      drawMesh(const GpuMesh& mesh, const MeshDrawDesc& drawDesc);
             void                                      end() noexcept;
-            [[nodiscard]] aru::base::Result<void>     uploadFrameData(aru::graphics::handle::Device& device, uint32_t frameSlot);
-            [[nodiscard]] aru::base::Result<uint32_t> flushMeshes(aru::graphics::handle::Device& device, const aru::graphics::handle::CommandBuffer& cmd, uint32_t frameSlot, aru::graphics::Extent2D targetExtent, bool wireframe = false);
-            [[nodiscard]] aru::base::Result<uint32_t> flushGrid(const aru::graphics::handle::CommandBuffer& cmd, uint32_t frameSlot, aru::graphics::Extent2D targetExtent, const Grid3DDesc& gridDesc = {});
-            [[nodiscard]] aru::base::Result<uint32_t> flushGizmo(const aru::graphics::handle::CommandBuffer& cmd, uint32_t frameSlot, aru::graphics::Extent2D targetExtent, const Gizmo3DDesc& gizmoDesc = {});
+            [[nodiscard]] aru::base::Result<void>     uploadFrameData(aru::graphics::Device& device, uint32_t frameSlot);
+            [[nodiscard]] aru::base::Result<uint32_t> flushMeshes(aru::graphics::Device& device, const aru::graphics::CommandBuffer& cmd, uint32_t frameSlot, aru::graphics::Extent2D targetExtent, bool wireframe = false);
+            [[nodiscard]] aru::base::Result<uint32_t> flushGrid(const aru::graphics::CommandBuffer& cmd, uint32_t frameSlot, aru::graphics::Extent2D targetExtent, const Grid3DDesc& gridDesc = {});
+            [[nodiscard]] aru::base::Result<uint32_t> flushGizmo(const aru::graphics::CommandBuffer& cmd, uint32_t frameSlot, aru::graphics::Extent2D targetExtent, const Gizmo3DDesc& gizmoDesc = {});
             [[nodiscard]] aru::base::Result<void>     reloadPipelines(
-                aru::graphics::handle::Device&                  device,
-                const Renderer3DReloadDesc&                     desc,
-                const aru::graphics::handle::TimelineSemaphore& retireTimeline,
-                uint64_t                                        retireValue
+                aru::graphics::Device&                  device,
+                const Renderer3DReloadDesc&             desc,
+                const aru::graphics::TimelineSemaphore& retireTimeline,
+                uint64_t                                retireValue
             );
             [[nodiscard]] bool                        isWireframeSupported() const noexcept;
             [[nodiscard]] uint32_t                    queuedMeshCount() const noexcept;
             [[nodiscard]] uint32_t                    lastMeshDrawCalls() const noexcept;
-            void                                      destroy(aru::graphics::handle::Device& device) noexcept;
+            void                                      destroy(aru::graphics::Device& device) noexcept;
         };
     }
 }

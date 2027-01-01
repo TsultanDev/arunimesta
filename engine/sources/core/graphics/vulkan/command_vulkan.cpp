@@ -1,6 +1,7 @@
 module;
 #include "vulkan_internal.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -10,7 +11,7 @@ module;
 module aru.core;
 
 import :base.Types;
-import :base.Owner;
+import :base.Handle;
 import :base.Error;
 import :base.Flags;
 import :graphics.Types;
@@ -44,142 +45,162 @@ namespace aru::graphics {
         static_assert(detail::toVkPipelineStageFlags2(static_cast<uint32_t>(PipelineStageFlag::EarlyFragmentTests)) == VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT);
         static_assert(detail::toVkPipelineStageFlags2(static_cast<uint32_t>(PipelineStageFlag::LateFragmentTests)) == VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT);
 
-        inline constexpr uint32_t validShaderStageMask = 0x00000007u;
+        inline constexpr auto valid_shader_stage_mask = uint32_t{0x00000007u};
 
         [[nodiscard]] VkCommandPoolCreateFlags toVkCommandPoolFlags(aru::base::Flags<CommandPoolFlag> flags) noexcept {
-            VkCommandPoolCreateFlags vkFlags = 0u;
+            auto vk_flags = VkCommandPoolCreateFlags{0u};
             if (flags.has(CommandPoolFlag::Transient)) {
-                vkFlags |= VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
+                vk_flags |= VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
             }
             if (flags.has(CommandPoolFlag::ResetCommandBuffer)) {
-                vkFlags |= VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+                vk_flags |= VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
             }
-            return vkFlags;
+            return vk_flags;
         }
 
-        [[nodiscard]] constexpr bool isRangeWithin(uint64_t totalSize, uint64_t offset, uint64_t length) noexcept {
-            return (offset <= totalSize) && (length <= (totalSize - offset));
+        [[nodiscard]] constexpr bool isRangeWithin(uint64_t total_size, uint64_t offset, uint64_t length) noexcept {
+            return (offset <= total_size) && (length <= (total_size - offset));
         }
 
         [[nodiscard]] aru::base::Result<void> buildDepthAttachmentInfo(
-            const ImageRecord*         depthRecord,
-            const DepthAttachmentDesc& depthAttachment,
-            VkExtent2D                 colorExtent,
-            VkRenderingAttachmentInfo& outDepthInfo,
-            bool&                      outHasStencil
+            const ImageRecord*         depth_record,
+            const DepthAttachmentDesc& depth_attachment,
+            VkExtent2D                 color_extent,
+            VkRenderingAttachmentInfo& out_depth_info,
+            bool&                      out_has_stencil
         ) {
-            if (depthRecord == nullptr) {
+            if (depth_record == nullptr) {
                 return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Depth target image handle is invalid or expired");
             }
-            if (!isDepthFormat(depthRecord->info.format)) {
+            if (!isDepthFormat(depth_record->info.format)) {
                 return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Depth target image must use a depth format");
             }
-            if (!depthRecord->info.usage.has(ImageUsageFlag::DepthStencilAttachment)) {
+            if (!depth_record->info.usage.has(ImageUsageFlag::DepthStencilAttachment)) {
                 return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Depth target image must be created with ImageUsageFlag::DepthStencilAttachment");
             }
-            if (depthRecord->nativeView == 0u) {
+            if (depth_record->native_view == 0u) {
                 return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Depth target image does not have a valid image view");
             }
-            if (depthRecord->info.extent.width != colorExtent.width || depthRecord->info.extent.height != colorExtent.height) {
+            if (depth_record->info.extent.width != color_extent.width || depth_record->info.extent.height != color_extent.height) {
                 return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Depth target extent must match color target extent");
             }
 
-            outDepthInfo                           = VkRenderingAttachmentInfo{};
-            outDepthInfo.sType                     = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-            outDepthInfo.imageView                 = detail::uint64ToHandle<VkImageView>(depthRecord->nativeView);
-            outDepthInfo.imageLayout               = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-            outDepthInfo.resolveMode               = VK_RESOLVE_MODE_NONE;
-            outDepthInfo.loadOp                    = detail::toVkLoadOp(static_cast<uint32_t>(depthAttachment.loadOp));
-            outDepthInfo.storeOp                   = detail::toVkStoreOp(static_cast<uint32_t>(depthAttachment.storeOp));
-            outDepthInfo.clearValue.depthStencil   = VkClearDepthStencilValue{
-                .depth   = depthAttachment.clearValue.depth,
-                .stencil = depthAttachment.clearValue.stencil
+            out_depth_info                         = VkRenderingAttachmentInfo{};
+            out_depth_info.sType                   = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+            out_depth_info.imageView               = detail::uint64ToHandle<VkImageView>(depth_record->native_view);
+            out_depth_info.imageLayout             = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+            out_depth_info.resolveMode             = VK_RESOLVE_MODE_NONE;
+            out_depth_info.loadOp                  = detail::toVkLoadOp(static_cast<uint32_t>(depth_attachment.load_op));
+            out_depth_info.storeOp                 = detail::toVkStoreOp(static_cast<uint32_t>(depth_attachment.store_op));
+            out_depth_info.clearValue.depthStencil = VkClearDepthStencilValue{
+                .depth   = depth_attachment.clear_value.depth,
+                .stencil = depth_attachment.clear_value.stencil
             };
-            outHasStencil = isStencilFormat(depthRecord->info.format);
+            out_has_stencil = isStencilFormat(depth_record->info.format);
             return {};
         }
 
-        [[nodiscard]] constexpr VkAccessFlags2 accessMaskForStages(aru::base::Flags<PipelineStageFlag> stages, bool isDestination) noexcept {
-            VkAccessFlags2 access = VK_ACCESS_2_NONE;
+        [[nodiscard]] constexpr VkAccessFlags2 accessMaskForStages(aru::base::Flags<PipelineStageFlag> stages, bool is_destination) noexcept {
+            auto access = VkAccessFlags2{VK_ACCESS_2_NONE};
             if (stages.has(PipelineStageFlag::AllCommands)) {
                 access |= VK_ACCESS_2_MEMORY_WRITE_BIT;
-                if (isDestination) {
+                if (is_destination) {
                     access |= VK_ACCESS_2_MEMORY_READ_BIT;
                 }
             }
             if (stages.has(PipelineStageFlag::Transfer)) {
                 access |= VK_ACCESS_2_TRANSFER_WRITE_BIT;
-                if (isDestination) {
+                if (is_destination) {
                     access |= VK_ACCESS_2_TRANSFER_READ_BIT;
                 }
             }
             if (stages.has(PipelineStageFlag::Host)) {
                 access |= VK_ACCESS_2_HOST_WRITE_BIT;
-                if (isDestination) {
+                if (is_destination) {
                     access |= VK_ACCESS_2_HOST_READ_BIT;
                 }
             }
             if (stages.has(PipelineStageFlag::ColorAttachmentOutput)) {
                 access |= VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
-                if (isDestination) {
+                if (is_destination) {
                     access |= VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT;
                 }
             }
-            if (isDestination && (stages.has(PipelineStageFlag::VertexShader) || stages.has(PipelineStageFlag::FragmentShader))) {
+            if (is_destination && (stages.has(PipelineStageFlag::VertexShader) || stages.has(PipelineStageFlag::FragmentShader))) {
                 access |= VK_ACCESS_2_SHADER_READ_BIT;
             }
             return access;
         }
     }
 
-    CommandBuffer::CommandBuffer(void* rawHandle, void* deviceState) noexcept
-        : nativeHandle{rawHandle},
-          ownerDeviceState{deviceState} {}
+    void CommandInternal::detachCommandBuffer(CommandPool& pool, CommandBuffer* buffer) noexcept {
+        std::erase(pool.command_buffers, buffer);
+    }
+
+    CommandBuffer::CommandBuffer(void* raw_handle, CommandPool* pool_ptr, void* device_state) noexcept
+        : native_handle{raw_handle},
+          owner_pool{pool_ptr},
+          owner_device_state{device_state} {}
 
     CommandBuffer::~CommandBuffer() noexcept {
-        nativeHandle     = nullptr;
-        ownerDeviceState = nullptr;
+        if (owner_pool != nullptr) {
+            CommandInternal::detachCommandBuffer(*owner_pool, this);
+            owner_pool = nullptr;
+        }
+        native_handle      = nullptr;
+        owner_device_state = nullptr;
     }
 
-    CommandPool::CommandPool(uint32_t poolId, uint64_t rawHandle, void* deviceState, uint32_t familyIndex) noexcept
-        : id{poolId},
-          nativeHandle{rawHandle},
-          ownerDeviceState{deviceState},
-          queueFamilyIndex{familyIndex} {}
+    CommandPool::CommandPool(uint32_t id_value, uint64_t raw_handle, Device* owner, void* device_state, uint32_t family_index) noexcept
+        : pool_id{id_value},
+          native_handle{raw_handle},
+          owner_device{owner},
+          owner_device_state{device_state},
+          queue_family_index{family_index} {}
+
+    void CommandPool::teardownResources() noexcept {
+        for (auto* buffer : command_buffers) {
+            if (buffer != nullptr) {
+                buffer->owner_pool         = nullptr;
+                buffer->native_handle      = nullptr;
+                buffer->owner_device_state = nullptr;
+            }
+        }
+        command_buffers.clear();
+
+        if (native_handle != 0u && owner_device_state != nullptr) {
+            auto* state = static_cast<detail::DeviceNativeState*>(owner_device_state);
+            if (state->device != VK_NULL_HANDLE && state->dispatch.destroyCommandPool != nullptr) {
+                state->dispatch.destroyCommandPool(state->device, detail::uint64ToHandle<VkCommandPool>(native_handle), nullptr);
+            }
+            native_handle = 0u;
+        }
+        owner_device_state = nullptr;
+    }
 
     CommandPool::~CommandPool() noexcept {
-        while (!commandBuffers.empty()) {
-            commandBuffers.pop_back();
+        teardownResources();
+        if (owner_device != nullptr) {
+            DeviceInternal::detachCommandPool(*owner_device, this);
+            owner_device = nullptr;
         }
-
-        if (nativeHandle != 0u && ownerDeviceState != nullptr) {
-            auto* state = static_cast<detail::DeviceNativeState*>(ownerDeviceState);
-            if (state->device != VK_NULL_HANDLE && state->dispatch.destroyCommandPool != nullptr) {
-                state->dispatch.destroyCommandPool(state->device, detail::uint64ToHandle<VkCommandPool>(nativeHandle), nullptr);
-            }
-            nativeHandle = 0u;
-        }
-        ownerDeviceState = nullptr;
     }
 
-    handle::CommandBuffer::CommandBuffer(aru::graphics::CommandBuffer& target) noexcept
-        : baseBuffer{target} {}
-
-    bool handle::CommandBuffer::isValid() const noexcept {
-        return (baseBuffer.nativeHandle != nullptr) && (baseBuffer.ownerDeviceState != nullptr);
+    bool CommandBuffer::isValid() const noexcept {
+        return (native_handle != nullptr) && (owner_device_state != nullptr);
     }
 
-    aru::base::Result<void> handle::CommandBuffer::reset() const {
+    aru::base::Result<void> CommandBuffer::reset() const {
         if (!isValid()) {
-            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandBuffer handle is not valid");
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandBuffer is not valid");
         }
 
-        auto* state = static_cast<detail::DeviceNativeState*>(baseBuffer.ownerDeviceState);
+        auto* state = static_cast<detail::DeviceNativeState*>(owner_device_state);
         if (state->dispatch.resetCommandBuffer == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "vkResetCommandBuffer is not resolved");
         }
 
-        const VkResult result = state->dispatch.resetCommandBuffer(static_cast<VkCommandBuffer>(baseBuffer.nativeHandle), 0u);
+        const auto result = state->dispatch.resetCommandBuffer(static_cast<VkCommandBuffer>(native_handle), 0u);
         if (result != VK_SUCCESS) {
             return aru::base::makeUnexpected(
                 aru::base::ErrorCode::GraphicsFailure,
@@ -191,23 +212,23 @@ namespace aru::graphics {
         return {};
     }
 
-    aru::base::Result<void> handle::CommandBuffer::begin(aru::base::Flags<CommandBufferUsageFlag> usage) const {
+    aru::base::Result<void> CommandBuffer::begin(aru::base::Flags<CommandBufferUsageFlag> usage) const {
         if (!isValid()) {
-            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandBuffer handle is not valid");
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandBuffer is not valid");
         }
 
-        auto* state = static_cast<detail::DeviceNativeState*>(baseBuffer.ownerDeviceState);
+        auto* state = static_cast<detail::DeviceNativeState*>(owner_device_state);
         if (state->dispatch.beginCommandBuffer == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "vkBeginCommandBuffer is not resolved");
         }
 
-        VkCommandBufferBeginInfo beginInfo{};
-        beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+        auto begin_info  = VkCommandBufferBeginInfo{};
+        begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
         if (usage.has(CommandBufferUsageFlag::OneTimeSubmit)) {
-            beginInfo.flags |= VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+            begin_info.flags |= VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         }
 
-        const VkResult result = state->dispatch.beginCommandBuffer(static_cast<VkCommandBuffer>(baseBuffer.nativeHandle), &beginInfo);
+        const auto result = state->dispatch.beginCommandBuffer(static_cast<VkCommandBuffer>(native_handle), &begin_info);
         if (result != VK_SUCCESS) {
             return aru::base::makeUnexpected(
                 aru::base::ErrorCode::GraphicsFailure,
@@ -219,17 +240,17 @@ namespace aru::graphics {
         return {};
     }
 
-    aru::base::Result<void> handle::CommandBuffer::end() const {
+    aru::base::Result<void> CommandBuffer::end() const {
         if (!isValid()) {
-            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandBuffer handle is not valid");
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandBuffer is not valid");
         }
 
-        auto* state = static_cast<detail::DeviceNativeState*>(baseBuffer.ownerDeviceState);
+        auto* state = static_cast<detail::DeviceNativeState*>(owner_device_state);
         if (state->dispatch.endCommandBuffer == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "vkEndCommandBuffer is not resolved");
         }
 
-        const VkResult result = state->dispatch.endCommandBuffer(static_cast<VkCommandBuffer>(baseBuffer.nativeHandle));
+        const auto result = state->dispatch.endCommandBuffer(static_cast<VkCommandBuffer>(native_handle));
         if (result != VK_SUCCESS) {
             return aru::base::makeUnexpected(
                 aru::base::ErrorCode::GraphicsFailure,
@@ -241,157 +262,157 @@ namespace aru::graphics {
         return {};
     }
 
-    aru::base::Result<void> handle::CommandBuffer::transitionSwapchainImage(const handle::Swapchain& swapchain, uint32_t imageIndex, ImageLayout oldLayout, ImageLayout newLayout) const {
+    aru::base::Result<void> CommandBuffer::transitionSwapchainImage(const Swapchain& swapchain, uint32_t image_index, ImageLayout old_layout, ImageLayout new_layout) const {
         if (!isValid()) {
-            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandBuffer handle is not valid");
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandBuffer is not valid");
         }
         if (!swapchain.isValid()) {
-            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Swapchain handle is not valid");
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Swapchain is not valid");
         }
-        if (swapchain.baseSwapchain.ownerDeviceState != baseBuffer.ownerDeviceState) {
+        if (swapchain.owner_device_state != owner_device_state) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Swapchain does not belong to the same device as the command buffer");
         }
 
-        auto* deviceState    = static_cast<detail::DeviceNativeState*>(baseBuffer.ownerDeviceState);
-        auto* swapchainState = static_cast<detail::SwapchainNativeState*>(swapchain.baseSwapchain.nativeState);
-        if (deviceState->dispatch.cmdPipelineBarrier2 == nullptr) {
+        auto* device_state    = static_cast<detail::DeviceNativeState*>(owner_device_state);
+        auto* swapchain_state = static_cast<detail::SwapchainNativeState*>(swapchain.native_state);
+        if (device_state->dispatch.cmdPipelineBarrier2 == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "vkCmdPipelineBarrier2 is not resolved");
         }
-        if (imageIndex >= swapchainState->images.size()) {
+        if (image_index >= swapchain_state->images.size()) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Swapchain image index is out of range");
         }
 
-        VkPipelineStageFlags2 srcStage  = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-        VkAccessFlags2        srcAccess = VK_ACCESS_2_MEMORY_WRITE_BIT;
-        VkPipelineStageFlags2 dstStage  = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-        VkAccessFlags2        dstAccess = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+        auto src_stage  = VkPipelineStageFlags2{VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT};
+        auto src_access = VkAccessFlags2{VK_ACCESS_2_MEMORY_WRITE_BIT};
+        auto dst_stage  = VkPipelineStageFlags2{VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT};
+        auto dst_access = VkAccessFlags2{VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT};
 
-        if (oldLayout == ImageLayout::Undefined && newLayout == ImageLayout::ColorAttachment) {
-            srcStage  = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
-            srcAccess = VK_ACCESS_2_NONE;
-            dstStage  = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
-            dstAccess = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+        if (old_layout == ImageLayout::Undefined && new_layout == ImageLayout::ColorAttachment) {
+            src_stage  = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+            src_access = VK_ACCESS_2_NONE;
+            dst_stage  = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+            dst_access = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
         }
-        else if (oldLayout == ImageLayout::ColorAttachment && newLayout == ImageLayout::PresentSrc) {
-            srcStage  = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
-            srcAccess = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
-            dstStage  = VK_PIPELINE_STAGE_2_NONE;
-            dstAccess = VK_ACCESS_2_NONE;
+        else if (old_layout == ImageLayout::ColorAttachment && new_layout == ImageLayout::PresentSrc) {
+            src_stage  = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+            src_access = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+            dst_stage  = VK_PIPELINE_STAGE_2_NONE;
+            dst_access = VK_ACCESS_2_NONE;
         }
 
-        VkImageMemoryBarrier2 barrier{};
+        auto barrier                            = VkImageMemoryBarrier2{};
         barrier.sType                           = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
-        barrier.srcStageMask                    = srcStage;
-        barrier.srcAccessMask                   = srcAccess;
-        barrier.dstStageMask                    = dstStage;
-        barrier.dstAccessMask                   = dstAccess;
-        barrier.oldLayout                       = detail::toVkImageLayout(static_cast<uint32_t>(oldLayout));
-        barrier.newLayout                       = detail::toVkImageLayout(static_cast<uint32_t>(newLayout));
+        barrier.srcStageMask                    = src_stage;
+        barrier.srcAccessMask                   = src_access;
+        barrier.dstStageMask                    = dst_stage;
+        barrier.dstAccessMask                   = dst_access;
+        barrier.oldLayout                       = detail::toVkImageLayout(static_cast<uint32_t>(old_layout));
+        barrier.newLayout                       = detail::toVkImageLayout(static_cast<uint32_t>(new_layout));
         barrier.srcQueueFamilyIndex             = VK_QUEUE_FAMILY_IGNORED;
         barrier.dstQueueFamilyIndex             = VK_QUEUE_FAMILY_IGNORED;
-        barrier.image                           = swapchainState->images[imageIndex];
+        barrier.image                           = swapchain_state->images[image_index];
         barrier.subresourceRange.aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT;
         barrier.subresourceRange.baseMipLevel   = 0u;
         barrier.subresourceRange.levelCount     = 1u;
         barrier.subresourceRange.baseArrayLayer = 0u;
         barrier.subresourceRange.layerCount     = 1u;
 
-        VkDependencyInfo dependencyInfo{};
-        dependencyInfo.sType                   = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-        dependencyInfo.imageMemoryBarrierCount = 1u;
-        dependencyInfo.pImageMemoryBarriers    = &barrier;
+        auto dependency_info                    = VkDependencyInfo{};
+        dependency_info.sType                   = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+        dependency_info.imageMemoryBarrierCount = 1u;
+        dependency_info.pImageMemoryBarriers    = &barrier;
 
-        deviceState->dispatch.cmdPipelineBarrier2(static_cast<VkCommandBuffer>(baseBuffer.nativeHandle), &dependencyInfo);
+        device_state->dispatch.cmdPipelineBarrier2(static_cast<VkCommandBuffer>(native_handle), &dependency_info);
         return {};
     }
 
-    aru::base::Result<void> handle::CommandBuffer::transitionImage(ImageHandle image, ImageLayout oldLayout, ImageLayout newLayout) const {
+    aru::base::Result<void> CommandBuffer::transitionImage(ImageHandle image, ImageLayout old_layout, ImageLayout new_layout) const {
         if (!isValid()) {
-            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandBuffer handle is not valid");
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandBuffer is not valid");
         }
 
-        auto* deviceState = static_cast<detail::DeviceNativeState*>(baseBuffer.ownerDeviceState);
-        if (deviceState->ownerDevicePtr == nullptr || deviceState->dispatch.cmdPipelineBarrier2 == nullptr) {
+        auto* device_state = static_cast<detail::DeviceNativeState*>(owner_device_state);
+        if (device_state->ownerDevicePtr == nullptr || device_state->dispatch.cmdPipelineBarrier2 == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Device pointer or vkCmdPipelineBarrier2 is not initialized");
         }
 
-        auto*              ownerDevice = static_cast<aru::graphics::Device*>(deviceState->ownerDevicePtr);
-        const ImageRecord* record      = ownerDevice->imagePool.get(image);
-        if (record == nullptr || record->nativeImage == 0u) {
+        auto*       owner_device = static_cast<Device*>(device_state->ownerDevicePtr);
+        const auto* record       = owner_device->image_pool.get(image);
+        if (record == nullptr || record->native_image == 0u) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Image handle is invalid or expired");
         }
-        if (newLayout == ImageLayout::Undefined) {
+        if (new_layout == ImageLayout::Undefined) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Target image layout must not be ImageLayout::Undefined");
         }
 
-        VkPipelineStageFlags2 srcStage  = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-        VkAccessFlags2        srcAccess = VK_ACCESS_2_MEMORY_WRITE_BIT;
-        VkPipelineStageFlags2 dstStage  = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-        VkAccessFlags2        dstAccess = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+        auto src_stage  = VkPipelineStageFlags2{VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT};
+        auto src_access = VkAccessFlags2{VK_ACCESS_2_MEMORY_WRITE_BIT};
+        auto dst_stage  = VkPipelineStageFlags2{VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT};
+        auto dst_access = VkAccessFlags2{VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT};
 
-        if (oldLayout == ImageLayout::Undefined && newLayout == ImageLayout::ColorAttachment) {
-            srcStage  = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
-            srcAccess = VK_ACCESS_2_NONE;
-            dstStage  = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
-            dstAccess = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+        if (old_layout == ImageLayout::Undefined && new_layout == ImageLayout::ColorAttachment) {
+            src_stage  = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+            src_access = VK_ACCESS_2_NONE;
+            dst_stage  = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+            dst_access = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
         }
-        else if (oldLayout == ImageLayout::ShaderReadOnly && newLayout == ImageLayout::ColorAttachment) {
-            srcStage  = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
-            srcAccess = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
-            dstStage  = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
-            dstAccess = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+        else if (old_layout == ImageLayout::ShaderReadOnly && new_layout == ImageLayout::ColorAttachment) {
+            src_stage  = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+            src_access = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+            dst_stage  = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+            dst_access = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
         }
-        else if (oldLayout == ImageLayout::ColorAttachment && newLayout == ImageLayout::ShaderReadOnly) {
-            srcStage  = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
-            srcAccess = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
-            dstStage  = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
-            dstAccess = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+        else if (old_layout == ImageLayout::ColorAttachment && new_layout == ImageLayout::ShaderReadOnly) {
+            src_stage  = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+            src_access = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+            dst_stage  = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+            dst_access = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
         }
-        else if (oldLayout == ImageLayout::Undefined && newLayout == ImageLayout::TransferDst) {
-            srcStage  = VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT;
-            srcAccess = VK_ACCESS_2_NONE;
-            dstStage  = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
-            dstAccess = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        else if (old_layout == ImageLayout::Undefined && new_layout == ImageLayout::TransferDst) {
+            src_stage  = VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT;
+            src_access = VK_ACCESS_2_NONE;
+            dst_stage  = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+            dst_access = VK_ACCESS_2_TRANSFER_WRITE_BIT;
         }
-        else if (oldLayout == ImageLayout::TransferDst && newLayout == ImageLayout::ShaderReadOnly) {
-            srcStage  = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
-            srcAccess = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-            dstStage  = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
-            dstAccess = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+        else if (old_layout == ImageLayout::TransferDst && new_layout == ImageLayout::ShaderReadOnly) {
+            src_stage  = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+            src_access = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+            dst_stage  = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+            dst_access = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
         }
-        else if (oldLayout == ImageLayout::Undefined && newLayout == ImageLayout::DepthStencilAttachment) {
-            srcStage  = VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT;
-            srcAccess = VK_ACCESS_2_NONE;
-            dstStage  = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
-            dstAccess = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        else if (old_layout == ImageLayout::Undefined && new_layout == ImageLayout::DepthStencilAttachment) {
+            src_stage  = VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT;
+            src_access = VK_ACCESS_2_NONE;
+            dst_stage  = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
+            dst_access = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
         }
-        else if (oldLayout == ImageLayout::DepthStencilAttachment && newLayout == ImageLayout::ShaderReadOnly) {
-            srcStage  = VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
-            srcAccess = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-            dstStage  = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
-            dstAccess = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+        else if (old_layout == ImageLayout::DepthStencilAttachment && new_layout == ImageLayout::ShaderReadOnly) {
+            src_stage  = VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
+            src_access = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+            dst_stage  = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+            dst_access = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
         }
-        else if (oldLayout == ImageLayout::ShaderReadOnly && newLayout == ImageLayout::DepthStencilAttachment) {
-            srcStage  = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
-            srcAccess = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
-            dstStage  = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
-            dstAccess = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        else if (old_layout == ImageLayout::ShaderReadOnly && new_layout == ImageLayout::DepthStencilAttachment) {
+            src_stage  = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+            src_access = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+            dst_stage  = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
+            dst_access = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
         }
 
-        const bool isDepth = isDepthFormat(record->info.format);
+        const auto is_depth = isDepthFormat(record->info.format);
 
-        VkImageMemoryBarrier2 barrier{};
+        auto barrier                            = VkImageMemoryBarrier2{};
         barrier.sType                           = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
-        barrier.srcStageMask                    = srcStage;
-        barrier.srcAccessMask                   = srcAccess;
-        barrier.dstStageMask                    = dstStage;
-        barrier.dstAccessMask                   = dstAccess;
-        barrier.oldLayout                       = detail::toVkImageLayout(static_cast<uint32_t>(oldLayout));
-        barrier.newLayout                       = detail::toVkImageLayout(static_cast<uint32_t>(newLayout));
+        barrier.srcStageMask                    = src_stage;
+        barrier.srcAccessMask                   = src_access;
+        barrier.dstStageMask                    = dst_stage;
+        barrier.dstAccessMask                   = dst_access;
+        barrier.oldLayout                       = detail::toVkImageLayout(static_cast<uint32_t>(old_layout));
+        barrier.newLayout                       = detail::toVkImageLayout(static_cast<uint32_t>(new_layout));
         barrier.srcQueueFamilyIndex             = VK_QUEUE_FAMILY_IGNORED;
         barrier.dstQueueFamilyIndex             = VK_QUEUE_FAMILY_IGNORED;
-        barrier.image                           = detail::uint64ToHandle<VkImage>(record->nativeImage);
-        barrier.subresourceRange.aspectMask     = isDepth
+        barrier.image                           = detail::uint64ToHandle<VkImage>(record->native_image);
+        barrier.subresourceRange.aspectMask     = is_depth
             ? detail::depthStencilAspectMask(static_cast<uint32_t>(record->info.format), true)
             : static_cast<VkImageAspectFlags>(VK_IMAGE_ASPECT_COLOR_BIT);
         barrier.subresourceRange.baseMipLevel   = 0u;
@@ -399,409 +420,409 @@ namespace aru::graphics {
         barrier.subresourceRange.baseArrayLayer = 0u;
         barrier.subresourceRange.layerCount     = 1u;
 
-        VkDependencyInfo dependencyInfo{};
-        dependencyInfo.sType                   = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-        dependencyInfo.imageMemoryBarrierCount = 1u;
-        dependencyInfo.pImageMemoryBarriers    = &barrier;
+        auto dependency_info                    = VkDependencyInfo{};
+        dependency_info.sType                   = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+        dependency_info.imageMemoryBarrierCount = 1u;
+        dependency_info.pImageMemoryBarriers    = &barrier;
 
-        deviceState->dispatch.cmdPipelineBarrier2(static_cast<VkCommandBuffer>(baseBuffer.nativeHandle), &dependencyInfo);
+        device_state->dispatch.cmdPipelineBarrier2(static_cast<VkCommandBuffer>(native_handle), &dependency_info);
         return {};
     }
 
-    aru::base::Result<void> handle::CommandBuffer::copyBuffer(BufferHandle srcBuffer, BufferHandle dstBuffer, const BufferCopyRegion& region) const {
+    aru::base::Result<void> CommandBuffer::copyBuffer(BufferHandle src_buffer, BufferHandle dst_buffer, const BufferCopyRegion& region) const {
         if (!isValid()) {
-            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandBuffer handle is not valid");
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandBuffer is not valid");
         }
 
-        auto* deviceState = static_cast<detail::DeviceNativeState*>(baseBuffer.ownerDeviceState);
-        if (deviceState->ownerDevicePtr == nullptr || deviceState->dispatch.cmdCopyBuffer == nullptr) {
+        auto* device_state = static_cast<detail::DeviceNativeState*>(owner_device_state);
+        if (device_state->ownerDevicePtr == nullptr || device_state->dispatch.cmdCopyBuffer == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Device pointer or vkCmdCopyBuffer is not initialized");
         }
 
-        auto*               ownerDevice = static_cast<aru::graphics::Device*>(deviceState->ownerDevicePtr);
-        const BufferRecord* srcRecord   = ownerDevice->bufferPool.get(srcBuffer);
-        if (srcRecord == nullptr) {
+        auto*       owner_device = static_cast<Device*>(device_state->ownerDevicePtr);
+        const auto* src_record   = owner_device->buffer_pool.get(src_buffer);
+        if (src_record == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Source buffer handle is invalid or expired");
         }
-        const BufferRecord* dstRecord = ownerDevice->bufferPool.get(dstBuffer);
-        if (dstRecord == nullptr) {
+        const auto* dst_record = owner_device->buffer_pool.get(dst_buffer);
+        if (dst_record == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Destination buffer handle is invalid or expired");
         }
-        if (!srcRecord->info.usage.has(BufferUsageFlag::TransferSrc)) {
+        if (!src_record->info.usage.has(BufferUsageFlag::TransferSrc)) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Source buffer must be created with BufferUsageFlag::TransferSrc");
         }
-        if (!dstRecord->info.usage.has(BufferUsageFlag::TransferDst)) {
+        if (!dst_record->info.usage.has(BufferUsageFlag::TransferDst)) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Destination buffer must be created with BufferUsageFlag::TransferDst");
         }
-        if (!isRangeWithin(srcRecord->info.size, region.srcOffset, region.size)) {
+        if (!isRangeWithin(src_record->info.size, region.src_offset, region.size)) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "copyBuffer region exceeds source buffer bounds");
         }
-        if (!isRangeWithin(dstRecord->info.size, region.dstOffset, region.size)) {
+        if (!isRangeWithin(dst_record->info.size, region.dst_offset, region.size)) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "copyBuffer region exceeds destination buffer bounds");
         }
         if (region.size == 0u) {
             return {};
         }
-        if (srcBuffer == dstBuffer) {
-            const uint64_t srcEnd = region.srcOffset + region.size;
-            const uint64_t dstEnd = region.dstOffset + region.size;
-            if (region.srcOffset < dstEnd && region.dstOffset < srcEnd) {
+        if (src_buffer == dst_buffer) {
+            const auto src_end = region.src_offset + region.size;
+            const auto dst_end = region.dst_offset + region.size;
+            if (region.src_offset < dst_end && region.dst_offset < src_end) {
                 return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "copyBuffer regions must not overlap when source and destination are the same buffer");
             }
         }
 
-        const VkBufferCopy vkRegion{
-            .srcOffset = static_cast<VkDeviceSize>(region.srcOffset),
-            .dstOffset = static_cast<VkDeviceSize>(region.dstOffset),
+        const auto vk_region = VkBufferCopy{
+            .srcOffset = static_cast<VkDeviceSize>(region.src_offset),
+            .dstOffset = static_cast<VkDeviceSize>(region.dst_offset),
             .size      = static_cast<VkDeviceSize>(region.size)
         };
 
-        deviceState->dispatch.cmdCopyBuffer(
-            static_cast<VkCommandBuffer>(baseBuffer.nativeHandle),
-            detail::uint64ToHandle<VkBuffer>(srcRecord->nativeBuffer),
-            detail::uint64ToHandle<VkBuffer>(dstRecord->nativeBuffer),
+        device_state->dispatch.cmdCopyBuffer(
+            static_cast<VkCommandBuffer>(native_handle),
+            detail::uint64ToHandle<VkBuffer>(src_record->native_buffer),
+            detail::uint64ToHandle<VkBuffer>(dst_record->native_buffer),
             1u,
-            &vkRegion
+            &vk_region
         );
         return {};
     }
 
-    aru::base::Result<void> handle::CommandBuffer::bufferBarrier(BufferHandle buffer, aru::base::Flags<PipelineStageFlag> srcStage, aru::base::Flags<PipelineStageFlag> dstStage) const {
+    aru::base::Result<void> CommandBuffer::bufferBarrier(BufferHandle buffer, aru::base::Flags<PipelineStageFlag> src_stage, aru::base::Flags<PipelineStageFlag> dst_stage) const {
         if (!isValid()) {
-            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandBuffer handle is not valid");
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandBuffer is not valid");
         }
 
-        auto* deviceState = static_cast<detail::DeviceNativeState*>(baseBuffer.ownerDeviceState);
-        if (deviceState->ownerDevicePtr == nullptr || deviceState->dispatch.cmdPipelineBarrier2 == nullptr) {
+        auto* device_state = static_cast<detail::DeviceNativeState*>(owner_device_state);
+        if (device_state->ownerDevicePtr == nullptr || device_state->dispatch.cmdPipelineBarrier2 == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Device pointer or vkCmdPipelineBarrier2 is not initialized");
         }
 
-        auto*               ownerDevice = static_cast<aru::graphics::Device*>(deviceState->ownerDevicePtr);
-        const BufferRecord* record      = ownerDevice->bufferPool.get(buffer);
+        auto*       owner_device = static_cast<Device*>(device_state->ownerDevicePtr);
+        const auto* record       = owner_device->buffer_pool.get(buffer);
         if (record == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Buffer handle is invalid or expired");
         }
 
-        VkBufferMemoryBarrier2 barrier{};
+        auto barrier                = VkBufferMemoryBarrier2{};
         barrier.sType               = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2;
-        barrier.srcStageMask        = detail::toVkPipelineStageFlags2(srcStage.bits());
-        barrier.srcAccessMask       = accessMaskForStages(srcStage, false);
-        barrier.dstStageMask        = detail::toVkPipelineStageFlags2(dstStage.bits());
-        barrier.dstAccessMask       = accessMaskForStages(dstStage, true);
+        barrier.srcStageMask        = detail::toVkPipelineStageFlags2(src_stage.bits());
+        barrier.srcAccessMask       = accessMaskForStages(src_stage, false);
+        barrier.dstStageMask        = detail::toVkPipelineStageFlags2(dst_stage.bits());
+        barrier.dstAccessMask       = accessMaskForStages(dst_stage, true);
         barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        barrier.buffer              = detail::uint64ToHandle<VkBuffer>(record->nativeBuffer);
+        barrier.buffer              = detail::uint64ToHandle<VkBuffer>(record->native_buffer);
         barrier.offset              = 0u;
         barrier.size                = VK_WHOLE_SIZE;
 
-        VkDependencyInfo dependencyInfo{};
-        dependencyInfo.sType                    = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-        dependencyInfo.bufferMemoryBarrierCount = 1u;
-        dependencyInfo.pBufferMemoryBarriers    = &barrier;
+        auto dependency_info                     = VkDependencyInfo{};
+        dependency_info.sType                    = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+        dependency_info.bufferMemoryBarrierCount = 1u;
+        dependency_info.pBufferMemoryBarriers    = &barrier;
 
-        deviceState->dispatch.cmdPipelineBarrier2(static_cast<VkCommandBuffer>(baseBuffer.nativeHandle), &dependencyInfo);
+        device_state->dispatch.cmdPipelineBarrier2(static_cast<VkCommandBuffer>(native_handle), &dependency_info);
         return {};
     }
 
-    aru::base::Result<void> handle::CommandBuffer::beginSwapchainRendering(const handle::Swapchain& swapchain, uint32_t imageIndex, const ColorAttachmentDesc& colorAttachment) const {
+    aru::base::Result<void> CommandBuffer::beginSwapchainRendering(const Swapchain& swapchain, uint32_t image_index, const ColorAttachmentDesc& color_attachment) const {
         if (!isValid()) {
-            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandBuffer handle is not valid");
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandBuffer is not valid");
         }
         if (!swapchain.isValid()) {
-            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Swapchain handle is not valid");
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Swapchain is not valid");
         }
-        if (swapchain.baseSwapchain.ownerDeviceState != baseBuffer.ownerDeviceState) {
+        if (swapchain.owner_device_state != owner_device_state) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Swapchain does not belong to the same device as the command buffer");
         }
 
-        auto* deviceState    = static_cast<detail::DeviceNativeState*>(baseBuffer.ownerDeviceState);
-        auto* swapchainState = static_cast<detail::SwapchainNativeState*>(swapchain.baseSwapchain.nativeState);
-        if (deviceState->dispatch.cmdBeginRendering == nullptr) {
+        auto* device_state    = static_cast<detail::DeviceNativeState*>(owner_device_state);
+        auto* swapchain_state = static_cast<detail::SwapchainNativeState*>(swapchain.native_state);
+        if (device_state->dispatch.cmdBeginRendering == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "vkCmdBeginRendering is not resolved");
         }
-        if (imageIndex >= swapchainState->imageViews.size()) {
+        if (image_index >= swapchain_state->imageViews.size()) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Swapchain image view index is out of range");
         }
 
-        VkRenderingAttachmentInfo attachmentInfo{};
-        attachmentInfo.sType       = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-        attachmentInfo.imageView   = swapchainState->imageViews[imageIndex];
-        attachmentInfo.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-        attachmentInfo.resolveMode = VK_RESOLVE_MODE_NONE;
-        attachmentInfo.loadOp      = detail::toVkLoadOp(static_cast<uint32_t>(colorAttachment.loadOp));
-        attachmentInfo.storeOp     = detail::toVkStoreOp(static_cast<uint32_t>(colorAttachment.storeOp));
+        auto attachment_info        = VkRenderingAttachmentInfo{};
+        attachment_info.sType       = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+        attachment_info.imageView   = swapchain_state->imageViews[image_index];
+        attachment_info.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        attachment_info.resolveMode = VK_RESOLVE_MODE_NONE;
+        attachment_info.loadOp      = detail::toVkLoadOp(static_cast<uint32_t>(color_attachment.load_op));
+        attachment_info.storeOp     = detail::toVkStoreOp(static_cast<uint32_t>(color_attachment.store_op));
 
-        attachmentInfo.clearValue.color.float32[0] = colorAttachment.clearColor.r;
-        attachmentInfo.clearValue.color.float32[1] = colorAttachment.clearColor.g;
-        attachmentInfo.clearValue.color.float32[2] = colorAttachment.clearColor.b;
-        attachmentInfo.clearValue.color.float32[3] = colorAttachment.clearColor.a;
+        attachment_info.clearValue.color.float32[0] = color_attachment.clear_color.r;
+        attachment_info.clearValue.color.float32[1] = color_attachment.clear_color.g;
+        attachment_info.clearValue.color.float32[2] = color_attachment.clear_color.b;
+        attachment_info.clearValue.color.float32[3] = color_attachment.clear_color.a;
 
-        VkRenderingInfo renderingInfo{};
-        renderingInfo.sType                = VK_STRUCTURE_TYPE_RENDERING_INFO;
-        renderingInfo.renderArea.offset    = VkOffset2D{0, 0};
-        renderingInfo.renderArea.extent    = swapchainState->extent;
-        renderingInfo.layerCount           = 1u;
-        renderingInfo.viewMask             = 0u;
-        renderingInfo.colorAttachmentCount = 1u;
-        renderingInfo.pColorAttachments    = &attachmentInfo;
+        auto rendering_info                 = VkRenderingInfo{};
+        rendering_info.sType                = VK_STRUCTURE_TYPE_RENDERING_INFO;
+        rendering_info.renderArea.offset    = VkOffset2D{0, 0};
+        rendering_info.renderArea.extent    = swapchain_state->extent;
+        rendering_info.layerCount           = 1u;
+        rendering_info.viewMask             = 0u;
+        rendering_info.colorAttachmentCount = 1u;
+        rendering_info.pColorAttachments    = &attachment_info;
 
-        deviceState->dispatch.cmdBeginRendering(static_cast<VkCommandBuffer>(baseBuffer.nativeHandle), &renderingInfo);
+        device_state->dispatch.cmdBeginRendering(static_cast<VkCommandBuffer>(native_handle), &rendering_info);
         return {};
     }
 
-    aru::base::Result<void> handle::CommandBuffer::beginSwapchainRendering(
-        const handle::Swapchain&   swapchain,
-        uint32_t                   imageIndex,
-        const ColorAttachmentDesc& colorAttachment,
-        ImageHandle                depthTarget,
-        const DepthAttachmentDesc& depthAttachment
+    aru::base::Result<void> CommandBuffer::beginSwapchainRendering(
+        const Swapchain&           swapchain,
+        uint32_t                   image_index,
+        const ColorAttachmentDesc& color_attachment,
+        ImageHandle                depth_target,
+        const DepthAttachmentDesc& depth_attachment
     ) const {
         if (!isValid()) {
-            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandBuffer handle is not valid");
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandBuffer is not valid");
         }
         if (!swapchain.isValid()) {
-            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Swapchain handle is not valid");
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Swapchain is not valid");
         }
-        if (swapchain.baseSwapchain.ownerDeviceState != baseBuffer.ownerDeviceState) {
+        if (swapchain.owner_device_state != owner_device_state) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Swapchain does not belong to the same device as the command buffer");
         }
 
-        auto* deviceState    = static_cast<detail::DeviceNativeState*>(baseBuffer.ownerDeviceState);
-        auto* swapchainState = static_cast<detail::SwapchainNativeState*>(swapchain.baseSwapchain.nativeState);
-        if (deviceState->ownerDevicePtr == nullptr || deviceState->dispatch.cmdBeginRendering == nullptr) {
+        auto* device_state    = static_cast<detail::DeviceNativeState*>(owner_device_state);
+        auto* swapchain_state = static_cast<detail::SwapchainNativeState*>(swapchain.native_state);
+        if (device_state->ownerDevicePtr == nullptr || device_state->dispatch.cmdBeginRendering == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Device pointer or vkCmdBeginRendering is not initialized");
         }
-        if (imageIndex >= swapchainState->imageViews.size()) {
+        if (image_index >= swapchain_state->imageViews.size()) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Swapchain image view index is out of range");
         }
 
-        auto*                     ownerDevice = static_cast<aru::graphics::Device*>(deviceState->ownerDevicePtr);
-        const ImageRecord*        depthRecord = ownerDevice->imagePool.get(depthTarget);
-        VkRenderingAttachmentInfo depthInfo{};
-        bool                      hasStencil  = false;
-        auto                      depthResult = buildDepthAttachmentInfo(depthRecord, depthAttachment, swapchainState->extent, depthInfo, hasStencil);
-        if (!depthResult) {
-            return depthResult;
+        auto*       owner_device = static_cast<Device*>(device_state->ownerDevicePtr);
+        const auto* depth_record = owner_device->image_pool.get(depth_target);
+        auto        depth_info   = VkRenderingAttachmentInfo{};
+        auto        has_stencil  = bool{false};
+        const auto  depth_result = buildDepthAttachmentInfo(depth_record, depth_attachment, swapchain_state->extent, depth_info, has_stencil);
+        if (!depth_result) {
+            return depth_result;
         }
 
-        VkRenderingAttachmentInfo attachmentInfo{};
-        attachmentInfo.sType       = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-        attachmentInfo.imageView   = swapchainState->imageViews[imageIndex];
-        attachmentInfo.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-        attachmentInfo.resolveMode = VK_RESOLVE_MODE_NONE;
-        attachmentInfo.loadOp      = detail::toVkLoadOp(static_cast<uint32_t>(colorAttachment.loadOp));
-        attachmentInfo.storeOp     = detail::toVkStoreOp(static_cast<uint32_t>(colorAttachment.storeOp));
+        auto attachment_info        = VkRenderingAttachmentInfo{};
+        attachment_info.sType       = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+        attachment_info.imageView   = swapchain_state->imageViews[image_index];
+        attachment_info.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        attachment_info.resolveMode = VK_RESOLVE_MODE_NONE;
+        attachment_info.loadOp      = detail::toVkLoadOp(static_cast<uint32_t>(color_attachment.load_op));
+        attachment_info.storeOp     = detail::toVkStoreOp(static_cast<uint32_t>(color_attachment.store_op));
 
-        attachmentInfo.clearValue.color.float32[0] = colorAttachment.clearColor.r;
-        attachmentInfo.clearValue.color.float32[1] = colorAttachment.clearColor.g;
-        attachmentInfo.clearValue.color.float32[2] = colorAttachment.clearColor.b;
-        attachmentInfo.clearValue.color.float32[3] = colorAttachment.clearColor.a;
+        attachment_info.clearValue.color.float32[0] = color_attachment.clear_color.r;
+        attachment_info.clearValue.color.float32[1] = color_attachment.clear_color.g;
+        attachment_info.clearValue.color.float32[2] = color_attachment.clear_color.b;
+        attachment_info.clearValue.color.float32[3] = color_attachment.clear_color.a;
 
-        VkRenderingInfo renderingInfo{};
-        renderingInfo.sType                = VK_STRUCTURE_TYPE_RENDERING_INFO;
-        renderingInfo.renderArea.offset    = VkOffset2D{0, 0};
-        renderingInfo.renderArea.extent    = swapchainState->extent;
-        renderingInfo.layerCount           = 1u;
-        renderingInfo.viewMask             = 0u;
-        renderingInfo.colorAttachmentCount = 1u;
-        renderingInfo.pColorAttachments    = &attachmentInfo;
-        renderingInfo.pDepthAttachment     = &depthInfo;
-        renderingInfo.pStencilAttachment   = hasStencil ? &depthInfo : nullptr;
+        auto rendering_info                 = VkRenderingInfo{};
+        rendering_info.sType                = VK_STRUCTURE_TYPE_RENDERING_INFO;
+        rendering_info.renderArea.offset    = VkOffset2D{0, 0};
+        rendering_info.renderArea.extent    = swapchain_state->extent;
+        rendering_info.layerCount           = 1u;
+        rendering_info.viewMask             = 0u;
+        rendering_info.colorAttachmentCount = 1u;
+        rendering_info.pColorAttachments    = &attachment_info;
+        rendering_info.pDepthAttachment     = &depth_info;
+        rendering_info.pStencilAttachment   = has_stencil ? &depth_info : nullptr;
 
-        deviceState->dispatch.cmdBeginRendering(static_cast<VkCommandBuffer>(baseBuffer.nativeHandle), &renderingInfo);
+        device_state->dispatch.cmdBeginRendering(static_cast<VkCommandBuffer>(native_handle), &rendering_info);
         return {};
     }
 
-    aru::base::Result<void> handle::CommandBuffer::beginRendering(ImageHandle colorTarget, const ColorAttachmentDesc& colorAttachment) const {
+    aru::base::Result<void> CommandBuffer::beginRendering(ImageHandle color_target, const ColorAttachmentDesc& color_attachment) const {
         if (!isValid()) {
-            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandBuffer handle is not valid");
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandBuffer is not valid");
         }
 
-        auto* deviceState = static_cast<detail::DeviceNativeState*>(baseBuffer.ownerDeviceState);
-        if (deviceState->ownerDevicePtr == nullptr || deviceState->dispatch.cmdBeginRendering == nullptr) {
+        auto* device_state = static_cast<detail::DeviceNativeState*>(owner_device_state);
+        if (device_state->ownerDevicePtr == nullptr || device_state->dispatch.cmdBeginRendering == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Device pointer or vkCmdBeginRendering is not initialized");
         }
 
-        auto*              ownerDevice = static_cast<aru::graphics::Device*>(deviceState->ownerDevicePtr);
-        const ImageRecord* record      = ownerDevice->imagePool.get(colorTarget);
+        auto*       owner_device = static_cast<Device*>(device_state->ownerDevicePtr);
+        const auto* record       = owner_device->image_pool.get(color_target);
         if (record == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Color target image handle is invalid or expired");
         }
         if (!record->info.usage.has(ImageUsageFlag::ColorAttachment)) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Color target image must be created with ImageUsageFlag::ColorAttachment");
         }
-        if (record->nativeView == 0u) {
+        if (record->native_view == 0u) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Color target image does not have a valid image view");
         }
 
-        VkRenderingAttachmentInfo attachmentInfo{};
-        attachmentInfo.sType       = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-        attachmentInfo.imageView   = detail::uint64ToHandle<VkImageView>(record->nativeView);
-        attachmentInfo.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-        attachmentInfo.resolveMode = VK_RESOLVE_MODE_NONE;
-        attachmentInfo.loadOp      = detail::toVkLoadOp(static_cast<uint32_t>(colorAttachment.loadOp));
-        attachmentInfo.storeOp     = detail::toVkStoreOp(static_cast<uint32_t>(colorAttachment.storeOp));
+        auto attachment_info        = VkRenderingAttachmentInfo{};
+        attachment_info.sType       = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+        attachment_info.imageView   = detail::uint64ToHandle<VkImageView>(record->native_view);
+        attachment_info.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        attachment_info.resolveMode = VK_RESOLVE_MODE_NONE;
+        attachment_info.loadOp      = detail::toVkLoadOp(static_cast<uint32_t>(color_attachment.load_op));
+        attachment_info.storeOp     = detail::toVkStoreOp(static_cast<uint32_t>(color_attachment.store_op));
 
-        attachmentInfo.clearValue.color.float32[0] = colorAttachment.clearColor.r;
-        attachmentInfo.clearValue.color.float32[1] = colorAttachment.clearColor.g;
-        attachmentInfo.clearValue.color.float32[2] = colorAttachment.clearColor.b;
-        attachmentInfo.clearValue.color.float32[3] = colorAttachment.clearColor.a;
+        attachment_info.clearValue.color.float32[0] = color_attachment.clear_color.r;
+        attachment_info.clearValue.color.float32[1] = color_attachment.clear_color.g;
+        attachment_info.clearValue.color.float32[2] = color_attachment.clear_color.b;
+        attachment_info.clearValue.color.float32[3] = color_attachment.clear_color.a;
 
-        VkRenderingInfo renderingInfo{};
-        renderingInfo.sType                = VK_STRUCTURE_TYPE_RENDERING_INFO;
-        renderingInfo.renderArea.offset    = VkOffset2D{0, 0};
-        renderingInfo.renderArea.extent    = VkExtent2D{record->info.extent.width, record->info.extent.height};
-        renderingInfo.layerCount           = 1u;
-        renderingInfo.viewMask             = 0u;
-        renderingInfo.colorAttachmentCount = 1u;
-        renderingInfo.pColorAttachments    = &attachmentInfo;
+        auto rendering_info                 = VkRenderingInfo{};
+        rendering_info.sType                = VK_STRUCTURE_TYPE_RENDERING_INFO;
+        rendering_info.renderArea.offset    = VkOffset2D{0, 0};
+        rendering_info.renderArea.extent    = VkExtent2D{record->info.extent.width, record->info.extent.height};
+        rendering_info.layerCount           = 1u;
+        rendering_info.viewMask             = 0u;
+        rendering_info.colorAttachmentCount = 1u;
+        rendering_info.pColorAttachments    = &attachment_info;
 
-        deviceState->dispatch.cmdBeginRendering(static_cast<VkCommandBuffer>(baseBuffer.nativeHandle), &renderingInfo);
+        device_state->dispatch.cmdBeginRendering(static_cast<VkCommandBuffer>(native_handle), &rendering_info);
         return {};
     }
 
-    aru::base::Result<void> handle::CommandBuffer::beginRendering(
-        ImageHandle                colorTarget,
-        const ColorAttachmentDesc& colorAttachment,
-        ImageHandle                depthTarget,
-        const DepthAttachmentDesc& depthAttachment
+    aru::base::Result<void> CommandBuffer::beginRendering(
+        ImageHandle                color_target,
+        const ColorAttachmentDesc& color_attachment,
+        ImageHandle                depth_target,
+        const DepthAttachmentDesc& depth_attachment
     ) const {
         if (!isValid()) {
-            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandBuffer handle is not valid");
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandBuffer is not valid");
         }
 
-        auto* deviceState = static_cast<detail::DeviceNativeState*>(baseBuffer.ownerDeviceState);
-        if (deviceState->ownerDevicePtr == nullptr || deviceState->dispatch.cmdBeginRendering == nullptr) {
+        auto* device_state = static_cast<detail::DeviceNativeState*>(owner_device_state);
+        if (device_state->ownerDevicePtr == nullptr || device_state->dispatch.cmdBeginRendering == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Device pointer or vkCmdBeginRendering is not initialized");
         }
 
-        auto*              ownerDevice = static_cast<aru::graphics::Device*>(deviceState->ownerDevicePtr);
-        const ImageRecord* record      = ownerDevice->imagePool.get(colorTarget);
+        auto*       owner_device = static_cast<Device*>(device_state->ownerDevicePtr);
+        const auto* record       = owner_device->image_pool.get(color_target);
         if (record == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Color target image handle is invalid or expired");
         }
         if (!record->info.usage.has(ImageUsageFlag::ColorAttachment)) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Color target image must be created with ImageUsageFlag::ColorAttachment");
         }
-        if (record->nativeView == 0u) {
+        if (record->native_view == 0u) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Color target image does not have a valid image view");
         }
 
-        const VkExtent2D          colorExtent{record->info.extent.width, record->info.extent.height};
-        const ImageRecord*        depthRecord = ownerDevice->imagePool.get(depthTarget);
-        VkRenderingAttachmentInfo depthInfo{};
-        bool                      hasStencil  = false;
-        auto                      depthResult = buildDepthAttachmentInfo(depthRecord, depthAttachment, colorExtent, depthInfo, hasStencil);
-        if (!depthResult) {
-            return depthResult;
+        const auto  color_extent = VkExtent2D{record->info.extent.width, record->info.extent.height};
+        const auto* depth_record = owner_device->image_pool.get(depth_target);
+        auto        depth_info   = VkRenderingAttachmentInfo{};
+        auto        has_stencil  = bool{false};
+        const auto  depth_result = buildDepthAttachmentInfo(depth_record, depth_attachment, color_extent, depth_info, has_stencil);
+        if (!depth_result) {
+            return depth_result;
         }
 
-        VkRenderingAttachmentInfo attachmentInfo{};
-        attachmentInfo.sType       = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-        attachmentInfo.imageView   = detail::uint64ToHandle<VkImageView>(record->nativeView);
-        attachmentInfo.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-        attachmentInfo.resolveMode = VK_RESOLVE_MODE_NONE;
-        attachmentInfo.loadOp      = detail::toVkLoadOp(static_cast<uint32_t>(colorAttachment.loadOp));
-        attachmentInfo.storeOp     = detail::toVkStoreOp(static_cast<uint32_t>(colorAttachment.storeOp));
+        auto attachment_info        = VkRenderingAttachmentInfo{};
+        attachment_info.sType       = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+        attachment_info.imageView   = detail::uint64ToHandle<VkImageView>(record->native_view);
+        attachment_info.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        attachment_info.resolveMode = VK_RESOLVE_MODE_NONE;
+        attachment_info.loadOp      = detail::toVkLoadOp(static_cast<uint32_t>(color_attachment.load_op));
+        attachment_info.storeOp     = detail::toVkStoreOp(static_cast<uint32_t>(color_attachment.store_op));
 
-        attachmentInfo.clearValue.color.float32[0] = colorAttachment.clearColor.r;
-        attachmentInfo.clearValue.color.float32[1] = colorAttachment.clearColor.g;
-        attachmentInfo.clearValue.color.float32[2] = colorAttachment.clearColor.b;
-        attachmentInfo.clearValue.color.float32[3] = colorAttachment.clearColor.a;
+        attachment_info.clearValue.color.float32[0] = color_attachment.clear_color.r;
+        attachment_info.clearValue.color.float32[1] = color_attachment.clear_color.g;
+        attachment_info.clearValue.color.float32[2] = color_attachment.clear_color.b;
+        attachment_info.clearValue.color.float32[3] = color_attachment.clear_color.a;
 
-        VkRenderingInfo renderingInfo{};
-        renderingInfo.sType                = VK_STRUCTURE_TYPE_RENDERING_INFO;
-        renderingInfo.renderArea.offset    = VkOffset2D{0, 0};
-        renderingInfo.renderArea.extent    = colorExtent;
-        renderingInfo.layerCount           = 1u;
-        renderingInfo.viewMask             = 0u;
-        renderingInfo.colorAttachmentCount = 1u;
-        renderingInfo.pColorAttachments    = &attachmentInfo;
-        renderingInfo.pDepthAttachment     = &depthInfo;
-        renderingInfo.pStencilAttachment   = hasStencil ? &depthInfo : nullptr;
+        auto rendering_info                 = VkRenderingInfo{};
+        rendering_info.sType                = VK_STRUCTURE_TYPE_RENDERING_INFO;
+        rendering_info.renderArea.offset    = VkOffset2D{0, 0};
+        rendering_info.renderArea.extent    = color_extent;
+        rendering_info.layerCount           = 1u;
+        rendering_info.viewMask             = 0u;
+        rendering_info.colorAttachmentCount = 1u;
+        rendering_info.pColorAttachments    = &attachment_info;
+        rendering_info.pDepthAttachment     = &depth_info;
+        rendering_info.pStencilAttachment   = has_stencil ? &depth_info : nullptr;
 
-        deviceState->dispatch.cmdBeginRendering(static_cast<VkCommandBuffer>(baseBuffer.nativeHandle), &renderingInfo);
+        device_state->dispatch.cmdBeginRendering(static_cast<VkCommandBuffer>(native_handle), &rendering_info);
         return {};
     }
 
-    void handle::CommandBuffer::endRendering() const noexcept {
+    void CommandBuffer::endRendering() const noexcept {
         if (!isValid()) {
             return;
         }
-        auto* state = static_cast<detail::DeviceNativeState*>(baseBuffer.ownerDeviceState);
+        auto* state = static_cast<detail::DeviceNativeState*>(owner_device_state);
         if (state->dispatch.cmdEndRendering != nullptr) {
-            state->dispatch.cmdEndRendering(static_cast<VkCommandBuffer>(baseBuffer.nativeHandle));
+            state->dispatch.cmdEndRendering(static_cast<VkCommandBuffer>(native_handle));
         }
     }
 
-    void handle::CommandBuffer::setViewport(const Viewport& viewport) const noexcept {
+    void CommandBuffer::setViewport(const Viewport& viewport) const noexcept {
         if (!isValid()) {
             return;
         }
-        auto* state = static_cast<detail::DeviceNativeState*>(baseBuffer.ownerDeviceState);
+        auto* state = static_cast<detail::DeviceNativeState*>(owner_device_state);
         if (state->dispatch.cmdSetViewport == nullptr) {
             return;
         }
 
-        const VkViewport vkViewport{
+        const auto vk_viewport = VkViewport{
             .x        = viewport.x,
             .y        = viewport.y,
             .width    = viewport.width,
             .height   = viewport.height,
-            .minDepth = viewport.minDepth,
-            .maxDepth = viewport.maxDepth
+            .minDepth = viewport.min_depth,
+            .maxDepth = viewport.max_depth
         };
-        state->dispatch.cmdSetViewport(static_cast<VkCommandBuffer>(baseBuffer.nativeHandle), 0u, 1u, &vkViewport);
+        state->dispatch.cmdSetViewport(static_cast<VkCommandBuffer>(native_handle), 0u, 1u, &vk_viewport);
     }
 
-    void handle::CommandBuffer::setScissor(const Rect2D& scissor) const noexcept {
+    void CommandBuffer::setScissor(const Rect2D& scissor) const noexcept {
         if (!isValid()) {
             return;
         }
-        auto* state = static_cast<detail::DeviceNativeState*>(baseBuffer.ownerDeviceState);
+        auto* state = static_cast<detail::DeviceNativeState*>(owner_device_state);
         if (state->dispatch.cmdSetScissor == nullptr) {
             return;
         }
 
-        const VkRect2D vkScissor{
+        const auto vk_scissor = VkRect2D{
             .offset = VkOffset2D{scissor.x, scissor.y},
             .extent = VkExtent2D{scissor.width, scissor.height}
         };
-        state->dispatch.cmdSetScissor(static_cast<VkCommandBuffer>(baseBuffer.nativeHandle), 0u, 1u, &vkScissor);
+        state->dispatch.cmdSetScissor(static_cast<VkCommandBuffer>(native_handle), 0u, 1u, &vk_scissor);
     }
 
-    aru::base::Result<void> handle::CommandBuffer::bindGraphicsPipeline(PipelineHandle pipeline) const {
+    aru::base::Result<void> CommandBuffer::bindGraphicsPipeline(PipelineHandle pipeline) const {
         if (!isValid()) {
-            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandBuffer handle is not valid");
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandBuffer is not valid");
         }
 
-        auto* deviceState = static_cast<detail::DeviceNativeState*>(baseBuffer.ownerDeviceState);
-        if (deviceState->ownerDevicePtr == nullptr || deviceState->dispatch.cmdBindPipeline == nullptr) {
+        auto* device_state = static_cast<detail::DeviceNativeState*>(owner_device_state);
+        if (device_state->ownerDevicePtr == nullptr || device_state->dispatch.cmdBindPipeline == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Device pointer or vkCmdBindPipeline is not initialized");
         }
 
-        auto*                 ownerDevice = static_cast<aru::graphics::Device*>(deviceState->ownerDevicePtr);
-        const PipelineRecord* record      = ownerDevice->pipelinePool.get(pipeline);
-        if (record == nullptr || record->nativePipeline == 0u) {
+        auto*       owner_device = static_cast<Device*>(device_state->ownerDevicePtr);
+        const auto* record       = owner_device->pipeline_pool.get(pipeline);
+        if (record == nullptr || record->native_pipeline == 0u) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Pipeline handle is invalid or expired");
         }
 
-        deviceState->dispatch.cmdBindPipeline(
-            static_cast<VkCommandBuffer>(baseBuffer.nativeHandle),
+        device_state->dispatch.cmdBindPipeline(
+            static_cast<VkCommandBuffer>(native_handle),
             VK_PIPELINE_BIND_POINT_GRAPHICS,
-            detail::uint64ToHandle<VkPipeline>(record->nativePipeline)
+            detail::uint64ToHandle<VkPipeline>(record->native_pipeline)
         );
-        if (record->usesBindlessTextures) {
-            if (deviceState->bindlessSet == VK_NULL_HANDLE || deviceState->dispatch.cmdBindDescriptorSets == nullptr || record->nativeLayout == 0u) {
+        if (record->uses_bindless_textures) {
+            if (device_state->bindlessSet == VK_NULL_HANDLE || device_state->dispatch.cmdBindDescriptorSets == nullptr || record->native_layout == 0u) {
                 return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Global bindless descriptor set or vkCmdBindDescriptorSets is not initialized");
             }
-            deviceState->dispatch.cmdBindDescriptorSets(
-                static_cast<VkCommandBuffer>(baseBuffer.nativeHandle),
+            device_state->dispatch.cmdBindDescriptorSets(
+                static_cast<VkCommandBuffer>(native_handle),
                 VK_PIPELINE_BIND_POINT_GRAPHICS,
-                detail::uint64ToHandle<VkPipelineLayout>(record->nativeLayout),
+                detail::uint64ToHandle<VkPipelineLayout>(record->native_layout),
                 0u,
                 1u,
-                &deviceState->bindlessSet,
+                &device_state->bindlessSet,
                 0u,
                 nullptr
             );
@@ -809,38 +830,38 @@ namespace aru::graphics {
         return {};
     }
 
-    aru::base::Result<void> handle::CommandBuffer::pushConstants(PipelineHandle pipeline, aru::base::Flags<ShaderStageFlag> stages, uint32_t offset, std::span<const std::byte> data) const {
+    aru::base::Result<void> CommandBuffer::pushConstants(PipelineHandle pipeline, aru::base::Flags<ShaderStageFlag> stages, uint32_t offset, std::span<const std::byte> data) const {
         if (!isValid()) {
-            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandBuffer handle is not valid");
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandBuffer is not valid");
         }
 
-        auto* deviceState = static_cast<detail::DeviceNativeState*>(baseBuffer.ownerDeviceState);
-        if (deviceState->ownerDevicePtr == nullptr || deviceState->dispatch.cmdPushConstants == nullptr) {
+        auto* device_state = static_cast<detail::DeviceNativeState*>(owner_device_state);
+        if (device_state->ownerDevicePtr == nullptr || device_state->dispatch.cmdPushConstants == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Device pointer or vkCmdPushConstants is not initialized");
         }
 
-        auto*                 ownerDevice = static_cast<aru::graphics::Device*>(deviceState->ownerDevicePtr);
-        const PipelineRecord* record      = ownerDevice->pipelinePool.get(pipeline);
-        if (record == nullptr || record->nativeLayout == 0u) {
+        auto*       owner_device = static_cast<Device*>(device_state->ownerDevicePtr);
+        const auto* record       = owner_device->pipeline_pool.get(pipeline);
+        if (record == nullptr || record->native_layout == 0u) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Pipeline handle is invalid or expired");
         }
 
-        if (stages.empty() || (stages.bits() & ~validShaderStageMask) != 0u) {
+        if (stages.empty() || (stages.bits() & ~valid_shader_stage_mask) != 0u) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Push constant stages must be valid and non-empty");
         }
         if (data.empty() || (data.size() % 4u) != 0u || (offset % 4u) != 0u) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Push constant data must be non-empty and offset/size must be 4-byte aligned");
         }
-        if (offset > record->maxPushConstantSize || data.size() > static_cast<size_t>(record->maxPushConstantSize - offset)) {
+        if (offset > record->max_push_constant_size || data.size() > static_cast<size_t>(record->max_push_constant_size - offset)) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Push constant range exceeds pipeline push constant size");
         }
-        if ((stages.bits() & ~record->pushConstantStageMask) != 0u) {
+        if ((stages.bits() & ~record->push_constant_stage_mask) != 0u) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Push constant stages are not declared on the pipeline layout");
         }
 
-        deviceState->dispatch.cmdPushConstants(
-            static_cast<VkCommandBuffer>(baseBuffer.nativeHandle),
-            detail::uint64ToHandle<VkPipelineLayout>(record->nativeLayout),
+        device_state->dispatch.cmdPushConstants(
+            static_cast<VkCommandBuffer>(native_handle),
+            detail::uint64ToHandle<VkPipelineLayout>(record->native_layout),
             detail::toVkShaderStageFlags(stages.bits()),
             offset,
             static_cast<uint32_t>(data.size()),
@@ -849,30 +870,30 @@ namespace aru::graphics {
         return {};
     }
 
-    aru::base::Result<void> handle::CommandBuffer::bindIndexBuffer(BufferHandle buffer, uint64_t offset, IndexType indexType) const {
+    aru::base::Result<void> CommandBuffer::bindIndexBuffer(BufferHandle buffer, uint64_t offset, IndexType index_type) const {
         if (!isValid()) {
-            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandBuffer handle is not valid");
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandBuffer is not valid");
         }
 
-        auto* deviceState = static_cast<detail::DeviceNativeState*>(baseBuffer.ownerDeviceState);
-        if (deviceState->ownerDevicePtr == nullptr || deviceState->dispatch.cmdBindIndexBuffer == nullptr) {
+        auto* device_state = static_cast<detail::DeviceNativeState*>(owner_device_state);
+        if (device_state->ownerDevicePtr == nullptr || device_state->dispatch.cmdBindIndexBuffer == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Device pointer or vkCmdBindIndexBuffer is not initialized");
         }
 
-        auto*               ownerDevice = static_cast<aru::graphics::Device*>(deviceState->ownerDevicePtr);
-        const BufferRecord* record      = ownerDevice->bufferPool.get(buffer);
-        if (record == nullptr || record->nativeBuffer == 0u) {
+        auto*       owner_device = static_cast<Device*>(device_state->ownerDevicePtr);
+        const auto* record       = owner_device->buffer_pool.get(buffer);
+        if (record == nullptr || record->native_buffer == 0u) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Index buffer handle is invalid or expired");
         }
         if (!record->info.usage.has(BufferUsageFlag::Index)) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Buffer must be created with BufferUsageFlag::Index");
         }
 
-        uint64_t alignment = 0u;
-        if (indexType == IndexType::Uint16) {
+        auto alignment = uint64_t{0u};
+        if (index_type == IndexType::Uint16) {
             alignment = 2u;
         }
-        else if (indexType == IndexType::Uint32) {
+        else if (index_type == IndexType::Uint32) {
             alignment = 4u;
         }
         else {
@@ -886,76 +907,73 @@ namespace aru::graphics {
             return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Index buffer offset exceeds buffer bounds");
         }
 
-        deviceState->dispatch.cmdBindIndexBuffer(
-            static_cast<VkCommandBuffer>(baseBuffer.nativeHandle),
-            detail::uint64ToHandle<VkBuffer>(record->nativeBuffer),
+        device_state->dispatch.cmdBindIndexBuffer(
+            static_cast<VkCommandBuffer>(native_handle),
+            detail::uint64ToHandle<VkBuffer>(record->native_buffer),
             static_cast<VkDeviceSize>(offset),
-            detail::toVkIndexType(static_cast<uint32_t>(indexType))
+            detail::toVkIndexType(static_cast<uint32_t>(index_type))
         );
         return {};
     }
 
-    void handle::CommandBuffer::draw(uint32_t vertexCount, uint32_t instanceCount, uint32_t firstVertex, uint32_t firstInstance) const noexcept {
+    void CommandBuffer::draw(uint32_t vertex_count, uint32_t instance_count, uint32_t first_vertex, uint32_t first_instance) const noexcept {
         if (!isValid()) {
             return;
         }
-        auto* state = static_cast<detail::DeviceNativeState*>(baseBuffer.ownerDeviceState);
+        auto* state = static_cast<detail::DeviceNativeState*>(owner_device_state);
         if (state->dispatch.cmdDraw != nullptr) {
             state->dispatch.cmdDraw(
-                static_cast<VkCommandBuffer>(baseBuffer.nativeHandle),
-                vertexCount,
-                instanceCount,
-                firstVertex,
-                firstInstance
+                static_cast<VkCommandBuffer>(native_handle),
+                vertex_count,
+                instance_count,
+                first_vertex,
+                first_instance
             );
         }
     }
 
-    void handle::CommandBuffer::drawIndexed(uint32_t indexCount, uint32_t instanceCount, uint32_t firstIndex, int32_t vertexOffset, uint32_t firstInstance) const noexcept {
+    void CommandBuffer::drawIndexed(uint32_t index_count, uint32_t instance_count, uint32_t first_index, int32_t vertex_offset, uint32_t first_instance) const noexcept {
         if (!isValid()) {
             return;
         }
-        auto* state = static_cast<detail::DeviceNativeState*>(baseBuffer.ownerDeviceState);
+        auto* state = static_cast<detail::DeviceNativeState*>(owner_device_state);
         if (state->dispatch.cmdDrawIndexed != nullptr) {
             state->dispatch.cmdDrawIndexed(
-                static_cast<VkCommandBuffer>(baseBuffer.nativeHandle),
-                indexCount,
-                instanceCount,
-                firstIndex,
-                vertexOffset,
-                firstInstance
+                static_cast<VkCommandBuffer>(native_handle),
+                index_count,
+                instance_count,
+                first_index,
+                vertex_offset,
+                first_instance
             );
         }
     }
 
-    handle::CommandPool::CommandPool(aru::graphics::CommandPool& target) noexcept
-        : basePool{target} {}
-
-    uint32_t handle::CommandPool::id() const noexcept {
-        return basePool.id;
+    uint32_t CommandPool::id() const noexcept {
+        return pool_id;
     }
 
-    bool handle::CommandPool::isValid() const noexcept {
-        return (basePool.nativeHandle != 0u) && (basePool.ownerDeviceState != nullptr);
+    bool CommandPool::isValid() const noexcept {
+        return (native_handle != 0u) && (owner_device_state != nullptr);
     }
 
-    uint32_t handle::CommandPool::queueFamilyIndex() const noexcept {
-        return basePool.queueFamilyIndex;
+    uint32_t CommandPool::queueFamilyIndex() const noexcept {
+        return queue_family_index;
     }
 
-    aru::base::Result<void> handle::CommandPool::reset() const {
+    aru::base::Result<void> CommandPool::reset() const {
         if (!isValid()) {
-            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandPool handle is not valid");
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandPool is not valid");
         }
 
-        auto* state = static_cast<detail::DeviceNativeState*>(basePool.ownerDeviceState);
+        auto* state = static_cast<detail::DeviceNativeState*>(owner_device_state);
         if (state->device == VK_NULL_HANDLE || state->dispatch.resetCommandPool == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "vkResetCommandPool is not resolved");
         }
 
-        const VkResult result = state->dispatch.resetCommandPool(
+        const auto result = state->dispatch.resetCommandPool(
             state->device,
-            detail::uint64ToHandle<VkCommandPool>(basePool.nativeHandle),
+            detail::uint64ToHandle<VkCommandPool>(native_handle),
             0u
         );
         if (result != VK_SUCCESS) {
@@ -969,25 +987,25 @@ namespace aru::graphics {
         return {};
     }
 
-    aru::base::Result<handle::CommandBuffer> handle::CommandPool::allocateCommandBuffer() {
+    aru::base::Result<CommandBufferHandle> CommandPool::allocateCommandBuffer() {
         if (!isValid()) {
-            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandPool handle is not valid");
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandPool is not valid");
         }
 
-        auto* state = static_cast<detail::DeviceNativeState*>(basePool.ownerDeviceState);
+        auto* state = static_cast<detail::DeviceNativeState*>(owner_device_state);
         if (state->device == VK_NULL_HANDLE || state->dispatch.allocateCommandBuffers == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "vkAllocateCommandBuffers is not resolved");
         }
 
-        VkCommandBufferAllocateInfo allocInfo{};
-        allocInfo.sType              = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-        allocInfo.commandPool        = detail::uint64ToHandle<VkCommandPool>(basePool.nativeHandle);
-        allocInfo.level              = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-        allocInfo.commandBufferCount = 1u;
+        auto alloc_info               = VkCommandBufferAllocateInfo{};
+        alloc_info.sType              = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+        alloc_info.commandPool        = detail::uint64ToHandle<VkCommandPool>(native_handle);
+        alloc_info.level              = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        alloc_info.commandBufferCount = 1u;
 
-        VkCommandBuffer vkCommandBuffer = VK_NULL_HANDLE;
-        const VkResult  result          = state->dispatch.allocateCommandBuffers(state->device, &allocInfo, &vkCommandBuffer);
-        if (result != VK_SUCCESS || vkCommandBuffer == VK_NULL_HANDLE) {
+        auto       vk_command_buffer = VkCommandBuffer{VK_NULL_HANDLE};
+        const auto result            = state->dispatch.allocateCommandBuffers(state->device, &alloc_info, &vk_command_buffer);
+        if (result != VK_SUCCESS || vk_command_buffer == VK_NULL_HANDLE) {
             return aru::base::makeUnexpected(
                 aru::base::ErrorCode::GraphicsFailure,
                 std::string{"vkAllocateCommandBuffers failed: "} + std::string{detail::vkResultName(result)},
@@ -995,42 +1013,43 @@ namespace aru::graphics {
             );
         }
 
-        CommandBufferOwner bufferOwner = aru::base::adoptOwner(new aru::graphics::CommandBuffer(
-            static_cast<void*>(vkCommandBuffer),
-            basePool.ownerDeviceState
+        auto buffer = aru::base::adoptHandle(new CommandBuffer(
+            static_cast<void*>(vk_command_buffer),
+            this,
+            owner_device_state
         ));
-        basePool.commandBuffers.push_back(std::move(bufferOwner));
+        command_buffers.push_back(buffer.get());
 
-        return handle::CommandBuffer{*basePool.commandBuffers.back()};
+        return buffer;
     }
 
-    size_t handle::CommandPool::commandBufferCount() const noexcept {
-        return basePool.commandBuffers.size();
+    size_t CommandPool::commandBufferCount() const noexcept {
+        return command_buffers.size();
     }
 
-    aru::base::Result<handle::CommandPool> handle::Device::createCommandPool(const CommandPoolDesc& desc) {
-        if (baseDevice.nativeState == nullptr) {
+    aru::base::Result<CommandPoolHandle> Device::createCommandPool(const CommandPoolDesc& desc) {
+        if (native_state == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Device is not initialized");
         }
 
-        auto* state = static_cast<detail::DeviceNativeState*>(baseDevice.nativeState);
+        auto* state = static_cast<detail::DeviceNativeState*>(native_state);
         if (state->device == VK_NULL_HANDLE || state->dispatch.createCommandPool == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "vkCreateCommandPool is not resolved");
         }
 
-        const uint32_t familyIndex = (desc.queueFamilyIndex == aru::base::invalidIndex) ? baseDevice.adapterInfo.graphicsQueueFamily : desc.queueFamilyIndex;
-        if (familyIndex == aru::base::invalidIndex) {
+        const auto family_index = (desc.queue_family_index == aru::base::invalid_index) ? adapter_info.graphics_queue_family : desc.queue_family_index;
+        if (family_index == aru::base::invalid_index) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Command pool queue family index is invalid");
         }
 
-        VkCommandPoolCreateInfo createInfo{};
-        createInfo.sType            = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
-        createInfo.flags            = toVkCommandPoolFlags(desc.flags);
-        createInfo.queueFamilyIndex = familyIndex;
+        auto create_info             = VkCommandPoolCreateInfo{};
+        create_info.sType            = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+        create_info.flags            = toVkCommandPoolFlags(desc.flags);
+        create_info.queueFamilyIndex = family_index;
 
-        VkCommandPool  vkPool = VK_NULL_HANDLE;
-        const VkResult result = state->dispatch.createCommandPool(state->device, &createInfo, nullptr, &vkPool);
-        if (result != VK_SUCCESS || vkPool == VK_NULL_HANDLE) {
+        auto       vk_pool = VkCommandPool{VK_NULL_HANDLE};
+        const auto result  = state->dispatch.createCommandPool(state->device, &create_info, nullptr, &vk_pool);
+        if (result != VK_SUCCESS || vk_pool == VK_NULL_HANDLE) {
             return aru::base::makeUnexpected(
                 aru::base::ErrorCode::GraphicsFailure,
                 std::string{"vkCreateCommandPool failed: "} + std::string{detail::vkResultName(result)},
@@ -1038,31 +1057,22 @@ namespace aru::graphics {
             );
         }
 
-        const uint32_t   poolId    = baseDevice.nextCommandPoolId;
-        CommandPoolOwner poolOwner = aru::base::adoptOwner(new aru::graphics::CommandPool(
-            poolId,
-            detail::handleToUint64(vkPool),
-            baseDevice.nativeState,
-            familyIndex
+        const auto id_value = next_command_pool_id;
+        auto       pool     = aru::base::adoptHandle(new CommandPool(
+            id_value,
+            detail::handleToUint64(vk_pool),
+            this,
+            native_state,
+            family_index
         ));
 
-        ++baseDevice.nextCommandPoolId;
-        baseDevice.commandPools.push_back(std::move(poolOwner));
+        ++next_command_pool_id;
+        command_pools.push_back(pool.get());
 
-        return handle::CommandPool{*baseDevice.commandPools.back()};
+        return pool;
     }
 
-    bool handle::Device::destroyCommandPool(uint32_t poolId) noexcept {
-        for (size_t i = 0u; i < baseDevice.commandPools.size(); ++i) {
-            if (baseDevice.commandPools[i]->id == poolId) {
-                baseDevice.commandPools.erase(baseDevice.commandPools.begin() + static_cast<std::ptrdiff_t>(i));
-                return true;
-            }
-        }
-        return false;
-    }
-
-    size_t handle::Device::commandPoolCount() const noexcept {
-        return baseDevice.commandPools.size();
+    size_t Device::commandPoolCount() const noexcept {
+        return command_pools.size();
     }
 }

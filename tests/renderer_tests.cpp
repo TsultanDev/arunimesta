@@ -370,27 +370,28 @@ ARU_TEST("renderer.SpriteBatch 1024 sprites in 1 GPU draw call") {
     auto  win_owner = std::move(winResult.value());
     auto& window    = *win_owner;
 
-    // Inner scope guarantees InstanceOwner is destroyed BEFORE ContextOwner.
+    // Inner scope guarantees InstanceHandle is destroyed BEFORE ContextHandle.
     {
         auto instResult = gfx::createInstance(gfx::InstanceDesc{
-            .applicationName         = "ArunimestaRendererTests",
-            .validation              = gfx::ValidationMode::Enabled,
-            .requireValidation       = false,
-            .enableSurfaceExtensions = true
+            .application_name          = "ArunimestaRendererTests",
+            .validation                = gfx::ValidationMode::Enabled,
+            .require_validation        = false,
+            .enable_surface_extensions = true
         });
         ARU_EXPECT(instResult.has_value());
         if (!instResult.has_value()) {
             return;
         }
-        gfx::InstanceOwner    instOwner = std::move(instResult.value());
-        gfx::handle::Instance inst{*instOwner};
+        auto  inst_owner = std::move(instResult.value());
+        auto& inst       = *inst_owner;
 
         auto surfaceResult = inst.createSurface(window.nativeSurfaceHandle());
         ARU_EXPECT(surfaceResult.has_value());
         if (!surfaceResult.has_value()) {
             return;
         }
-        gfx::handle::Surface surface = surfaceResult.value();
+        auto  surface_owner = std::move(surfaceResult.value());
+        auto& surface       = *surface_owner;
 
         const auto adapterResult = inst.selectBestAdapter(gfx::AdapterPreference::HighPerformance, &surface);
         ARU_EXPECT(adapterResult.has_value());
@@ -399,29 +400,30 @@ ARU_TEST("renderer.SpriteBatch 1024 sprites in 1 GPU draw call") {
         }
 
         auto deviceResult = inst.createDevice(gfx::DeviceDesc{
-            .adapterIndex                  = adapterResult->info().adapterIndex,
-            .enableApi14IfSupported        = true,
-            .requestDedicatedTransferQueue = true,
-            .requestDedicatedComputeQueue  = true
+            .adapter_index                    = adapterResult->get().info().adapter_index,
+            .enable_api_14_if_supported       = true,
+            .request_dedicated_transfer_queue = true,
+            .request_dedicated_compute_queue  = true
         }, &surface);
         ARU_EXPECT(deviceResult.has_value());
         if (!deviceResult.has_value()) {
             return;
         }
-        gfx::handle::Device device = deviceResult.value();
+        auto  device_owner = std::move(deviceResult.value());
+        auto& device       = *device_owner;
 
         const auto gfxQueueResult = device.graphicsQueue();
         ARU_EXPECT(gfxQueueResult.has_value());
         if (!gfxQueueResult.has_value()) {
             return;
         }
-        gfx::handle::Queue graphicsQueue = gfxQueueResult.value();
+        const gfx::Queue& graphicsQueue = gfxQueueResult.value().get();
 
         const auto samplerResult = device.createSampler(gfx::SamplerDesc{
-            .minFilter = gfx::FilterMode::Linear,
-            .magFilter = gfx::FilterMode::Linear,
-            .addressU  = gfx::AddressMode::ClampToEdge,
-            .addressV  = gfx::AddressMode::ClampToEdge
+            .min_filter = gfx::FilterMode::Linear,
+            .mag_filter = gfx::FilterMode::Linear,
+            .address_u  = gfx::AddressMode::ClampToEdge,
+            .address_v  = gfx::AddressMode::ClampToEdge
         });
         ARU_EXPECT(samplerResult.has_value());
         if (!samplerResult.has_value()) {
@@ -456,7 +458,7 @@ ARU_TEST("renderer.SpriteBatch 1024 sprites in 1 GPU draw call") {
         }
         render2d::Texture2D iconTexture = iconResult.value();
         ARU_EXPECT(iconTexture.isValid());
-        ARU_EXPECT(iconTexture.bindlessIndex != gfx::invalidBindlessIndex);
+        ARU_EXPECT(iconTexture.bindlessIndex != gfx::invalid_bindless_index);
 
         // Start with capacity 256 so submitting 1024 sprites forces dynamic buffer growth.
         auto batchResult = render2d::createSpriteBatch(device, render2d::SpriteBatchDesc{
@@ -494,11 +496,11 @@ ARU_TEST("renderer.SpriteBatch 1024 sprites in 1 GPU draw call") {
         auto semRes  = device.createTimelineSemaphore(0u);
         ARU_EXPECT(poolRes.has_value() && semRes.has_value());
         if (!poolRes.has_value() || !semRes.has_value()) {
-            if (poolRes.has_value()) {
-                static_cast<void>(device.destroyCommandPool(poolRes->id()));
-            }
             if (semRes.has_value()) {
-                static_cast<void>(device.destroyTimelineSemaphore(semRes->id()));
+                semRes->reset();
+            }
+            if (poolRes.has_value()) {
+                poolRes->reset();
             }
             static_cast<void>(device.destroyImage(offscreenTarget));
             spriteBatch.destroy(device);
@@ -507,27 +509,30 @@ ARU_TEST("renderer.SpriteBatch 1024 sprites in 1 GPU draw call") {
             return;
         }
 
-        gfx::handle::CommandPool       cmdPool  = poolRes.value();
-        gfx::handle::TimelineSemaphore timeline = semRes.value();
-        auto                           cmdRes   = cmdPool.allocateCommandBuffer();
+        auto  pool_owner = std::move(poolRes.value());
+        auto& cmdPool    = *pool_owner;
+        auto  sem_owner  = std::move(semRes.value());
+        auto& timeline   = *sem_owner;
+        auto  cmdRes     = cmdPool.allocateCommandBuffer();
         ARU_EXPECT(cmdRes.has_value());
         if (!cmdRes.has_value()) {
-            static_cast<void>(device.destroyCommandPool(cmdPool.id()));
-            static_cast<void>(device.destroyTimelineSemaphore(timeline.id()));
+            sem_owner.reset();
+            pool_owner.reset();
             static_cast<void>(device.destroyImage(offscreenTarget));
             spriteBatch.destroy(device);
             render2d::destroyTexture2D(device, iconTexture);
             static_cast<void>(device.destroySampler(sampler));
             return;
         }
-        gfx::handle::CommandBuffer cmd = cmdRes.value();
+        auto  cmd_owner = std::move(cmdRes.value());
+        auto& cmd       = *cmd_owner;
 
         ARU_EXPECT(cmd.begin(gfx::CommandBufferUsageFlag::OneTimeSubmit).has_value());
         ARU_EXPECT(cmd.transitionImage(offscreenTarget, gfx::ImageLayout::Undefined, gfx::ImageLayout::ColorAttachment).has_value());
         ARU_EXPECT(cmd.beginRendering(offscreenTarget, gfx::ColorAttachmentDesc{
-            .loadOp     = gfx::LoadOp::Clear,
-            .storeOp    = gfx::StoreOp::Store,
-            .clearColor = {0.05f, 0.06f, 0.09f, 1.0f}
+            .load_op     = gfx::LoadOp::Clear,
+            .store_op    = gfx::StoreOp::Store,
+            .clear_color = {0.05f, 0.06f, 0.09f, 1.0f}
         }).has_value());
 
         render2d::Camera2D cam{};
@@ -583,17 +588,17 @@ ARU_TEST("renderer.SpriteBatch 1024 sprites in 1 GPU draw call") {
         ARU_EXPECT(cmd.transitionImage(offscreenTarget, gfx::ImageLayout::ColorAttachment, gfx::ImageLayout::ShaderReadOnly).has_value());
         ARU_EXPECT(cmd.end().has_value());
 
-        const std::array<gfx::handle::CommandBuffer, 1> cmdBuffers{cmd};
-        const std::array<gfx::TimelineSemaphoreOp, 1>   signalOps{
+        const std::array<const gfx::CommandBuffer*, 1> cmdBuffers{&cmd};
+        const std::array<gfx::TimelineSemaphoreOp, 1>  signalOps{
             gfx::TimelineSemaphoreOp{
-                .semaphore = timeline,
+                .semaphore = &timeline,
                 .value     = 1u,
                 .stage     = gfx::PipelineStageFlag::AllCommands
             }
         };
         ARU_EXPECT(graphicsQueue.submit(gfx::QueueSubmitDesc{
-            .commandBuffers           = std::span{cmdBuffers},
-            .signalTimelineSemaphores = std::span{signalOps}
+            .command_buffers            = std::span{cmdBuffers},
+            .signal_timeline_semaphores = std::span{signalOps}
         }).has_value());
         ARU_EXPECT(timeline.wait(1u).has_value());
         ARU_EXPECT(device.waitIdle().has_value());
@@ -602,8 +607,9 @@ ARU_TEST("renderer.SpriteBatch 1024 sprites in 1 GPU draw call") {
         render2d::destroyTexture2D(device, iconTexture);
         static_cast<void>(device.destroySampler(sampler));
         static_cast<void>(device.destroyImage(offscreenTarget));
-        static_cast<void>(device.destroyCommandPool(cmdPool.id()));
-        static_cast<void>(device.destroyTimelineSemaphore(timeline.id()));
+        cmd_owner.reset();
+        pool_owner.reset();
+        sem_owner.reset();
 
         ARU_EXPECT_EQ(device.imageCount(), static_cast<size_t>(0u));
         ARU_EXPECT_EQ(device.samplerCount(), static_cast<size_t>(0u));
@@ -612,7 +618,7 @@ ARU_TEST("renderer.SpriteBatch 1024 sprites in 1 GPU draw call") {
         ARU_EXPECT_EQ(device.shaderCount(), static_cast<size_t>(0u));
         ARU_EXPECT_EQ(device.bufferCount(), static_cast<size_t>(0u));
         ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(0u));
-        ARU_EXPECT_EQ(device.memoryStats().allocationCount, uint64_t{0u});
+        ARU_EXPECT_EQ(device.memoryStats().allocation_count, uint64_t{0u});
         ARU_EXPECT_EQ(inst.validationErrorCount(), uint64_t{0u});
         ARU_EXPECT_EQ(inst.validationWarningCount(), uint64_t{0u});
     }
@@ -805,27 +811,28 @@ ARU_TEST("renderer.Renderer3D meshes, grid, gizmo with D32Sfloat depth buffer") 
     auto  win_owner = std::move(winResult.value());
     auto& window    = *win_owner;
 
-    // Inner scope guarantees InstanceOwner is destroyed BEFORE ContextOwner.
+    // Inner scope guarantees InstanceHandle is destroyed BEFORE ContextHandle.
     {
         auto instResult = gfx::createInstance(gfx::InstanceDesc{
-            .applicationName         = "ArunimestaRenderer3DTests",
-            .validation              = gfx::ValidationMode::Enabled,
-            .requireValidation       = false,
-            .enableSurfaceExtensions = true
+            .application_name          = "ArunimestaRenderer3DTests",
+            .validation                = gfx::ValidationMode::Enabled,
+            .require_validation        = false,
+            .enable_surface_extensions = true
         });
         ARU_EXPECT(instResult.has_value());
         if (!instResult.has_value()) {
             return;
         }
-        gfx::InstanceOwner    instOwner = std::move(instResult.value());
-        gfx::handle::Instance inst{*instOwner};
+        auto  inst_owner = std::move(instResult.value());
+        auto& inst       = *inst_owner;
 
         auto surfaceResult = inst.createSurface(window.nativeSurfaceHandle());
         ARU_EXPECT(surfaceResult.has_value());
         if (!surfaceResult.has_value()) {
             return;
         }
-        gfx::handle::Surface surface = surfaceResult.value();
+        auto  surface_owner = std::move(surfaceResult.value());
+        auto& surface       = *surface_owner;
 
         const auto adapterResult = inst.selectBestAdapter(gfx::AdapterPreference::HighPerformance, &surface);
         ARU_EXPECT(adapterResult.has_value());
@@ -834,23 +841,24 @@ ARU_TEST("renderer.Renderer3D meshes, grid, gizmo with D32Sfloat depth buffer") 
         }
 
         auto deviceResult = inst.createDevice(gfx::DeviceDesc{
-            .adapterIndex                  = adapterResult->info().adapterIndex,
-            .enableApi14IfSupported        = true,
-            .requestDedicatedTransferQueue = true,
-            .requestDedicatedComputeQueue  = true
+            .adapter_index                    = adapterResult->get().info().adapter_index,
+            .enable_api_14_if_supported       = true,
+            .request_dedicated_transfer_queue = true,
+            .request_dedicated_compute_queue  = true
         }, &surface);
         ARU_EXPECT(deviceResult.has_value());
         if (!deviceResult.has_value()) {
             return;
         }
-        gfx::handle::Device device = deviceResult.value();
+        auto  device_owner = std::move(deviceResult.value());
+        auto& device       = *device_owner;
 
         const auto gfxQueueResult = device.graphicsQueue();
         ARU_EXPECT(gfxQueueResult.has_value());
         if (!gfxQueueResult.has_value()) {
             return;
         }
-        gfx::handle::Queue graphicsQueue = gfxQueueResult.value();
+        const gfx::Queue& graphicsQueue = gfxQueueResult.value().get();
 
         constexpr gfx::Extent2D targetExtent{256u, 256u};
         const auto              colorRes = device.createImage(gfx::ImageDesc{
@@ -921,13 +929,16 @@ ARU_TEST("renderer.Renderer3D meshes, grid, gizmo with D32Sfloat depth buffer") 
         auto semRes  = device.createTimelineSemaphore(0u);
         ARU_EXPECT(poolRes.has_value() && semRes.has_value());
         if (poolRes.has_value() && semRes.has_value()) {
-            gfx::handle::CommandPool       cmdPool  = poolRes.value();
-            gfx::handle::TimelineSemaphore timeline = semRes.value();
-            auto                           cmdRes   = cmdPool.allocateCommandBuffer();
+            auto  pool_owner = std::move(poolRes.value());
+            auto& cmdPool    = *pool_owner;
+            auto  sem_owner  = std::move(semRes.value());
+            auto& timeline   = *sem_owner;
+            auto  cmdRes     = cmdPool.allocateCommandBuffer();
             ARU_EXPECT(cmdRes.has_value());
             if (cmdRes.has_value()) {
-                gfx::handle::CommandBuffer cmd = cmdRes.value();
-                render3d::Camera3D         cam{};
+                auto               cmd_owner = std::move(cmdRes.value());
+                auto&              cmd       = *cmd_owner;
+                render3d::Camera3D cam{};
                 cam.viewportSize = {static_cast<float>(targetExtent.width), static_cast<float>(targetExtent.height)};
 
                 ARU_EXPECT(cmd.begin(gfx::CommandBufferUsageFlag::OneTimeSubmit).has_value());
@@ -935,9 +946,9 @@ ARU_TEST("renderer.Renderer3D meshes, grid, gizmo with D32Sfloat depth buffer") 
                 ARU_EXPECT(cmd.transitionImage(depthTarget, gfx::ImageLayout::Undefined, gfx::ImageLayout::DepthStencilAttachment).has_value());
                 ARU_EXPECT(cmd.beginRendering(
                     colorTarget,
-                    gfx::ColorAttachmentDesc{.loadOp = gfx::LoadOp::Clear, .storeOp = gfx::StoreOp::Store, .clearColor = {0.09f, 0.09f, 0.13f, 1.0f}},
+                    gfx::ColorAttachmentDesc{.load_op = gfx::LoadOp::Clear, .store_op = gfx::StoreOp::Store, .clear_color = {0.09f, 0.09f, 0.13f, 1.0f}},
                     depthTarget,
-                    gfx::DepthAttachmentDesc{.loadOp = gfx::LoadOp::Clear, .storeOp = gfx::StoreOp::DontCare, .clearValue = {.depth = 1.0f, .stencil = 0u}}
+                    gfx::DepthAttachmentDesc{.load_op = gfx::LoadOp::Clear, .store_op = gfx::StoreOp::DontCare, .clear_value = {.depth = 1.0f, .stencil = 0u}}
                 ).has_value());
 
                 // Pass A: 3 meshes (forces draw buffer growth from capacity 2 -> >= 3), solid + optional wireframe, plus grid & gizmo.
@@ -1000,24 +1011,25 @@ ARU_TEST("renderer.Renderer3D meshes, grid, gizmo with D32Sfloat depth buffer") 
                 ARU_EXPECT(cmd.transitionImage(colorTarget, gfx::ImageLayout::ColorAttachment, gfx::ImageLayout::ShaderReadOnly).has_value());
                 ARU_EXPECT(cmd.end().has_value());
 
-                const std::array<gfx::handle::CommandBuffer, 1> cmdBuffers{cmd};
-                const std::array<gfx::TimelineSemaphoreOp, 1>   signalOps{
+                const std::array<const gfx::CommandBuffer*, 1> cmdBuffers{&cmd};
+                const std::array<gfx::TimelineSemaphoreOp, 1>  signalOps{
                     gfx::TimelineSemaphoreOp{
-                        .semaphore = timeline,
+                        .semaphore = &timeline,
                         .value     = 1u,
                         .stage     = gfx::PipelineStageFlag::AllCommands
                     }
                 };
                 ARU_EXPECT(graphicsQueue.submit(gfx::QueueSubmitDesc{
-                    .commandBuffers           = std::span{cmdBuffers},
-                    .signalTimelineSemaphores = std::span{signalOps}
+                    .command_buffers            = std::span{cmdBuffers},
+                    .signal_timeline_semaphores = std::span{signalOps}
                 }).has_value());
                 ARU_EXPECT(timeline.wait(1u).has_value());
                 ARU_EXPECT(device.waitIdle().has_value());
+                cmd_owner.reset();
             }
 
-            ARU_EXPECT(device.destroyCommandPool(cmdPool.id()));
-            ARU_EXPECT(device.destroyTimelineSemaphore(timeline.id()));
+            pool_owner.reset();
+            sem_owner.reset();
         }
 
         render3d::destroyMesh(device, sphereMesh);
@@ -1032,7 +1044,7 @@ ARU_TEST("renderer.Renderer3D meshes, grid, gizmo with D32Sfloat depth buffer") 
         ARU_EXPECT_EQ(device.shaderCount(), static_cast<size_t>(0u));
         ARU_EXPECT_EQ(device.bufferCount(), static_cast<size_t>(0u));
         ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(0u));
-        ARU_EXPECT_EQ(device.memoryStats().allocationCount, uint64_t{0u});
+        ARU_EXPECT_EQ(device.memoryStats().allocation_count, uint64_t{0u});
         ARU_EXPECT_EQ(inst.validationErrorCount(), uint64_t{0u});
         ARU_EXPECT_EQ(inst.validationWarningCount(), uint64_t{0u});
     }
@@ -1072,27 +1084,28 @@ ARU_TEST("renderer.Pipeline hot-reload and deferred destruction") {
     auto  win_owner = std::move(winResult.value());
     auto& window    = *win_owner;
 
-    // Inner scope guarantees InstanceOwner is destroyed BEFORE ContextOwner.
+    // Inner scope guarantees InstanceHandle is destroyed BEFORE ContextHandle.
     {
         auto instResult = gfx::createInstance(gfx::InstanceDesc{
-            .applicationName         = "ArunimestaHotReloadTests",
-            .validation              = gfx::ValidationMode::Enabled,
-            .requireValidation       = false,
-            .enableSurfaceExtensions = true
+            .application_name          = "ArunimestaHotReloadTests",
+            .validation                = gfx::ValidationMode::Enabled,
+            .require_validation        = false,
+            .enable_surface_extensions = true
         });
         ARU_EXPECT(instResult.has_value());
         if (!instResult.has_value()) {
             return;
         }
-        gfx::InstanceOwner    instOwner = std::move(instResult.value());
-        gfx::handle::Instance inst{*instOwner};
+        auto  inst_owner = std::move(instResult.value());
+        auto& inst       = *inst_owner;
 
         auto surfaceResult = inst.createSurface(window.nativeSurfaceHandle());
         ARU_EXPECT(surfaceResult.has_value());
         if (!surfaceResult.has_value()) {
             return;
         }
-        gfx::handle::Surface surface = surfaceResult.value();
+        auto  surface_owner = std::move(surfaceResult.value());
+        auto& surface       = *surface_owner;
 
         const auto adapterResult = inst.selectBestAdapter(gfx::AdapterPreference::HighPerformance, &surface);
         ARU_EXPECT(adapterResult.has_value());
@@ -1101,23 +1114,24 @@ ARU_TEST("renderer.Pipeline hot-reload and deferred destruction") {
         }
 
         auto deviceResult = inst.createDevice(gfx::DeviceDesc{
-            .adapterIndex                  = adapterResult->info().adapterIndex,
-            .enableApi14IfSupported        = true,
-            .requestDedicatedTransferQueue = true,
-            .requestDedicatedComputeQueue  = true
+            .adapter_index                    = adapterResult->get().info().adapter_index,
+            .enable_api_14_if_supported       = true,
+            .request_dedicated_transfer_queue = true,
+            .request_dedicated_compute_queue  = true
         }, &surface);
         ARU_EXPECT(deviceResult.has_value());
         if (!deviceResult.has_value()) {
             return;
         }
-        gfx::handle::Device device = deviceResult.value();
+        auto  device_owner = std::move(deviceResult.value());
+        auto& device       = *device_owner;
 
         const auto gfxQueueResult = device.graphicsQueue();
         ARU_EXPECT(gfxQueueResult.has_value());
         if (!gfxQueueResult.has_value()) {
             return;
         }
-        gfx::handle::Queue graphicsQueue = gfxQueueResult.value();
+        const gfx::Queue& graphicsQueue = gfxQueueResult.value().get();
 
         constexpr gfx::Extent2D targetExtent{128u, 128u};
         const auto              colorRes = device.createImage(gfx::ImageDesc{
@@ -1134,11 +1148,11 @@ ARU_TEST("renderer.Pipeline hot-reload and deferred destruction") {
         auto semRes  = device.createTimelineSemaphore(0u);
         ARU_EXPECT(colorRes.has_value() && depthRes.has_value() && poolRes.has_value() && semRes.has_value());
         if (!colorRes.has_value() || !depthRes.has_value() || !poolRes.has_value() || !semRes.has_value()) {
-            if (poolRes.has_value()) {
-                static_cast<void>(device.destroyCommandPool(poolRes->id()));
-            }
             if (semRes.has_value()) {
-                static_cast<void>(device.destroyTimelineSemaphore(semRes->id()));
+                semRes->reset();
+            }
+            if (poolRes.has_value()) {
+                poolRes->reset();
             }
             if (depthRes.has_value()) {
                 static_cast<void>(device.destroyImage(depthRes.value()));
@@ -1149,33 +1163,36 @@ ARU_TEST("renderer.Pipeline hot-reload and deferred destruction") {
             return;
         }
 
-        const gfx::ImageHandle         colorTarget = colorRes.value();
-        const gfx::ImageHandle         depthTarget = depthRes.value();
-        gfx::handle::CommandPool       cmdPool     = poolRes.value();
-        gfx::handle::TimelineSemaphore timeline    = semRes.value();
-        auto                           cmdRes      = cmdPool.allocateCommandBuffer();
+        const gfx::ImageHandle colorTarget = colorRes.value();
+        const gfx::ImageHandle depthTarget = depthRes.value();
+        auto                   pool_owner  = std::move(poolRes.value());
+        auto&                  cmdPool     = *pool_owner;
+        auto                   sem_owner   = std::move(semRes.value());
+        auto&                  timeline    = *sem_owner;
+        auto                   cmdRes      = cmdPool.allocateCommandBuffer();
         ARU_EXPECT(cmdRes.has_value());
         if (!cmdRes.has_value()) {
-            static_cast<void>(device.destroyCommandPool(cmdPool.id()));
-            static_cast<void>(device.destroyTimelineSemaphore(timeline.id()));
+            sem_owner.reset();
+            pool_owner.reset();
             static_cast<void>(device.destroyImage(depthTarget));
             static_cast<void>(device.destroyImage(colorTarget));
             return;
         }
-        gfx::handle::CommandBuffer cmd = cmdRes.value();
+        auto  cmd_owner = std::move(cmdRes.value());
+        auto& cmd       = *cmd_owner;
 
         const auto submitAndWait = [&](uint64_t signalValue) -> bool {
-            const std::array<gfx::handle::CommandBuffer, 1> cmdBuffers{cmd};
-            const std::array<gfx::TimelineSemaphoreOp, 1>   signalOps{
+            const std::array<const gfx::CommandBuffer*, 1> cmdBuffers{&cmd};
+            const std::array<gfx::TimelineSemaphoreOp, 1>  signalOps{
                 gfx::TimelineSemaphoreOp{
-                    .semaphore = timeline,
+                    .semaphore = &timeline,
                     .value     = signalValue,
                     .stage     = gfx::PipelineStageFlag::AllCommands
                 }
             };
             const auto submitRes = graphicsQueue.submit(gfx::QueueSubmitDesc{
-                .commandBuffers           = std::span{cmdBuffers},
-                .signalTimelineSemaphores = std::span{signalOps}
+                .command_buffers            = std::span{cmdBuffers},
+                .signal_timeline_semaphores = std::span{signalOps}
             });
             if (!submitRes.has_value()) {
                 return false;
@@ -1208,9 +1225,9 @@ ARU_TEST("renderer.Pipeline hot-reload and deferred destruction") {
                         return false;
                     }
                     if (!cmd.beginRendering(colorTarget, gfx::ColorAttachmentDesc{
-                            .loadOp     = gfx::LoadOp::Clear,
-                            .storeOp    = gfx::StoreOp::Store,
-                            .clearColor = {0.05f, 0.06f, 0.09f, 1.0f}
+                            .load_op     = gfx::LoadOp::Clear,
+                            .store_op    = gfx::StoreOp::Store,
+                            .clear_color = {0.05f, 0.06f, 0.09f, 1.0f}
                         }).has_value()) {
                         return false;
                     }
@@ -1310,9 +1327,9 @@ ARU_TEST("renderer.Pipeline hot-reload and deferred destruction") {
                     }
                     if (!cmd.beginRendering(
                             colorTarget,
-                            gfx::ColorAttachmentDesc{.loadOp = gfx::LoadOp::Clear, .storeOp = gfx::StoreOp::Store, .clearColor = {0.09f, 0.09f, 0.13f, 1.0f}},
+                            gfx::ColorAttachmentDesc{.load_op = gfx::LoadOp::Clear, .store_op = gfx::StoreOp::Store, .clear_color = {0.09f, 0.09f, 0.13f, 1.0f}},
                             depthTarget,
-                            gfx::DepthAttachmentDesc{.loadOp = gfx::LoadOp::Clear, .storeOp = gfx::StoreOp::DontCare, .clearValue = {.depth = 1.0f, .stencil = 0u}}
+                            gfx::DepthAttachmentDesc{.load_op = gfx::LoadOp::Clear, .store_op = gfx::StoreOp::DontCare, .clear_value = {.depth = 1.0f, .stencil = 0u}}
                         ).has_value()) {
                         return false;
                     }
@@ -1423,8 +1440,9 @@ ARU_TEST("renderer.Pipeline hot-reload and deferred destruction") {
             }
         }
 
-        ARU_EXPECT(device.destroyCommandPool(cmdPool.id()));
-        ARU_EXPECT(device.destroyTimelineSemaphore(timeline.id()));
+        cmd_owner.reset();
+        pool_owner.reset();
+        sem_owner.reset();
         static_cast<void>(device.destroyImage(depthTarget));
         static_cast<void>(device.destroyImage(colorTarget));
 
@@ -1433,7 +1451,7 @@ ARU_TEST("renderer.Pipeline hot-reload and deferred destruction") {
         ARU_EXPECT_EQ(device.shaderCount(), static_cast<size_t>(0u));
         ARU_EXPECT_EQ(device.bufferCount(), static_cast<size_t>(0u));
         ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(0u));
-        ARU_EXPECT_EQ(device.memoryStats().allocationCount, uint64_t{0u});
+        ARU_EXPECT_EQ(device.memoryStats().allocation_count, uint64_t{0u});
         ARU_EXPECT_EQ(inst.validationErrorCount(), uint64_t{0u});
         ARU_EXPECT_EQ(inst.validationWarningCount(), uint64_t{0u});
     }

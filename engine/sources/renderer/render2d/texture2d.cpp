@@ -91,10 +91,10 @@ namespace aru::render2d {
     }
 
     aru::base::Result<Texture2D> createTexture2D(
-        aru::graphics::handle::Device& device,
-        aru::graphics::SamplerHandle   sampler,
-        const DecodedImage&            image,
-        aru::graphics::Format          format
+        aru::graphics::Device&       device,
+        aru::graphics::SamplerHandle sampler,
+        const DecodedImage&          image,
+        aru::graphics::Format        format
     ) {
         if (image.width == 0u || image.height == 0u) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Texture2D dimensions must be greater than zero.");
@@ -154,10 +154,10 @@ namespace aru::render2d {
     }
 
     aru::base::Result<Texture2D> loadTexture2D(
-        aru::graphics::handle::Device& device,
-        aru::graphics::SamplerHandle   sampler,
-        std::string_view               path,
-        aru::graphics::Format          format
+        aru::graphics::Device&       device,
+        aru::graphics::SamplerHandle sampler,
+        std::string_view             path,
+        aru::graphics::Format        format
     ) {
         auto decoded = decodeImageFile(path);
         if (!decoded) {
@@ -166,8 +166,8 @@ namespace aru::render2d {
         return createTexture2D(device, sampler, *decoded, format);
     }
 
-    void destroyTexture2D(aru::graphics::handle::Device& device, Texture2D& texture) noexcept {
-        if (texture.bindlessIndex != aru::graphics::invalidBindlessIndex) {
+    void destroyTexture2D(aru::graphics::Device& device, Texture2D& texture) noexcept {
+        if (texture.bindlessIndex != aru::graphics::invalid_bindless_index) {
             static_cast<void>(device.unregisterBindlessTexture(texture.bindlessIndex));
         }
         if (texture.image.isValid()) {

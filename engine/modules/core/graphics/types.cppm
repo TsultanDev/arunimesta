@@ -20,8 +20,8 @@ export namespace aru::graphics {
         [[nodiscard]] constexpr bool operator==(const ApiVersion&) const noexcept  = default;
         [[nodiscard]] constexpr auto operator<=>(const ApiVersion&) const noexcept = default;
 
-        [[nodiscard]] constexpr bool isAtLeast(uint32_t requiredMajor, uint32_t requiredMinor) const noexcept {
-            return (major > requiredMajor) || (major == requiredMajor && minor >= requiredMinor);
+        [[nodiscard]] constexpr bool isAtLeast(uint32_t required_major, uint32_t required_minor) const noexcept {
+            return (major > required_major) || (major == required_major && minor >= required_minor);
         }
 
         [[nodiscard]] std::string format() const {
@@ -114,7 +114,7 @@ export namespace aru::graphics {
 
     using ImageUsageFlagBits = uint32_t;
 
-    inline constexpr uint64_t infiniteTimeout = std::numeric_limits<uint64_t>::max();
+    inline constexpr auto infinite_timeout = std::numeric_limits<uint64_t>::max();
 
     enum class ImageLayout : uint32_t {
         Undefined              = 0,
@@ -200,8 +200,8 @@ export namespace aru::graphics {
         float y{0.0f};
         float width{0.0f};
         float height{0.0f};
-        float minDepth{0.0f};
-        float maxDepth{1.0f};
+        float min_depth{0.0f};
+        float max_depth{1.0f};
 
         [[nodiscard]] constexpr bool operator==(const Viewport&) const noexcept = default;
     };
@@ -237,10 +237,10 @@ export namespace aru::graphics {
     using BufferUsageFlagBits = uint32_t;
 
     struct MemoryStats {
-        uint64_t allocationCount{0u};
-        uint64_t allocatedBytes{0u};
-        uint64_t blockCount{0u};
-        uint64_t blockBytes{0u};
+        uint64_t allocation_count{0u};
+        uint64_t allocated_bytes{0u};
+        uint64_t block_count{0u};
+        uint64_t block_bytes{0u};
     };
 
     enum class SwapchainStatus : uint32_t {
@@ -264,8 +264,8 @@ export namespace aru::graphics {
     };
 
     struct QueueFamilyInfo {
-        uint32_t                    familyIndex{aru::base::invalidIndex};
-        uint32_t                    queueCount{0u};
+        uint32_t                    family_index{aru::base::invalid_index};
+        uint32_t                    queue_count{0u};
         aru::base::Flags<QueueFlag> flags{};
     };
 }

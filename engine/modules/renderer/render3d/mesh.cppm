@@ -39,6 +39,6 @@ export namespace aru::render3d {
     [[nodiscard]] MeshData makePlaneMesh(float width = 4.0f, float depth = 4.0f, const aru::math::Vec4& color = {1.0f, 1.0f, 1.0f, 1.0f});
     [[nodiscard]] MeshData makeUvSphereMesh(float radius = 0.5f, uint32_t rings = 16u, uint32_t sectors = 24u, const aru::math::Vec4& color = {1.0f, 1.0f, 1.0f, 1.0f});
 
-    [[nodiscard]] aru::base::Result<GpuMesh> uploadMesh(aru::graphics::handle::Device& device, const MeshData& data);
-    void                                     destroyMesh(aru::graphics::handle::Device& device, GpuMesh& mesh) noexcept;
+    [[nodiscard]] aru::base::Result<GpuMesh> uploadMesh(aru::graphics::Device& device, const MeshData& data);
+    void                                     destroyMesh(aru::graphics::Device& device, GpuMesh& mesh) noexcept;
 }

@@ -17,8 +17,8 @@ export namespace aru::graphics {
 
     using SamplerHandle = aru::base::GenerationalHandle<SamplerTag>;
 
-    inline constexpr uint32_t invalidBindlessIndex = 0u;
-    inline constexpr uint32_t maxBindlessTextures  = 1024u;
+    inline constexpr auto invalid_bindless_index = uint32_t{0u};
+    inline constexpr auto max_bindless_textures  = uint32_t{1024u};
 
     enum class FilterMode : uint32_t {
         Nearest = 0,
@@ -40,34 +40,34 @@ export namespace aru::graphics {
         Extent2D                         extent{};
         Format                           format{Format::Unknown};
         aru::base::Flags<ImageUsageFlag> usage{};
-        uint32_t                         bytesPerPixel{4u};
+        uint32_t                         bytes_per_pixel{4u};
     };
 
     struct SamplerDesc {
-        FilterMode  minFilter{FilterMode::Linear};
-        FilterMode  magFilter{FilterMode::Linear};
-        AddressMode addressU{AddressMode::ClampToEdge};
-        AddressMode addressV{AddressMode::ClampToEdge};
+        FilterMode  min_filter{FilterMode::Linear};
+        FilterMode  mag_filter{FilterMode::Linear};
+        AddressMode address_u{AddressMode::ClampToEdge};
+        AddressMode address_v{AddressMode::ClampToEdge};
     };
 }
 
 namespace aru::graphics {
     struct ImageRecord {
-        uint64_t  nativeImage{0u};
-        uint64_t  nativeView{0u};
-        void*     nativeAllocation{};
+        uint64_t  native_image{0u};
+        uint64_t  native_view{0u};
+        void*     native_allocation{};
         ImageInfo info{};
     };
 
     struct PendingImageDestroy {
-        uint64_t nativeImage{0u};
-        uint64_t nativeView{0u};
-        void*    nativeAllocation{};
-        uint32_t timelineId{0u};
-        uint64_t retireValue{0u};
+        uint64_t native_image{0u};
+        uint64_t native_view{0u};
+        void*    native_allocation{};
+        uint32_t timeline_id{0u};
+        uint64_t retire_value{0u};
     };
 
     struct SamplerRecord {
-        uint64_t nativeSampler{0u};
+        uint64_t native_sampler{0u};
     };
 }

@@ -1,13 +1,14 @@
 module;
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
 export module aru.core:graphics.Instance;
 
 import :base.Types;
-import :base.Owner;
+import :base.Handle;
 import :base.Error;
 import :base.Flags;
 import :windowing.Window;
@@ -29,75 +30,63 @@ export namespace aru::graphics {
     };
 
     struct InstanceDesc {
-        std::string    applicationName{"Arunimesta"};
-        ApiVersion     applicationVersion{0u, 1u, 0u};
+        std::string    application_name{"Arunimesta"};
+        ApiVersion     application_version{0u, 1u, 0u};
         ValidationMode validation{ValidationMode::Auto};
-        bool           requireValidation{false};
-        bool           enableSurfaceExtensions{true};
-        std::string    overrideLibraryPath{};
+        bool           require_validation{false};
+        bool           enable_surface_extensions{true};
+        std::string    override_library_path{};
     };
 
-    namespace handle {
-        class Instance;
-    }
-
     class Instance;
-    using InstanceOwner = aru::base::Owner<Instance>;
+    using InstanceHandle = aru::base::Handle<Instance>;
 
-    [[nodiscard]] aru::base::Result<InstanceOwner> createInstance(const InstanceDesc& desc = {});
+    [[nodiscard]] aru::base::Result<InstanceHandle> createInstance(const InstanceDesc& desc = {});
 
     class Instance {
-        LoaderOwner               loader{};
-        void*                     nativeState{};
-        ApiVersion                negotiatedApiVersion{};
-        bool                      validationActive{false};
-        uint32_t                  nextSurfaceId{1u};
-        uint32_t                  nextDeviceId{1u};
-        std::vector<AdapterOwner> adapters{};
-        std::vector<SurfaceOwner> surfaces{};
-        std::vector<DeviceOwner>  devices{};
+        LoaderHandle               loader{};
+        void*                      native_state{};
+        ApiVersion                 negotiated_api_version{};
+        bool                       validation_active{false};
+        uint32_t                   next_surface_id{1u};
+        uint32_t                   next_device_id{1u};
+        std::vector<AdapterHandle> adapters{};
+        std::vector<Surface*>      surfaces{};
+        std::vector<Device*>       devices{};
 
-        Instance(LoaderOwner loadedRuntime, void* state, ApiVersion apiVersion, bool isValidationActive) noexcept;
+        Instance(LoaderHandle loaded_runtime, void* state, ApiVersion api_version, bool is_validation_active) noexcept;
 
-        [[nodiscard]] static aru::base::Result<InstanceOwner> create(const InstanceDesc& desc);
+        [[nodiscard]] static aru::base::Result<InstanceHandle> create(const InstanceDesc& desc);
 
         friend struct InstanceInternal;
-        friend class handle::Instance;
-        friend aru::base::Result<InstanceOwner> createInstance(const InstanceDesc& desc);
+        friend aru::base::Result<InstanceHandle> createInstance(const InstanceDesc& desc);
 
         public:
         ~Instance() noexcept;
 
-        Instance(const Instance&)            = delete;
-        Instance& operator=(const Instance&) = delete;
+        Instance(const Instance&)            = delete("Pinned engine object; manage via Handle<T>");
+        Instance& operator=(const Instance&) = delete("Pinned engine object; manage via Handle<T>");
 
-        Instance(Instance&&) noexcept            = delete;
-        Instance& operator=(Instance&&) noexcept = delete;
+        Instance(Instance&&) noexcept            = delete("Pinned engine object; manage via Handle<T>");
+        Instance& operator=(Instance&&) noexcept = delete("Pinned engine object; manage via Handle<T>");
+
+        [[nodiscard]] ApiVersion                                                    apiVersion() const noexcept;
+        [[nodiscard]] bool                                                          isValidationActive() const noexcept;
+        [[nodiscard]] uint64_t                                                      validationErrorCount() const noexcept;
+        [[nodiscard]] uint64_t                                                      validationWarningCount() const noexcept;
+        [[nodiscard]] size_t                                                        adapterCount() const noexcept;
+        [[nodiscard]] aru::base::Result<std::reference_wrapper<const Adapter>>      adapter(size_t index) const;
+        [[nodiscard]] aru::base::Result<std::reference_wrapper<const Adapter>>      selectBestAdapter(AdapterPreference pref = AdapterPreference::HighPerformance, const Surface* optional_surface = nullptr) const;
+        [[nodiscard]] aru::base::Result<SurfaceHandle>                              createSurface(const aru::windowing::NativeSurfaceHandle& window_surface);
+        [[nodiscard]] aru::base::Result<DeviceHandle>                               createDevice(const DeviceDesc& desc, const Surface* present_surface = nullptr);
+        [[nodiscard]] size_t                                                        surfaceCount() const noexcept;
+        [[nodiscard]] size_t                                                        deviceCount() const noexcept;
     };
+}
 
-    namespace handle {
-        class Instance {
-            aru::graphics::Instance& baseInstance;
-
-            public:
-            explicit Instance(aru::graphics::Instance& target) noexcept;
-
-            Instance(const Instance&) noexcept = default;
-            Instance(Instance&&) noexcept      = default;
-
-            [[nodiscard]] ApiVersion                 apiVersion() const noexcept;
-            [[nodiscard]] bool                       isValidationActive() const noexcept;
-            [[nodiscard]] uint64_t                   validationErrorCount() const noexcept;
-            [[nodiscard]] uint64_t                   validationWarningCount() const noexcept;
-            [[nodiscard]] size_t                     adapterCount() const noexcept;
-            [[nodiscard]] aru::base::Result<Adapter> adapter(size_t index) const;
-            [[nodiscard]] aru::base::Result<Adapter> selectBestAdapter(AdapterPreference pref = AdapterPreference::HighPerformance, const Surface* optionalSurface = nullptr) const;
-            [[nodiscard]] aru::base::Result<Surface> createSurface(const aru::windowing::NativeSurfaceHandle& windowSurface);
-            [[nodiscard]] bool                       destroySurface(uint32_t surfaceId) noexcept;
-            [[nodiscard]] aru::base::Result<Device>  createDevice(const DeviceDesc& desc, const Surface* presentSurface = nullptr);
-            [[nodiscard]] bool                       destroyDevice(uint32_t deviceId) noexcept;
-            [[nodiscard]] size_t                     surfaceCount() const noexcept;
-            [[nodiscard]] size_t                     deviceCount() const noexcept;
-        };
-    }
+namespace aru::graphics {
+    struct InstanceInternal {
+        static void detachSurface(Instance& instance, Surface* surface) noexcept;
+        static void detachDevice(Instance& instance, Device* device) noexcept;
+    };
 }

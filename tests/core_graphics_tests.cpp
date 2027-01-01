@@ -99,17 +99,17 @@ namespace {
     static_assert(sizeof(UiPushConstants) == 16u);
 }
 
-static_assert(base::PinnedDataClass<gfx::Loader>);
-static_assert(base::PinnedDataClass<gfx::Surface>);
-static_assert(base::PinnedDataClass<gfx::Adapter>);
-static_assert(base::PinnedDataClass<gfx::Queue>);
-static_assert(base::PinnedDataClass<gfx::BinarySemaphore>);
-static_assert(base::PinnedDataClass<gfx::TimelineSemaphore>);
-static_assert(base::PinnedDataClass<gfx::Swapchain>);
-static_assert(base::PinnedDataClass<gfx::CommandBuffer>);
-static_assert(base::PinnedDataClass<gfx::CommandPool>);
-static_assert(base::PinnedDataClass<gfx::Device>);
-static_assert(base::PinnedDataClass<gfx::Instance>);
+static_assert(base::PinnedObject<gfx::Loader>);
+static_assert(base::PinnedObject<gfx::Surface>);
+static_assert(base::PinnedObject<gfx::Adapter>);
+static_assert(base::PinnedObject<gfx::Queue>);
+static_assert(base::PinnedObject<gfx::BinarySemaphore>);
+static_assert(base::PinnedObject<gfx::TimelineSemaphore>);
+static_assert(base::PinnedObject<gfx::Swapchain>);
+static_assert(base::PinnedObject<gfx::CommandBuffer>);
+static_assert(base::PinnedObject<gfx::CommandPool>);
+static_assert(base::PinnedObject<gfx::Device>);
+static_assert(base::PinnedObject<gfx::Instance>);
 
 static_assert(!std::is_polymorphic_v<gfx::Loader>);
 static_assert(!std::is_polymorphic_v<gfx::Surface>);
@@ -122,18 +122,6 @@ static_assert(!std::is_polymorphic_v<gfx::CommandBuffer>);
 static_assert(!std::is_polymorphic_v<gfx::CommandPool>);
 static_assert(!std::is_polymorphic_v<gfx::Device>);
 static_assert(!std::is_polymorphic_v<gfx::Instance>);
-
-static_assert(!std::is_polymorphic_v<gfx::handle::Loader>);
-static_assert(!std::is_polymorphic_v<gfx::handle::Surface>);
-static_assert(!std::is_polymorphic_v<gfx::handle::Adapter>);
-static_assert(!std::is_polymorphic_v<gfx::handle::Queue>);
-static_assert(!std::is_polymorphic_v<gfx::handle::BinarySemaphore>);
-static_assert(!std::is_polymorphic_v<gfx::handle::TimelineSemaphore>);
-static_assert(!std::is_polymorphic_v<gfx::handle::Swapchain>);
-static_assert(!std::is_polymorphic_v<gfx::handle::CommandBuffer>);
-static_assert(!std::is_polymorphic_v<gfx::handle::CommandPool>);
-static_assert(!std::is_polymorphic_v<gfx::handle::Device>);
-static_assert(!std::is_polymorphic_v<gfx::handle::Instance>);
 
 static_assert(!std::is_polymorphic_v<gfx::BufferHandle>);
 static_assert(!std::is_polymorphic_v<gfx::BufferDesc>);
@@ -190,11 +178,11 @@ ARU_TEST("graphics.ApiVersion comparison and formatting") {
 }
 
 ARU_TEST("graphics.Loader default load and missing library failure") {
-    auto loaderResult = gfx::createLoader();
-    ARU_EXPECT(loaderResult.has_value());
-    if (loaderResult.has_value()) {
-        gfx::LoaderOwner loaderOwner = std::move(loaderResult.value());
-        gfx::handle::Loader loader{*loaderOwner};
+    auto loader_result = gfx::createLoader();
+    ARU_EXPECT(loader_result.has_value());
+    if (loader_result.has_value()) {
+        auto  loader_owner = std::move(loader_result.value());
+        auto& loader       = *loader_owner;
         ARU_EXPECT(loader.isLoaded());
         ARU_EXPECT(!loader.libraryPath().empty());
         ARU_EXPECT(loader.runtimeApiVersion().isAtLeast(1u, 3u));
@@ -216,8 +204,8 @@ ARU_TEST("graphics.Instance validation modes and adapter enumeration") {
             return;
         }
 
-        gfx::InstanceOwner instOwner = std::move(autoResult.value());
-        gfx::handle::Instance inst{*instOwner};
+        auto  inst_owner = std::move(autoResult.value());
+        auto& inst       = *inst_owner;
         ARU_EXPECT(inst.apiVersion().isAtLeast(1u, 3u));
 
 #if ARU_DEBUG == 1
@@ -239,7 +227,7 @@ ARU_TEST("graphics.Instance validation modes and adapter enumeration") {
         const auto bestResult = inst.selectBestAdapter(gfx::AdapterPreference::HighPerformance);
         ARU_EXPECT(bestResult.has_value());
         if (bestResult.has_value()) {
-            const gfx::handle::Adapter adapter = bestResult.value();
+            const gfx::Adapter& adapter = bestResult.value().get();
             ARU_EXPECT(adapter.info().meetsMinimumRequirements());
             ARU_EXPECT(!adapter.info().name.empty());
             std::println(
@@ -262,8 +250,8 @@ ARU_TEST("graphics.Instance validation modes and adapter enumeration") {
         auto disabledResult = gfx::createInstance(disabledDesc);
         ARU_EXPECT(disabledResult.has_value());
         if (disabledResult.has_value()) {
-            gfx::InstanceOwner instOwner = std::move(disabledResult.value());
-            gfx::handle::Instance inst{*instOwner};
+            auto  inst_owner = std::move(disabledResult.value());
+            auto& inst       = *inst_owner;
             ARU_EXPECT(!inst.isValidationActive());
             ARU_EXPECT_EQ(inst.validationErrorCount(), uint64_t{0u});
         }
@@ -271,14 +259,14 @@ ARU_TEST("graphics.Instance validation modes and adapter enumeration") {
 
     {
         const gfx::InstanceDesc enabledDesc{
-            .validation        = gfx::ValidationMode::Enabled,
-            .requireValidation = false
+            .validation         = gfx::ValidationMode::Enabled,
+            .require_validation = false
         };
         auto enabledResult = gfx::createInstance(enabledDesc);
         ARU_EXPECT(enabledResult.has_value());
         if (enabledResult.has_value()) {
-            gfx::InstanceOwner instOwner = std::move(enabledResult.value());
-            gfx::handle::Instance inst{*instOwner};
+            auto  inst_owner = std::move(enabledResult.value());
+            auto& inst       = *inst_owner;
             ARU_EXPECT(inst.isValidationActive());
             ARU_EXPECT_EQ(inst.validationErrorCount(), uint64_t{0u});
             std::println("  [info] enabled validation warnings={}", inst.validationWarningCount());
@@ -311,70 +299,72 @@ ARU_TEST("graphics.Instance end-to-end Surface, Adapter, Device, and Queue lifec
     ARU_EXPECT(!window.isVisible());
     ARU_EXPECT(window.nativeSurfaceHandle().isValid());
 
-    // Inner scope guarantees InstanceOwner is destroyed BEFORE ContextOwner.
+    // Inner scope guarantees InstanceHandle is destroyed BEFORE ContextHandle.
     {
-        const gfx::InstanceDesc instDesc{
-            .applicationName         = "ArunimestaGraphicsTests",
-            .validation              = gfx::ValidationMode::Auto,
-            .requireValidation       = false,
-            .enableSurfaceExtensions = true
+        const auto inst_desc = gfx::InstanceDesc{
+            .application_name          = "ArunimestaGraphicsTests",
+            .validation                = gfx::ValidationMode::Auto,
+            .require_validation        = false,
+            .enable_surface_extensions = true
         };
-        auto instResult = gfx::createInstance(instDesc);
-        ARU_EXPECT(instResult.has_value());
-        if (!instResult.has_value()) {
+        auto inst_result = gfx::createInstance(inst_desc);
+        ARU_EXPECT(inst_result.has_value());
+        if (!inst_result.has_value()) {
             return;
         }
 
-        gfx::InstanceOwner instOwner = std::move(instResult.value());
-        gfx::handle::Instance inst{*instOwner};
+        auto  inst_owner = std::move(inst_result.value());
+        auto& inst       = *inst_owner;
 
-        const auto invalidSurface = inst.createSurface(win::NativeSurfaceHandle{});
-        ARU_EXPECT(!invalidSurface.has_value());
-        if (!invalidSurface.has_value()) {
-            ARU_EXPECT_EQ(invalidSurface.error().code, base::ErrorCode::InvalidArgument);
+        const auto invalid_surface = inst.createSurface(win::NativeSurfaceHandle{});
+        ARU_EXPECT(!invalid_surface.has_value());
+        if (!invalid_surface.has_value()) {
+            ARU_EXPECT_EQ(invalid_surface.error().code, base::ErrorCode::InvalidArgument);
         }
         ARU_EXPECT_EQ(inst.surfaceCount(), static_cast<size_t>(0u));
 
-        auto surfaceResult = inst.createSurface(window.nativeSurfaceHandle());
-        ARU_EXPECT(surfaceResult.has_value());
-        if (!surfaceResult.has_value()) {
+        auto surface_result = inst.createSurface(window.nativeSurfaceHandle());
+        ARU_EXPECT(surface_result.has_value());
+        if (!surface_result.has_value()) {
             return;
         }
 
-        gfx::handle::Surface surface = surfaceResult.value();
-        const uint32_t surfaceId = surface.id();
+        auto           surface_owner = std::move(surface_result.value());
+        auto&          surface       = *surface_owner;
+        const auto     surface_id    = surface.id();
         ARU_EXPECT(surface.isValid());
-        ARU_EXPECT(surfaceId > 0u);
+        ARU_EXPECT(surface_id > 0u);
         ARU_EXPECT_EQ(inst.surfaceCount(), static_cast<size_t>(1u));
 
-        const auto adapterResult = inst.selectBestAdapter(gfx::AdapterPreference::HighPerformance, &surface);
-        ARU_EXPECT(adapterResult.has_value());
-        if (!adapterResult.has_value()) {
+        const auto adapter_result = inst.selectBestAdapter(gfx::AdapterPreference::HighPerformance, &surface);
+        ARU_EXPECT(adapter_result.has_value());
+        if (!adapter_result.has_value()) {
             return;
         }
 
-        const gfx::handle::Adapter adapter = adapterResult.value();
+        const gfx::Adapter& adapter = adapter_result.value().get();
         ARU_EXPECT(adapter.supportsPresent(surface));
 
-        const gfx::DeviceDesc deviceDesc{
-            .adapterIndex                  = adapter.info().adapterIndex,
-            .enableApi14IfSupported        = true,
-            .requestDedicatedTransferQueue = true,
-            .requestDedicatedComputeQueue  = true
+        const auto device_desc = gfx::DeviceDesc{
+            .adapter_index                    = adapter.info().adapter_index,
+            .enable_api_14_if_supported       = true,
+            .request_dedicated_transfer_queue = true,
+            .request_dedicated_compute_queue  = true
         };
-        auto deviceResult = inst.createDevice(deviceDesc, &surface);
-        ARU_EXPECT(deviceResult.has_value());
-        if (!deviceResult.has_value()) {
+        auto device_result = inst.createDevice(device_desc, &surface);
+        ARU_EXPECT(device_result.has_value());
+        if (!device_result.has_value()) {
             return;
         }
 
-        gfx::handle::Device device = deviceResult.value();
-        const uint32_t deviceId = device.id();
-        ARU_EXPECT(deviceId > 0u);
+        auto       device_owner = std::move(device_result.value());
+        auto&      device       = *device_owner;
+        const auto device_id    = device.id();
+        ARU_EXPECT(device_id > 0u);
         ARU_EXPECT_EQ(inst.deviceCount(), static_cast<size_t>(1u));
         ARU_EXPECT(device.activeApiVersion().isAtLeast(1u, 3u));
 
-        const base::Flags<gfx::FeatureFlag> features = device.enabledFeatures();
+        const auto features = device.enabledFeatures();
         ARU_EXPECT(features.has(gfx::FeatureFlag::DynamicRendering));
         ARU_EXPECT(features.has(gfx::FeatureFlag::Synchronization2));
         ARU_EXPECT(features.has(gfx::FeatureFlag::TimelineSemaphore));
@@ -382,61 +372,57 @@ ARU_TEST("graphics.Instance end-to-end Surface, Adapter, Device, and Queue lifec
         ARU_EXPECT(features.has(gfx::FeatureFlag::DescriptorIndexing));
         ARU_EXPECT(features.has(gfx::FeatureFlag::Swapchain));
 
-        const auto gfxQueueResult = device.graphicsQueue();
-        ARU_EXPECT(gfxQueueResult.has_value());
-        if (gfxQueueResult.has_value()) {
-            const gfx::handle::Queue gfxQueue = gfxQueueResult.value();
-            ARU_EXPECT(gfxQueue.isValid());
-            const auto waitResult = gfxQueue.waitIdle();
-            ARU_EXPECT(waitResult.has_value());
+        const auto gfx_queue_result = device.graphicsQueue();
+        ARU_EXPECT(gfx_queue_result.has_value());
+        if (gfx_queue_result.has_value()) {
+            const gfx::Queue& gfx_queue   = gfx_queue_result.value().get();
+            ARU_EXPECT(gfx_queue.isValid());
+            const auto wait_result = gfx_queue.waitIdle();
+            ARU_EXPECT(wait_result.has_value());
         }
 
-        const auto presentQueueResult = device.presentQueue();
-        ARU_EXPECT(presentQueueResult.has_value());
-        if (presentQueueResult.has_value()) {
-            const gfx::handle::Queue presentQueue = presentQueueResult.value();
-            ARU_EXPECT(presentQueue.isValid());
-            const auto waitResult = presentQueue.waitIdle();
-            ARU_EXPECT(waitResult.has_value());
+        const auto present_queue_result = device.presentQueue();
+        ARU_EXPECT(present_queue_result.has_value());
+        if (present_queue_result.has_value()) {
+            const gfx::Queue& present_queue = present_queue_result.value().get();
+            ARU_EXPECT(present_queue.isValid());
+            const auto wait_result = present_queue.waitIdle();
+            ARU_EXPECT(wait_result.has_value());
         }
 
-        const auto deviceWaitResult = device.waitIdle();
-        ARU_EXPECT(deviceWaitResult.has_value());
+        const auto device_wait_result = device.waitIdle();
+        ARU_EXPECT(device_wait_result.has_value());
 
-        ARU_EXPECT(inst.destroyDevice(deviceId));
-        ARU_EXPECT(!inst.destroyDevice(deviceId));
-        ARU_EXPECT(!inst.destroyDevice(0u));
+        device_owner.reset();
         ARU_EXPECT_EQ(inst.deviceCount(), static_cast<size_t>(0u));
 
-        ARU_EXPECT(inst.destroySurface(surfaceId));
-        ARU_EXPECT(!inst.destroySurface(surfaceId));
-        ARU_EXPECT(!inst.destroySurface(0u));
+        surface_owner.reset();
         ARU_EXPECT_EQ(inst.surfaceCount(), static_cast<size_t>(0u));
 
-        const gfx::DeviceDesc api13Desc{
-            .adapterIndex                  = adapter.info().adapterIndex,
-            .enableApi14IfSupported        = false,
-            .requestDedicatedTransferQueue = true,
-            .requestDedicatedComputeQueue  = true
+        const auto api13_desc = gfx::DeviceDesc{
+            .adapter_index                    = adapter.info().adapter_index,
+            .enable_api_14_if_supported       = false,
+            .request_dedicated_transfer_queue = true,
+            .request_dedicated_compute_queue  = true
         };
-        auto api13DeviceResult = inst.createDevice(api13Desc, nullptr);
-        ARU_EXPECT(api13DeviceResult.has_value());
-        if (api13DeviceResult.has_value()) {
-            gfx::handle::Device api13Device = api13DeviceResult.value();
-            const uint32_t api13DeviceId = api13Device.id();
-            ARU_EXPECT(!api13Device.enabledFeatures().has(gfx::FeatureFlag::Api14));
-            ARU_EXPECT_EQ(api13Device.activeApiVersion().major, 1u);
-            ARU_EXPECT_EQ(api13Device.activeApiVersion().minor, 3u);
+        auto api13_device_result = inst.createDevice(api13_desc, nullptr);
+        ARU_EXPECT(api13_device_result.has_value());
+        if (api13_device_result.has_value()) {
+            auto  api13_device_owner = std::move(api13_device_result.value());
+            auto& api13_device       = *api13_device_owner;
+            ARU_EXPECT(!api13_device.enabledFeatures().has(gfx::FeatureFlag::Api14));
+            ARU_EXPECT_EQ(api13_device.activeApiVersion().major, 1u);
+            ARU_EXPECT_EQ(api13_device.activeApiVersion().minor, 3u);
 
-            const auto noPresentQueue = api13Device.presentQueue();
-            ARU_EXPECT(!noPresentQueue.has_value());
-            if (!noPresentQueue.has_value()) {
-                ARU_EXPECT_EQ(noPresentQueue.error().code, base::ErrorCode::NotFound);
+            const auto no_present_queue = api13_device.presentQueue();
+            ARU_EXPECT(!no_present_queue.has_value());
+            if (!no_present_queue.has_value()) {
+                ARU_EXPECT_EQ(no_present_queue.error().code, base::ErrorCode::NotFound);
             }
 
-            const auto api13Wait = api13Device.waitIdle();
-            ARU_EXPECT(api13Wait.has_value());
-            ARU_EXPECT(inst.destroyDevice(api13DeviceId));
+            const auto api13_wait = api13_device.waitIdle();
+            ARU_EXPECT(api13_wait.has_value());
+            api13_device_owner.reset();
             ARU_EXPECT_EQ(inst.deviceCount(), static_cast<size_t>(0u));
         }
 
@@ -481,39 +467,43 @@ ARU_TEST("graphics.Instance repeated full lifecycle cycles") {
             return;
         }
 
-        gfx::InstanceOwner instOwner = std::move(instResult.value());
-        gfx::handle::Instance inst{*instOwner};
+        auto  inst_owner = std::move(instResult.value());
+        auto& inst       = *inst_owner;
 
         auto surfaceResult = inst.createSurface(window.nativeSurfaceHandle());
         ARU_EXPECT(surfaceResult.has_value());
         if (!surfaceResult.has_value()) {
-            instOwner.reset();
+            inst_owner.reset();
             return;
         }
 
-        gfx::handle::Surface surface = surfaceResult.value();
+        auto       surface_owner = std::move(surfaceResult.value());
+        auto&      surface       = *surface_owner;
         const auto adapterResult = inst.selectBestAdapter(gfx::AdapterPreference::HighPerformance, &surface);
         ARU_EXPECT(adapterResult.has_value());
         if (!adapterResult.has_value()) {
-            instOwner.reset();
+            surface_owner.reset();
+            inst_owner.reset();
             return;
         }
 
-        const gfx::DeviceDesc deviceDesc{
-            .adapterIndex                  = adapterResult.value().info().adapterIndex,
-            .enableApi14IfSupported        = true,
-            .requestDedicatedTransferQueue = true,
-            .requestDedicatedComputeQueue  = true
+        const auto deviceDesc = gfx::DeviceDesc{
+            .adapter_index                    = adapterResult.value().get().info().adapter_index,
+            .enable_api_14_if_supported       = true,
+            .request_dedicated_transfer_queue = true,
+            .request_dedicated_compute_queue  = true
         };
         auto deviceResult = inst.createDevice(deviceDesc, &surface);
         ARU_EXPECT(deviceResult.has_value());
         if (!deviceResult.has_value()) {
-            instOwner.reset();
+            surface_owner.reset();
+            inst_owner.reset();
             return;
         }
 
-        gfx::handle::Device device = deviceResult.value();
-        const auto waitResult = device.waitIdle();
+        auto       device_owner = std::move(deviceResult.value());
+        auto&      device       = *device_owner;
+        const auto waitResult   = device.waitIdle();
         ARU_EXPECT(waitResult.has_value());
 
         std::println(
@@ -524,8 +514,10 @@ ARU_TEST("graphics.Instance repeated full lifecycle cycles") {
         );
         ARU_EXPECT_EQ(inst.validationErrorCount(), uint64_t{0u});
 
-        // Explicit reverse teardown: Instance BEFORE Window and Context.
-        instOwner.reset();
+        // Explicit reverse teardown: Device -> Surface -> Instance -> Window -> Context.
+        device_owner.reset();
+        surface_owner.reset();
+        inst_owner.reset();
         win_owner.reset();
         ctx_owner.reset();
     }
@@ -556,13 +548,13 @@ ARU_TEST("graphics.Sync") {
     ARU_EXPECT(!window.isVisible());
     ARU_EXPECT(window.nativeSurfaceHandle().isValid());
 
-    // Inner scope guarantees InstanceOwner is destroyed BEFORE ContextOwner.
+    // Inner scope guarantees InstanceHandle is destroyed BEFORE ContextHandle.
     {
         const gfx::InstanceDesc instDesc{
-            .applicationName         = "ArunimestaGraphicsSyncTests",
-            .validation              = gfx::ValidationMode::Enabled,
-            .requireValidation       = false,
-            .enableSurfaceExtensions = true
+            .application_name          = "ArunimestaGraphicsSyncTests",
+            .validation                = gfx::ValidationMode::Enabled,
+            .require_validation        = false,
+            .enable_surface_extensions = true
         };
         auto instResult = gfx::createInstance(instDesc);
         ARU_EXPECT(instResult.has_value());
@@ -570,15 +562,16 @@ ARU_TEST("graphics.Sync") {
             return;
         }
 
-        gfx::InstanceOwner    instOwner = std::move(instResult.value());
-        gfx::handle::Instance inst{*instOwner};
+        auto  inst_owner = std::move(instResult.value());
+        auto& inst       = *inst_owner;
 
         auto surfaceResult = inst.createSurface(window.nativeSurfaceHandle());
         ARU_EXPECT(surfaceResult.has_value());
         if (!surfaceResult.has_value()) {
             return;
         }
-        gfx::handle::Surface surface = surfaceResult.value();
+        auto  surface_owner = std::move(surfaceResult.value());
+        auto& surface       = *surface_owner;
 
         const auto adapterResult = inst.selectBestAdapter(gfx::AdapterPreference::HighPerformance, &surface);
         ARU_EXPECT(adapterResult.has_value());
@@ -587,24 +580,26 @@ ARU_TEST("graphics.Sync") {
         }
 
         const gfx::DeviceDesc deviceDesc{
-            .adapterIndex                  = adapterResult.value().info().adapterIndex,
-            .enableApi14IfSupported        = true,
-            .requestDedicatedTransferQueue = true,
-            .requestDedicatedComputeQueue  = true
+            .adapter_index                    = adapterResult.value().get().info().adapter_index,
+            .enable_api_14_if_supported       = true,
+            .request_dedicated_transfer_queue = true,
+            .request_dedicated_compute_queue  = true
         };
         auto deviceResult = inst.createDevice(deviceDesc, &surface);
         ARU_EXPECT(deviceResult.has_value());
         if (!deviceResult.has_value()) {
             return;
         }
-        gfx::handle::Device device = deviceResult.value();
+        auto  device_owner = std::move(deviceResult.value());
+        auto& device       = *device_owner;
 
         // TimelineSemaphore checks
         auto timelineResult = device.createTimelineSemaphore(5u);
         ARU_EXPECT(timelineResult.has_value());
         if (timelineResult.has_value()) {
-            gfx::handle::TimelineSemaphore timeline   = timelineResult.value();
-            const uint32_t                 timelineId = timeline.id();
+            auto           timeline_owner = std::move(timelineResult.value());
+            auto&          timeline       = *timeline_owner;
+            const uint32_t timelineId     = timeline.id();
             ARU_EXPECT(timeline.isValid());
             ARU_EXPECT(timelineId > 0u);
 
@@ -641,23 +636,20 @@ ARU_TEST("graphics.Sync") {
                 ARU_EXPECT(waitUpdated.value());
             }
 
-            ARU_EXPECT(device.destroyTimelineSemaphore(timelineId));
-            ARU_EXPECT(!device.destroyTimelineSemaphore(timelineId));
-            ARU_EXPECT(!device.destroyTimelineSemaphore(0u));
+            timeline_owner.reset();
         }
 
         // BinarySemaphore checks
         auto binaryResult = device.createBinarySemaphore();
         ARU_EXPECT(binaryResult.has_value());
         if (binaryResult.has_value()) {
-            gfx::handle::BinarySemaphore binary   = binaryResult.value();
-            const uint32_t               binaryId = binary.id();
+            auto           binary_owner = std::move(binaryResult.value());
+            auto&          binary       = *binary_owner;
+            const uint32_t binaryId     = binary.id();
             ARU_EXPECT(binary.isValid());
             ARU_EXPECT(binaryId > 0u);
 
-            ARU_EXPECT(device.destroyBinarySemaphore(binaryId));
-            ARU_EXPECT(!device.destroyBinarySemaphore(binaryId));
-            ARU_EXPECT(!device.destroyBinarySemaphore(0u));
+            binary_owner.reset();
         }
 
         const auto waitIdleResult = device.waitIdle();
@@ -698,13 +690,13 @@ ARU_TEST("graphics.Command") {
     ARU_EXPECT(!window.isVisible());
     ARU_EXPECT(window.nativeSurfaceHandle().isValid());
 
-    // Inner scope guarantees InstanceOwner is destroyed BEFORE ContextOwner.
+    // Inner scope guarantees InstanceHandle is destroyed BEFORE ContextHandle.
     {
         const gfx::InstanceDesc instDesc{
-            .applicationName         = "ArunimestaGraphicsCommandTests",
-            .validation              = gfx::ValidationMode::Enabled,
-            .requireValidation       = false,
-            .enableSurfaceExtensions = true
+            .application_name          = "ArunimestaGraphicsCommandTests",
+            .validation                = gfx::ValidationMode::Enabled,
+            .require_validation        = false,
+            .enable_surface_extensions = true
         };
         auto instResult = gfx::createInstance(instDesc);
         ARU_EXPECT(instResult.has_value());
@@ -712,15 +704,16 @@ ARU_TEST("graphics.Command") {
             return;
         }
 
-        gfx::InstanceOwner    instOwner = std::move(instResult.value());
-        gfx::handle::Instance inst{*instOwner};
+        auto  inst_owner = std::move(instResult.value());
+        auto& inst       = *inst_owner;
 
         auto surfaceResult = inst.createSurface(window.nativeSurfaceHandle());
         ARU_EXPECT(surfaceResult.has_value());
         if (!surfaceResult.has_value()) {
             return;
         }
-        gfx::handle::Surface surface = surfaceResult.value();
+        auto  surface_owner = std::move(surfaceResult.value());
+        auto& surface       = *surface_owner;
 
         const auto adapterResult = inst.selectBestAdapter(gfx::AdapterPreference::HighPerformance, &surface);
         ARU_EXPECT(adapterResult.has_value());
@@ -729,17 +722,18 @@ ARU_TEST("graphics.Command") {
         }
 
         const gfx::DeviceDesc deviceDesc{
-            .adapterIndex                  = adapterResult.value().info().adapterIndex,
-            .enableApi14IfSupported        = true,
-            .requestDedicatedTransferQueue = true,
-            .requestDedicatedComputeQueue  = true
+            .adapter_index                    = adapterResult.value().get().info().adapter_index,
+            .enable_api_14_if_supported       = true,
+            .request_dedicated_transfer_queue = true,
+            .request_dedicated_compute_queue  = true
         };
         auto deviceResult = inst.createDevice(deviceDesc, &surface);
         ARU_EXPECT(deviceResult.has_value());
         if (!deviceResult.has_value()) {
             return;
         }
-        gfx::handle::Device device = deviceResult.value();
+        auto  device_owner = std::move(deviceResult.value());
+        auto& device       = *device_owner;
 
         const auto gfxQueueResult = device.graphicsQueue();
         ARU_EXPECT(gfxQueueResult.has_value());
@@ -747,32 +741,34 @@ ARU_TEST("graphics.Command") {
         auto poolResult = device.createCommandPool();
         ARU_EXPECT(poolResult.has_value());
         if (poolResult.has_value()) {
-            gfx::handle::CommandPool pool   = poolResult.value();
-            const uint32_t           poolId = pool.id();
+            auto           pool_owner = std::move(poolResult.value());
+            auto&          pool       = *pool_owner;
+            const uint32_t poolId     = pool.id();
             ARU_EXPECT(pool.isValid());
             ARU_EXPECT(poolId > 0u);
             ARU_EXPECT_EQ(device.commandPoolCount(), static_cast<size_t>(1u));
             if (gfxQueueResult.has_value()) {
-                ARU_EXPECT_EQ(pool.queueFamilyIndex(), gfxQueueResult.value().familyIndex());
+                ARU_EXPECT_EQ(pool.queueFamilyIndex(), gfxQueueResult.value().get().familyIndex());
             }
 
             auto cmdResult = pool.allocateCommandBuffer();
             ARU_EXPECT(cmdResult.has_value());
             if (cmdResult.has_value()) {
-                gfx::handle::CommandBuffer cmd = cmdResult.value();
+                auto  cmd_owner = std::move(cmdResult.value());
+                auto& cmd       = *cmd_owner;
                 ARU_EXPECT(cmd.isValid());
                 ARU_EXPECT_EQ(pool.commandBufferCount(), static_cast<size_t>(1u));
 
                 ARU_EXPECT(cmd.begin().has_value());
                 ARU_EXPECT(cmd.end().has_value());
                 ARU_EXPECT(cmd.reset().has_value());
+                cmd_owner.reset();
+                ARU_EXPECT_EQ(pool.commandBufferCount(), static_cast<size_t>(0u));
             }
 
             ARU_EXPECT(pool.reset().has_value());
 
-            ARU_EXPECT(device.destroyCommandPool(poolId));
-            ARU_EXPECT(!device.destroyCommandPool(poolId));
-            ARU_EXPECT(!device.destroyCommandPool(0u));
+            pool_owner.reset();
             ARU_EXPECT_EQ(device.commandPoolCount(), static_cast<size_t>(0u));
         }
 
@@ -816,13 +812,13 @@ ARU_TEST("graphics.Swapchain and Clear Screen loop") {
     ARU_EXPECT(!window.isVisible());
     ARU_EXPECT(window.nativeSurfaceHandle().isValid());
 
-    // Inner scope guarantees InstanceOwner is destroyed BEFORE ContextOwner.
+    // Inner scope guarantees InstanceHandle is destroyed BEFORE ContextHandle.
     {
         const gfx::InstanceDesc instDesc{
-            .applicationName         = "ArunimestaGraphicsSwapchainTests",
-            .validation              = gfx::ValidationMode::Enabled,
-            .requireValidation       = false,
-            .enableSurfaceExtensions = true
+            .application_name          = "ArunimestaGraphicsSwapchainTests",
+            .validation                = gfx::ValidationMode::Enabled,
+            .require_validation        = false,
+            .enable_surface_extensions = true
         };
         auto instResult = gfx::createInstance(instDesc);
         ARU_EXPECT(instResult.has_value());
@@ -830,15 +826,16 @@ ARU_TEST("graphics.Swapchain and Clear Screen loop") {
             return;
         }
 
-        gfx::InstanceOwner    instOwner = std::move(instResult.value());
-        gfx::handle::Instance inst{*instOwner};
+        auto  inst_owner = std::move(instResult.value());
+        auto& inst       = *inst_owner;
 
         auto surfaceResult = inst.createSurface(window.nativeSurfaceHandle());
         ARU_EXPECT(surfaceResult.has_value());
         if (!surfaceResult.has_value()) {
             return;
         }
-        gfx::handle::Surface surface = surfaceResult.value();
+        auto  surface_owner = std::move(surfaceResult.value());
+        auto& surface       = *surface_owner;
 
         const auto adapterResult = inst.selectBestAdapter(gfx::AdapterPreference::HighPerformance, &surface);
         ARU_EXPECT(adapterResult.has_value());
@@ -847,17 +844,18 @@ ARU_TEST("graphics.Swapchain and Clear Screen loop") {
         }
 
         const gfx::DeviceDesc deviceDesc{
-            .adapterIndex                  = adapterResult.value().info().adapterIndex,
-            .enableApi14IfSupported        = true,
-            .requestDedicatedTransferQueue = true,
-            .requestDedicatedComputeQueue  = true
+            .adapter_index                    = adapterResult.value().get().info().adapter_index,
+            .enable_api_14_if_supported       = true,
+            .request_dedicated_transfer_queue = true,
+            .request_dedicated_compute_queue  = true
         };
         auto deviceResult = inst.createDevice(deviceDesc, &surface);
         ARU_EXPECT(deviceResult.has_value());
         if (!deviceResult.has_value()) {
             return;
         }
-        gfx::handle::Device device = deviceResult.value();
+        auto  device_owner = std::move(deviceResult.value());
+        auto& device       = *device_owner;
 
         auto gfxQueueResult     = device.graphicsQueue();
         auto presentQueueResult = device.presentQueue();
@@ -866,20 +864,21 @@ ARU_TEST("graphics.Swapchain and Clear Screen loop") {
         if (!gfxQueueResult.has_value() || !presentQueueResult.has_value()) {
             return;
         }
-        gfx::handle::Queue graphicsQueue = gfxQueueResult.value();
-        gfx::handle::Queue presentQueue  = presentQueueResult.value();
+        const gfx::Queue& graphicsQueue = gfxQueueResult.value().get();
+        const gfx::Queue& presentQueue  = presentQueueResult.value().get();
 
         gfx::SwapchainDesc swapchainDesc{
-            .desiredExtent        = gfx::Extent2D{640u, 360u},
-            .preferredPresentMode = gfx::PresentMode::Fifo
+            .desired_extent         = gfx::Extent2D{640u, 360u},
+            .preferred_present_mode = gfx::PresentMode::Fifo
         };
         auto swapchainResult = device.createSwapchain(surface, swapchainDesc);
         ARU_EXPECT(swapchainResult.has_value());
         if (!swapchainResult.has_value()) {
             return;
         }
-        gfx::handle::Swapchain swapchain   = swapchainResult.value();
-        const uint32_t         swapchainId = swapchain.id();
+        auto           swapchain_owner = std::move(swapchainResult.value());
+        auto&          swapchain       = *swapchain_owner;
+        const uint32_t swapchainId     = swapchain.id();
 
         ARU_EXPECT(swapchain.isValid());
         ARU_EXPECT(swapchainId > 0u);
@@ -891,7 +890,7 @@ ARU_TEST("graphics.Swapchain and Clear Screen loop") {
         const auto validRenderFinished = swapchain.renderFinishedSemaphore(0u);
         ARU_EXPECT(validRenderFinished.has_value());
         if (validRenderFinished.has_value()) {
-            ARU_EXPECT(validRenderFinished.value().isValid());
+            ARU_EXPECT(validRenderFinished.value().get().isValid());
         }
 
         const auto oobRenderFinished = swapchain.renderFinishedSemaphore(swapchain.imageCount());
@@ -902,7 +901,7 @@ ARU_TEST("graphics.Swapchain and Clear Screen loop") {
 
         // Zero extent recreate must fail with InvalidArgument and preserve old swapchain.
         const auto zeroRecreate = swapchain.recreate(gfx::SwapchainDesc{
-            .desiredExtent = gfx::Extent2D{0u, 0u}
+            .desired_extent = gfx::Extent2D{0u, 0u}
         });
         ARU_EXPECT(!zeroRecreate.has_value());
         if (!zeroRecreate.has_value()) {
@@ -917,11 +916,12 @@ ARU_TEST("graphics.Swapchain and Clear Screen loop") {
         if (!timelineResult.has_value()) {
             return;
         }
-        gfx::handle::TimelineSemaphore frameTimeline = timelineResult.value();
+        auto  timeline_owner = std::move(timelineResult.value());
+        auto& frameTimeline  = *timeline_owner;
 
-        std::vector<gfx::handle::CommandPool>     commandPools{};
-        std::vector<gfx::handle::CommandBuffer>   commandBuffers{};
-        std::vector<gfx::handle::BinarySemaphore> acquireSemaphores{};
+        std::vector<gfx::CommandPoolHandle>     commandPools{};
+        std::vector<gfx::CommandBufferHandle>   commandBuffers{};
+        std::vector<gfx::BinarySemaphoreHandle> acquireSemaphores{};
         commandPools.reserve(maxFramesInFlight);
         commandBuffers.reserve(maxFramesInFlight);
         acquireSemaphores.reserve(maxFramesInFlight);
@@ -932,21 +932,21 @@ ARU_TEST("graphics.Swapchain and Clear Screen loop") {
             if (!poolResult.has_value()) {
                 return;
             }
-            commandPools.push_back(poolResult.value());
+            commandPools.push_back(std::move(poolResult.value()));
 
-            auto cmdResult = commandPools.back().allocateCommandBuffer();
+            auto cmdResult = commandPools.back()->allocateCommandBuffer();
             ARU_EXPECT(cmdResult.has_value());
             if (!cmdResult.has_value()) {
                 return;
             }
-            commandBuffers.push_back(cmdResult.value());
+            commandBuffers.push_back(std::move(cmdResult.value()));
 
             auto semResult = device.createBinarySemaphore();
             ARU_EXPECT(semResult.has_value());
             if (!semResult.has_value()) {
                 return;
             }
-            acquireSemaphores.push_back(semResult.value());
+            acquireSemaphores.push_back(std::move(semResult.value()));
         }
 
         std::array<uint64_t, maxFramesInFlight> slotTimelineValues{0u, 0u};
@@ -967,7 +967,7 @@ ARU_TEST("graphics.Swapchain and Clear Screen loop") {
                     }
                 }
 
-                auto acquireResult = swapchain.acquireNextImage(acquireSemaphores[slot]);
+                auto acquireResult = swapchain.acquireNextImage(*acquireSemaphores[slot]);
                 ARU_EXPECT(acquireResult.has_value());
                 if (!acquireResult.has_value()) {
                     return false;
@@ -987,66 +987,66 @@ ARU_TEST("graphics.Swapchain and Clear Screen loop") {
                     continue;
                 }
 
-                auto renderFinishedResult = swapchain.renderFinishedSemaphore(acquired.imageIndex);
+                auto renderFinishedResult = swapchain.renderFinishedSemaphore(acquired.image_index);
                 ARU_EXPECT(renderFinishedResult.has_value());
                 if (!renderFinishedResult.has_value()) {
                     return false;
                 }
-                gfx::handle::BinarySemaphore renderFinished = renderFinishedResult.value();
+                const gfx::BinarySemaphore& renderFinished = renderFinishedResult.value().get();
 
-                const auto poolReset = commandPools[slot].reset();
+                const auto poolReset = commandPools[slot]->reset();
                 ARU_EXPECT(poolReset.has_value());
                 if (!poolReset.has_value()) {
                     return false;
                 }
 
-                const gfx::handle::CommandBuffer& cmd = commandBuffers[slot];
+                const gfx::CommandBuffer& cmd = *commandBuffers[slot];
                 ARU_EXPECT(cmd.begin(gfx::CommandBufferUsageFlag::OneTimeSubmit).has_value());
-                ARU_EXPECT(cmd.transitionSwapchainImage(swapchain, acquired.imageIndex, gfx::ImageLayout::Undefined, gfx::ImageLayout::ColorAttachment).has_value());
+                ARU_EXPECT(cmd.transitionSwapchainImage(swapchain, acquired.image_index, gfx::ImageLayout::Undefined, gfx::ImageLayout::ColorAttachment).has_value());
 
-                const float                  phase = static_cast<float>(nextTimelineValue) * 0.15f;
+                const float                    phase = static_cast<float>(nextTimelineValue) * 0.15f;
                 const gfx::ColorAttachmentDesc colorAttachment{
-                    .loadOp     = gfx::LoadOp::Clear,
-                    .storeOp    = gfx::StoreOp::Store,
-                    .clearColor = gfx::ClearColor{
+                    .load_op     = gfx::LoadOp::Clear,
+                    .store_op    = gfx::StoreOp::Store,
+                    .clear_color = gfx::ClearColor{
                         .r = 0.1f + 0.05f * phase,
                         .g = 0.2f,
                         .b = 0.35f,
                         .a = 1.0f
                     }
                 };
-                ARU_EXPECT(cmd.beginSwapchainRendering(swapchain, acquired.imageIndex, colorAttachment).has_value());
+                ARU_EXPECT(cmd.beginSwapchainRendering(swapchain, acquired.image_index, colorAttachment).has_value());
                 cmd.endRendering();
-                ARU_EXPECT(cmd.transitionSwapchainImage(swapchain, acquired.imageIndex, gfx::ImageLayout::ColorAttachment, gfx::ImageLayout::PresentSrc).has_value());
+                ARU_EXPECT(cmd.transitionSwapchainImage(swapchain, acquired.image_index, gfx::ImageLayout::ColorAttachment, gfx::ImageLayout::PresentSrc).has_value());
                 ARU_EXPECT(cmd.end().has_value());
 
                 const uint64_t                                 signalValue = nextTimelineValue;
-                const std::array<gfx::handle::CommandBuffer, 1> cmdSpan{cmd};
-                const std::array<gfx::BinarySemaphoreOp, 1>     waitBinary{
+                const std::array<const gfx::CommandBuffer*, 1> cmdSpan{&cmd};
+                const std::array<gfx::BinarySemaphoreOp, 1>    waitBinary{
                     gfx::BinarySemaphoreOp{
-                        .semaphore = acquireSemaphores[slot],
+                        .semaphore = acquireSemaphores[slot].get(),
                         .stage     = gfx::PipelineStageFlag::ColorAttachmentOutput
                     }
                 };
                 const std::array<gfx::BinarySemaphoreOp, 1> signalBinary{
                     gfx::BinarySemaphoreOp{
-                        .semaphore = renderFinished,
+                        .semaphore = &renderFinished,
                         .stage     = gfx::PipelineStageFlag::AllCommands
                     }
                 };
                 const std::array<gfx::TimelineSemaphoreOp, 1> signalTimeline{
                     gfx::TimelineSemaphoreOp{
-                        .semaphore = frameTimeline,
+                        .semaphore = &frameTimeline,
                         .value     = signalValue,
                         .stage     = gfx::PipelineStageFlag::AllCommands
                     }
                 };
 
                 const gfx::QueueSubmitDesc submitDesc{
-                    .commandBuffers           = std::span{cmdSpan},
-                    .waitBinarySemaphores     = std::span{waitBinary},
-                    .signalBinarySemaphores   = std::span{signalBinary},
-                    .signalTimelineSemaphores = std::span{signalTimeline}
+                    .command_buffers            = std::span{cmdSpan},
+                    .wait_binary_semaphores     = std::span{waitBinary},
+                    .signal_binary_semaphores   = std::span{signalBinary},
+                    .signal_timeline_semaphores = std::span{signalTimeline}
                 };
                 const auto submitResult = graphicsQueue.submit(submitDesc);
                 ARU_EXPECT(submitResult.has_value());
@@ -1054,11 +1054,11 @@ ARU_TEST("graphics.Swapchain and Clear Screen loop") {
                     return false;
                 }
 
-                const std::array<gfx::handle::BinarySemaphore, 1> presentWaits{renderFinished};
-                const gfx::QueuePresentDesc                       presentDesc{
-                    .swapchain      = &swapchain,
-                    .imageIndex     = acquired.imageIndex,
-                    .waitSemaphores = std::span{presentWaits}
+                const std::array<const gfx::BinarySemaphore*, 1> presentWaits{&renderFinished};
+                const gfx::QueuePresentDesc                      presentDesc{
+                    .swapchain       = &swapchain,
+                    .image_index     = acquired.image_index,
+                    .wait_semaphores = std::span{presentWaits}
                 };
                 const auto presentResult = presentQueue.present(presentDesc);
                 ARU_EXPECT(presentResult.has_value());
@@ -1085,8 +1085,8 @@ ARU_TEST("graphics.Swapchain and Clear Screen loop") {
 
         ARU_EXPECT(renderFrames(4u));
 
-        swapchainDesc.desiredExtent = gfx::Extent2D{800u, 450u};
-        const auto validRecreate    = swapchain.recreate(swapchainDesc);
+        swapchainDesc.desired_extent = gfx::Extent2D{800u, 450u};
+        const auto validRecreate     = swapchain.recreate(swapchainDesc);
         ARU_EXPECT(validRecreate.has_value());
         const gfx::Extent2D recreatedExtent = swapchain.extent();
         ARU_EXPECT(swapchain.isValid());
@@ -1101,8 +1101,8 @@ ARU_TEST("graphics.Swapchain and Clear Screen loop") {
 
         // Present error-path checks
         const auto nullSwapchainPresent = presentQueue.present(gfx::QueuePresentDesc{
-            .swapchain  = nullptr,
-            .imageIndex = 0u
+            .swapchain   = nullptr,
+            .image_index = 0u
         });
         ARU_EXPECT(!nullSwapchainPresent.has_value());
         if (!nullSwapchainPresent.has_value()) {
@@ -1110,8 +1110,8 @@ ARU_TEST("graphics.Swapchain and Clear Screen loop") {
         }
 
         const auto oobImagePresent = presentQueue.present(gfx::QueuePresentDesc{
-            .swapchain  = &swapchain,
-            .imageIndex = swapchain.imageCount()
+            .swapchain   = &swapchain,
+            .image_index = swapchain.imageCount()
         });
         ARU_EXPECT(!oobImagePresent.has_value());
         if (!oobImagePresent.has_value()) {
@@ -1119,9 +1119,11 @@ ARU_TEST("graphics.Swapchain and Clear Screen loop") {
             ARU_EXPECT(errCode == base::ErrorCode::OutOfRange || errCode == base::ErrorCode::InvalidArgument);
         }
 
-        ARU_EXPECT(device.destroySwapchain(swapchainId));
-        ARU_EXPECT(!device.destroySwapchain(swapchainId));
-        ARU_EXPECT(!device.destroySwapchain(0u));
+        commandBuffers.clear();
+        commandPools.clear();
+        acquireSemaphores.clear();
+        timeline_owner.reset();
+        swapchain_owner.reset();
         ARU_EXPECT_EQ(device.swapchainCount(), static_cast<size_t>(0u));
 
         std::println(
@@ -1162,13 +1164,13 @@ ARU_TEST("graphics.Memory and Buffer lifecycle") {
     ARU_EXPECT(!window.isVisible());
     ARU_EXPECT(window.nativeSurfaceHandle().isValid());
 
-    // Inner scope guarantees InstanceOwner is destroyed BEFORE ContextOwner.
+    // Inner scope guarantees InstanceHandle is destroyed BEFORE ContextHandle.
     {
         const gfx::InstanceDesc instDesc{
-            .applicationName         = "ArunimestaGraphicsBufferLifecycleTests",
-            .validation              = gfx::ValidationMode::Enabled,
-            .requireValidation       = false,
-            .enableSurfaceExtensions = true
+            .application_name          = "ArunimestaGraphicsBufferLifecycleTests",
+            .validation                = gfx::ValidationMode::Enabled,
+            .require_validation        = false,
+            .enable_surface_extensions = true
         };
         auto instResult = gfx::createInstance(instDesc);
         ARU_EXPECT(instResult.has_value());
@@ -1176,15 +1178,16 @@ ARU_TEST("graphics.Memory and Buffer lifecycle") {
             return;
         }
 
-        gfx::InstanceOwner    instOwner = std::move(instResult.value());
-        gfx::handle::Instance inst{*instOwner};
+        auto  inst_owner = std::move(instResult.value());
+        auto& inst       = *inst_owner;
 
         auto surfaceResult = inst.createSurface(window.nativeSurfaceHandle());
         ARU_EXPECT(surfaceResult.has_value());
         if (!surfaceResult.has_value()) {
             return;
         }
-        gfx::handle::Surface surface = surfaceResult.value();
+        auto  surface_owner = std::move(surfaceResult.value());
+        auto& surface       = *surface_owner;
 
         const auto adapterResult = inst.selectBestAdapter(gfx::AdapterPreference::HighPerformance, &surface);
         ARU_EXPECT(adapterResult.has_value());
@@ -1193,28 +1196,29 @@ ARU_TEST("graphics.Memory and Buffer lifecycle") {
         }
 
         const gfx::DeviceDesc deviceDesc{
-            .adapterIndex                  = adapterResult.value().info().adapterIndex,
-            .enableApi14IfSupported        = true,
-            .requestDedicatedTransferQueue = true,
-            .requestDedicatedComputeQueue  = true
+            .adapter_index                    = adapterResult.value().get().info().adapter_index,
+            .enable_api_14_if_supported       = true,
+            .request_dedicated_transfer_queue = true,
+            .request_dedicated_compute_queue  = true
         };
         auto deviceResult = inst.createDevice(deviceDesc, &surface);
         ARU_EXPECT(deviceResult.has_value());
         if (!deviceResult.has_value()) {
             return;
         }
-        gfx::handle::Device device = deviceResult.value();
+        auto  device_owner = std::move(deviceResult.value());
+        auto& device       = *device_owner;
 
         // Initial clean state
         ARU_EXPECT_EQ(device.bufferCount(), static_cast<size_t>(0u));
         ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(0u));
-        ARU_EXPECT_EQ(device.memoryStats().allocationCount, uint64_t{0u});
+        ARU_EXPECT_EQ(device.memoryStats().allocation_count, uint64_t{0u});
 
         // Error paths: invalid createBuffer descriptors
         const auto zeroSizeResult = device.createBuffer(gfx::BufferDesc{
-            .size        = 0u,
-            .usage       = gfx::BufferUsageFlag::TransferSrc,
-            .memoryUsage = gfx::MemoryUsage::CpuToGpu
+            .size         = 0u,
+            .usage        = gfx::BufferUsageFlag::TransferSrc,
+            .memory_usage = gfx::MemoryUsage::CpuToGpu
         });
         ARU_EXPECT(!zeroSizeResult.has_value());
         if (!zeroSizeResult.has_value()) {
@@ -1222,9 +1226,9 @@ ARU_TEST("graphics.Memory and Buffer lifecycle") {
         }
 
         const auto emptyUsageResult = device.createBuffer(gfx::BufferDesc{
-            .size        = 64u,
-            .usage       = base::Flags<gfx::BufferUsageFlag>{},
-            .memoryUsage = gfx::MemoryUsage::GpuOnly
+            .size         = 64u,
+            .usage        = base::Flags<gfx::BufferUsageFlag>{},
+            .memory_usage = gfx::MemoryUsage::GpuOnly
         });
         ARU_EXPECT(!emptyUsageResult.has_value());
         if (!emptyUsageResult.has_value()) {
@@ -1232,10 +1236,10 @@ ARU_TEST("graphics.Memory and Buffer lifecycle") {
         }
 
         const auto gpuMappedResult = device.createBuffer(gfx::BufferDesc{
-            .size               = 64u,
-            .usage              = gfx::BufferUsageFlag::Vertex,
-            .memoryUsage        = gfx::MemoryUsage::GpuOnly,
-            .persistentlyMapped = true
+            .size                = 64u,
+            .usage               = gfx::BufferUsageFlag::Vertex,
+            .memory_usage        = gfx::MemoryUsage::GpuOnly,
+            .persistently_mapped = true
         });
         ARU_EXPECT(!gpuMappedResult.has_value());
         if (!gpuMappedResult.has_value()) {
@@ -1264,9 +1268,9 @@ ARU_TEST("graphics.Memory and Buffer lifecycle") {
 
         // CpuToGpu buffer (64 bytes, TransferSrc)
         auto cpuBufResult = device.createBuffer(gfx::BufferDesc{
-            .size        = 64u,
-            .usage       = gfx::BufferUsageFlag::TransferSrc,
-            .memoryUsage = gfx::MemoryUsage::CpuToGpu
+            .size         = 64u,
+            .usage        = gfx::BufferUsageFlag::TransferSrc,
+            .memory_usage = gfx::MemoryUsage::CpuToGpu
         });
         ARU_EXPECT(cpuBufResult.has_value());
         if (!cpuBufResult.has_value()) {
@@ -1276,15 +1280,15 @@ ARU_TEST("graphics.Memory and Buffer lifecycle") {
         ARU_EXPECT(cpuBuf.isValid());
         ARU_EXPECT(device.isBufferAlive(cpuBuf));
         ARU_EXPECT_EQ(device.bufferCount(), static_cast<size_t>(1u));
-        ARU_EXPECT(device.memoryStats().allocationCount >= uint64_t{1u});
+        ARU_EXPECT(device.memoryStats().allocation_count >= uint64_t{1u});
 
         const auto cpuInfoResult = device.bufferInfo(cpuBuf);
         ARU_EXPECT(cpuInfoResult.has_value());
         if (cpuInfoResult.has_value()) {
             ARU_EXPECT_EQ(cpuInfoResult.value().size, uint64_t{64u});
             ARU_EXPECT(cpuInfoResult.value().usage == base::Flags<gfx::BufferUsageFlag>{gfx::BufferUsageFlag::TransferSrc});
-            ARU_EXPECT_EQ(cpuInfoResult.value().memoryUsage, gfx::MemoryUsage::CpuToGpu);
-            ARU_EXPECT(cpuInfoResult.value().hostVisible);
+            ARU_EXPECT_EQ(cpuInfoResult.value().memory_usage, gfx::MemoryUsage::CpuToGpu);
+            ARU_EXPECT(cpuInfoResult.value().host_visible);
         }
 
         std::array<std::byte, 64> writeData{};
@@ -1343,9 +1347,9 @@ ARU_TEST("graphics.Memory and Buffer lifecycle") {
         // GpuOnly buffer (256 bytes, Vertex | TransferDst | DeviceAddress)
         const base::Flags<gfx::BufferUsageFlag> gpuUsage = gfx::BufferUsageFlag::Vertex | (gfx::BufferUsageFlag::TransferDst | base::Flags<gfx::BufferUsageFlag>{gfx::BufferUsageFlag::DeviceAddress});
         auto                                    gpuBufResult = device.createBuffer(gfx::BufferDesc{
-            .size        = 256u,
-            .usage       = gpuUsage,
-            .memoryUsage = gfx::MemoryUsage::GpuOnly
+            .size         = 256u,
+            .usage        = gpuUsage,
+            .memory_usage = gfx::MemoryUsage::GpuOnly
         });
         ARU_EXPECT(gpuBufResult.has_value());
         if (!gpuBufResult.has_value()) {
@@ -1361,8 +1365,8 @@ ARU_TEST("graphics.Memory and Buffer lifecycle") {
         ARU_EXPECT(gpuInfoResult.has_value());
         if (gpuInfoResult.has_value()) {
             ARU_EXPECT_EQ(gpuInfoResult.value().size, uint64_t{256u});
-            ARU_EXPECT(gpuInfoResult.value().deviceAddress != uint64_t{0u});
-            ARU_EXPECT(!gpuInfoResult.value().hostVisible);
+            ARU_EXPECT(gpuInfoResult.value().device_address != uint64_t{0u});
+            ARU_EXPECT(!gpuInfoResult.value().host_visible);
         }
 
         // writeBuffer / readBuffer on GpuOnly must return ErrorCode::NotSupported
@@ -1396,9 +1400,9 @@ ARU_TEST("graphics.Memory and Buffer lifecycle") {
         }
 
         auto reusedBufResult = device.createBuffer(gfx::BufferDesc{
-            .size        = 32u,
-            .usage       = gfx::BufferUsageFlag::TransferSrc,
-            .memoryUsage = gfx::MemoryUsage::CpuToGpu
+            .size         = 32u,
+            .usage        = gfx::BufferUsageFlag::TransferSrc,
+            .memory_usage = gfx::MemoryUsage::CpuToGpu
         });
         ARU_EXPECT(reusedBufResult.has_value());
         if (reusedBufResult.has_value()) {
@@ -1423,13 +1427,13 @@ ARU_TEST("graphics.Memory and Buffer lifecycle") {
         ARU_EXPECT(waitIdleResult.has_value());
 
         const gfx::MemoryStats stats = device.memoryStats();
-        ARU_EXPECT_EQ(stats.allocationCount, uint64_t{0u});
+        ARU_EXPECT_EQ(stats.allocation_count, uint64_t{0u});
         ARU_EXPECT_EQ(device.bufferCount(), static_cast<size_t>(0u));
         ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(0u));
 
         std::println(
             "  [info] buffer lifecycle allocationCount={} bufferCount={} validationErrors={} validationWarnings={}",
-            stats.allocationCount,
+            stats.allocation_count,
             device.bufferCount(),
             inst.validationErrorCount(),
             inst.validationWarningCount()
@@ -1464,13 +1468,13 @@ ARU_TEST("graphics.Buffer GPU staging upload and readback round-trip") {
     ARU_EXPECT(!window.isVisible());
     ARU_EXPECT(window.nativeSurfaceHandle().isValid());
 
-    // Inner scope guarantees InstanceOwner is destroyed BEFORE ContextOwner.
+    // Inner scope guarantees InstanceHandle is destroyed BEFORE ContextHandle.
     {
         const gfx::InstanceDesc instDesc{
-            .applicationName         = "ArunimestaGraphicsBufferRoundTripTests",
-            .validation              = gfx::ValidationMode::Enabled,
-            .requireValidation       = false,
-            .enableSurfaceExtensions = true
+            .application_name          = "ArunimestaGraphicsBufferRoundTripTests",
+            .validation                = gfx::ValidationMode::Enabled,
+            .require_validation        = false,
+            .enable_surface_extensions = true
         };
         auto instResult = gfx::createInstance(instDesc);
         ARU_EXPECT(instResult.has_value());
@@ -1478,15 +1482,16 @@ ARU_TEST("graphics.Buffer GPU staging upload and readback round-trip") {
             return;
         }
 
-        gfx::InstanceOwner    instOwner = std::move(instResult.value());
-        gfx::handle::Instance inst{*instOwner};
+        auto  inst_owner = std::move(instResult.value());
+        auto& inst       = *inst_owner;
 
         auto surfaceResult = inst.createSurface(window.nativeSurfaceHandle());
         ARU_EXPECT(surfaceResult.has_value());
         if (!surfaceResult.has_value()) {
             return;
         }
-        gfx::handle::Surface surface = surfaceResult.value();
+        auto  surface_owner = std::move(surfaceResult.value());
+        auto& surface       = *surface_owner;
 
         const auto adapterResult = inst.selectBestAdapter(gfx::AdapterPreference::HighPerformance, &surface);
         ARU_EXPECT(adapterResult.has_value());
@@ -1495,17 +1500,18 @@ ARU_TEST("graphics.Buffer GPU staging upload and readback round-trip") {
         }
 
         const gfx::DeviceDesc deviceDesc{
-            .adapterIndex                  = adapterResult.value().info().adapterIndex,
-            .enableApi14IfSupported        = true,
-            .requestDedicatedTransferQueue = true,
-            .requestDedicatedComputeQueue  = true
+            .adapter_index                    = adapterResult.value().get().info().adapter_index,
+            .enable_api_14_if_supported       = true,
+            .request_dedicated_transfer_queue = true,
+            .request_dedicated_compute_queue  = true
         };
         auto deviceResult = inst.createDevice(deviceDesc, &surface);
         ARU_EXPECT(deviceResult.has_value());
         if (!deviceResult.has_value()) {
             return;
         }
-        gfx::handle::Device device = deviceResult.value();
+        auto  device_owner = std::move(deviceResult.value());
+        auto& device       = *device_owner;
 
         auto gfxQueueResult = device.graphicsQueue();
         auto poolResult     = device.createCommandPool();
@@ -1517,16 +1523,19 @@ ARU_TEST("graphics.Buffer GPU staging upload and readback round-trip") {
             return;
         }
 
-        gfx::handle::Queue             graphicsQueue = gfxQueueResult.value();
-        gfx::handle::CommandPool       commandPool   = poolResult.value();
-        gfx::handle::TimelineSemaphore timeline      = timelineResult.value();
+        const gfx::Queue& graphicsQueue  = gfxQueueResult.value().get();
+        auto              pool_owner     = std::move(poolResult.value());
+        auto&             commandPool    = *pool_owner;
+        auto              timeline_owner = std::move(timelineResult.value());
+        auto&             timeline       = *timeline_owner;
 
         auto cmdResult = commandPool.allocateCommandBuffer();
         ARU_EXPECT(cmdResult.has_value());
         if (!cmdResult.has_value()) {
             return;
         }
-        gfx::handle::CommandBuffer cmd = cmdResult.value();
+        auto  cmd_owner = std::move(cmdResult.value());
+        auto& cmd       = *cmd_owner;
 
         std::array<std::byte, 256> pattern{};
         for (size_t i = 0u; i < pattern.size(); ++i) {
@@ -1535,19 +1544,19 @@ ARU_TEST("graphics.Buffer GPU staging upload and readback round-trip") {
 
         const base::Flags<gfx::BufferUsageFlag> gpuBufUsage = base::Flags<gfx::BufferUsageFlag>{gfx::BufferUsageFlag::TransferDst} | gfx::BufferUsageFlag::TransferSrc;
         auto                                    gpuBufResult = device.createBuffer(gfx::BufferDesc{
-            .size        = pattern.size(),
-            .usage       = gpuBufUsage,
-            .memoryUsage = gfx::MemoryUsage::GpuOnly
+            .size         = pattern.size(),
+            .usage        = gpuBufUsage,
+            .memory_usage = gfx::MemoryUsage::GpuOnly
         });
         auto readbackBufResult = device.createBuffer(gfx::BufferDesc{
-            .size        = pattern.size(),
-            .usage       = gfx::BufferUsageFlag::TransferDst,
-            .memoryUsage = gfx::MemoryUsage::GpuToCpu
+            .size         = pattern.size(),
+            .usage        = gfx::BufferUsageFlag::TransferDst,
+            .memory_usage = gfx::MemoryUsage::GpuToCpu
         });
         auto srcOnlyBufResult = device.createBuffer(gfx::BufferDesc{
-            .size        = 64u,
-            .usage       = gfx::BufferUsageFlag::TransferSrc,
-            .memoryUsage = gfx::MemoryUsage::GpuOnly
+            .size         = 64u,
+            .usage        = gfx::BufferUsageFlag::TransferSrc,
+            .memory_usage = gfx::MemoryUsage::GpuOnly
         });
         ARU_EXPECT(gpuBufResult.has_value());
         ARU_EXPECT(readbackBufResult.has_value());
@@ -1585,46 +1594,46 @@ ARU_TEST("graphics.Buffer GPU staging upload and readback round-trip") {
         ARU_EXPECT(cmd.begin(gfx::CommandBufferUsageFlag::OneTimeSubmit).has_value());
 
         // copyBuffer error paths (no Vulkan commands emitted on failure)
-        const auto zeroCopy = cmd.copyBuffer(gpuBuf, readbackBuf, gfx::BufferCopyRegion{.srcOffset = 0u, .dstOffset = 0u, .size = 0u});
+        const auto zeroCopy = cmd.copyBuffer(gpuBuf, readbackBuf, gfx::BufferCopyRegion{.src_offset = 0u, .dst_offset = 0u, .size = 0u});
         ARU_EXPECT(zeroCopy.has_value());
 
-        const auto overlapCopy = cmd.copyBuffer(gpuBuf, gpuBuf, gfx::BufferCopyRegion{.srcOffset = 0u, .dstOffset = 64u, .size = 128u});
+        const auto overlapCopy = cmd.copyBuffer(gpuBuf, gpuBuf, gfx::BufferCopyRegion{.src_offset = 0u, .dst_offset = 64u, .size = 128u});
         ARU_EXPECT(!overlapCopy.has_value());
         if (!overlapCopy.has_value()) {
             ARU_EXPECT_EQ(overlapCopy.error().code, base::ErrorCode::InvalidArgument);
         }
 
-        const auto missingTransferSrc = cmd.copyBuffer(readbackBuf, gpuBuf, gfx::BufferCopyRegion{.srcOffset = 0u, .dstOffset = 0u, .size = 16u});
+        const auto missingTransferSrc = cmd.copyBuffer(readbackBuf, gpuBuf, gfx::BufferCopyRegion{.src_offset = 0u, .dst_offset = 0u, .size = 16u});
         ARU_EXPECT(!missingTransferSrc.has_value());
         if (!missingTransferSrc.has_value()) {
             ARU_EXPECT_EQ(missingTransferSrc.error().code, base::ErrorCode::InvalidArgument);
         }
 
-        const auto missingTransferDst = cmd.copyBuffer(gpuBuf, srcOnlyBuf, gfx::BufferCopyRegion{.srcOffset = 0u, .dstOffset = 0u, .size = 16u});
+        const auto missingTransferDst = cmd.copyBuffer(gpuBuf, srcOnlyBuf, gfx::BufferCopyRegion{.src_offset = 0u, .dst_offset = 0u, .size = 16u});
         ARU_EXPECT(!missingTransferDst.has_value());
         if (!missingTransferDst.has_value()) {
             ARU_EXPECT_EQ(missingTransferDst.error().code, base::ErrorCode::InvalidArgument);
         }
 
-        const auto srcOobCopy = cmd.copyBuffer(gpuBuf, readbackBuf, gfx::BufferCopyRegion{.srcOffset = 200u, .dstOffset = 0u, .size = 100u});
+        const auto srcOobCopy = cmd.copyBuffer(gpuBuf, readbackBuf, gfx::BufferCopyRegion{.src_offset = 200u, .dst_offset = 0u, .size = 100u});
         ARU_EXPECT(!srcOobCopy.has_value());
         if (!srcOobCopy.has_value()) {
             ARU_EXPECT_EQ(srcOobCopy.error().code, base::ErrorCode::OutOfRange);
         }
 
-        const auto dstOobCopy = cmd.copyBuffer(gpuBuf, readbackBuf, gfx::BufferCopyRegion{.srcOffset = 0u, .dstOffset = 200u, .size = 100u});
+        const auto dstOobCopy = cmd.copyBuffer(gpuBuf, readbackBuf, gfx::BufferCopyRegion{.src_offset = 0u, .dst_offset = 200u, .size = 100u});
         ARU_EXPECT(!dstOobCopy.has_value());
         if (!dstOobCopy.has_value()) {
             ARU_EXPECT_EQ(dstOobCopy.error().code, base::ErrorCode::OutOfRange);
         }
 
-        const auto overflowCopy = cmd.copyBuffer(gpuBuf, readbackBuf, gfx::BufferCopyRegion{.srcOffset = std::numeric_limits<uint64_t>::max(), .dstOffset = 0u, .size = 1u});
+        const auto overflowCopy = cmd.copyBuffer(gpuBuf, readbackBuf, gfx::BufferCopyRegion{.src_offset = std::numeric_limits<uint64_t>::max(), .dst_offset = 0u, .size = 1u});
         ARU_EXPECT(!overflowCopy.has_value());
         if (!overflowCopy.has_value()) {
             ARU_EXPECT_EQ(overflowCopy.error().code, base::ErrorCode::OutOfRange);
         }
 
-        const auto invalidHandleCopy = cmd.copyBuffer(gfx::BufferHandle{}, readbackBuf, gfx::BufferCopyRegion{.srcOffset = 0u, .dstOffset = 0u, .size = 16u});
+        const auto invalidHandleCopy = cmd.copyBuffer(gfx::BufferHandle{}, readbackBuf, gfx::BufferCopyRegion{.src_offset = 0u, .dst_offset = 0u, .size = 16u});
         ARU_EXPECT(!invalidHandleCopy.has_value());
         if (!invalidHandleCopy.has_value()) {
             ARU_EXPECT_EQ(invalidHandleCopy.error().code, base::ErrorCode::InvalidHandle);
@@ -1638,21 +1647,21 @@ ARU_TEST("graphics.Buffer GPU staging upload and readback round-trip") {
 
         // Valid barrier -> copy -> barrier round-trip
         ARU_EXPECT(cmd.bufferBarrier(gpuBuf, gfx::PipelineStageFlag::Transfer, gfx::PipelineStageFlag::Transfer).has_value());
-        ARU_EXPECT(cmd.copyBuffer(gpuBuf, readbackBuf, gfx::BufferCopyRegion{.srcOffset = 0u, .dstOffset = 0u, .size = pattern.size()}).has_value());
+        ARU_EXPECT(cmd.copyBuffer(gpuBuf, readbackBuf, gfx::BufferCopyRegion{.src_offset = 0u, .dst_offset = 0u, .size = pattern.size()}).has_value());
         ARU_EXPECT(cmd.bufferBarrier(readbackBuf, gfx::PipelineStageFlag::Transfer, gfx::PipelineStageFlag::Host).has_value());
         ARU_EXPECT(cmd.end().has_value());
 
-        const std::array<gfx::handle::CommandBuffer, 1> cmdSpan{cmd};
-        const std::array<gfx::TimelineSemaphoreOp, 1>   signalTimeline{
+        const std::array<const gfx::CommandBuffer*, 1> cmdSpan{&cmd};
+        const std::array<gfx::TimelineSemaphoreOp, 1>  signalTimeline{
             gfx::TimelineSemaphoreOp{
-                .semaphore = timeline,
+                .semaphore = &timeline,
                 .value     = 1u,
                 .stage     = gfx::PipelineStageFlag::AllCommands
             }
         };
         const auto submitResult = graphicsQueue.submit(gfx::QueueSubmitDesc{
-            .commandBuffers           = std::span{cmdSpan},
-            .signalTimelineSemaphores = std::span{signalTimeline}
+            .command_buffers            = std::span{cmdSpan},
+            .signal_timeline_semaphores = std::span{signalTimeline}
         });
         ARU_EXPECT(submitResult.has_value());
 
@@ -1681,14 +1690,14 @@ ARU_TEST("graphics.Buffer GPU staging upload and readback round-trip") {
         ARU_EXPECT(waitIdleResult.has_value());
 
         const gfx::MemoryStats stats = device.memoryStats();
-        ARU_EXPECT_EQ(stats.allocationCount, uint64_t{0u});
+        ARU_EXPECT_EQ(stats.allocation_count, uint64_t{0u});
         ARU_EXPECT_EQ(device.bufferCount(), static_cast<size_t>(0u));
 
         std::println(
             "  [info] buffer round-trip bytes={} mismatches={} allocationCount={} validationErrors={} validationWarnings={}",
             pattern.size(),
             mismatchCount,
-            stats.allocationCount,
+            stats.allocation_count,
             inst.validationErrorCount(),
             inst.validationWarningCount()
         );
@@ -1722,13 +1731,13 @@ ARU_TEST("graphics.Buffer deferred destruction via TimelineSemaphore") {
     ARU_EXPECT(!window.isVisible());
     ARU_EXPECT(window.nativeSurfaceHandle().isValid());
 
-    // Inner scope guarantees InstanceOwner is destroyed BEFORE ContextOwner.
+    // Inner scope guarantees InstanceHandle is destroyed BEFORE ContextHandle.
     {
         const gfx::InstanceDesc instDesc{
-            .applicationName         = "ArunimestaGraphicsBufferDeferredTests",
-            .validation              = gfx::ValidationMode::Enabled,
-            .requireValidation       = false,
-            .enableSurfaceExtensions = true
+            .application_name          = "ArunimestaGraphicsBufferDeferredTests",
+            .validation                = gfx::ValidationMode::Enabled,
+            .require_validation        = false,
+            .enable_surface_extensions = true
         };
         auto instResult = gfx::createInstance(instDesc);
         ARU_EXPECT(instResult.has_value());
@@ -1736,15 +1745,16 @@ ARU_TEST("graphics.Buffer deferred destruction via TimelineSemaphore") {
             return;
         }
 
-        gfx::InstanceOwner    instOwner = std::move(instResult.value());
-        gfx::handle::Instance inst{*instOwner};
+        auto  inst_owner = std::move(instResult.value());
+        auto& inst       = *inst_owner;
 
         auto surfaceResult = inst.createSurface(window.nativeSurfaceHandle());
         ARU_EXPECT(surfaceResult.has_value());
         if (!surfaceResult.has_value()) {
             return;
         }
-        gfx::handle::Surface surface = surfaceResult.value();
+        auto  surface_owner = std::move(surfaceResult.value());
+        auto& surface       = *surface_owner;
 
         const auto adapterResult = inst.selectBestAdapter(gfx::AdapterPreference::HighPerformance, &surface);
         ARU_EXPECT(adapterResult.has_value());
@@ -1753,30 +1763,32 @@ ARU_TEST("graphics.Buffer deferred destruction via TimelineSemaphore") {
         }
 
         const gfx::DeviceDesc deviceDesc{
-            .adapterIndex                  = adapterResult.value().info().adapterIndex,
-            .enableApi14IfSupported        = true,
-            .requestDedicatedTransferQueue = true,
-            .requestDedicatedComputeQueue  = true
+            .adapter_index                    = adapterResult.value().get().info().adapter_index,
+            .enable_api_14_if_supported       = true,
+            .request_dedicated_transfer_queue = true,
+            .request_dedicated_compute_queue  = true
         };
         auto deviceResult = inst.createDevice(deviceDesc, &surface);
         ARU_EXPECT(deviceResult.has_value());
         if (!deviceResult.has_value()) {
             return;
         }
-        gfx::handle::Device device = deviceResult.value();
+        auto  device_owner = std::move(deviceResult.value());
+        auto& device       = *device_owner;
 
         auto timelineResult = device.createTimelineSemaphore(0u);
         ARU_EXPECT(timelineResult.has_value());
         if (!timelineResult.has_value()) {
             return;
         }
-        gfx::handle::TimelineSemaphore timeline = timelineResult.value();
+        auto  timeline_owner = std::move(timelineResult.value());
+        auto& timeline       = *timeline_owner;
 
         const base::Flags<gfx::BufferUsageFlag> vertexDstUsage = base::Flags<gfx::BufferUsageFlag>{gfx::BufferUsageFlag::Vertex} | gfx::BufferUsageFlag::TransferDst;
         auto                                    bufResult = device.createBuffer(gfx::BufferDesc{
-            .size        = 128u,
-            .usage       = vertexDstUsage,
-            .memoryUsage = gfx::MemoryUsage::GpuOnly
+            .size         = 128u,
+            .usage        = vertexDstUsage,
+            .memory_usage = gfx::MemoryUsage::GpuOnly
         });
         ARU_EXPECT(bufResult.has_value());
         if (!bufResult.has_value()) {
@@ -1796,7 +1808,7 @@ ARU_TEST("graphics.Buffer deferred destruction via TimelineSemaphore") {
         ARU_EXPECT(!device.isBufferAlive(h));
         ARU_EXPECT_EQ(device.bufferCount(), static_cast<size_t>(0u));
         ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(1u));
-        ARU_EXPECT_EQ(device.memoryStats().allocationCount, uint64_t{1u});
+        ARU_EXPECT_EQ(device.memoryStats().allocation_count, uint64_t{1u});
         ARU_EXPECT(!device.destroyBuffer(h));
 
         const auto doubleDefer = device.deferDestroyBuffer(h, timeline, 6u);
@@ -1809,33 +1821,33 @@ ARU_TEST("graphics.Buffer deferred destruction via TimelineSemaphore") {
         ARU_EXPECT(timeline.signal(3u).has_value());
         ARU_EXPECT_EQ(device.collectDeferredDestructions(), static_cast<size_t>(0u));
         ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(1u));
-        ARU_EXPECT_EQ(device.memoryStats().allocationCount, uint64_t{1u});
+        ARU_EXPECT_EQ(device.memoryStats().allocation_count, uint64_t{1u});
 
         // Signal 5 -> retired and freed
         ARU_EXPECT(timeline.signal(5u).has_value());
         ARU_EXPECT_EQ(device.collectDeferredDestructions(), static_cast<size_t>(1u));
         ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(0u));
-        ARU_EXPECT_EQ(device.memoryStats().allocationCount, uint64_t{0u});
+        ARU_EXPECT_EQ(device.memoryStats().allocation_count, uint64_t{0u});
 
         // Edge case: timeline destroyed before collectDeferredDestructions()
         auto ephemeralTimelineResult = device.createTimelineSemaphore(0u);
         auto buf2Result              = device.createBuffer(gfx::BufferDesc{
-            .size        = 64u,
-            .usage       = vertexDstUsage,
-            .memoryUsage = gfx::MemoryUsage::GpuOnly
+            .size         = 64u,
+            .usage        = vertexDstUsage,
+            .memory_usage = gfx::MemoryUsage::GpuOnly
         });
         ARU_EXPECT(ephemeralTimelineResult.has_value());
         ARU_EXPECT(buf2Result.has_value());
         if (ephemeralTimelineResult.has_value() && buf2Result.has_value()) {
-            const uint32_t          ephemeralId = ephemeralTimelineResult.value().id();
-            const gfx::BufferHandle h2          = buf2Result.value();
-            ARU_EXPECT(device.deferDestroyBuffer(h2, ephemeralTimelineResult.value(), 99u).has_value());
-            ARU_EXPECT(device.destroyTimelineSemaphore(ephemeralId));
+            auto                    ephemeral_owner = std::move(ephemeralTimelineResult.value());
+            const gfx::BufferHandle h2              = buf2Result.value();
+            ARU_EXPECT(device.deferDestroyBuffer(h2, *ephemeral_owner, 99u).has_value());
+            ephemeral_owner.reset();
             ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(1u));
-            ARU_EXPECT_EQ(device.memoryStats().allocationCount, uint64_t{1u});
+            ARU_EXPECT_EQ(device.memoryStats().allocation_count, uint64_t{1u});
             ARU_EXPECT_EQ(device.collectDeferredDestructions(), static_cast<size_t>(1u));
             ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(0u));
-            ARU_EXPECT_EQ(device.memoryStats().allocationCount, uint64_t{0u});
+            ARU_EXPECT_EQ(device.memoryStats().allocation_count, uint64_t{0u});
         }
 
         const auto waitIdleResult = device.waitIdle();
@@ -1844,7 +1856,7 @@ ARU_TEST("graphics.Buffer deferred destruction via TimelineSemaphore") {
         std::println(
             "  [info] buffer deferred pending={} allocationCount={} validationErrors={} validationWarnings={}",
             device.pendingDestructionCount(),
-            device.memoryStats().allocationCount,
+            device.memoryStats().allocation_count,
             inst.validationErrorCount(),
             inst.validationWarningCount()
         );
@@ -1878,13 +1890,13 @@ ARU_TEST("graphics.Shader and Pipeline lifecycle") {
     ARU_EXPECT(!window.isVisible());
     ARU_EXPECT(window.nativeSurfaceHandle().isValid());
 
-    // Inner scope guarantees InstanceOwner is destroyed BEFORE ContextOwner.
+    // Inner scope guarantees InstanceHandle is destroyed BEFORE ContextHandle.
     {
         const gfx::InstanceDesc instDesc{
-            .applicationName         = "ArunimestaGraphicsShaderPipelineTests",
-            .validation              = gfx::ValidationMode::Enabled,
-            .requireValidation       = false,
-            .enableSurfaceExtensions = true
+            .application_name          = "ArunimestaGraphicsShaderPipelineTests",
+            .validation                = gfx::ValidationMode::Enabled,
+            .require_validation        = false,
+            .enable_surface_extensions = true
         };
         auto instResult = gfx::createInstance(instDesc);
         ARU_EXPECT(instResult.has_value());
@@ -1892,15 +1904,16 @@ ARU_TEST("graphics.Shader and Pipeline lifecycle") {
             return;
         }
 
-        gfx::InstanceOwner    instOwner = std::move(instResult.value());
-        gfx::handle::Instance inst{*instOwner};
+        auto  inst_owner = std::move(instResult.value());
+        auto& inst       = *inst_owner;
 
         auto surfaceResult = inst.createSurface(window.nativeSurfaceHandle());
         ARU_EXPECT(surfaceResult.has_value());
         if (!surfaceResult.has_value()) {
             return;
         }
-        gfx::handle::Surface surface = surfaceResult.value();
+        auto  surface_owner = std::move(surfaceResult.value());
+        auto& surface       = *surface_owner;
 
         const auto adapterResult = inst.selectBestAdapter(gfx::AdapterPreference::HighPerformance, &surface);
         ARU_EXPECT(adapterResult.has_value());
@@ -1909,31 +1922,32 @@ ARU_TEST("graphics.Shader and Pipeline lifecycle") {
         }
 
         const gfx::DeviceDesc deviceDesc{
-            .adapterIndex                  = adapterResult.value().info().adapterIndex,
-            .enableApi14IfSupported        = true,
-            .requestDedicatedTransferQueue = true,
-            .requestDedicatedComputeQueue  = true
+            .adapter_index                    = adapterResult.value().get().info().adapter_index,
+            .enable_api_14_if_supported       = true,
+            .request_dedicated_transfer_queue = true,
+            .request_dedicated_compute_queue  = true
         };
         auto deviceResult = inst.createDevice(deviceDesc, &surface);
         ARU_EXPECT(deviceResult.has_value());
         if (!deviceResult.has_value()) {
             return;
         }
-        gfx::handle::Device device = deviceResult.value();
+        auto  device_owner = std::move(deviceResult.value());
+        auto& device       = *device_owner;
 
         ARU_EXPECT_EQ(device.shaderCount(), static_cast<size_t>(0u));
         ARU_EXPECT_EQ(device.pipelineCount(), static_cast<size_t>(0u));
         ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(0u));
 
         // Invalid SPIR-V inputs
-        const auto emptyShader = device.createShader(gfx::ShaderDesc{.spirvWords = {}});
+        const auto emptyShader = device.createShader(gfx::ShaderDesc{.spirv_words = {}});
         ARU_EXPECT(!emptyShader.has_value());
         if (!emptyShader.has_value()) {
             ARU_EXPECT_EQ(emptyShader.error().code, base::ErrorCode::InvalidArgument);
         }
 
         constexpr std::array<uint32_t, 1> badMagicWord{0x12345678u};
-        const auto                        badMagicShader = device.createShader(gfx::ShaderDesc{.spirvWords = std::span{badMagicWord}});
+        const auto                        badMagicShader = device.createShader(gfx::ShaderDesc{.spirv_words = std::span{badMagicWord}});
         ARU_EXPECT(!badMagicShader.has_value());
         if (!badMagicShader.has_value()) {
             ARU_EXPECT_EQ(badMagicShader.error().code, base::ErrorCode::InvalidArgument);
@@ -1959,7 +1973,7 @@ ARU_TEST("graphics.Shader and Pipeline lifecycle") {
             return;
         }
 
-        const auto shaderResult = device.createShader(gfx::ShaderDesc{.spirvWords = std::span{spirvWords}});
+        const auto shaderResult = device.createShader(gfx::ShaderDesc{.spirv_words = std::span{spirvWords}});
         ARU_EXPECT(shaderResult.has_value());
         if (!shaderResult.has_value()) {
             return;
@@ -1978,11 +1992,11 @@ ARU_TEST("graphics.Shader and Pipeline lifecycle") {
             }
         };
 
-        // Error path: empty colorAttachmentFormats
+        // Error path: empty color_attachment_formats
         const auto noColorFormats = device.createGraphicsPipeline(gfx::GraphicsPipelineDesc{
-            .vertexStage            = gfx::ShaderStageDesc{.shader = shader, .stage = gfx::ShaderStageFlag::Vertex, .entryPoint = "vsMain"},
-            .fragmentStage          = gfx::ShaderStageDesc{.shader = shader, .stage = gfx::ShaderStageFlag::Fragment, .entryPoint = "fsMain"},
-            .colorAttachmentFormats = {}
+            .vertex_stage             = gfx::ShaderStageDesc{.shader = shader, .stage = gfx::ShaderStageFlag::Vertex, .entry_point = "vsMain"},
+            .fragment_stage           = gfx::ShaderStageDesc{.shader = shader, .stage = gfx::ShaderStageFlag::Fragment, .entry_point = "fsMain"},
+            .color_attachment_formats = {}
         });
         ARU_EXPECT(!noColorFormats.has_value());
         if (!noColorFormats.has_value()) {
@@ -1991,9 +2005,9 @@ ARU_TEST("graphics.Shader and Pipeline lifecycle") {
 
         // Error path: invalid vertex / fragment shader handles
         const auto badVsHandle = device.createGraphicsPipeline(gfx::GraphicsPipelineDesc{
-            .vertexStage            = gfx::ShaderStageDesc{.shader = invalidShader, .stage = gfx::ShaderStageFlag::Vertex, .entryPoint = "vsMain"},
-            .fragmentStage          = gfx::ShaderStageDesc{.shader = shader, .stage = gfx::ShaderStageFlag::Fragment, .entryPoint = "fsMain"},
-            .colorAttachmentFormats = std::span{colorFormats}
+            .vertex_stage             = gfx::ShaderStageDesc{.shader = invalidShader, .stage = gfx::ShaderStageFlag::Vertex, .entry_point = "vsMain"},
+            .fragment_stage           = gfx::ShaderStageDesc{.shader = shader, .stage = gfx::ShaderStageFlag::Fragment, .entry_point = "fsMain"},
+            .color_attachment_formats = std::span{colorFormats}
         });
         ARU_EXPECT(!badVsHandle.has_value());
         if (!badVsHandle.has_value()) {
@@ -2001,9 +2015,9 @@ ARU_TEST("graphics.Shader and Pipeline lifecycle") {
         }
 
         const auto badFsHandle = device.createGraphicsPipeline(gfx::GraphicsPipelineDesc{
-            .vertexStage            = gfx::ShaderStageDesc{.shader = shader, .stage = gfx::ShaderStageFlag::Vertex, .entryPoint = "vsMain"},
-            .fragmentStage          = gfx::ShaderStageDesc{.shader = oobShader, .stage = gfx::ShaderStageFlag::Fragment, .entryPoint = "fsMain"},
-            .colorAttachmentFormats = std::span{colorFormats}
+            .vertex_stage             = gfx::ShaderStageDesc{.shader = shader, .stage = gfx::ShaderStageFlag::Vertex, .entry_point = "vsMain"},
+            .fragment_stage           = gfx::ShaderStageDesc{.shader = oobShader, .stage = gfx::ShaderStageFlag::Fragment, .entry_point = "fsMain"},
+            .color_attachment_formats = std::span{colorFormats}
         });
         ARU_EXPECT(!badFsHandle.has_value());
         if (!badFsHandle.has_value()) {
@@ -2012,9 +2026,9 @@ ARU_TEST("graphics.Shader and Pipeline lifecycle") {
 
         // Error path: stage mismatch
         const auto stageMismatch = device.createGraphicsPipeline(gfx::GraphicsPipelineDesc{
-            .vertexStage            = gfx::ShaderStageDesc{.shader = shader, .stage = gfx::ShaderStageFlag::Fragment, .entryPoint = "vsMain"},
-            .fragmentStage          = gfx::ShaderStageDesc{.shader = shader, .stage = gfx::ShaderStageFlag::Fragment, .entryPoint = "fsMain"},
-            .colorAttachmentFormats = std::span{colorFormats}
+            .vertex_stage             = gfx::ShaderStageDesc{.shader = shader, .stage = gfx::ShaderStageFlag::Fragment, .entry_point = "vsMain"},
+            .fragment_stage           = gfx::ShaderStageDesc{.shader = shader, .stage = gfx::ShaderStageFlag::Fragment, .entry_point = "fsMain"},
+            .color_attachment_formats = std::span{colorFormats}
         });
         ARU_EXPECT(!stageMismatch.has_value());
         if (!stageMismatch.has_value()) {
@@ -2026,10 +2040,10 @@ ARU_TEST("graphics.Shader and Pipeline lifecycle") {
             gfx::PushConstantRange{.stages = gfx::ShaderStageFlag::Vertex, .offset = 0u, .size = 3u}
         };
         const auto unalignedSizeResult = device.createGraphicsPipeline(gfx::GraphicsPipelineDesc{
-            .vertexStage            = gfx::ShaderStageDesc{.shader = shader, .stage = gfx::ShaderStageFlag::Vertex, .entryPoint = "vsMain"},
-            .fragmentStage          = gfx::ShaderStageDesc{.shader = shader, .stage = gfx::ShaderStageFlag::Fragment, .entryPoint = "fsMain"},
-            .colorAttachmentFormats = std::span{colorFormats},
-            .pushConstantRanges     = std::span{unalignedSizePc}
+            .vertex_stage             = gfx::ShaderStageDesc{.shader = shader, .stage = gfx::ShaderStageFlag::Vertex, .entry_point = "vsMain"},
+            .fragment_stage           = gfx::ShaderStageDesc{.shader = shader, .stage = gfx::ShaderStageFlag::Fragment, .entry_point = "fsMain"},
+            .color_attachment_formats = std::span{colorFormats},
+            .push_constant_ranges     = std::span{unalignedSizePc}
         });
         ARU_EXPECT(!unalignedSizeResult.has_value());
         if (!unalignedSizeResult.has_value()) {
@@ -2040,10 +2054,10 @@ ARU_TEST("graphics.Shader and Pipeline lifecycle") {
             gfx::PushConstantRange{.stages = gfx::ShaderStageFlag::Vertex, .offset = 2u, .size = 16u}
         };
         const auto unalignedOffsetResult = device.createGraphicsPipeline(gfx::GraphicsPipelineDesc{
-            .vertexStage            = gfx::ShaderStageDesc{.shader = shader, .stage = gfx::ShaderStageFlag::Vertex, .entryPoint = "vsMain"},
-            .fragmentStage          = gfx::ShaderStageDesc{.shader = shader, .stage = gfx::ShaderStageFlag::Fragment, .entryPoint = "fsMain"},
-            .colorAttachmentFormats = std::span{colorFormats},
-            .pushConstantRanges     = std::span{unalignedOffsetPc}
+            .vertex_stage             = gfx::ShaderStageDesc{.shader = shader, .stage = gfx::ShaderStageFlag::Vertex, .entry_point = "vsMain"},
+            .fragment_stage           = gfx::ShaderStageDesc{.shader = shader, .stage = gfx::ShaderStageFlag::Fragment, .entry_point = "fsMain"},
+            .color_attachment_formats = std::span{colorFormats},
+            .push_constant_ranges     = std::span{unalignedOffsetPc}
         });
         ARU_EXPECT(!unalignedOffsetResult.has_value());
         if (!unalignedOffsetResult.has_value()) {
@@ -2054,10 +2068,10 @@ ARU_TEST("graphics.Shader and Pipeline lifecycle") {
             gfx::PushConstantRange{.stages = gfx::ShaderStageFlag::Vertex, .offset = 0u, .size = 4096u}
         };
         const auto oversizedResult = device.createGraphicsPipeline(gfx::GraphicsPipelineDesc{
-            .vertexStage            = gfx::ShaderStageDesc{.shader = shader, .stage = gfx::ShaderStageFlag::Vertex, .entryPoint = "vsMain"},
-            .fragmentStage          = gfx::ShaderStageDesc{.shader = shader, .stage = gfx::ShaderStageFlag::Fragment, .entryPoint = "fsMain"},
-            .colorAttachmentFormats = std::span{colorFormats},
-            .pushConstantRanges     = std::span{oversizedPc}
+            .vertex_stage             = gfx::ShaderStageDesc{.shader = shader, .stage = gfx::ShaderStageFlag::Vertex, .entry_point = "vsMain"},
+            .fragment_stage           = gfx::ShaderStageDesc{.shader = shader, .stage = gfx::ShaderStageFlag::Fragment, .entry_point = "fsMain"},
+            .color_attachment_formats = std::span{colorFormats},
+            .push_constant_ranges     = std::span{oversizedPc}
         });
         ARU_EXPECT(!oversizedResult.has_value());
         if (!oversizedResult.has_value()) {
@@ -2068,16 +2082,16 @@ ARU_TEST("graphics.Shader and Pipeline lifecycle") {
 
         // Valid pipeline (AlphaBlend + Back cull + push constant range)
         const auto pipelineResult = device.createGraphicsPipeline(gfx::GraphicsPipelineDesc{
-            .vertexStage            = gfx::ShaderStageDesc{.shader = shader, .stage = gfx::ShaderStageFlag::Vertex, .entryPoint = "vsMain"},
-            .fragmentStage          = gfx::ShaderStageDesc{.shader = shader, .stage = gfx::ShaderStageFlag::Fragment, .entryPoint = "fsMain"},
-            .colorAttachmentFormats = std::span{colorFormats},
-            .depthAttachmentFormat  = gfx::Format::Unknown,
-            .pushConstantRanges     = std::span{validPushConstants},
-            .topology               = gfx::PrimitiveTopology::TriangleList,
-            .polygonMode            = gfx::PolygonMode::Fill,
-            .cullMode               = gfx::CullMode::Back,
-            .frontFace              = gfx::FrontFace::CounterClockwise,
-            .blendMode              = gfx::BlendMode::AlphaBlend
+            .vertex_stage             = gfx::ShaderStageDesc{.shader = shader, .stage = gfx::ShaderStageFlag::Vertex, .entry_point = "vsMain"},
+            .fragment_stage           = gfx::ShaderStageDesc{.shader = shader, .stage = gfx::ShaderStageFlag::Fragment, .entry_point = "fsMain"},
+            .color_attachment_formats = std::span{colorFormats},
+            .depth_attachment_format  = gfx::Format::Unknown,
+            .push_constant_ranges     = std::span{validPushConstants},
+            .topology                 = gfx::PrimitiveTopology::TriangleList,
+            .polygon_mode             = gfx::PolygonMode::Fill,
+            .cull_mode                = gfx::CullMode::Back,
+            .front_face               = gfx::FrontFace::CounterClockwise,
+            .blend_mode               = gfx::BlendMode::AlphaBlend
         });
         ARU_EXPECT(pipelineResult.has_value());
         if (!pipelineResult.has_value()) {
@@ -2091,11 +2105,11 @@ ARU_TEST("graphics.Shader and Pipeline lifecycle") {
 
         // Verify depth+stencil attachment format compiles cleanly
         const auto depthPipelineResult = device.createGraphicsPipeline(gfx::GraphicsPipelineDesc{
-            .vertexStage            = gfx::ShaderStageDesc{.shader = shader, .stage = gfx::ShaderStageFlag::Vertex, .entryPoint = "vsMain"},
-            .fragmentStage          = gfx::ShaderStageDesc{.shader = shader, .stage = gfx::ShaderStageFlag::Fragment, .entryPoint = "fsMain"},
-            .colorAttachmentFormats = std::span{colorFormats},
-            .depthAttachmentFormat  = gfx::Format::D24UnormS8Uint,
-            .pushConstantRanges     = std::span{validPushConstants}
+            .vertex_stage             = gfx::ShaderStageDesc{.shader = shader, .stage = gfx::ShaderStageFlag::Vertex, .entry_point = "vsMain"},
+            .fragment_stage           = gfx::ShaderStageDesc{.shader = shader, .stage = gfx::ShaderStageFlag::Fragment, .entry_point = "fsMain"},
+            .color_attachment_formats = std::span{colorFormats},
+            .depth_attachment_format  = gfx::Format::D24UnormS8Uint,
+            .push_constant_ranges     = std::span{validPushConstants}
         });
         ARU_EXPECT(depthPipelineResult.has_value());
         if (depthPipelineResult.has_value()) {
@@ -2118,7 +2132,8 @@ ARU_TEST("graphics.Shader and Pipeline lifecycle") {
             static_cast<void>(device.destroyPipeline(pipeline));
             return;
         }
-        gfx::handle::TimelineSemaphore timeline = timelineResult.value();
+        auto  timeline_owner = std::move(timelineResult.value());
+        auto& timeline       = *timeline_owner;
 
         const auto invalidDefer = device.deferDestroyPipeline(invalidPipeline, timeline, 1u);
         ARU_EXPECT(!invalidDefer.has_value());
@@ -2148,13 +2163,13 @@ ARU_TEST("graphics.Shader and Pipeline lifecycle") {
 
         // Combined deferDestroyBuffer + deferDestroyPipeline active simultaneously
         // Also verifies ABA slot reuse protection on ShaderHandle and PipelineHandle.
-        const auto shader2Result = device.createShader(gfx::ShaderDesc{.spirvWords = std::span{spirvWords}});
+        const auto shader2Result = device.createShader(gfx::ShaderDesc{.spirv_words = std::span{spirvWords}});
         ARU_EXPECT(shader2Result.has_value());
         const base::Flags<gfx::BufferUsageFlag> combinedBufUsage = base::Flags<gfx::BufferUsageFlag>{gfx::BufferUsageFlag::Vertex} | gfx::BufferUsageFlag::TransferDst;
         const auto                              combinedBufResult = device.createBuffer(gfx::BufferDesc{
-            .size        = 128u,
-            .usage       = combinedBufUsage,
-            .memoryUsage = gfx::MemoryUsage::GpuOnly
+            .size         = 128u,
+            .usage        = combinedBufUsage,
+            .memory_usage = gfx::MemoryUsage::GpuOnly
         });
         ARU_EXPECT(combinedBufResult.has_value());
         if (shader2Result.has_value() && combinedBufResult.has_value()) {
@@ -2165,10 +2180,10 @@ ARU_TEST("graphics.Shader and Pipeline lifecycle") {
             ARU_EXPECT(device.isShaderAlive(shader2));
 
             const auto pipeline2Result = device.createGraphicsPipeline(gfx::GraphicsPipelineDesc{
-                .vertexStage            = gfx::ShaderStageDesc{.shader = shader2, .stage = gfx::ShaderStageFlag::Vertex, .entryPoint = "vsMain"},
-                .fragmentStage          = gfx::ShaderStageDesc{.shader = shader2, .stage = gfx::ShaderStageFlag::Fragment, .entryPoint = "fsMain"},
-                .colorAttachmentFormats = std::span{colorFormats},
-                .pushConstantRanges     = std::span{validPushConstants}
+                .vertex_stage             = gfx::ShaderStageDesc{.shader = shader2, .stage = gfx::ShaderStageFlag::Vertex, .entry_point = "vsMain"},
+                .fragment_stage           = gfx::ShaderStageDesc{.shader = shader2, .stage = gfx::ShaderStageFlag::Fragment, .entry_point = "fsMain"},
+                .color_attachment_formats = std::span{colorFormats},
+                .push_constant_ranges     = std::span{validPushConstants}
             });
             ARU_EXPECT(device.destroyShader(shader2));
             ARU_EXPECT(pipeline2Result.has_value());
@@ -2180,17 +2195,17 @@ ARU_TEST("graphics.Shader and Pipeline lifecycle") {
                 ARU_EXPECT_EQ(device.bufferCount(), static_cast<size_t>(0u));
                 ARU_EXPECT_EQ(device.pipelineCount(), static_cast<size_t>(0u));
                 ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(2u));
-                ARU_EXPECT_EQ(device.memoryStats().allocationCount, uint64_t{1u});
+                ARU_EXPECT_EQ(device.memoryStats().allocation_count, uint64_t{1u});
 
                 ARU_EXPECT(timeline.signal(10u).has_value());
                 ARU_EXPECT_EQ(device.collectDeferredDestructions(), static_cast<size_t>(1u));
                 ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(1u));
-                ARU_EXPECT_EQ(device.memoryStats().allocationCount, uint64_t{0u});
+                ARU_EXPECT_EQ(device.memoryStats().allocation_count, uint64_t{0u});
 
                 ARU_EXPECT(timeline.signal(12u).has_value());
                 ARU_EXPECT_EQ(device.collectDeferredDestructions(), static_cast<size_t>(1u));
                 ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(0u));
-                ARU_EXPECT_EQ(device.memoryStats().allocationCount, uint64_t{0u});
+                ARU_EXPECT_EQ(device.memoryStats().allocation_count, uint64_t{0u});
             }
             else {
                 static_cast<void>(device.destroyBuffer(combinedBufResult.value()));
@@ -2210,14 +2225,14 @@ ARU_TEST("graphics.Shader and Pipeline lifecycle") {
         ARU_EXPECT_EQ(device.pipelineCount(), static_cast<size_t>(0u));
         ARU_EXPECT_EQ(device.bufferCount(), static_cast<size_t>(0u));
         ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(0u));
-        ARU_EXPECT_EQ(device.memoryStats().allocationCount, uint64_t{0u});
+        ARU_EXPECT_EQ(device.memoryStats().allocation_count, uint64_t{0u});
 
         std::println(
             "  [info] shader/pipeline lifecycle shaders={} pipelines={} pending={} allocations={} validationErrors={} validationWarnings={}",
             device.shaderCount(),
             device.pipelineCount(),
             device.pendingDestructionCount(),
-            device.memoryStats().allocationCount,
+            device.memoryStats().allocation_count,
             inst.validationErrorCount(),
             inst.validationWarningCount()
         );
@@ -2253,13 +2268,13 @@ ARU_TEST("graphics.First Triangle draw and indexed draw") {
     ARU_EXPECT(!window.isVisible());
     ARU_EXPECT(window.nativeSurfaceHandle().isValid());
 
-    // Inner scope guarantees InstanceOwner is destroyed BEFORE ContextOwner.
+    // Inner scope guarantees InstanceHandle is destroyed BEFORE ContextHandle.
     {
         const gfx::InstanceDesc instDesc{
-            .applicationName         = "ArunimestaGraphicsFirstTriangleTests",
-            .validation              = gfx::ValidationMode::Enabled,
-            .requireValidation       = false,
-            .enableSurfaceExtensions = true
+            .application_name          = "ArunimestaGraphicsFirstTriangleTests",
+            .validation                = gfx::ValidationMode::Enabled,
+            .require_validation        = false,
+            .enable_surface_extensions = true
         };
         auto instResult = gfx::createInstance(instDesc);
         ARU_EXPECT(instResult.has_value());
@@ -2267,15 +2282,16 @@ ARU_TEST("graphics.First Triangle draw and indexed draw") {
             return;
         }
 
-        gfx::InstanceOwner    instOwner = std::move(instResult.value());
-        gfx::handle::Instance inst{*instOwner};
+        auto  inst_owner = std::move(instResult.value());
+        auto& inst       = *inst_owner;
 
         auto surfaceResult = inst.createSurface(window.nativeSurfaceHandle());
         ARU_EXPECT(surfaceResult.has_value());
         if (!surfaceResult.has_value()) {
             return;
         }
-        gfx::handle::Surface surface = surfaceResult.value();
+        auto  surface_owner = std::move(surfaceResult.value());
+        auto& surface       = *surface_owner;
 
         const auto adapterResult = inst.selectBestAdapter(gfx::AdapterPreference::HighPerformance, &surface);
         ARU_EXPECT(adapterResult.has_value());
@@ -2284,17 +2300,18 @@ ARU_TEST("graphics.First Triangle draw and indexed draw") {
         }
 
         const gfx::DeviceDesc deviceDesc{
-            .adapterIndex                  = adapterResult.value().info().adapterIndex,
-            .enableApi14IfSupported        = true,
-            .requestDedicatedTransferQueue = true,
-            .requestDedicatedComputeQueue  = true
+            .adapter_index                    = adapterResult.value().get().info().adapter_index,
+            .enable_api_14_if_supported       = true,
+            .request_dedicated_transfer_queue = true,
+            .request_dedicated_compute_queue  = true
         };
         auto deviceResult = inst.createDevice(deviceDesc, &surface);
         ARU_EXPECT(deviceResult.has_value());
         if (!deviceResult.has_value()) {
             return;
         }
-        gfx::handle::Device device = deviceResult.value();
+        auto  device_owner = std::move(deviceResult.value());
+        auto& device       = *device_owner;
 
         auto gfxQueueResult     = device.graphicsQueue();
         auto presentQueueResult = device.presentQueue();
@@ -2303,19 +2320,20 @@ ARU_TEST("graphics.First Triangle draw and indexed draw") {
         if (!gfxQueueResult.has_value() || !presentQueueResult.has_value()) {
             return;
         }
-        gfx::handle::Queue graphicsQueue = gfxQueueResult.value();
-        gfx::handle::Queue presentQueue  = presentQueueResult.value();
+        const gfx::Queue& graphicsQueue = gfxQueueResult.value().get();
+        const gfx::Queue& presentQueue  = presentQueueResult.value().get();
 
         gfx::SwapchainDesc swapchainDesc{
-            .desiredExtent        = gfx::Extent2D{640u, 360u},
-            .preferredPresentMode = gfx::PresentMode::Fifo
+            .desired_extent         = gfx::Extent2D{640u, 360u},
+            .preferred_present_mode = gfx::PresentMode::Fifo
         };
         auto swapchainResult = device.createSwapchain(surface, swapchainDesc);
         ARU_EXPECT(swapchainResult.has_value());
         if (!swapchainResult.has_value()) {
             return;
         }
-        gfx::handle::Swapchain swapchain = swapchainResult.value();
+        auto  swapchain_owner = std::move(swapchainResult.value());
+        auto& swapchain       = *swapchain_owner;
 
         const std::vector<uint32_t> spirvWords = loadTriangleSpirv();
         ARU_EXPECT(!spirvWords.empty());
@@ -2323,7 +2341,7 @@ ARU_TEST("graphics.First Triangle draw and indexed draw") {
             return;
         }
 
-        const auto shaderResult = device.createShader(gfx::ShaderDesc{.spirvWords = std::span{spirvWords}});
+        const auto shaderResult = device.createShader(gfx::ShaderDesc{.spirv_words = std::span{spirvWords}});
         ARU_EXPECT(shaderResult.has_value());
         if (!shaderResult.has_value()) {
             return;
@@ -2339,16 +2357,16 @@ ARU_TEST("graphics.First Triangle draw and indexed draw") {
             }
         };
         const auto pipelineResult = device.createGraphicsPipeline(gfx::GraphicsPipelineDesc{
-            .vertexStage            = gfx::ShaderStageDesc{.shader = shader, .stage = gfx::ShaderStageFlag::Vertex, .entryPoint = "vsMain"},
-            .fragmentStage          = gfx::ShaderStageDesc{.shader = shader, .stage = gfx::ShaderStageFlag::Fragment, .entryPoint = "fsMain"},
-            .colorAttachmentFormats = std::span{colorFormats},
-            .depthAttachmentFormat  = gfx::Format::Unknown,
-            .pushConstantRanges     = std::span{pushConstants},
-            .topology               = gfx::PrimitiveTopology::TriangleList,
-            .polygonMode            = gfx::PolygonMode::Fill,
-            .cullMode               = gfx::CullMode::None,
-            .frontFace              = gfx::FrontFace::CounterClockwise,
-            .blendMode              = gfx::BlendMode::Opaque
+            .vertex_stage             = gfx::ShaderStageDesc{.shader = shader, .stage = gfx::ShaderStageFlag::Vertex, .entry_point = "vsMain"},
+            .fragment_stage           = gfx::ShaderStageDesc{.shader = shader, .stage = gfx::ShaderStageFlag::Fragment, .entry_point = "fsMain"},
+            .color_attachment_formats = std::span{colorFormats},
+            .depth_attachment_format  = gfx::Format::Unknown,
+            .push_constant_ranges     = std::span{pushConstants},
+            .topology                 = gfx::PrimitiveTopology::TriangleList,
+            .polygon_mode             = gfx::PolygonMode::Fill,
+            .cull_mode                = gfx::CullMode::None,
+            .front_face               = gfx::FrontFace::CounterClockwise,
+            .blend_mode               = gfx::BlendMode::Opaque
         });
         ARU_EXPECT(device.destroyShader(shader));
         ARU_EXPECT_EQ(device.shaderCount(), static_cast<size_t>(0u));
@@ -2368,15 +2386,15 @@ ARU_TEST("graphics.First Triangle draw and indexed draw") {
 
         const base::Flags<gfx::BufferUsageFlag> vbUsage = base::Flags<gfx::BufferUsageFlag>{gfx::BufferUsageFlag::Vertex} | gfx::BufferUsageFlag::TransferDst | gfx::BufferUsageFlag::DeviceAddress;
         const auto                              vbResult = device.createBuffer(gfx::BufferDesc{
-            .size        = sizeof(vertices),
-            .usage       = vbUsage,
-            .memoryUsage = gfx::MemoryUsage::GpuOnly
+            .size         = sizeof(vertices),
+            .usage        = vbUsage,
+            .memory_usage = gfx::MemoryUsage::GpuOnly
         });
         const base::Flags<gfx::BufferUsageFlag> ibUsage = base::Flags<gfx::BufferUsageFlag>{gfx::BufferUsageFlag::Index} | gfx::BufferUsageFlag::TransferDst;
         const auto                              ibResult = device.createBuffer(gfx::BufferDesc{
-            .size        = sizeof(indices),
-            .usage       = ibUsage,
-            .memoryUsage = gfx::MemoryUsage::GpuOnly
+            .size         = sizeof(indices),
+            .usage        = ibUsage,
+            .memory_usage = gfx::MemoryUsage::GpuOnly
         });
         ARU_EXPECT(vbResult.has_value());
         ARU_EXPECT(ibResult.has_value());
@@ -2398,7 +2416,7 @@ ARU_TEST("graphics.First Triangle draw and indexed draw") {
 
         const auto vbInfo = device.bufferInfo(vertexBuffer);
         ARU_EXPECT(vbInfo.has_value());
-        const uint64_t vbAddress = vbInfo.has_value() ? vbInfo.value().deviceAddress : 0u;
+        const uint64_t vbAddress = vbInfo.has_value() ? vbInfo.value().device_address : 0u;
         ARU_EXPECT(vbAddress != uint64_t{0u});
 
         auto timelineResult = device.createTimelineSemaphore(0u);
@@ -2409,11 +2427,12 @@ ARU_TEST("graphics.First Triangle draw and indexed draw") {
             static_cast<void>(device.destroyPipeline(pipeline));
             return;
         }
-        gfx::handle::TimelineSemaphore frameTimeline = timelineResult.value();
+        auto  timeline_owner = std::move(timelineResult.value());
+        auto& frameTimeline  = *timeline_owner;
 
-        std::vector<gfx::handle::CommandPool>     commandPools{};
-        std::vector<gfx::handle::CommandBuffer>   commandBuffers{};
-        std::vector<gfx::handle::BinarySemaphore> acquireSemaphores{};
+        std::vector<gfx::CommandPoolHandle>     commandPools{};
+        std::vector<gfx::CommandBufferHandle>   commandBuffers{};
+        std::vector<gfx::BinarySemaphoreHandle> acquireSemaphores{};
         commandPools.reserve(maxFramesInFlight);
         commandBuffers.reserve(maxFramesInFlight);
         acquireSemaphores.reserve(maxFramesInFlight);
@@ -2427,9 +2446,9 @@ ARU_TEST("graphics.First Triangle draw and indexed draw") {
                 static_cast<void>(device.destroyPipeline(pipeline));
                 return;
             }
-            commandPools.push_back(poolResult.value());
+            commandPools.push_back(std::move(poolResult.value()));
 
-            auto cmdResult = commandPools.back().allocateCommandBuffer();
+            auto cmdResult = commandPools.back()->allocateCommandBuffer();
             ARU_EXPECT(cmdResult.has_value());
             if (!cmdResult.has_value()) {
                 static_cast<void>(device.destroyBuffer(indexBuffer));
@@ -2437,7 +2456,7 @@ ARU_TEST("graphics.First Triangle draw and indexed draw") {
                 static_cast<void>(device.destroyPipeline(pipeline));
                 return;
             }
-            commandBuffers.push_back(cmdResult.value());
+            commandBuffers.push_back(std::move(cmdResult.value()));
 
             auto semResult = device.createBinarySemaphore();
             ARU_EXPECT(semResult.has_value());
@@ -2447,7 +2466,7 @@ ARU_TEST("graphics.First Triangle draw and indexed draw") {
                 static_cast<void>(device.destroyPipeline(pipeline));
                 return;
             }
-            acquireSemaphores.push_back(semResult.value());
+            acquireSemaphores.push_back(std::move(semResult.value()));
         }
 
         std::array<uint64_t, maxFramesInFlight> slotTimelineValues{0u, 0u};
@@ -2468,7 +2487,7 @@ ARU_TEST("graphics.First Triangle draw and indexed draw") {
                     }
                 }
 
-                auto acquireResult = swapchain.acquireNextImage(acquireSemaphores[slot]);
+                auto acquireResult = swapchain.acquireNextImage(*acquireSemaphores[slot]);
                 ARU_EXPECT(acquireResult.has_value());
                 if (!acquireResult.has_value()) {
                     return false;
@@ -2488,34 +2507,34 @@ ARU_TEST("graphics.First Triangle draw and indexed draw") {
                     continue;
                 }
 
-                auto renderFinishedResult = swapchain.renderFinishedSemaphore(acquired.imageIndex);
+                auto renderFinishedResult = swapchain.renderFinishedSemaphore(acquired.image_index);
                 ARU_EXPECT(renderFinishedResult.has_value());
                 if (!renderFinishedResult.has_value()) {
                     return false;
                 }
-                gfx::handle::BinarySemaphore renderFinished = renderFinishedResult.value();
+                const gfx::BinarySemaphore& renderFinished = renderFinishedResult.value().get();
 
-                ARU_EXPECT(commandPools[slot].reset().has_value());
-                const gfx::handle::CommandBuffer& cmd = commandBuffers[slot];
+                ARU_EXPECT(commandPools[slot]->reset().has_value());
+                const gfx::CommandBuffer& cmd = *commandBuffers[slot];
                 ARU_EXPECT(cmd.begin(gfx::CommandBufferUsageFlag::OneTimeSubmit).has_value());
-                ARU_EXPECT(cmd.transitionSwapchainImage(swapchain, acquired.imageIndex, gfx::ImageLayout::Undefined, gfx::ImageLayout::ColorAttachment).has_value());
+                ARU_EXPECT(cmd.transitionSwapchainImage(swapchain, acquired.image_index, gfx::ImageLayout::Undefined, gfx::ImageLayout::ColorAttachment).has_value());
 
                 const gfx::ColorAttachmentDesc colorAttachment{
-                    .loadOp     = gfx::LoadOp::Clear,
-                    .storeOp    = gfx::StoreOp::Store,
-                    .clearColor = gfx::ClearColor{0.08f, 0.12f, 0.20f, 1.0f}
+                    .load_op     = gfx::LoadOp::Clear,
+                    .store_op    = gfx::StoreOp::Store,
+                    .clear_color = gfx::ClearColor{0.08f, 0.12f, 0.20f, 1.0f}
                 };
-                ARU_EXPECT(cmd.beginSwapchainRendering(swapchain, acquired.imageIndex, colorAttachment).has_value());
+                ARU_EXPECT(cmd.beginSwapchainRendering(swapchain, acquired.image_index, colorAttachment).has_value());
 
                 const gfx::Extent2D extent      = swapchain.extent();
                 const float         aspectRatio = (extent.height > 0u) ? (static_cast<float>(extent.width) / static_cast<float>(extent.height)) : 1.0f;
                 cmd.setViewport(gfx::Viewport{
-                    .x        = 0.0f,
-                    .y        = 0.0f,
-                    .width    = static_cast<float>(extent.width),
-                    .height   = static_cast<float>(extent.height),
-                    .minDepth = 0.0f,
-                    .maxDepth = 1.0f
+                    .x         = 0.0f,
+                    .y         = 0.0f,
+                    .width     = static_cast<float>(extent.width),
+                    .height    = static_cast<float>(extent.height),
+                    .min_depth = 0.0f,
+                    .max_depth = 1.0f
                 });
                 cmd.setScissor(gfx::Rect2D{
                     .x      = 0,
@@ -2613,47 +2632,47 @@ ARU_TEST("graphics.First Triangle draw and indexed draw") {
                 }
 
                 cmd.endRendering();
-                ARU_EXPECT(cmd.transitionSwapchainImage(swapchain, acquired.imageIndex, gfx::ImageLayout::ColorAttachment, gfx::ImageLayout::PresentSrc).has_value());
+                ARU_EXPECT(cmd.transitionSwapchainImage(swapchain, acquired.image_index, gfx::ImageLayout::ColorAttachment, gfx::ImageLayout::PresentSrc).has_value());
                 ARU_EXPECT(cmd.end().has_value());
 
-                const uint64_t                                  signalValue = nextTimelineValue;
-                const std::array<gfx::handle::CommandBuffer, 1> cmdSpan{cmd};
-                const std::array<gfx::BinarySemaphoreOp, 1>     waitBinary{
+                const uint64_t                                 signalValue = nextTimelineValue;
+                const std::array<const gfx::CommandBuffer*, 1> cmdSpan{&cmd};
+                const std::array<gfx::BinarySemaphoreOp, 1>    waitBinary{
                     gfx::BinarySemaphoreOp{
-                        .semaphore = acquireSemaphores[slot],
+                        .semaphore = acquireSemaphores[slot].get(),
                         .stage     = gfx::PipelineStageFlag::ColorAttachmentOutput
                     }
                 };
                 const std::array<gfx::BinarySemaphoreOp, 1> signalBinary{
                     gfx::BinarySemaphoreOp{
-                        .semaphore = renderFinished,
+                        .semaphore = &renderFinished,
                         .stage     = gfx::PipelineStageFlag::AllCommands
                     }
                 };
                 const std::array<gfx::TimelineSemaphoreOp, 1> signalTimeline{
                     gfx::TimelineSemaphoreOp{
-                        .semaphore = frameTimeline,
+                        .semaphore = &frameTimeline,
                         .value     = signalValue,
                         .stage     = gfx::PipelineStageFlag::AllCommands
                     }
                 };
 
                 const auto submitResult = graphicsQueue.submit(gfx::QueueSubmitDesc{
-                    .commandBuffers           = std::span{cmdSpan},
-                    .waitBinarySemaphores     = std::span{waitBinary},
-                    .signalBinarySemaphores   = std::span{signalBinary},
-                    .signalTimelineSemaphores = std::span{signalTimeline}
+                    .command_buffers            = std::span{cmdSpan},
+                    .wait_binary_semaphores     = std::span{waitBinary},
+                    .signal_binary_semaphores   = std::span{signalBinary},
+                    .signal_timeline_semaphores = std::span{signalTimeline}
                 });
                 ARU_EXPECT(submitResult.has_value());
                 if (!submitResult.has_value()) {
                     return false;
                 }
 
-                const std::array<gfx::handle::BinarySemaphore, 1> presentWaits{renderFinished};
-                const auto                                        presentResult = presentQueue.present(gfx::QueuePresentDesc{
-                    .swapchain      = &swapchain,
-                    .imageIndex     = acquired.imageIndex,
-                    .waitSemaphores = std::span{presentWaits}
+                const std::array<const gfx::BinarySemaphore*, 1> presentWaits{&renderFinished};
+                const auto                                       presentResult = presentQueue.present(gfx::QueuePresentDesc{
+                    .swapchain       = &swapchain,
+                    .image_index     = acquired.image_index,
+                    .wait_semaphores = std::span{presentWaits}
                 });
                 ARU_EXPECT(presentResult.has_value());
                 if (!presentResult.has_value()) {
@@ -2684,7 +2703,7 @@ ARU_TEST("graphics.First Triangle draw and indexed draw") {
         ARU_EXPECT(device.destroyBuffer(vertexBuffer));
 
         const gfx::MemoryStats stats = device.memoryStats();
-        ARU_EXPECT_EQ(stats.allocationCount, uint64_t{0u});
+        ARU_EXPECT_EQ(stats.allocation_count, uint64_t{0u});
         ARU_EXPECT_EQ(device.pipelineCount(), static_cast<size_t>(0u));
         ARU_EXPECT_EQ(device.shaderCount(), static_cast<size_t>(0u));
         ARU_EXPECT_EQ(device.bufferCount(), static_cast<size_t>(0u));
@@ -2694,7 +2713,7 @@ ARU_TEST("graphics.First Triangle draw and indexed draw") {
             "  [info] first triangle frames={} vbAddr=0x{:X} allocations={} pipelines={} shaders={} buffers={} pending={} validationErrors={} validationWarnings={}",
             nextTimelineValue - 1u,
             vbAddress,
-            stats.allocationCount,
+            stats.allocation_count,
             device.pipelineCount(),
             device.shaderCount(),
             device.bufferCount(),
@@ -2732,13 +2751,13 @@ ARU_TEST("graphics.Image, Sampler, and Bindless Offscreen Rendering") {
     ARU_EXPECT(!window.isVisible());
     ARU_EXPECT(window.nativeSurfaceHandle().isValid());
 
-    // Inner scope guarantees InstanceOwner is destroyed BEFORE ContextOwner.
+    // Inner scope guarantees InstanceHandle is destroyed BEFORE ContextHandle.
     {
         const gfx::InstanceDesc instDesc{
-            .applicationName         = "ArunimestaGraphicsBindlessTests",
-            .validation              = gfx::ValidationMode::Enabled,
-            .requireValidation       = false,
-            .enableSurfaceExtensions = true
+            .application_name          = "ArunimestaGraphicsBindlessTests",
+            .validation                = gfx::ValidationMode::Enabled,
+            .require_validation        = false,
+            .enable_surface_extensions = true
         };
         auto instResult = gfx::createInstance(instDesc);
         ARU_EXPECT(instResult.has_value());
@@ -2746,15 +2765,16 @@ ARU_TEST("graphics.Image, Sampler, and Bindless Offscreen Rendering") {
             return;
         }
 
-        gfx::InstanceOwner    instOwner = std::move(instResult.value());
-        gfx::handle::Instance inst{*instOwner};
+        auto  inst_owner = std::move(instResult.value());
+        auto& inst       = *inst_owner;
 
         auto surfaceResult = inst.createSurface(window.nativeSurfaceHandle());
         ARU_EXPECT(surfaceResult.has_value());
         if (!surfaceResult.has_value()) {
             return;
         }
-        gfx::handle::Surface surface = surfaceResult.value();
+        auto  surface_owner = std::move(surfaceResult.value());
+        auto& surface       = *surface_owner;
 
         const auto adapterResult = inst.selectBestAdapter(gfx::AdapterPreference::HighPerformance, &surface);
         ARU_EXPECT(adapterResult.has_value());
@@ -2763,17 +2783,18 @@ ARU_TEST("graphics.Image, Sampler, and Bindless Offscreen Rendering") {
         }
 
         const gfx::DeviceDesc deviceDesc{
-            .adapterIndex                  = adapterResult.value().info().adapterIndex,
-            .enableApi14IfSupported        = true,
-            .requestDedicatedTransferQueue = true,
-            .requestDedicatedComputeQueue  = true
+            .adapter_index                    = adapterResult.value().get().info().adapter_index,
+            .enable_api_14_if_supported       = true,
+            .request_dedicated_transfer_queue = true,
+            .request_dedicated_compute_queue  = true
         };
         auto deviceResult = inst.createDevice(deviceDesc, &surface);
         ARU_EXPECT(deviceResult.has_value());
         if (!deviceResult.has_value()) {
             return;
         }
-        gfx::handle::Device device = deviceResult.value();
+        auto  device_owner = std::move(deviceResult.value());
+        auto& device       = *device_owner;
 
         // Invalid ImageDesc validation checks
         const base::Flags<gfx::ImageUsageFlag> sampledDstUsage =
@@ -2849,7 +2870,7 @@ ARU_TEST("graphics.Image, Sampler, and Bindless Offscreen Rendering") {
         if (infoResult.has_value()) {
             ARU_EXPECT_EQ(infoResult.value().extent, (gfx::Extent2D{4u, 4u}));
             ARU_EXPECT_EQ(infoResult.value().format, gfx::Format::R8G8B8A8Unorm);
-            ARU_EXPECT_EQ(infoResult.value().bytesPerPixel, 4u);
+            ARU_EXPECT_EQ(infoResult.value().bytes_per_pixel, 4u);
         }
 
         // uploadImageData validation & valid upload
@@ -2878,16 +2899,16 @@ ARU_TEST("graphics.Image, Sampler, and Bindless Offscreen Rendering") {
 
         // Samplers (Nearest & Linear)
         const auto nearestResult = device.createSampler(gfx::SamplerDesc{
-            .minFilter = gfx::FilterMode::Nearest,
-            .magFilter = gfx::FilterMode::Nearest,
-            .addressU  = gfx::AddressMode::ClampToEdge,
-            .addressV  = gfx::AddressMode::ClampToEdge
+            .min_filter = gfx::FilterMode::Nearest,
+            .mag_filter = gfx::FilterMode::Nearest,
+            .address_u  = gfx::AddressMode::ClampToEdge,
+            .address_v  = gfx::AddressMode::ClampToEdge
         });
         const auto linearResult = device.createSampler(gfx::SamplerDesc{
-            .minFilter = gfx::FilterMode::Linear,
-            .magFilter = gfx::FilterMode::Linear,
-            .addressU  = gfx::AddressMode::ClampToEdge,
-            .addressV  = gfx::AddressMode::ClampToEdge
+            .min_filter = gfx::FilterMode::Linear,
+            .mag_filter = gfx::FilterMode::Linear,
+            .address_u  = gfx::AddressMode::ClampToEdge,
+            .address_v  = gfx::AddressMode::ClampToEdge
         });
         ARU_EXPECT(nearestResult.has_value());
         ARU_EXPECT(linearResult.has_value());
@@ -2934,11 +2955,11 @@ ARU_TEST("graphics.Image, Sampler, and Bindless Offscreen Rendering") {
         }
         const uint32_t slot1 = slot1Result.value();
         ARU_EXPECT(slot1 >= 1u);
-        ARU_EXPECT(slot1 != gfx::invalidBindlessIndex);
+        ARU_EXPECT(slot1 != gfx::invalid_bindless_index);
         ARU_EXPECT_EQ(device.bindlessTextureCount(), static_cast<size_t>(1u));
 
         ARU_EXPECT(!device.unregisterBindlessTexture(0u));
-        ARU_EXPECT(!device.unregisterBindlessTexture(gfx::maxBindlessTextures + 10u));
+        ARU_EXPECT(!device.unregisterBindlessTexture(gfx::max_bindless_textures + 10u));
         ARU_EXPECT(device.unregisterBindlessTexture(slot1));
         ARU_EXPECT_EQ(device.bindlessTextureCount(), static_cast<size_t>(0u));
         ARU_EXPECT(!device.unregisterBindlessTexture(slot1));
@@ -2961,7 +2982,8 @@ ARU_TEST("graphics.Image, Sampler, and Bindless Offscreen Rendering") {
             static_cast<void>(device.destroyImage(testImg));
             return;
         }
-        gfx::handle::TimelineSemaphore deferTimeline = deferTimelineResult.value();
+        auto  defer_timeline_owner = std::move(deferTimelineResult.value());
+        auto& deferTimeline        = *defer_timeline_owner;
 
         ARU_EXPECT(device.deferDestroyImage(testImg, deferTimeline, 4u).has_value());
         ARU_EXPECT(!device.isImageAlive(testImg));
@@ -2991,12 +3013,12 @@ ARU_TEST("graphics.Image, Sampler, and Bindless Offscreen Rendering") {
             static_cast<void>(device.destroySampler(linearSampler));
             return;
         }
-        gfx::handle::Queue graphicsQueue = gfxQueueResult.value();
-        gfx::handle::Queue presentQueue  = presentQueueResult.value();
+        const gfx::Queue& graphicsQueue = gfxQueueResult.value().get();
+        const gfx::Queue& presentQueue  = presentQueueResult.value().get();
 
         gfx::SwapchainDesc swapchainDesc{
-            .desiredExtent        = gfx::Extent2D{640u, 360u},
-            .preferredPresentMode = gfx::PresentMode::Fifo
+            .desired_extent         = gfx::Extent2D{640u, 360u},
+            .preferred_present_mode = gfx::PresentMode::Fifo
         };
         auto swapchainResult = device.createSwapchain(surface, swapchainDesc);
         ARU_EXPECT(swapchainResult.has_value());
@@ -3004,7 +3026,8 @@ ARU_TEST("graphics.Image, Sampler, and Bindless Offscreen Rendering") {
             static_cast<void>(device.destroySampler(linearSampler));
             return;
         }
-        gfx::handle::Swapchain swapchain = swapchainResult.value();
+        auto  swapchain_owner = std::move(swapchainResult.value());
+        auto& swapchain       = *swapchain_owner;
 
         const base::Flags<gfx::ImageUsageFlag> offscreenUsage =
             base::Flags<gfx::ImageUsageFlag>{gfx::ImageUsageFlag::ColorAttachment} | gfx::ImageUsageFlag::Sampled;
@@ -3041,8 +3064,8 @@ ARU_TEST("graphics.Image, Sampler, and Bindless Offscreen Rendering") {
             return;
         }
 
-        const auto triShaderResult = device.createShader(gfx::ShaderDesc{.spirvWords = std::span{triSpirv}});
-        const auto uiShaderResult  = device.createShader(gfx::ShaderDesc{.spirvWords = std::span{uiSpirv}});
+        const auto triShaderResult = device.createShader(gfx::ShaderDesc{.spirv_words = std::span{triSpirv}});
+        const auto uiShaderResult  = device.createShader(gfx::ShaderDesc{.spirv_words = std::span{uiSpirv}});
         ARU_EXPECT(triShaderResult.has_value());
         ARU_EXPECT(uiShaderResult.has_value());
         if (!triShaderResult.has_value() || !uiShaderResult.has_value()) {
@@ -3067,17 +3090,17 @@ ARU_TEST("graphics.Image, Sampler, and Bindless Offscreen Rendering") {
             }
         };
         const auto triPipeResult = device.createGraphicsPipeline(gfx::GraphicsPipelineDesc{
-            .vertexStage            = gfx::ShaderStageDesc{.shader = triShaderResult.value(), .stage = gfx::ShaderStageFlag::Vertex, .entryPoint = "vsMain"},
-            .fragmentStage          = gfx::ShaderStageDesc{.shader = triShaderResult.value(), .stage = gfx::ShaderStageFlag::Fragment, .entryPoint = "fsMain"},
-            .colorAttachmentFormats = std::span{offscreenFormats},
-            .depthAttachmentFormat  = gfx::Format::Unknown,
-            .pushConstantRanges     = std::span{triPcRanges},
-            .topology               = gfx::PrimitiveTopology::TriangleList,
-            .polygonMode            = gfx::PolygonMode::Fill,
-            .cullMode               = gfx::CullMode::None,
-            .frontFace              = gfx::FrontFace::CounterClockwise,
-            .blendMode              = gfx::BlendMode::Opaque,
-            .useBindlessTextures    = false
+            .vertex_stage             = gfx::ShaderStageDesc{.shader = triShaderResult.value(), .stage = gfx::ShaderStageFlag::Vertex, .entry_point = "vsMain"},
+            .fragment_stage           = gfx::ShaderStageDesc{.shader = triShaderResult.value(), .stage = gfx::ShaderStageFlag::Fragment, .entry_point = "fsMain"},
+            .color_attachment_formats = std::span{offscreenFormats},
+            .depth_attachment_format  = gfx::Format::Unknown,
+            .push_constant_ranges     = std::span{triPcRanges},
+            .topology                 = gfx::PrimitiveTopology::TriangleList,
+            .polygon_mode             = gfx::PolygonMode::Fill,
+            .cull_mode                = gfx::CullMode::None,
+            .front_face               = gfx::FrontFace::CounterClockwise,
+            .blend_mode               = gfx::BlendMode::Opaque,
+            .use_bindless_textures    = false
         });
 
         const std::array<gfx::Format, 1>            swapchainFormats{swapchain.format()};
@@ -3089,17 +3112,17 @@ ARU_TEST("graphics.Image, Sampler, and Bindless Offscreen Rendering") {
             }
         };
         const auto uiPipeResult = device.createGraphicsPipeline(gfx::GraphicsPipelineDesc{
-            .vertexStage            = gfx::ShaderStageDesc{.shader = uiShaderResult.value(), .stage = gfx::ShaderStageFlag::Vertex, .entryPoint = "vsMain"},
-            .fragmentStage          = gfx::ShaderStageDesc{.shader = uiShaderResult.value(), .stage = gfx::ShaderStageFlag::Fragment, .entryPoint = "fsMain"},
-            .colorAttachmentFormats = std::span{swapchainFormats},
-            .depthAttachmentFormat  = gfx::Format::Unknown,
-            .pushConstantRanges     = std::span{uiPcRanges},
-            .topology               = gfx::PrimitiveTopology::TriangleList,
-            .polygonMode            = gfx::PolygonMode::Fill,
-            .cullMode               = gfx::CullMode::None,
-            .frontFace              = gfx::FrontFace::CounterClockwise,
-            .blendMode              = gfx::BlendMode::AlphaBlend,
-            .useBindlessTextures    = true
+            .vertex_stage             = gfx::ShaderStageDesc{.shader = uiShaderResult.value(), .stage = gfx::ShaderStageFlag::Vertex, .entry_point = "vsMain"},
+            .fragment_stage           = gfx::ShaderStageDesc{.shader = uiShaderResult.value(), .stage = gfx::ShaderStageFlag::Fragment, .entry_point = "fsMain"},
+            .color_attachment_formats = std::span{swapchainFormats},
+            .depth_attachment_format  = gfx::Format::Unknown,
+            .push_constant_ranges     = std::span{uiPcRanges},
+            .topology                 = gfx::PrimitiveTopology::TriangleList,
+            .polygon_mode             = gfx::PolygonMode::Fill,
+            .cull_mode                = gfx::CullMode::None,
+            .front_face               = gfx::FrontFace::CounterClockwise,
+            .blend_mode               = gfx::BlendMode::AlphaBlend,
+            .use_bindless_textures    = true
         });
 
         // Destroy both shaders immediately after pipeline creation
@@ -3133,9 +3156,9 @@ ARU_TEST("graphics.Image, Sampler, and Bindless Offscreen Rendering") {
         const base::Flags<gfx::BufferUsageFlag> vbUsage =
             base::Flags<gfx::BufferUsageFlag>{gfx::BufferUsageFlag::Vertex} | gfx::BufferUsageFlag::TransferDst | gfx::BufferUsageFlag::DeviceAddress;
         const auto vbResult = device.createBuffer(gfx::BufferDesc{
-            .size        = sizeof(vertices),
-            .usage       = vbUsage,
-            .memoryUsage = gfx::MemoryUsage::GpuOnly
+            .size         = sizeof(vertices),
+            .usage        = vbUsage,
+            .memory_usage = gfx::MemoryUsage::GpuOnly
         });
 
         constexpr std::array<GpuUiPrimitive, 3> uiPrimitivesTemplate{
@@ -3179,10 +3202,10 @@ ARU_TEST("graphics.Image, Sampler, and Bindless Offscreen Rendering") {
         const base::Flags<gfx::BufferUsageFlag> uiBufUsage =
             base::Flags<gfx::BufferUsageFlag>{gfx::BufferUsageFlag::Storage} | gfx::BufferUsageFlag::DeviceAddress;
         const auto uiBufResult = device.createBuffer(gfx::BufferDesc{
-            .size               = sizeof(uiPrimitives),
-            .usage              = uiBufUsage,
-            .memoryUsage        = gfx::MemoryUsage::CpuToGpu,
-            .persistentlyMapped = true
+            .size                = sizeof(uiPrimitives),
+            .usage               = uiBufUsage,
+            .memory_usage        = gfx::MemoryUsage::CpuToGpu,
+            .persistently_mapped = true
         });
 
         ARU_EXPECT(vbResult.has_value());
@@ -3212,8 +3235,8 @@ ARU_TEST("graphics.Image, Sampler, and Bindless Offscreen Rendering") {
         const auto uiInfo = device.bufferInfo(uiPrimBuffer);
         ARU_EXPECT(vbInfo.has_value());
         ARU_EXPECT(uiInfo.has_value());
-        const uint64_t vbAddress = vbInfo.has_value() ? vbInfo.value().deviceAddress : 0u;
-        const uint64_t uiAddress = uiInfo.has_value() ? uiInfo.value().deviceAddress : 0u;
+        const uint64_t vbAddress = vbInfo.has_value() ? vbInfo.value().device_address : 0u;
+        const uint64_t uiAddress = uiInfo.has_value() ? uiInfo.value().device_address : 0u;
         ARU_EXPECT(vbAddress != uint64_t{0u});
         ARU_EXPECT(uiAddress != uint64_t{0u});
 
@@ -3225,15 +3248,19 @@ ARU_TEST("graphics.Image, Sampler, and Bindless Offscreen Rendering") {
         ARU_EXPECT(acquireSemResult.has_value());
 
         if (frameTimelineResult.has_value() && poolResult.has_value() && acquireSemResult.has_value()) {
-            gfx::handle::TimelineSemaphore frameTimeline    = frameTimelineResult.value();
-            gfx::handle::CommandPool       pool             = poolResult.value();
-            gfx::handle::BinarySemaphore   acquireSemaphore = acquireSemResult.value();
-            auto                           cmdResult        = pool.allocateCommandBuffer();
+            auto  frame_timeline_owner = std::move(frameTimelineResult.value());
+            auto& frameTimeline        = *frame_timeline_owner;
+            auto  pool_owner           = std::move(poolResult.value());
+            auto& pool                 = *pool_owner;
+            auto  acquire_sem_owner    = std::move(acquireSemResult.value());
+            auto& acquireSemaphore     = *acquire_sem_owner;
+            auto  cmdResult            = pool.allocateCommandBuffer();
             ARU_EXPECT(cmdResult.has_value());
 
             if (cmdResult.has_value()) {
-                const gfx::handle::CommandBuffer cmd = cmdResult.value();
-                bool                               presented = false;
+                auto                      cmd_owner = std::move(cmdResult.value());
+                const gfx::CommandBuffer& cmd       = *cmd_owner;
+                bool                      presented = false;
                 for (uint32_t attempt = 0u; attempt < 4u && !presented; ++attempt) {
                     ctx.pollEvents();
                     auto acquireResult = swapchain.acquireNextImage(acquireSemaphore);
@@ -3247,12 +3274,12 @@ ARU_TEST("graphics.Image, Sampler, and Bindless Offscreen Rendering") {
                         continue;
                     }
 
-                    auto renderFinishedResult = swapchain.renderFinishedSemaphore(acquired.imageIndex);
+                    auto renderFinishedResult = swapchain.renderFinishedSemaphore(acquired.image_index);
                     ARU_EXPECT(renderFinishedResult.has_value());
                     if (!renderFinishedResult.has_value()) {
                         break;
                     }
-                    const gfx::handle::BinarySemaphore renderFinished = renderFinishedResult.value();
+                    const gfx::BinarySemaphore& renderFinished = renderFinishedResult.value().get();
 
                     ARU_EXPECT(pool.reset().has_value());
                     ARU_EXPECT(cmd.begin(gfx::CommandBufferUsageFlag::OneTimeSubmit).has_value());
@@ -3260,9 +3287,9 @@ ARU_TEST("graphics.Image, Sampler, and Bindless Offscreen Rendering") {
                     // Pass 1: Render triangle into offscreen 128x128 image
                     ARU_EXPECT(cmd.transitionImage(offscreenImg, gfx::ImageLayout::Undefined, gfx::ImageLayout::ColorAttachment).has_value());
                     ARU_EXPECT(cmd.beginRendering(offscreenImg, gfx::ColorAttachmentDesc{
-                        .loadOp     = gfx::LoadOp::Clear,
-                        .storeOp    = gfx::StoreOp::Store,
-                        .clearColor = gfx::ClearColor{0.05f, 0.08f, 0.14f, 1.0f}
+                        .load_op     = gfx::LoadOp::Clear,
+                        .store_op    = gfx::StoreOp::Store,
+                        .clear_color = gfx::ClearColor{0.05f, 0.08f, 0.14f, 1.0f}
                     }).has_value());
                     cmd.setViewport(gfx::Viewport{0.0f, 0.0f, 128.0f, 128.0f, 0.0f, 1.0f});
                     cmd.setScissor(gfx::Rect2D{0, 0, 128u, 128u});
@@ -3279,11 +3306,11 @@ ARU_TEST("graphics.Image, Sampler, and Bindless Offscreen Rendering") {
 
                     // Pass 2: Render bindless UI primitives onto swapchain
                     const gfx::Extent2D extent = swapchain.extent();
-                    ARU_EXPECT(cmd.transitionSwapchainImage(swapchain, acquired.imageIndex, gfx::ImageLayout::Undefined, gfx::ImageLayout::ColorAttachment).has_value());
-                    ARU_EXPECT(cmd.beginSwapchainRendering(swapchain, acquired.imageIndex, gfx::ColorAttachmentDesc{
-                        .loadOp     = gfx::LoadOp::Clear,
-                        .storeOp    = gfx::StoreOp::Store,
-                        .clearColor = gfx::ClearColor{0.1f, 0.1f, 0.12f, 1.0f}
+                    ARU_EXPECT(cmd.transitionSwapchainImage(swapchain, acquired.image_index, gfx::ImageLayout::Undefined, gfx::ImageLayout::ColorAttachment).has_value());
+                    ARU_EXPECT(cmd.beginSwapchainRendering(swapchain, acquired.image_index, gfx::ColorAttachmentDesc{
+                        .load_op     = gfx::LoadOp::Clear,
+                        .store_op    = gfx::StoreOp::Store,
+                        .clear_color = gfx::ClearColor{0.1f, 0.1f, 0.12f, 1.0f}
                     }).has_value());
                     cmd.setViewport(gfx::Viewport{0.0f, 0.0f, static_cast<float>(extent.width), static_cast<float>(extent.height), 0.0f, 1.0f});
                     cmd.setScissor(gfx::Rect2D{0, 0, extent.width, extent.height});
@@ -3296,51 +3323,52 @@ ARU_TEST("graphics.Image, Sampler, and Bindless Offscreen Rendering") {
                     ARU_EXPECT(cmd.pushConstants(uiPipeline, gfx::ShaderStageFlag::AllGraphics, 0u, std::as_bytes(std::span{&uiPc, 1u})).has_value());
                     cmd.draw(static_cast<uint32_t>(uiPrimitives.size()) * 6u);
                     cmd.endRendering();
-                    ARU_EXPECT(cmd.transitionSwapchainImage(swapchain, acquired.imageIndex, gfx::ImageLayout::ColorAttachment, gfx::ImageLayout::PresentSrc).has_value());
+                    ARU_EXPECT(cmd.transitionSwapchainImage(swapchain, acquired.image_index, gfx::ImageLayout::ColorAttachment, gfx::ImageLayout::PresentSrc).has_value());
                     ARU_EXPECT(cmd.end().has_value());
 
-                    const std::array<gfx::handle::CommandBuffer, 1> cmdSpan{cmd};
-                    const std::array<gfx::BinarySemaphoreOp, 1>     waitBinary{
+                    const std::array<const gfx::CommandBuffer*, 1> cmdSpan{&cmd};
+                    const std::array<gfx::BinarySemaphoreOp, 1>    waitBinary{
                         gfx::BinarySemaphoreOp{
-                            .semaphore = acquireSemaphore,
+                            .semaphore = &acquireSemaphore,
                             .stage     = gfx::PipelineStageFlag::ColorAttachmentOutput
                         }
                     };
                     const std::array<gfx::BinarySemaphoreOp, 1> signalBinary{
                         gfx::BinarySemaphoreOp{
-                            .semaphore = renderFinished,
+                            .semaphore = &renderFinished,
                             .stage     = gfx::PipelineStageFlag::AllCommands
                         }
                     };
                     const std::array<gfx::TimelineSemaphoreOp, 1> signalTimeline{
                         gfx::TimelineSemaphoreOp{
-                            .semaphore = frameTimeline,
+                            .semaphore = &frameTimeline,
                             .value     = 1u,
                             .stage     = gfx::PipelineStageFlag::AllCommands
                         }
                     };
 
                     const auto submitResult = graphicsQueue.submit(gfx::QueueSubmitDesc{
-                        .commandBuffers           = std::span{cmdSpan},
-                        .waitBinarySemaphores     = std::span{waitBinary},
-                        .signalBinarySemaphores   = std::span{signalBinary},
-                        .signalTimelineSemaphores = std::span{signalTimeline}
+                        .command_buffers            = std::span{cmdSpan},
+                        .wait_binary_semaphores     = std::span{waitBinary},
+                        .signal_binary_semaphores   = std::span{signalBinary},
+                        .signal_timeline_semaphores = std::span{signalTimeline}
                     });
                     ARU_EXPECT(submitResult.has_value());
                     if (!submitResult.has_value()) {
                         break;
                     }
 
-                    const std::array<gfx::handle::BinarySemaphore, 1> presentWaits{renderFinished};
+                    const std::array<const gfx::BinarySemaphore*, 1> presentWaits{&renderFinished};
                     const auto presentResult = presentQueue.present(gfx::QueuePresentDesc{
-                        .swapchain      = &swapchain,
-                        .imageIndex     = acquired.imageIndex,
-                        .waitSemaphores = std::span{presentWaits}
+                        .swapchain       = &swapchain,
+                        .image_index     = acquired.image_index,
+                        .wait_semaphores = std::span{presentWaits}
                     });
                     ARU_EXPECT(presentResult.has_value());
                     presented = presentResult.has_value();
                 }
                 ARU_EXPECT(presented);
+                ARU_EXPECT(device.waitIdle().has_value());
             }
         }
 
@@ -3360,7 +3388,7 @@ ARU_TEST("graphics.Image, Sampler, and Bindless Offscreen Rendering") {
         ARU_EXPECT_EQ(device.bufferCount(), static_cast<size_t>(0u));
         ARU_EXPECT_EQ(device.bindlessTextureCount(), static_cast<size_t>(0u));
         ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(0u));
-        ARU_EXPECT_EQ(device.memoryStats().allocationCount, uint64_t{0u});
+        ARU_EXPECT_EQ(device.memoryStats().allocation_count, uint64_t{0u});
 
         std::println(
             "  [info] bindless offscreen images={} samplers={} bindless={} pipelines={} shaders={} buffers={} pending={} allocations={} validationErrors={} validationWarnings={}",
@@ -3371,7 +3399,7 @@ ARU_TEST("graphics.Image, Sampler, and Bindless Offscreen Rendering") {
             device.shaderCount(),
             device.bufferCount(),
             device.pendingDestructionCount(),
-            device.memoryStats().allocationCount,
+            device.memoryStats().allocation_count,
             inst.validationErrorCount(),
             inst.validationWarningCount()
         );
@@ -3415,27 +3443,28 @@ ARU_TEST("graphics.Depth attachment, image transitions, and pipeline state") {
     auto  win_owner = std::move(winResult.value());
     auto& window    = *win_owner;
 
-    // Inner scope guarantees InstanceOwner is destroyed BEFORE ContextOwner.
+    // Inner scope guarantees InstanceHandle is destroyed BEFORE ContextHandle.
     {
         auto instResult = gfx::createInstance(gfx::InstanceDesc{
-            .applicationName         = "ArunimestaGraphicsDepthTests",
-            .validation              = gfx::ValidationMode::Enabled,
-            .requireValidation       = false,
-            .enableSurfaceExtensions = true
+            .application_name          = "ArunimestaGraphicsDepthTests",
+            .validation                = gfx::ValidationMode::Enabled,
+            .require_validation        = false,
+            .enable_surface_extensions = true
         });
         ARU_EXPECT(instResult.has_value());
         if (!instResult.has_value()) {
             return;
         }
-        gfx::InstanceOwner    instOwner = std::move(instResult.value());
-        gfx::handle::Instance inst{*instOwner};
+        auto  inst_owner = std::move(instResult.value());
+        auto& inst       = *inst_owner;
 
         auto surfaceResult = inst.createSurface(window.nativeSurfaceHandle());
         ARU_EXPECT(surfaceResult.has_value());
         if (!surfaceResult.has_value()) {
             return;
         }
-        gfx::handle::Surface surface = surfaceResult.value();
+        auto  surface_owner = std::move(surfaceResult.value());
+        auto& surface       = *surface_owner;
 
         const auto adapterResult = inst.selectBestAdapter(gfx::AdapterPreference::HighPerformance, &surface);
         ARU_EXPECT(adapterResult.has_value());
@@ -3444,23 +3473,24 @@ ARU_TEST("graphics.Depth attachment, image transitions, and pipeline state") {
         }
 
         auto deviceResult = inst.createDevice(gfx::DeviceDesc{
-            .adapterIndex                  = adapterResult->info().adapterIndex,
-            .enableApi14IfSupported        = true,
-            .requestDedicatedTransferQueue = true,
-            .requestDedicatedComputeQueue  = true
+            .adapter_index                    = adapterResult->get().info().adapter_index,
+            .enable_api_14_if_supported       = true,
+            .request_dedicated_transfer_queue = true,
+            .request_dedicated_compute_queue  = true
         }, &surface);
         ARU_EXPECT(deviceResult.has_value());
         if (!deviceResult.has_value()) {
             return;
         }
-        gfx::handle::Device device = deviceResult.value();
+        auto  device_owner = std::move(deviceResult.value());
+        auto& device       = *device_owner;
 
         const auto gfxQueueResult = device.graphicsQueue();
         ARU_EXPECT(gfxQueueResult.has_value());
         if (!gfxQueueResult.has_value()) {
             return;
         }
-        gfx::handle::Queue graphicsQueue = gfxQueueResult.value();
+        const gfx::Queue& graphicsQueue = gfxQueueResult.value().get();
 
         // Validation error paths on createImage()
         const auto colorWithDepthUsage = device.createImage(gfx::ImageDesc{
@@ -3511,7 +3541,7 @@ ARU_TEST("graphics.Depth attachment, image transitions, and pipeline state") {
         if (depth32Info.has_value()) {
             ARU_EXPECT(gfx::isDepthFormat(depth32Info->format));
             ARU_EXPECT(!gfx::isStencilFormat(depth32Info->format));
-            ARU_EXPECT_EQ(depth32Info->bytesPerPixel, uint32_t{4u});
+            ARU_EXPECT_EQ(depth32Info->bytes_per_pixel, uint32_t{4u});
         }
 
         // uploadImageData() on depth image must fail with InvalidArgument
@@ -3537,7 +3567,7 @@ ARU_TEST("graphics.Depth attachment, image transitions, and pipeline state") {
             if (info24.has_value()) {
                 ARU_EXPECT(gfx::isDepthFormat(info24->format));
                 ARU_EXPECT(gfx::isStencilFormat(info24->format));
-                ARU_EXPECT_EQ(info24->bytesPerPixel, uint32_t{4u});
+                ARU_EXPECT_EQ(info24->bytes_per_pixel, uint32_t{4u});
             }
         }
         else {
@@ -3587,23 +3617,26 @@ ARU_TEST("graphics.Depth attachment, image transitions, and pipeline state") {
             auto semRes  = device.createTimelineSemaphore(0u);
             ARU_EXPECT(poolRes.has_value() && semRes.has_value());
             if (poolRes.has_value() && semRes.has_value()) {
-                gfx::handle::CommandPool       pool     = poolRes.value();
-                gfx::handle::TimelineSemaphore timeline = semRes.value();
-                auto                           cmdRes   = pool.allocateCommandBuffer();
+                auto  pool_owner     = std::move(poolRes.value());
+                auto& pool           = *pool_owner;
+                auto  timeline_owner = std::move(semRes.value());
+                auto& timeline       = *timeline_owner;
+                auto  cmdRes         = pool.allocateCommandBuffer();
                 ARU_EXPECT(cmdRes.has_value());
                 if (cmdRes.has_value()) {
-                    const gfx::handle::CommandBuffer cmd = cmdRes.value();
+                    auto                      cmd_owner = std::move(cmdRes.value());
+                    const gfx::CommandBuffer& cmd       = *cmd_owner;
                     ARU_EXPECT(cmd.begin(gfx::CommandBufferUsageFlag::OneTimeSubmit).has_value());
 
                     const gfx::ColorAttachmentDesc colorDesc{
-                        .loadOp     = gfx::LoadOp::Clear,
-                        .storeOp    = gfx::StoreOp::Store,
-                        .clearColor = {0.1f, 0.2f, 0.3f, 1.0f}
+                        .load_op     = gfx::LoadOp::Clear,
+                        .store_op    = gfx::StoreOp::Store,
+                        .clear_color = {0.1f, 0.2f, 0.3f, 1.0f}
                     };
                     const gfx::DepthAttachmentDesc depthDesc{
-                        .loadOp     = gfx::LoadOp::Clear,
-                        .storeOp    = gfx::StoreOp::DontCare,
-                        .clearValue = {.depth = 1.0f, .stencil = 0u}
+                        .load_op     = gfx::LoadOp::Clear,
+                        .store_op    = gfx::StoreOp::DontCare,
+                        .clear_value = {.depth = 1.0f, .stencil = 0u}
                     };
 
                     // beginRendering validation checks before any valid render pass begins
@@ -3641,38 +3674,39 @@ ARU_TEST("graphics.Depth attachment, image transitions, and pipeline state") {
                     if (depth24s8.isValid()) {
                         ARU_EXPECT(cmd.transitionImage(depth24s8, gfx::ImageLayout::Undefined, gfx::ImageLayout::DepthStencilAttachment).has_value());
                         ARU_EXPECT(cmd.beginRendering(colorImg, gfx::ColorAttachmentDesc{
-                            .loadOp     = gfx::LoadOp::Load,
-                            .storeOp    = gfx::StoreOp::Store,
-                            .clearColor = {0.0f, 0.0f, 0.0f, 1.0f}
+                            .load_op     = gfx::LoadOp::Load,
+                            .store_op    = gfx::StoreOp::Store,
+                            .clear_color = {0.0f, 0.0f, 0.0f, 1.0f}
                         }, depth24s8, depthDesc).has_value());
                         cmd.endRendering();
                     }
 
                     ARU_EXPECT(cmd.end().has_value());
 
-                    const std::array<gfx::handle::CommandBuffer, 1> cmdSpan{cmd};
-                    const std::array<gfx::TimelineSemaphoreOp, 1>   signalTimeline{
+                    const std::array<const gfx::CommandBuffer*, 1> cmdSpan{&cmd};
+                    const std::array<gfx::TimelineSemaphoreOp, 1>  signalTimeline{
                         gfx::TimelineSemaphoreOp{
-                            .semaphore = timeline,
+                            .semaphore = &timeline,
                             .value     = 1u,
                             .stage     = gfx::PipelineStageFlag::AllCommands
                         }
                     };
                     ARU_EXPECT(graphicsQueue.submit(gfx::QueueSubmitDesc{
-                        .commandBuffers           = std::span{cmdSpan},
-                        .signalTimelineSemaphores = std::span{signalTimeline}
+                        .command_buffers            = std::span{cmdSpan},
+                        .signal_timeline_semaphores = std::span{signalTimeline}
                     }).has_value());
                     ARU_EXPECT(timeline.wait(1u).has_value());
+                    cmd_owner.reset();
                 }
 
                 ARU_EXPECT(device.waitIdle().has_value());
-                ARU_EXPECT(device.destroyCommandPool(pool.id()));
-                ARU_EXPECT(device.destroyTimelineSemaphore(timeline.id()));
+                pool_owner.reset();
+                timeline_owner.reset();
             }
         }
 
-        // Graphics pipeline with depthAttachmentFormat = D32Sfloat, depthTestEnable = true, depthWriteEnable = false, CompareOp::Less
-        const auto triShaderResult = device.createShader(gfx::ShaderDesc{.spirvWords = std::span{triSpirv}});
+        // Graphics pipeline with depth_attachment_format = D32Sfloat, depth_test_enable = true, depth_write_enable = false, CompareOp::Less
+        const auto triShaderResult = device.createShader(gfx::ShaderDesc{.spirv_words = std::span{triSpirv}});
         ARU_EXPECT(triShaderResult.has_value());
         if (triShaderResult.has_value()) {
             const std::array<gfx::Format, 1>            colorFormats{gfx::Format::R8G8B8A8Unorm};
@@ -3684,20 +3718,20 @@ ARU_TEST("graphics.Depth attachment, image transitions, and pipeline state") {
                 }
             };
             const auto depthPipeResult = device.createGraphicsPipeline(gfx::GraphicsPipelineDesc{
-                .vertexStage            = gfx::ShaderStageDesc{.shader = triShaderResult.value(), .stage = gfx::ShaderStageFlag::Vertex, .entryPoint = "vsMain"},
-                .fragmentStage          = gfx::ShaderStageDesc{.shader = triShaderResult.value(), .stage = gfx::ShaderStageFlag::Fragment, .entryPoint = "fsMain"},
-                .colorAttachmentFormats = std::span{colorFormats},
-                .depthAttachmentFormat  = gfx::Format::D32Sfloat,
-                .pushConstantRanges     = std::span{triPcRanges},
-                .topology               = gfx::PrimitiveTopology::TriangleList,
-                .polygonMode            = gfx::PolygonMode::Fill,
-                .cullMode               = gfx::CullMode::Back,
-                .frontFace              = gfx::FrontFace::CounterClockwise,
-                .blendMode              = gfx::BlendMode::Opaque,
-                .useBindlessTextures    = false,
-                .depthTestEnable        = true,
-                .depthWriteEnable       = false,
-                .depthCompareOp         = gfx::CompareOp::Less
+                .vertex_stage             = gfx::ShaderStageDesc{.shader = triShaderResult.value(), .stage = gfx::ShaderStageFlag::Vertex, .entry_point = "vsMain"},
+                .fragment_stage           = gfx::ShaderStageDesc{.shader = triShaderResult.value(), .stage = gfx::ShaderStageFlag::Fragment, .entry_point = "fsMain"},
+                .color_attachment_formats = std::span{colorFormats},
+                .depth_attachment_format  = gfx::Format::D32Sfloat,
+                .push_constant_ranges     = std::span{triPcRanges},
+                .topology                 = gfx::PrimitiveTopology::TriangleList,
+                .polygon_mode             = gfx::PolygonMode::Fill,
+                .cull_mode                = gfx::CullMode::Back,
+                .front_face               = gfx::FrontFace::CounterClockwise,
+                .blend_mode               = gfx::BlendMode::Opaque,
+                .use_bindless_textures    = false,
+                .depth_test_enable        = true,
+                .depth_write_enable       = false,
+                .depth_compare_op         = gfx::CompareOp::Less
             });
             ARU_EXPECT(device.destroyShader(triShaderResult.value()));
             ARU_EXPECT(depthPipeResult.has_value());
@@ -3724,9 +3758,169 @@ ARU_TEST("graphics.Depth attachment, image transitions, and pipeline state") {
         ARU_EXPECT_EQ(device.pipelineCount(), static_cast<size_t>(0u));
         ARU_EXPECT_EQ(device.shaderCount(), static_cast<size_t>(0u));
         ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(0u));
-        ARU_EXPECT_EQ(device.memoryStats().allocationCount, uint64_t{0u});
+        ARU_EXPECT_EQ(device.memoryStats().allocation_count, uint64_t{0u});
         ARU_EXPECT_EQ(inst.validationErrorCount(), uint64_t{0u});
         ARU_EXPECT_EQ(inst.validationWarningCount(), uint64_t{0u});
+    }
+}
+
+ARU_TEST("graphics.Defensive out-of-order parent teardown") {
+    // Case 1: Device destroyed while Swapchain, CommandPool, CommandBuffer, BinarySemaphore, and TimelineSemaphore are still held.
+    {
+        auto ctx_result = win::createContext();
+        ARU_EXPECT(ctx_result.has_value());
+        if (!ctx_result.has_value()) {
+            return;
+        }
+        auto ctx_owner = std::move(ctx_result.value());
+
+        auto win_result = ctx_owner->createWindow(win::WindowDesc{
+            .title  = "ArunimestaOutOfOrderDeviceTest",
+            .extent = win::WindowExtent{320u, 240u},
+            .flags  = base::Flags<win::WindowFlag>{win::WindowFlag::Resizable}
+        });
+        ARU_EXPECT(win_result.has_value());
+        if (!win_result.has_value()) {
+            return;
+        }
+        auto win_owner = std::move(win_result.value());
+
+        auto inst_result = gfx::createInstance(gfx::InstanceDesc{
+            .application_name          = "ArunimestaOutOfOrderTests",
+            .validation                = gfx::ValidationMode::Enabled,
+            .require_validation        = false,
+            .enable_surface_extensions = true
+        });
+        ARU_EXPECT(inst_result.has_value());
+        if (!inst_result.has_value()) {
+            return;
+        }
+        auto inst_owner = std::move(inst_result.value());
+
+        auto surface_result = inst_owner->createSurface(win_owner->nativeSurfaceHandle());
+        ARU_EXPECT(surface_result.has_value());
+        if (!surface_result.has_value()) {
+            return;
+        }
+        auto surface_owner = std::move(surface_result.value());
+
+        auto adapter_result = inst_owner->selectBestAdapter(gfx::AdapterPreference::HighPerformance, surface_owner.get());
+        ARU_EXPECT(adapter_result.has_value());
+        if (!adapter_result.has_value()) {
+            return;
+        }
+
+        auto device_result = inst_owner->createDevice(gfx::DeviceDesc{
+            .adapter_index = adapter_result.value().get().info().adapter_index
+        }, surface_owner.get());
+        ARU_EXPECT(device_result.has_value());
+        if (!device_result.has_value()) {
+            return;
+        }
+        auto device_owner = std::move(device_result.value());
+
+        auto swapchain_result = device_owner->createSwapchain(*surface_owner, gfx::SwapchainDesc{.desired_extent = gfx::Extent2D{320u, 240u}});
+        auto pool_result      = device_owner->createCommandPool();
+        auto binary_result    = device_owner->createBinarySemaphore();
+        auto timeline_result  = device_owner->createTimelineSemaphore(0u);
+        ARU_EXPECT(swapchain_result.has_value() && pool_result.has_value() && binary_result.has_value() && timeline_result.has_value());
+        if (!swapchain_result.has_value() || !pool_result.has_value() || !binary_result.has_value() || !timeline_result.has_value()) {
+            return;
+        }
+        auto swapchain_owner = std::move(swapchain_result.value());
+        auto pool_owner      = std::move(pool_result.value());
+        auto binary_owner    = std::move(binary_result.value());
+        auto timeline_owner  = std::move(timeline_result.value());
+        auto cmd_result      = pool_owner->allocateCommandBuffer();
+        ARU_EXPECT(cmd_result.has_value());
+        if (!cmd_result.has_value()) {
+            return;
+        }
+        auto cmd_owner = std::move(cmd_result.value());
+
+        // Deliberately reset parent Device BEFORE children.
+        device_owner.reset();
+        ARU_EXPECT(!swapchain_owner->isValid());
+        ARU_EXPECT(!pool_owner->isValid());
+        ARU_EXPECT(!binary_owner->isValid());
+        ARU_EXPECT(!timeline_owner->isValid());
+
+        cmd_owner.reset();
+        pool_owner.reset();
+        timeline_owner.reset();
+        binary_owner.reset();
+        swapchain_owner.reset();
+        surface_owner.reset();
+
+        ARU_EXPECT_EQ(inst_owner->validationErrorCount(), uint64_t{0u});
+        ARU_EXPECT_EQ(inst_owner->validationWarningCount(), uint64_t{0u});
+        inst_owner.reset();
+        win_owner.reset();
+        ctx_owner.reset();
+    }
+
+    // Case 2: Instance destroyed while Device and Surface (and their children) are still held.
+    {
+        auto ctx_result = win::createContext();
+        ARU_EXPECT(ctx_result.has_value());
+        if (!ctx_result.has_value()) {
+            return;
+        }
+        auto ctx_owner = std::move(ctx_result.value());
+
+        auto win_result = ctx_owner->createWindow(win::WindowDesc{
+            .title  = "ArunimestaOutOfOrderInstanceTest",
+            .extent = win::WindowExtent{320u, 240u},
+            .flags  = base::Flags<win::WindowFlag>{win::WindowFlag::Resizable}
+        });
+        ARU_EXPECT(win_result.has_value());
+        if (!win_result.has_value()) {
+            return;
+        }
+        auto win_owner = std::move(win_result.value());
+
+        auto inst_result = gfx::createInstance(gfx::InstanceDesc{
+            .application_name          = "ArunimestaOutOfOrderInstanceTests",
+            .validation                = gfx::ValidationMode::Enabled,
+            .require_validation        = false,
+            .enable_surface_extensions = true
+        });
+        ARU_EXPECT(inst_result.has_value());
+        if (!inst_result.has_value()) {
+            return;
+        }
+        auto inst_owner = std::move(inst_result.value());
+
+        auto surface_result = inst_owner->createSurface(win_owner->nativeSurfaceHandle());
+        ARU_EXPECT(surface_result.has_value());
+        if (!surface_result.has_value()) {
+            return;
+        }
+        auto surface_owner = std::move(surface_result.value());
+
+        auto adapter_result = inst_owner->selectBestAdapter(gfx::AdapterPreference::HighPerformance, surface_owner.get());
+        ARU_EXPECT(adapter_result.has_value());
+        if (!adapter_result.has_value()) {
+            return;
+        }
+
+        auto device_result = inst_owner->createDevice(gfx::DeviceDesc{
+            .adapter_index = adapter_result.value().get().info().adapter_index
+        }, surface_owner.get());
+        ARU_EXPECT(device_result.has_value());
+        if (!device_result.has_value()) {
+            return;
+        }
+        auto device_owner = std::move(device_result.value());
+
+        // Deliberately reset Instance BEFORE Device and Surface.
+        inst_owner.reset();
+        ARU_EXPECT(!surface_owner->isValid());
+
+        device_owner.reset();
+        surface_owner.reset();
+        win_owner.reset();
+        ctx_owner.reset();
     }
 }
 

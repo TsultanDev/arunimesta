@@ -50,36 +50,36 @@ export namespace aru::graphics {
     };
 
     struct GraphicsPipelineDesc {
-        ShaderStageDesc                    vertexStage{.shader = {}, .stage = ShaderStageFlag::Vertex, .entryPoint = "vsMain"};
-        ShaderStageDesc                    fragmentStage{.shader = {}, .stage = ShaderStageFlag::Fragment, .entryPoint = "fsMain"};
-        std::span<const Format>            colorAttachmentFormats{};
-        Format                             depthAttachmentFormat{Format::Unknown};
-        std::span<const PushConstantRange> pushConstantRanges{};
+        ShaderStageDesc                    vertex_stage{.shader = {}, .stage = ShaderStageFlag::Vertex, .entry_point = "vsMain"};
+        ShaderStageDesc                    fragment_stage{.shader = {}, .stage = ShaderStageFlag::Fragment, .entry_point = "fsMain"};
+        std::span<const Format>            color_attachment_formats{};
+        Format                             depth_attachment_format{Format::Unknown};
+        std::span<const PushConstantRange> push_constant_ranges{};
         PrimitiveTopology                  topology{PrimitiveTopology::TriangleList};
-        PolygonMode                        polygonMode{PolygonMode::Fill};
-        CullMode                           cullMode{CullMode::None};
-        FrontFace                          frontFace{FrontFace::CounterClockwise};
-        BlendMode                          blendMode{BlendMode::Opaque};
-        bool                               useBindlessTextures{false};
-        bool                               depthTestEnable{true};
-        bool                               depthWriteEnable{true};
-        CompareOp                          depthCompareOp{CompareOp::LessOrEqual};
+        PolygonMode                        polygon_mode{PolygonMode::Fill};
+        CullMode                           cull_mode{CullMode::None};
+        FrontFace                          front_face{FrontFace::CounterClockwise};
+        BlendMode                          blend_mode{BlendMode::Opaque};
+        bool                               use_bindless_textures{false};
+        bool                               depth_test_enable{true};
+        bool                               depth_write_enable{true};
+        CompareOp                          depth_compare_op{CompareOp::LessOrEqual};
     };
 }
 
 namespace aru::graphics {
     struct PipelineRecord {
-        uint64_t nativePipeline{0u};
-        uint64_t nativeLayout{0u};
-        uint32_t maxPushConstantSize{0u};
-        uint32_t pushConstantStageMask{0u};
-        bool     usesBindlessTextures{false};
+        uint64_t native_pipeline{0u};
+        uint64_t native_layout{0u};
+        uint32_t max_push_constant_size{0u};
+        uint32_t push_constant_stage_mask{0u};
+        bool     uses_bindless_textures{false};
     };
 
     struct PendingPipelineDestroy {
-        uint64_t nativePipeline{0u};
-        uint64_t nativeLayout{0u};
-        uint32_t timelineId{0u};
-        uint64_t retireValue{0u};
+        uint64_t native_pipeline{0u};
+        uint64_t native_layout{0u};
+        uint32_t timeline_id{0u};
+        uint64_t retire_value{0u};
     };
 }

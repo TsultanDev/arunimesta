@@ -55,7 +55,7 @@ namespace aru::graphics {
         static_assert(detail::toVkCompareOp(static_cast<uint32_t>(CompareOp::GreaterOrEqual)) == VK_COMPARE_OP_GREATER_OR_EQUAL);
         static_assert(detail::toVkCompareOp(static_cast<uint32_t>(CompareOp::Always)) == VK_COMPARE_OP_ALWAYS);
 
-        inline constexpr uint32_t validShaderStageMask = 0x00000007u;
+        inline constexpr auto valid_shader_stage_mask = uint32_t{0x00000007u};
 
         [[nodiscard]] constexpr bool isValidColorFormat(Format format) noexcept {
             switch (format) {
@@ -153,84 +153,84 @@ namespace aru::graphics {
         }
     }
 
-    aru::base::Result<PipelineHandle> handle::Device::createGraphicsPipeline(const GraphicsPipelineDesc& desc) {
-        if (baseDevice.nativeState == nullptr) {
+    aru::base::Result<PipelineHandle> Device::createGraphicsPipeline(const GraphicsPipelineDesc& desc) {
+        if (native_state == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Device is not initialized");
         }
 
-        auto* state = static_cast<detail::DeviceNativeState*>(baseDevice.nativeState);
+        auto* state = static_cast<detail::DeviceNativeState*>(native_state);
         if (state->device == VK_NULL_HANDLE || state->dispatch.createPipelineLayout == nullptr || state->dispatch.destroyPipelineLayout == nullptr || state->dispatch.createGraphicsPipelines == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Required pipeline dispatch functions are not resolved");
         }
 
-        const ShaderRecord* vertexRecord = baseDevice.shaderPool.get(desc.vertexStage.shader);
-        if (vertexRecord == nullptr || vertexRecord->nativeModule == 0u) {
+        const auto* vertex_record = shader_pool.get(desc.vertex_stage.shader);
+        if (vertex_record == nullptr || vertex_record->native_module == 0u) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Vertex shader handle is invalid or expired");
         }
-        const ShaderRecord* fragmentRecord = baseDevice.shaderPool.get(desc.fragmentStage.shader);
-        if (fragmentRecord == nullptr || fragmentRecord->nativeModule == 0u) {
+        const auto* fragment_record = shader_pool.get(desc.fragment_stage.shader);
+        if (fragment_record == nullptr || fragment_record->native_module == 0u) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Fragment shader handle is invalid or expired");
         }
 
-        if (desc.vertexStage.stage != ShaderStageFlag::Vertex) {
+        if (desc.vertex_stage.stage != ShaderStageFlag::Vertex) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Vertex stage descriptor must use ShaderStageFlag::Vertex");
         }
-        if (desc.fragmentStage.stage != ShaderStageFlag::Fragment) {
+        if (desc.fragment_stage.stage != ShaderStageFlag::Fragment) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Fragment stage descriptor must use ShaderStageFlag::Fragment");
         }
-        if (desc.vertexStage.entryPoint.empty()) {
+        if (desc.vertex_stage.entry_point.empty()) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Vertex shader entry point must not be empty");
         }
-        if (desc.fragmentStage.entryPoint.empty()) {
+        if (desc.fragment_stage.entry_point.empty()) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Fragment shader entry point must not be empty");
         }
 
-        if (desc.colorAttachmentFormats.empty()) {
+        if (desc.color_attachment_formats.empty()) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Graphics pipeline requires at least one color attachment format");
         }
 
-        std::vector<VkFormat> vkColorFormats{};
-        vkColorFormats.reserve(desc.colorAttachmentFormats.size());
-        for (const Format format : desc.colorAttachmentFormats) {
+        auto vk_color_formats = std::vector<VkFormat>{};
+        vk_color_formats.reserve(desc.color_attachment_formats.size());
+        for (const auto format : desc.color_attachment_formats) {
             if (!isValidColorFormat(format)) {
                 return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Graphics pipeline contains an invalid color attachment format");
             }
-            vkColorFormats.push_back(detail::toVkFormat(static_cast<uint32_t>(format)));
+            vk_color_formats.push_back(detail::toVkFormat(static_cast<uint32_t>(format)));
         }
 
-        if (!isValidDepthFormat(desc.depthAttachmentFormat)) {
+        if (!isValidDepthFormat(desc.depth_attachment_format)) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Graphics pipeline contains an invalid depth attachment format");
         }
 
         if (!isValidTopology(desc.topology)) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Unsupported primitive topology");
         }
-        if (!isValidPolygonMode(desc.polygonMode)) {
+        if (!isValidPolygonMode(desc.polygon_mode)) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Unsupported polygon mode");
         }
-        if (desc.polygonMode == PolygonMode::Line && !state->fillModeNonSolid) {
+        if (desc.polygon_mode == PolygonMode::Line && !state->fillModeNonSolid) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::NotSupported, "PolygonMode::Line requires fillModeNonSolid device feature");
         }
-        if (!isValidCullMode(desc.cullMode)) {
+        if (!isValidCullMode(desc.cull_mode)) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Unsupported cull mode");
         }
-        if (!isValidFrontFace(desc.frontFace)) {
+        if (!isValidFrontFace(desc.front_face)) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Unsupported front face winding");
         }
-        if (!isValidBlendMode(desc.blendMode)) {
+        if (!isValidBlendMode(desc.blend_mode)) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Unsupported blend mode");
         }
-        if (!isValidCompareOp(desc.depthCompareOp)) {
+        if (!isValidCompareOp(desc.depth_compare_op)) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Unsupported depth compare operation");
         }
 
-        std::vector<VkPushConstantRange> vkPushConstants{};
-        vkPushConstants.reserve(desc.pushConstantRanges.size());
-        uint32_t maxPushConstantSize   = 0u;
-        uint32_t pushConstantStageMask = 0u;
+        auto vk_push_constants = std::vector<VkPushConstantRange>{};
+        vk_push_constants.reserve(desc.push_constant_ranges.size());
+        auto max_push_constant_size   = uint32_t{0u};
+        auto push_constant_stage_mask = uint32_t{0u};
 
-        for (const PushConstantRange& range : desc.pushConstantRanges) {
-            if (range.stages.empty() || (range.stages.bits() & ~validShaderStageMask) != 0u) {
+        for (const auto& range : desc.push_constant_ranges) {
+            if (range.stages.empty() || (range.stages.bits() & ~valid_shader_stage_mask) != 0u) {
                 return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Push constant range has invalid or empty stage flags");
             }
             if (range.size == 0u || (range.offset % 4u) != 0u || (range.size % 4u) != 0u) {
@@ -240,230 +240,230 @@ namespace aru::graphics {
                 return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Push constant range exceeds device maxPushConstantsSize");
             }
 
-            maxPushConstantSize    = std::max(maxPushConstantSize, range.offset + range.size);
-            pushConstantStageMask |= range.stages.bits();
+            max_push_constant_size    = std::max(max_push_constant_size, range.offset + range.size);
+            push_constant_stage_mask |= range.stages.bits();
 
-            vkPushConstants.push_back(VkPushConstantRange{
+            vk_push_constants.push_back(VkPushConstantRange{
                 .stageFlags = detail::toVkShaderStageFlags(range.stages.bits()),
                 .offset     = range.offset,
                 .size       = range.size
             });
         }
 
-        if (desc.useBindlessTextures && state->bindlessSetLayout == VK_NULL_HANDLE) {
+        if (desc.use_bindless_textures && state->bindlessSetLayout == VK_NULL_HANDLE) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Global bindless descriptor set layout is not initialized");
         }
 
-        VkPipelineLayoutCreateInfo layoutCreateInfo{};
-        layoutCreateInfo.sType                  = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-        layoutCreateInfo.setLayoutCount         = desc.useBindlessTextures ? 1u : 0u;
-        layoutCreateInfo.pSetLayouts            = desc.useBindlessTextures ? &state->bindlessSetLayout : nullptr;
-        layoutCreateInfo.pushConstantRangeCount = static_cast<uint32_t>(vkPushConstants.size());
-        layoutCreateInfo.pPushConstantRanges    = vkPushConstants.empty() ? nullptr : vkPushConstants.data();
+        auto layout_create_info                   = VkPipelineLayoutCreateInfo{};
+        layout_create_info.sType                  = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+        layout_create_info.setLayoutCount         = desc.use_bindless_textures ? 1u : 0u;
+        layout_create_info.pSetLayouts            = desc.use_bindless_textures ? &state->bindlessSetLayout : nullptr;
+        layout_create_info.pushConstantRangeCount = static_cast<uint32_t>(vk_push_constants.size());
+        layout_create_info.pPushConstantRanges    = vk_push_constants.empty() ? nullptr : vk_push_constants.data();
 
-        VkPipelineLayout vkLayout     = VK_NULL_HANDLE;
-        const VkResult   layoutResult = state->dispatch.createPipelineLayout(state->device, &layoutCreateInfo, nullptr, &vkLayout);
-        if (layoutResult != VK_SUCCESS || vkLayout == VK_NULL_HANDLE) {
+        auto       vk_layout     = VkPipelineLayout{VK_NULL_HANDLE};
+        const auto layout_result = state->dispatch.createPipelineLayout(state->device, &layout_create_info, nullptr, &vk_layout);
+        if (layout_result != VK_SUCCESS || vk_layout == VK_NULL_HANDLE) {
             return aru::base::makeUnexpected(
                 aru::base::ErrorCode::GraphicsFailure,
-                std::string{"vkCreatePipelineLayout failed: "} + std::string{detail::vkResultName(layoutResult)},
-                static_cast<int64_t>(layoutResult)
+                std::string{"vkCreatePipelineLayout failed: "} + std::string{detail::vkResultName(layout_result)},
+                static_cast<int64_t>(layout_result)
             );
         }
 
-        const std::string vertexEntryPoint{desc.vertexStage.entryPoint};
-        const std::string fragmentEntryPoint{desc.fragmentStage.entryPoint};
+        const auto vertex_entry_point   = std::string{desc.vertex_stage.entry_point};
+        const auto fragment_entry_point = std::string{desc.fragment_stage.entry_point};
 
-        std::array<VkPipelineShaderStageCreateInfo, 2> shaderStages{};
-        shaderStages[0].sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-        shaderStages[0].stage  = VK_SHADER_STAGE_VERTEX_BIT;
-        shaderStages[0].module = detail::uint64ToHandle<VkShaderModule>(vertexRecord->nativeModule);
-        shaderStages[0].pName  = vertexEntryPoint.c_str();
+        auto shader_stages     = std::array<VkPipelineShaderStageCreateInfo, 2>{};
+        shader_stages[0].sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        shader_stages[0].stage  = VK_SHADER_STAGE_VERTEX_BIT;
+        shader_stages[0].module = detail::uint64ToHandle<VkShaderModule>(vertex_record->native_module);
+        shader_stages[0].pName  = vertex_entry_point.c_str();
 
-        shaderStages[1].sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-        shaderStages[1].stage  = VK_SHADER_STAGE_FRAGMENT_BIT;
-        shaderStages[1].module = detail::uint64ToHandle<VkShaderModule>(fragmentRecord->nativeModule);
-        shaderStages[1].pName  = fragmentEntryPoint.c_str();
+        shader_stages[1].sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        shader_stages[1].stage  = VK_SHADER_STAGE_FRAGMENT_BIT;
+        shader_stages[1].module = detail::uint64ToHandle<VkShaderModule>(fragment_record->native_module);
+        shader_stages[1].pName  = fragment_entry_point.c_str();
 
-        VkPipelineVertexInputStateCreateInfo vertexInputState{};
-        vertexInputState.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+        auto vertex_input_state  = VkPipelineVertexInputStateCreateInfo{};
+        vertex_input_state.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
 
-        VkPipelineInputAssemblyStateCreateInfo inputAssemblyState{};
-        inputAssemblyState.sType                  = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-        inputAssemblyState.topology               = detail::toVkPrimitiveTopology(static_cast<uint32_t>(desc.topology));
-        inputAssemblyState.primitiveRestartEnable = VK_FALSE;
+        auto input_assembly_state                   = VkPipelineInputAssemblyStateCreateInfo{};
+        input_assembly_state.sType                  = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+        input_assembly_state.topology               = detail::toVkPrimitiveTopology(static_cast<uint32_t>(desc.topology));
+        input_assembly_state.primitiveRestartEnable = VK_FALSE;
 
-        VkPipelineViewportStateCreateInfo viewportState{};
-        viewportState.sType         = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
-        viewportState.viewportCount = 1u;
-        viewportState.scissorCount  = 1u;
+        auto viewport_state          = VkPipelineViewportStateCreateInfo{};
+        viewport_state.sType         = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+        viewport_state.viewportCount = 1u;
+        viewport_state.scissorCount  = 1u;
 
-        VkPipelineRasterizationStateCreateInfo rasterizationState{};
-        rasterizationState.sType                   = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
-        rasterizationState.depthClampEnable        = VK_FALSE;
-        rasterizationState.rasterizerDiscardEnable = VK_FALSE;
-        rasterizationState.polygonMode             = detail::toVkPolygonMode(static_cast<uint32_t>(desc.polygonMode));
-        rasterizationState.cullMode                = detail::toVkCullModeFlags(static_cast<uint32_t>(desc.cullMode));
-        rasterizationState.frontFace               = detail::toVkFrontFace(static_cast<uint32_t>(desc.frontFace));
-        rasterizationState.depthBiasEnable         = VK_FALSE;
-        rasterizationState.lineWidth               = 1.0f;
+        auto rasterization_state                    = VkPipelineRasterizationStateCreateInfo{};
+        rasterization_state.sType                   = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+        rasterization_state.depthClampEnable        = VK_FALSE;
+        rasterization_state.rasterizerDiscardEnable = VK_FALSE;
+        rasterization_state.polygonMode             = detail::toVkPolygonMode(static_cast<uint32_t>(desc.polygon_mode));
+        rasterization_state.cullMode                = detail::toVkCullModeFlags(static_cast<uint32_t>(desc.cull_mode));
+        rasterization_state.frontFace               = detail::toVkFrontFace(static_cast<uint32_t>(desc.front_face));
+        rasterization_state.depthBiasEnable         = VK_FALSE;
+        rasterization_state.lineWidth               = 1.0f;
 
-        VkPipelineMultisampleStateCreateInfo multisampleState{};
-        multisampleState.sType                = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-        multisampleState.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+        auto multisample_state                 = VkPipelineMultisampleStateCreateInfo{};
+        multisample_state.sType                = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
+        multisample_state.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
 
-        VkPipelineColorBlendAttachmentState blendAttachment{};
-        blendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-        if (desc.blendMode == BlendMode::AlphaBlend) {
-            blendAttachment.blendEnable         = VK_TRUE;
-            blendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
-            blendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-            blendAttachment.colorBlendOp        = VK_BLEND_OP_ADD;
-            blendAttachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-            blendAttachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-            blendAttachment.alphaBlendOp        = VK_BLEND_OP_ADD;
+        auto blend_attachment           = VkPipelineColorBlendAttachmentState{};
+        blend_attachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+        if (desc.blend_mode == BlendMode::AlphaBlend) {
+            blend_attachment.blendEnable         = VK_TRUE;
+            blend_attachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+            blend_attachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+            blend_attachment.colorBlendOp        = VK_BLEND_OP_ADD;
+            blend_attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+            blend_attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+            blend_attachment.alphaBlendOp        = VK_BLEND_OP_ADD;
         }
         else {
-            blendAttachment.blendEnable = VK_FALSE;
+            blend_attachment.blendEnable = VK_FALSE;
         }
 
-        std::vector<VkPipelineColorBlendAttachmentState> blendAttachments(vkColorFormats.size(), blendAttachment);
+        auto blend_attachments = std::vector<VkPipelineColorBlendAttachmentState>(vk_color_formats.size(), blend_attachment);
 
-        VkPipelineColorBlendStateCreateInfo colorBlendState{};
-        colorBlendState.sType           = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-        colorBlendState.logicOpEnable   = VK_FALSE;
-        colorBlendState.attachmentCount = static_cast<uint32_t>(blendAttachments.size());
-        colorBlendState.pAttachments    = blendAttachments.data();
+        auto color_blend_state            = VkPipelineColorBlendStateCreateInfo{};
+        color_blend_state.sType           = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+        color_blend_state.logicOpEnable   = VK_FALSE;
+        color_blend_state.attachmentCount = static_cast<uint32_t>(blend_attachments.size());
+        color_blend_state.pAttachments    = blend_attachments.data();
 
-        const std::array<VkDynamicState, 2> dynamicStates{
+        const auto dynamic_states = std::array<VkDynamicState, 2>{
             VK_DYNAMIC_STATE_VIEWPORT,
             VK_DYNAMIC_STATE_SCISSOR
         };
 
-        VkPipelineDynamicStateCreateInfo dynamicState{};
-        dynamicState.sType             = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
-        dynamicState.dynamicStateCount = static_cast<uint32_t>(dynamicStates.size());
-        dynamicState.pDynamicStates    = dynamicStates.data();
+        auto dynamic_state              = VkPipelineDynamicStateCreateInfo{};
+        dynamic_state.sType             = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+        dynamic_state.dynamicStateCount = static_cast<uint32_t>(dynamic_states.size());
+        dynamic_state.pDynamicStates    = dynamic_states.data();
 
-        VkPipelineRenderingCreateInfo renderingCreateInfo{};
-        renderingCreateInfo.sType                   = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
-        renderingCreateInfo.colorAttachmentCount    = static_cast<uint32_t>(vkColorFormats.size());
-        renderingCreateInfo.pColorAttachmentFormats = vkColorFormats.data();
+        auto rendering_create_info                    = VkPipelineRenderingCreateInfo{};
+        rendering_create_info.sType                   = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
+        rendering_create_info.colorAttachmentCount    = static_cast<uint32_t>(vk_color_formats.size());
+        rendering_create_info.pColorAttachmentFormats = vk_color_formats.data();
 
-        VkPipelineDepthStencilStateCreateInfo depthStencilState{};
-        const bool                            hasDepth = (desc.depthAttachmentFormat != Format::Unknown);
-        if (hasDepth) {
-            const VkFormat vkDepthFormat              = detail::toVkFormat(static_cast<uint32_t>(desc.depthAttachmentFormat));
-            renderingCreateInfo.depthAttachmentFormat = vkDepthFormat;
-            if (desc.depthAttachmentFormat == Format::D24UnormS8Uint) {
-                renderingCreateInfo.stencilAttachmentFormat = vkDepthFormat;
+        auto       depth_stencil_state = VkPipelineDepthStencilStateCreateInfo{};
+        const auto has_depth           = (desc.depth_attachment_format != Format::Unknown);
+        if (has_depth) {
+            const auto vk_depth_format                  = detail::toVkFormat(static_cast<uint32_t>(desc.depth_attachment_format));
+            rendering_create_info.depthAttachmentFormat = vk_depth_format;
+            if (desc.depth_attachment_format == Format::D24UnormS8Uint) {
+                rendering_create_info.stencilAttachmentFormat = vk_depth_format;
             }
 
-            depthStencilState.sType             = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-            depthStencilState.depthTestEnable   = desc.depthTestEnable ? VK_TRUE : VK_FALSE;
-            depthStencilState.depthWriteEnable  = desc.depthWriteEnable ? VK_TRUE : VK_FALSE;
-            depthStencilState.depthCompareOp    = detail::toVkCompareOp(static_cast<uint32_t>(desc.depthCompareOp));
-            depthStencilState.stencilTestEnable = VK_FALSE;
+            depth_stencil_state.sType             = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+            depth_stencil_state.depthTestEnable   = desc.depth_test_enable ? VK_TRUE : VK_FALSE;
+            depth_stencil_state.depthWriteEnable  = desc.depth_write_enable ? VK_TRUE : VK_FALSE;
+            depth_stencil_state.depthCompareOp    = detail::toVkCompareOp(static_cast<uint32_t>(desc.depth_compare_op));
+            depth_stencil_state.stencilTestEnable = VK_FALSE;
         }
 
-        VkGraphicsPipelineCreateInfo pipelineCreateInfo{};
-        pipelineCreateInfo.sType               = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-        pipelineCreateInfo.pNext               = &renderingCreateInfo;
-        pipelineCreateInfo.stageCount          = static_cast<uint32_t>(shaderStages.size());
-        pipelineCreateInfo.pStages             = shaderStages.data();
-        pipelineCreateInfo.pVertexInputState   = &vertexInputState;
-        pipelineCreateInfo.pInputAssemblyState = &inputAssemblyState;
-        pipelineCreateInfo.pViewportState      = &viewportState;
-        pipelineCreateInfo.pRasterizationState = &rasterizationState;
-        pipelineCreateInfo.pMultisampleState   = &multisampleState;
-        pipelineCreateInfo.pDepthStencilState  = hasDepth ? &depthStencilState : nullptr;
-        pipelineCreateInfo.pColorBlendState    = &colorBlendState;
-        pipelineCreateInfo.pDynamicState       = &dynamicState;
-        pipelineCreateInfo.layout              = vkLayout;
-        pipelineCreateInfo.renderPass          = VK_NULL_HANDLE;
-        pipelineCreateInfo.subpass             = 0u;
+        auto pipeline_create_info                = VkGraphicsPipelineCreateInfo{};
+        pipeline_create_info.sType               = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+        pipeline_create_info.pNext               = &rendering_create_info;
+        pipeline_create_info.stageCount          = static_cast<uint32_t>(shader_stages.size());
+        pipeline_create_info.pStages             = shader_stages.data();
+        pipeline_create_info.pVertexInputState   = &vertex_input_state;
+        pipeline_create_info.pInputAssemblyState = &input_assembly_state;
+        pipeline_create_info.pViewportState      = &viewport_state;
+        pipeline_create_info.pRasterizationState = &rasterization_state;
+        pipeline_create_info.pMultisampleState   = &multisample_state;
+        pipeline_create_info.pDepthStencilState  = has_depth ? &depth_stencil_state : nullptr;
+        pipeline_create_info.pColorBlendState    = &color_blend_state;
+        pipeline_create_info.pDynamicState       = &dynamic_state;
+        pipeline_create_info.layout              = vk_layout;
+        pipeline_create_info.renderPass          = VK_NULL_HANDLE;
+        pipeline_create_info.subpass             = 0u;
 
-        VkPipeline     vkPipeline     = VK_NULL_HANDLE;
-        const VkResult pipelineResult = state->dispatch.createGraphicsPipelines(
+        auto       vk_pipeline     = VkPipeline{VK_NULL_HANDLE};
+        const auto pipeline_result = state->dispatch.createGraphicsPipelines(
             state->device,
             VK_NULL_HANDLE,
             1u,
-            &pipelineCreateInfo,
+            &pipeline_create_info,
             nullptr,
-            &vkPipeline
+            &vk_pipeline
         );
-        if (pipelineResult != VK_SUCCESS || vkPipeline == VK_NULL_HANDLE) {
-            state->dispatch.destroyPipelineLayout(state->device, vkLayout, nullptr);
+        if (pipeline_result != VK_SUCCESS || vk_pipeline == VK_NULL_HANDLE) {
+            state->dispatch.destroyPipelineLayout(state->device, vk_layout, nullptr);
             return aru::base::makeUnexpected(
                 aru::base::ErrorCode::GraphicsFailure,
-                std::string{"vkCreateGraphicsPipelines failed: "} + std::string{detail::vkResultName(pipelineResult)},
-                static_cast<int64_t>(pipelineResult)
+                std::string{"vkCreateGraphicsPipelines failed: "} + std::string{detail::vkResultName(pipeline_result)},
+                static_cast<int64_t>(pipeline_result)
             );
         }
 
-        const PipelineRecord record{
-            .nativePipeline        = detail::handleToUint64(vkPipeline),
-            .nativeLayout          = detail::handleToUint64(vkLayout),
-            .maxPushConstantSize   = maxPushConstantSize,
-            .pushConstantStageMask = pushConstantStageMask,
-            .usesBindlessTextures  = desc.useBindlessTextures
+        const auto record = PipelineRecord{
+            .native_pipeline          = detail::handleToUint64(vk_pipeline),
+            .native_layout            = detail::handleToUint64(vk_layout),
+            .max_push_constant_size   = max_push_constant_size,
+            .push_constant_stage_mask = push_constant_stage_mask,
+            .uses_bindless_textures   = desc.use_bindless_textures
         };
 
-        return baseDevice.pipelinePool.emplace(record);
+        return pipeline_pool.emplace(record);
     }
 
-    bool handle::Device::isPipelineAlive(PipelineHandle pipeline) const noexcept {
-        return baseDevice.pipelinePool.isAlive(pipeline);
+    bool Device::isPipelineAlive(PipelineHandle pipeline) const noexcept {
+        return pipeline_pool.isAlive(pipeline);
     }
 
-    bool handle::Device::destroyPipeline(PipelineHandle pipeline) noexcept {
-        PipelineRecord* record = baseDevice.pipelinePool.get(pipeline);
+    bool Device::destroyPipeline(PipelineHandle pipeline) noexcept {
+        auto* record = pipeline_pool.get(pipeline);
         if (record == nullptr) {
             return false;
         }
 
-        if (baseDevice.nativeState != nullptr) {
-            auto* state = static_cast<detail::DeviceNativeState*>(baseDevice.nativeState);
+        if (native_state != nullptr) {
+            auto* state = static_cast<detail::DeviceNativeState*>(native_state);
             if (state->device != VK_NULL_HANDLE) {
-                if (state->dispatch.destroyPipeline != nullptr && record->nativePipeline != 0u) {
-                    state->dispatch.destroyPipeline(state->device, detail::uint64ToHandle<VkPipeline>(record->nativePipeline), nullptr);
+                if (state->dispatch.destroyPipeline != nullptr && record->native_pipeline != 0u) {
+                    state->dispatch.destroyPipeline(state->device, detail::uint64ToHandle<VkPipeline>(record->native_pipeline), nullptr);
                 }
-                if (state->dispatch.destroyPipelineLayout != nullptr && record->nativeLayout != 0u) {
-                    state->dispatch.destroyPipelineLayout(state->device, detail::uint64ToHandle<VkPipelineLayout>(record->nativeLayout), nullptr);
+                if (state->dispatch.destroyPipelineLayout != nullptr && record->native_layout != 0u) {
+                    state->dispatch.destroyPipelineLayout(state->device, detail::uint64ToHandle<VkPipelineLayout>(record->native_layout), nullptr);
                 }
             }
-            record->nativePipeline = 0u;
-            record->nativeLayout   = 0u;
+            record->native_pipeline = 0u;
+            record->native_layout   = 0u;
         }
 
-        return baseDevice.pipelinePool.destroy(pipeline);
+        return pipeline_pool.destroy(pipeline);
     }
 
-    aru::base::Result<void> handle::Device::deferDestroyPipeline(PipelineHandle pipeline, const handle::TimelineSemaphore& timeline, uint64_t retireValue) {
-        if (baseDevice.nativeState == nullptr) {
+    aru::base::Result<void> Device::deferDestroyPipeline(PipelineHandle pipeline, const TimelineSemaphore& timeline, uint64_t retire_value) {
+        if (native_state == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Device is not initialized");
         }
 
-        const PipelineRecord* record = baseDevice.pipelinePool.get(pipeline);
+        const auto* record = pipeline_pool.get(pipeline);
         if (record == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Pipeline handle is invalid or expired");
         }
-        if (!timeline.isValid() || timeline.baseSemaphore.ownerDeviceState != baseDevice.nativeState) {
+        if (!timeline.isValid() || timeline.owner_device_state != native_state) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Timeline semaphore is invalid or does not belong to this device");
         }
 
-        baseDevice.deferredPipelineDestructions.push_back(PendingPipelineDestroy{
-            .nativePipeline = record->nativePipeline,
-            .nativeLayout   = record->nativeLayout,
-            .timelineId     = timeline.id(),
-            .retireValue    = retireValue
+        deferred_pipeline_destructions.push_back(PendingPipelineDestroy{
+            .native_pipeline = record->native_pipeline,
+            .native_layout   = record->native_layout,
+            .timeline_id     = timeline.id(),
+            .retire_value    = retire_value
         });
 
-        static_cast<void>(baseDevice.pipelinePool.destroy(pipeline));
+        static_cast<void>(pipeline_pool.destroy(pipeline));
         return {};
     }
 
-    size_t handle::Device::pipelineCount() const noexcept {
-        return baseDevice.pipelinePool.size();
+    size_t Device::pipelineCount() const noexcept {
+        return pipeline_pool.size();
     }
 }

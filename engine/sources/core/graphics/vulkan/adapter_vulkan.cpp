@@ -3,6 +3,7 @@ module;
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -56,14 +57,14 @@ namespace aru::graphics {
     }
 
     bool AdapterInfo::meetsMinimumRequirements() const noexcept {
-        if (!apiVersion.isAtLeast(1u, 3u)) {
+        if (!api_version.isAtLeast(1u, 3u)) {
             return false;
         }
-        if (graphicsQueueFamily == aru::base::invalidIndex) {
+        if (graphics_queue_family == aru::base::invalid_index) {
             return false;
         }
 
-        aru::base::Flags<FeatureFlag> required{};
+        auto required = aru::base::Flags<FeatureFlag>{};
         required.set(FeatureFlag::DynamicRendering)
             .set(FeatureFlag::Synchronization2)
             .set(FeatureFlag::TimelineSemaphore)
@@ -71,66 +72,63 @@ namespace aru::graphics {
             .set(FeatureFlag::DescriptorIndexing)
             .set(FeatureFlag::Swapchain);
 
-        return supportedFeatures.hasAll(required);
+        return supported_features.hasAll(required);
     }
 
-    Adapter::Adapter(void* rawHandle, void* instanceState, AdapterInfo adapterInfo, std::vector<QueueFamilyInfo> families) noexcept
-        : nativeHandle{rawHandle},
-          ownerInstanceState{instanceState},
-          info{std::move(adapterInfo)},
-          queueFamilies{std::move(families)} {}
+    Adapter::Adapter(void* raw_handle, void* instance_state, AdapterInfo info_value, std::vector<QueueFamilyInfo> families) noexcept
+        : native_handle{raw_handle},
+          owner_instance_state{instance_state},
+          adapter_info{std::move(info_value)},
+          queue_families{std::move(families)} {}
 
     Adapter::~Adapter() noexcept {
-        nativeHandle       = nullptr;
-        ownerInstanceState = nullptr;
-        queueFamilies.clear();
+        native_handle        = nullptr;
+        owner_instance_state = nullptr;
+        queue_families.clear();
     }
 
-    handle::Adapter::Adapter(aru::graphics::Adapter& target) noexcept
-        : baseAdapter{target} {}
-
-    const AdapterInfo& handle::Adapter::info() const noexcept {
-        return baseAdapter.info;
+    const AdapterInfo& Adapter::info() const noexcept {
+        return adapter_info;
     }
 
-    std::span<const QueueFamilyInfo> handle::Adapter::queueFamilies() const noexcept {
-        return baseAdapter.queueFamilies;
+    std::span<const QueueFamilyInfo> Adapter::queueFamilies() const noexcept {
+        return queue_families;
     }
 
-    bool handle::Adapter::supportsFeature(FeatureFlag feature) const noexcept {
-        return baseAdapter.info.supportedFeatures.has(feature);
+    bool Adapter::supportsFeature(FeatureFlag feature) const noexcept {
+        return adapter_info.supported_features.has(feature);
     }
 
-    bool handle::Adapter::supportsPresent(const Surface& surface) const noexcept {
-        if (baseAdapter.nativeHandle == nullptr || baseAdapter.ownerInstanceState == nullptr) {
+    bool Adapter::supportsPresent(const Surface& surface) const noexcept {
+        if (native_handle == nullptr || owner_instance_state == nullptr) {
             return false;
         }
-        if (surface.baseSurface.nativeHandle == 0u || surface.baseSurface.ownerInstanceState != baseAdapter.ownerInstanceState) {
+        if (surface.native_handle == 0u || surface.owner_instance_state != owner_instance_state) {
             return false;
         }
 
-        auto* state = static_cast<detail::InstanceNativeState*>(baseAdapter.ownerInstanceState);
+        auto* state = static_cast<detail::InstanceNativeState*>(owner_instance_state);
         if (state->dispatch.getPhysicalDeviceSurfaceSupportKhr == nullptr) {
             return false;
         }
 
-        auto         physicalDevice = static_cast<VkPhysicalDevice>(baseAdapter.nativeHandle);
-        VkSurfaceKHR vkSurface      = detail::uint64ToSurface(surface.baseSurface.nativeHandle);
+        auto physical_device = static_cast<VkPhysicalDevice>(native_handle);
+        auto vk_surface      = detail::uint64ToSurface(surface.native_handle);
 
-        if (baseAdapter.info.graphicsQueueFamily != aru::base::invalidIndex) {
-            VkBool32       supported = VK_FALSE;
-            const VkResult res       = state->dispatch.getPhysicalDeviceSurfaceSupportKhr(physicalDevice, baseAdapter.info.graphicsQueueFamily, vkSurface, &supported);
+        if (adapter_info.graphics_queue_family != aru::base::invalid_index) {
+            auto       supported = VkBool32{VK_FALSE};
+            const auto res       = state->dispatch.getPhysicalDeviceSurfaceSupportKhr(physical_device, adapter_info.graphics_queue_family, vk_surface, &supported);
             if (res == VK_SUCCESS && supported == VK_TRUE) {
                 return true;
             }
         }
 
-        for (const QueueFamilyInfo& family : baseAdapter.queueFamilies) {
-            if (family.familyIndex == aru::base::invalidIndex || family.familyIndex == baseAdapter.info.graphicsQueueFamily) {
+        for (const auto& family : queue_families) {
+            if (family.family_index == aru::base::invalid_index || family.family_index == adapter_info.graphics_queue_family) {
                 continue;
             }
-            VkBool32       supported = VK_FALSE;
-            const VkResult res       = state->dispatch.getPhysicalDeviceSurfaceSupportKhr(physicalDevice, family.familyIndex, vkSurface, &supported);
+            auto       supported = VkBool32{VK_FALSE};
+            const auto res       = state->dispatch.getPhysicalDeviceSurfaceSupportKhr(physical_device, family.family_index, vk_surface, &supported);
             if (res == VK_SUCCESS && supported == VK_TRUE) {
                 return true;
             }
@@ -139,51 +137,49 @@ namespace aru::graphics {
         return false;
     }
 
-    size_t handle::Instance::adapterCount() const noexcept {
-        return baseInstance.adapters.size();
+    size_t Instance::adapterCount() const noexcept {
+        return adapters.size();
     }
 
-    aru::base::Result<handle::Adapter> handle::Instance::adapter(size_t index) const {
-        if (index >= baseInstance.adapters.size()) {
+    aru::base::Result<std::reference_wrapper<const Adapter>> Instance::adapter(size_t index) const {
+        if (index >= adapters.size()) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Adapter index is out of range");
         }
-        return handle::Adapter{*baseInstance.adapters[index]};
+        return std::cref(*adapters[index]);
     }
 
-    aru::base::Result<handle::Adapter> handle::Instance::selectBestAdapter(AdapterPreference pref, const Surface* optionalSurface) const {
-        if (baseInstance.adapters.empty()) {
+    aru::base::Result<std::reference_wrapper<const Adapter>> Instance::selectBestAdapter(AdapterPreference pref, const Surface* optional_surface) const {
+        if (adapters.empty()) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::NotFound, "No graphics adapters were enumerated");
         }
 
-        size_t   bestIndex = baseInstance.adapters.size();
-        int32_t  bestScore = -1;
-        uint64_t bestVram  = 0u;
+        auto best_index = adapters.size();
+        auto best_score = int32_t{-1};
+        auto best_vram  = uint64_t{0u};
 
-        for (size_t i = 0u; i < baseInstance.adapters.size(); ++i) {
-            aru::graphics::Adapter& candidate = *baseInstance.adapters[i];
-            if (!candidate.info.meetsMinimumRequirements()) {
+        for (auto i = size_t{0u}; i < adapters.size(); ++i) {
+            const auto& candidate = *adapters[i];
+            if (!candidate.adapter_info.meetsMinimumRequirements()) {
                 continue;
             }
-            if (optionalSurface != nullptr) {
-                if (!handle::Adapter{candidate}.supportsPresent(*optionalSurface)) {
-                    continue;
-                }
+            if (optional_surface != nullptr && !candidate.supportsPresent(*optional_surface)) {
+                continue;
             }
 
-            const int32_t  score = scoreAdapterType(candidate.info.type, pref);
-            const uint64_t vram  = candidate.info.dedicatedVideoMemoryBytes;
+            const auto score = scoreAdapterType(candidate.adapter_info.type, pref);
+            const auto vram  = candidate.adapter_info.dedicated_video_memory_bytes;
 
-            if (bestIndex == baseInstance.adapters.size() || score > bestScore || (score == bestScore && vram > bestVram)) {
-                bestIndex = i;
-                bestScore = score;
-                bestVram  = vram;
+            if (best_index == adapters.size() || score > best_score || (score == best_score && vram > best_vram)) {
+                best_index = i;
+                best_score = score;
+                best_vram  = vram;
             }
         }
 
-        if (bestIndex == baseInstance.adapters.size()) {
+        if (best_index == adapters.size()) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::NotSupported, "No graphics adapter meets minimum Vulkan 1.3 and surface requirements");
         }
 
-        return handle::Adapter{*baseInstance.adapters[bestIndex]};
+        return std::cref(*adapters[best_index]);
     }
 }

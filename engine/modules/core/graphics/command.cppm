@@ -7,7 +7,7 @@ module;
 export module aru.core:graphics.Command;
 
 import :base.Types;
-import :base.Owner;
+import :base.Handle;
 import :base.Error;
 import :base.Flags;
 import :graphics.Types;
@@ -31,7 +31,7 @@ export namespace aru::graphics {
     using CommandPoolFlagBits = uint32_t;
 
     struct CommandPoolDesc {
-        uint32_t                          queueFamilyIndex{aru::base::invalidIndex};
+        uint32_t                          queue_family_index{aru::base::invalid_index};
         aru::base::Flags<CommandPoolFlag> flags{CommandPoolFlag::ResetCommandBuffer};
     };
 
@@ -44,39 +44,29 @@ export namespace aru::graphics {
     using CommandBufferUsageFlagBits = uint32_t;
 
     struct ColorAttachmentDesc {
-        LoadOp     loadOp{LoadOp::Clear};
-        StoreOp    storeOp{StoreOp::Store};
-        ClearColor clearColor{0.0f, 0.0f, 0.0f, 1.0f};
+        LoadOp     load_op{LoadOp::Clear};
+        StoreOp    store_op{StoreOp::Store};
+        ClearColor clear_color{0.0f, 0.0f, 0.0f, 1.0f};
     };
 
     struct DepthAttachmentDesc {
-        LoadOp            loadOp{LoadOp::Clear};
-        StoreOp           storeOp{StoreOp::DontCare};
-        ClearDepthStencil clearValue{};
+        LoadOp            load_op{LoadOp::Clear};
+        StoreOp           store_op{StoreOp::DontCare};
+        ClearDepthStencil clear_value{};
     };
-
-    namespace handle {
-        class Device;
-        class Queue;
-        class CommandBuffer;
-        class CommandPool;
-    }
 
     class Device;
     class Queue;
     class CommandPool;
 
     class CommandBuffer {
-        void* nativeHandle{};
-        void* ownerDeviceState{};
+        void*        native_handle{};
+        CommandPool* owner_pool{};
+        void*        owner_device_state{};
 
-        CommandBuffer(void* rawHandle, void* deviceState) noexcept;
+        CommandBuffer(void* raw_handle, CommandPool* pool_ptr, void* device_state) noexcept;
 
         friend struct CommandInternal;
-        friend class handle::Device;
-        friend class handle::Queue;
-        friend class handle::CommandBuffer;
-        friend class handle::CommandPool;
         friend class Device;
         friend class Queue;
         friend class CommandPool;
@@ -84,102 +74,73 @@ export namespace aru::graphics {
         public:
         ~CommandBuffer() noexcept;
 
-        CommandBuffer(const CommandBuffer&)            = delete;
-        CommandBuffer& operator=(const CommandBuffer&) = delete;
+        CommandBuffer(const CommandBuffer&)            = delete("Pinned engine object; manage via Handle<T>");
+        CommandBuffer& operator=(const CommandBuffer&) = delete("Pinned engine object; manage via Handle<T>");
 
-        CommandBuffer(CommandBuffer&&) noexcept            = delete;
-        CommandBuffer& operator=(CommandBuffer&&) noexcept = delete;
+        CommandBuffer(CommandBuffer&&) noexcept            = delete("Pinned engine object; manage via Handle<T>");
+        CommandBuffer& operator=(CommandBuffer&&) noexcept = delete("Pinned engine object; manage via Handle<T>");
+
+        [[nodiscard]] bool                    isValid() const noexcept;
+        [[nodiscard]] aru::base::Result<void> reset() const;
+        [[nodiscard]] aru::base::Result<void> begin(aru::base::Flags<CommandBufferUsageFlag> usage = CommandBufferUsageFlag::OneTimeSubmit) const;
+        [[nodiscard]] aru::base::Result<void> end() const;
+        [[nodiscard]] aru::base::Result<void> transitionSwapchainImage(const Swapchain& swapchain, uint32_t image_index, ImageLayout old_layout, ImageLayout new_layout) const;
+        [[nodiscard]] aru::base::Result<void> transitionImage(ImageHandle image, ImageLayout old_layout, ImageLayout new_layout) const;
+        [[nodiscard]] aru::base::Result<void> copyBuffer(BufferHandle src_buffer, BufferHandle dst_buffer, const BufferCopyRegion& region) const;
+        [[nodiscard]] aru::base::Result<void> bufferBarrier(BufferHandle buffer, aru::base::Flags<PipelineStageFlag> src_stage, aru::base::Flags<PipelineStageFlag> dst_stage) const;
+        [[nodiscard]] aru::base::Result<void> beginSwapchainRendering(const Swapchain& swapchain, uint32_t image_index, const ColorAttachmentDesc& color_attachment) const;
+        [[nodiscard]] aru::base::Result<void> beginSwapchainRendering(const Swapchain& swapchain, uint32_t image_index, const ColorAttachmentDesc& color_attachment, ImageHandle depth_target, const DepthAttachmentDesc& depth_attachment) const;
+        [[nodiscard]] aru::base::Result<void> beginRendering(ImageHandle color_target, const ColorAttachmentDesc& color_attachment) const;
+        [[nodiscard]] aru::base::Result<void> beginRendering(ImageHandle color_target, const ColorAttachmentDesc& color_attachment, ImageHandle depth_target, const DepthAttachmentDesc& depth_attachment) const;
+        void                                  endRendering() const noexcept;
+        void                                  setViewport(const Viewport& viewport) const noexcept;
+        void                                  setScissor(const Rect2D& scissor) const noexcept;
+        [[nodiscard]] aru::base::Result<void> bindGraphicsPipeline(PipelineHandle pipeline) const;
+        [[nodiscard]] aru::base::Result<void> pushConstants(PipelineHandle pipeline, aru::base::Flags<ShaderStageFlag> stages, uint32_t offset, std::span<const std::byte> data) const;
+        [[nodiscard]] aru::base::Result<void> bindIndexBuffer(BufferHandle buffer, uint64_t offset = 0u, IndexType index_type = IndexType::Uint32) const;
+        void                                  draw(uint32_t vertex_count, uint32_t instance_count = 1u, uint32_t first_vertex = 0u, uint32_t first_instance = 0u) const noexcept;
+        void                                  drawIndexed(uint32_t index_count, uint32_t instance_count = 1u, uint32_t first_index = 0u, int32_t vertex_offset = 0, uint32_t first_instance = 0u) const noexcept;
     };
 
-    using CommandBufferOwner = aru::base::Owner<CommandBuffer>;
+    using CommandBufferHandle = aru::base::Handle<CommandBuffer>;
 
     class CommandPool {
-        uint32_t                        id{0u};
-        uint64_t                        nativeHandle{0u};
-        void*                           ownerDeviceState{};
-        uint32_t                        queueFamilyIndex{aru::base::invalidIndex};
-        std::vector<CommandBufferOwner> commandBuffers{};
+        uint32_t                    pool_id{0u};
+        uint64_t                    native_handle{0u};
+        Device*                     owner_device{};
+        void*                       owner_device_state{};
+        uint32_t                    queue_family_index{aru::base::invalid_index};
+        std::vector<CommandBuffer*> command_buffers{};
 
-        CommandPool(uint32_t poolId, uint64_t rawHandle, void* deviceState, uint32_t familyIndex) noexcept;
+        CommandPool(uint32_t id_value, uint64_t raw_handle, Device* owner, void* device_state, uint32_t family_index) noexcept;
+        void teardownResources() noexcept;
 
         friend struct CommandInternal;
-        friend class handle::Device;
-        friend class handle::Queue;
-        friend class handle::CommandPool;
         friend class Device;
         friend class Queue;
 
         public:
         ~CommandPool() noexcept;
 
-        CommandPool(const CommandPool&)            = delete;
-        CommandPool& operator=(const CommandPool&) = delete;
+        CommandPool(const CommandPool&)            = delete("Pinned engine object; manage via Handle<T>");
+        CommandPool& operator=(const CommandPool&) = delete("Pinned engine object; manage via Handle<T>");
 
-        CommandPool(CommandPool&&) noexcept            = delete;
-        CommandPool& operator=(CommandPool&&) noexcept = delete;
+        CommandPool(CommandPool&&) noexcept            = delete("Pinned engine object; manage via Handle<T>");
+        CommandPool& operator=(CommandPool&&) noexcept = delete("Pinned engine object; manage via Handle<T>");
+
+        [[nodiscard]] uint32_t                               id() const noexcept;
+        [[nodiscard]] bool                                   isValid() const noexcept;
+        [[nodiscard]] uint32_t                               queueFamilyIndex() const noexcept;
+        [[nodiscard]] aru::base::Result<void>                reset() const;
+        [[nodiscard]] aru::base::Result<CommandBufferHandle> allocateCommandBuffer();
+        [[nodiscard]] size_t                                 commandBufferCount() const noexcept;
     };
 
-    using CommandPoolOwner = aru::base::Owner<CommandPool>;
+    using CommandPoolHandle = aru::base::Handle<CommandPool>;
+}
 
-    namespace handle {
-        class CommandBuffer {
-            aru::graphics::CommandBuffer& baseBuffer;
-
-            friend struct aru::graphics::CommandInternal;
-            friend class aru::graphics::Device;
-            friend class aru::graphics::Queue;
-            friend class Device;
-            friend class Queue;
-
-            public:
-            explicit CommandBuffer(aru::graphics::CommandBuffer& target) noexcept;
-
-            CommandBuffer(const CommandBuffer&) noexcept = default;
-            CommandBuffer(CommandBuffer&&) noexcept      = default;
-
-            [[nodiscard]] bool                    isValid() const noexcept;
-            [[nodiscard]] aru::base::Result<void> reset() const;
-            [[nodiscard]] aru::base::Result<void> begin(aru::base::Flags<CommandBufferUsageFlag> usage = CommandBufferUsageFlag::OneTimeSubmit) const;
-            [[nodiscard]] aru::base::Result<void> end() const;
-            [[nodiscard]] aru::base::Result<void> transitionSwapchainImage(const handle::Swapchain& swapchain, uint32_t imageIndex, ImageLayout oldLayout, ImageLayout newLayout) const;
-            [[nodiscard]] aru::base::Result<void> transitionImage(ImageHandle image, ImageLayout oldLayout, ImageLayout newLayout) const;
-            [[nodiscard]] aru::base::Result<void> copyBuffer(BufferHandle srcBuffer, BufferHandle dstBuffer, const BufferCopyRegion& region) const;
-            [[nodiscard]] aru::base::Result<void> bufferBarrier(BufferHandle buffer, aru::base::Flags<PipelineStageFlag> srcStage, aru::base::Flags<PipelineStageFlag> dstStage) const;
-            [[nodiscard]] aru::base::Result<void> beginSwapchainRendering(const handle::Swapchain& swapchain, uint32_t imageIndex, const ColorAttachmentDesc& colorAttachment) const;
-            [[nodiscard]] aru::base::Result<void> beginSwapchainRendering(const handle::Swapchain& swapchain, uint32_t imageIndex, const ColorAttachmentDesc& colorAttachment, ImageHandle depthTarget, const DepthAttachmentDesc& depthAttachment) const;
-            [[nodiscard]] aru::base::Result<void> beginRendering(ImageHandle colorTarget, const ColorAttachmentDesc& colorAttachment) const;
-            [[nodiscard]] aru::base::Result<void> beginRendering(ImageHandle colorTarget, const ColorAttachmentDesc& colorAttachment, ImageHandle depthTarget, const DepthAttachmentDesc& depthAttachment) const;
-            void                                  endRendering() const noexcept;
-            void                                  setViewport(const Viewport& viewport) const noexcept;
-            void                                  setScissor(const Rect2D& scissor) const noexcept;
-            [[nodiscard]] aru::base::Result<void> bindGraphicsPipeline(PipelineHandle pipeline) const;
-            [[nodiscard]] aru::base::Result<void> pushConstants(PipelineHandle pipeline, aru::base::Flags<ShaderStageFlag> stages, uint32_t offset, std::span<const std::byte> data) const;
-            [[nodiscard]] aru::base::Result<void> bindIndexBuffer(BufferHandle buffer, uint64_t offset = 0u, IndexType indexType = IndexType::Uint32) const;
-            void                                  draw(uint32_t vertexCount, uint32_t instanceCount = 1u, uint32_t firstVertex = 0u, uint32_t firstInstance = 0u) const noexcept;
-            void                                  drawIndexed(uint32_t indexCount, uint32_t instanceCount = 1u, uint32_t firstIndex = 0u, int32_t vertexOffset = 0, uint32_t firstInstance = 0u) const noexcept;
-        };
-
-        class CommandPool {
-            aru::graphics::CommandPool& basePool;
-
-            friend struct aru::graphics::CommandInternal;
-            friend class aru::graphics::Device;
-            friend class aru::graphics::Queue;
-            friend class Device;
-            friend class Queue;
-
-            public:
-            explicit CommandPool(aru::graphics::CommandPool& target) noexcept;
-
-            CommandPool(const CommandPool&) noexcept = default;
-            CommandPool(CommandPool&&) noexcept      = default;
-
-            [[nodiscard]] uint32_t                         id() const noexcept;
-            [[nodiscard]] bool                             isValid() const noexcept;
-            [[nodiscard]] uint32_t                         queueFamilyIndex() const noexcept;
-            [[nodiscard]] aru::base::Result<void>          reset() const;
-            [[nodiscard]] aru::base::Result<CommandBuffer> allocateCommandBuffer();
-            [[nodiscard]] size_t                           commandBufferCount() const noexcept;
-        };
-    }
+namespace aru::graphics {
+    struct CommandInternal {
+        static void detachCommandBuffer(CommandPool& pool, CommandBuffer* buffer) noexcept;
+    };
 }

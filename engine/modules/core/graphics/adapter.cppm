@@ -7,7 +7,7 @@ module;
 export module aru.core:graphics.Adapter;
 
 import :base.Types;
-import :base.Owner;
+import :base.Handle;
 import :base.Flags;
 import :graphics.Types;
 import :graphics.Surface;
@@ -18,67 +18,48 @@ namespace aru::graphics {
 
 export namespace aru::graphics {
     struct AdapterInfo {
-        uint32_t                      adapterIndex{0u};
+        uint32_t                      adapter_index{0u};
         std::string                   name{};
-        uint32_t                      vendorId{0u};
-        uint32_t                      deviceId{0u};
+        uint32_t                      vendor_id{0u};
+        uint32_t                      device_id{0u};
         AdapterType                   type{AdapterType::Unknown};
-        ApiVersion                    apiVersion{};
-        uint64_t                      dedicatedVideoMemoryBytes{0u};
-        aru::base::Flags<FeatureFlag> supportedFeatures{};
-        uint32_t                      graphicsQueueFamily{aru::base::invalidIndex};
-        uint32_t                      computeQueueFamily{aru::base::invalidIndex};
-        uint32_t                      transferQueueFamily{aru::base::invalidIndex};
+        ApiVersion                    api_version{};
+        uint64_t                      dedicated_video_memory_bytes{0u};
+        aru::base::Flags<FeatureFlag> supported_features{};
+        uint32_t                      graphics_queue_family{aru::base::invalid_index};
+        uint32_t                      compute_queue_family{aru::base::invalid_index};
+        uint32_t                      transfer_queue_family{aru::base::invalid_index};
 
         [[nodiscard]] bool meetsMinimumRequirements() const noexcept;
     };
 
-    namespace handle {
-        class Adapter;
-        class Instance;
-    }
-
     class Instance;
 
     class Adapter {
-        void*                        nativeHandle{};
-        void*                        ownerInstanceState{};
-        AdapterInfo                  info{};
-        std::vector<QueueFamilyInfo> queueFamilies{};
+        void*                        native_handle{};
+        void*                        owner_instance_state{};
+        AdapterInfo                  adapter_info{};
+        std::vector<QueueFamilyInfo> queue_families{};
 
-        Adapter(void* rawHandle, void* instanceState, AdapterInfo adapterInfo, std::vector<QueueFamilyInfo> families) noexcept;
+        Adapter(void* raw_handle, void* instance_state, AdapterInfo info_value, std::vector<QueueFamilyInfo> families) noexcept;
 
         friend struct AdapterInternal;
-        friend class handle::Adapter;
-        friend class handle::Instance;
         friend class Instance;
 
         public:
         ~Adapter() noexcept;
 
-        Adapter(const Adapter&)            = delete;
-        Adapter& operator=(const Adapter&) = delete;
+        Adapter(const Adapter&)            = delete("Pinned engine object; manage via Handle<T>");
+        Adapter& operator=(const Adapter&) = delete("Pinned engine object; manage via Handle<T>");
 
-        Adapter(Adapter&&) noexcept            = delete;
-        Adapter& operator=(Adapter&&) noexcept = delete;
+        Adapter(Adapter&&) noexcept            = delete("Pinned engine object; manage via Handle<T>");
+        Adapter& operator=(Adapter&&) noexcept = delete("Pinned engine object; manage via Handle<T>");
+
+        [[nodiscard]] const AdapterInfo&               info() const noexcept;
+        [[nodiscard]] std::span<const QueueFamilyInfo> queueFamilies() const noexcept;
+        [[nodiscard]] bool                             supportsFeature(FeatureFlag feature) const noexcept;
+        [[nodiscard]] bool                             supportsPresent(const Surface& surface) const noexcept;
     };
 
-    using AdapterOwner = aru::base::Owner<Adapter>;
-
-    namespace handle {
-        class Adapter {
-            aru::graphics::Adapter& baseAdapter;
-
-            public:
-            explicit Adapter(aru::graphics::Adapter& target) noexcept;
-
-            Adapter(const Adapter&) noexcept = default;
-            Adapter(Adapter&&) noexcept      = default;
-
-            [[nodiscard]] const AdapterInfo&               info() const noexcept;
-            [[nodiscard]] std::span<const QueueFamilyInfo> queueFamilies() const noexcept;
-            [[nodiscard]] bool                             supportsFeature(FeatureFlag feature) const noexcept;
-            [[nodiscard]] bool                             supportsPresent(const Surface& surface) const noexcept;
-        };
-    }
+    using AdapterHandle = aru::base::Handle<Adapter>;
 }

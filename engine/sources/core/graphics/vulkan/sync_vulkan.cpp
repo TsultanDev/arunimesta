@@ -6,45 +6,55 @@ module;
 
 module aru.core;
 
-import :base.Owner;
+import :base.Handle;
 import :base.Error;
 import :base.Flags;
 import :graphics.Types;
 import :graphics.Sync;
+import :graphics.Device;
 
 namespace aru::graphics {
-    BinarySemaphore::BinarySemaphore(uint32_t semaphoreId, uint64_t rawHandle, void* deviceState) noexcept
-        : id{semaphoreId},
-          nativeHandle{rawHandle},
-          ownerDeviceState{deviceState} {}
+    BinarySemaphore::BinarySemaphore(uint32_t id_value, uint64_t raw_handle, Device* owner, void* device_state) noexcept
+        : semaphore_id{id_value},
+          native_handle{raw_handle},
+          owner_device{owner},
+          owner_device_state{device_state} {}
 
-    BinarySemaphore::~BinarySemaphore() noexcept {
-        if (nativeHandle != 0u && ownerDeviceState != nullptr) {
-            auto* state = static_cast<detail::DeviceNativeState*>(ownerDeviceState);
+    void BinarySemaphore::teardownResources() noexcept {
+        if (native_handle != 0u && owner_device_state != nullptr) {
+            auto* state = static_cast<detail::DeviceNativeState*>(owner_device_state);
             if (state->device != VK_NULL_HANDLE && state->dispatch.destroySemaphore != nullptr) {
-                state->dispatch.destroySemaphore(state->device, detail::uint64ToHandle<VkSemaphore>(nativeHandle), nullptr);
+                state->dispatch.destroySemaphore(state->device, detail::uint64ToHandle<VkSemaphore>(native_handle), nullptr);
             }
-            nativeHandle = 0u;
+            native_handle = 0u;
         }
-        ownerDeviceState = nullptr;
+        owner_device_state = nullptr;
     }
 
-    aru::base::Result<BinarySemaphoreOwner> BinarySemaphore::create(uint32_t semaphoreId, void* deviceState) {
-        if (deviceState == nullptr) {
+    BinarySemaphore::~BinarySemaphore() noexcept {
+        teardownResources();
+        if (owner_device != nullptr) {
+            DeviceInternal::detachBinarySemaphore(*owner_device, this);
+            owner_device = nullptr;
+        }
+    }
+
+    aru::base::Result<BinarySemaphoreHandle> BinarySemaphore::create(uint32_t id_value, Device* owner, void* device_state) {
+        if (device_state == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Device state is null");
         }
 
-        auto* state = static_cast<detail::DeviceNativeState*>(deviceState);
+        auto* state = static_cast<detail::DeviceNativeState*>(device_state);
         if (state->device == VK_NULL_HANDLE || state->dispatch.createSemaphore == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Vulkan device or vkCreateSemaphore is not initialized");
         }
 
-        VkSemaphoreCreateInfo createInfo{};
-        createInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+        auto create_info  = VkSemaphoreCreateInfo{};
+        create_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
 
-        VkSemaphore    vkSemaphore = VK_NULL_HANDLE;
-        const VkResult result      = state->dispatch.createSemaphore(state->device, &createInfo, nullptr, &vkSemaphore);
-        if (result != VK_SUCCESS || vkSemaphore == VK_NULL_HANDLE) {
+        auto       vk_semaphore = VkSemaphore{VK_NULL_HANDLE};
+        const auto result       = state->dispatch.createSemaphore(state->device, &create_info, nullptr, &vk_semaphore);
+        if (result != VK_SUCCESS || vk_semaphore == VK_NULL_HANDLE) {
             return aru::base::makeUnexpected(
                 aru::base::ErrorCode::GraphicsFailure,
                 std::string{"vkCreateSemaphore (binary) failed: "} + std::string{detail::vkResultName(result)},
@@ -52,47 +62,64 @@ namespace aru::graphics {
             );
         }
 
-        return aru::base::adoptOwner(new BinarySemaphore(semaphoreId, detail::handleToUint64(vkSemaphore), deviceState));
+        return aru::base::adoptHandle(new BinarySemaphore(id_value, detail::handleToUint64(vk_semaphore), owner, device_state));
     }
 
-    TimelineSemaphore::TimelineSemaphore(uint32_t semaphoreId, uint64_t rawHandle, void* deviceState) noexcept
-        : id{semaphoreId},
-          nativeHandle{rawHandle},
-          ownerDeviceState{deviceState} {}
+    uint32_t BinarySemaphore::id() const noexcept {
+        return semaphore_id;
+    }
+
+    bool BinarySemaphore::isValid() const noexcept {
+        return (native_handle != 0u) && (owner_device_state != nullptr);
+    }
+
+    TimelineSemaphore::TimelineSemaphore(uint32_t id_value, uint64_t raw_handle, Device* owner, void* device_state) noexcept
+        : semaphore_id{id_value},
+          native_handle{raw_handle},
+          owner_device{owner},
+          owner_device_state{device_state} {}
+
+    void TimelineSemaphore::teardownResources() noexcept {
+        if (native_handle != 0u && owner_device_state != nullptr) {
+            auto* state = static_cast<detail::DeviceNativeState*>(owner_device_state);
+            if (state->device != VK_NULL_HANDLE && state->dispatch.destroySemaphore != nullptr) {
+                state->dispatch.destroySemaphore(state->device, detail::uint64ToHandle<VkSemaphore>(native_handle), nullptr);
+            }
+            native_handle = 0u;
+        }
+        owner_device_state = nullptr;
+    }
 
     TimelineSemaphore::~TimelineSemaphore() noexcept {
-        if (nativeHandle != 0u && ownerDeviceState != nullptr) {
-            auto* state = static_cast<detail::DeviceNativeState*>(ownerDeviceState);
-            if (state->device != VK_NULL_HANDLE && state->dispatch.destroySemaphore != nullptr) {
-                state->dispatch.destroySemaphore(state->device, detail::uint64ToHandle<VkSemaphore>(nativeHandle), nullptr);
-            }
-            nativeHandle = 0u;
+        teardownResources();
+        if (owner_device != nullptr) {
+            DeviceInternal::detachTimelineSemaphore(*owner_device, this);
+            owner_device = nullptr;
         }
-        ownerDeviceState = nullptr;
     }
 
-    aru::base::Result<TimelineSemaphoreOwner> TimelineSemaphore::create(uint32_t semaphoreId, void* deviceState, uint64_t initialValue) {
-        if (deviceState == nullptr) {
+    aru::base::Result<TimelineSemaphoreHandle> TimelineSemaphore::create(uint32_t id_value, Device* owner, void* device_state, uint64_t initial_value) {
+        if (device_state == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Device state is null");
         }
 
-        auto* state = static_cast<detail::DeviceNativeState*>(deviceState);
+        auto* state = static_cast<detail::DeviceNativeState*>(device_state);
         if (state->device == VK_NULL_HANDLE || state->dispatch.createSemaphore == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Vulkan device or vkCreateSemaphore is not initialized");
         }
 
-        VkSemaphoreTypeCreateInfo typeInfo{};
-        typeInfo.sType         = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO;
-        typeInfo.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
-        typeInfo.initialValue  = initialValue;
+        auto type_info          = VkSemaphoreTypeCreateInfo{};
+        type_info.sType         = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO;
+        type_info.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
+        type_info.initialValue  = initial_value;
 
-        VkSemaphoreCreateInfo createInfo{};
-        createInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
-        createInfo.pNext = &typeInfo;
+        auto create_info  = VkSemaphoreCreateInfo{};
+        create_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+        create_info.pNext = &type_info;
 
-        VkSemaphore    vkSemaphore = VK_NULL_HANDLE;
-        const VkResult result      = state->dispatch.createSemaphore(state->device, &createInfo, nullptr, &vkSemaphore);
-        if (result != VK_SUCCESS || vkSemaphore == VK_NULL_HANDLE) {
+        auto       vk_semaphore = VkSemaphore{VK_NULL_HANDLE};
+        const auto result       = state->dispatch.createSemaphore(state->device, &create_info, nullptr, &vk_semaphore);
+        if (result != VK_SUCCESS || vk_semaphore == VK_NULL_HANDLE) {
             return aru::base::makeUnexpected(
                 aru::base::ErrorCode::GraphicsFailure,
                 std::string{"vkCreateSemaphore (timeline) failed: "} + std::string{detail::vkResultName(result)},
@@ -100,46 +127,32 @@ namespace aru::graphics {
             );
         }
 
-        return aru::base::adoptOwner(new TimelineSemaphore(semaphoreId, detail::handleToUint64(vkSemaphore), deviceState));
+        return aru::base::adoptHandle(new TimelineSemaphore(id_value, detail::handleToUint64(vk_semaphore), owner, device_state));
     }
 
-    handle::BinarySemaphore::BinarySemaphore(aru::graphics::BinarySemaphore& target) noexcept
-        : baseSemaphore{target} {}
-
-    uint32_t handle::BinarySemaphore::id() const noexcept {
-        return baseSemaphore.id;
+    uint32_t TimelineSemaphore::id() const noexcept {
+        return semaphore_id;
     }
 
-    bool handle::BinarySemaphore::isValid() const noexcept {
-        return (baseSemaphore.nativeHandle != 0u) && (baseSemaphore.ownerDeviceState != nullptr);
+    bool TimelineSemaphore::isValid() const noexcept {
+        return (native_handle != 0u) && (owner_device_state != nullptr);
     }
 
-    handle::TimelineSemaphore::TimelineSemaphore(aru::graphics::TimelineSemaphore& target) noexcept
-        : baseSemaphore{target} {}
-
-    uint32_t handle::TimelineSemaphore::id() const noexcept {
-        return baseSemaphore.id;
-    }
-
-    bool handle::TimelineSemaphore::isValid() const noexcept {
-        return (baseSemaphore.nativeHandle != 0u) && (baseSemaphore.ownerDeviceState != nullptr);
-    }
-
-    aru::base::Result<uint64_t> handle::TimelineSemaphore::value() const {
+    aru::base::Result<uint64_t> TimelineSemaphore::value() const {
         if (!isValid()) {
-            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "TimelineSemaphore handle is not valid");
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "TimelineSemaphore is not valid");
         }
 
-        auto* state = static_cast<detail::DeviceNativeState*>(baseSemaphore.ownerDeviceState);
+        auto* state = static_cast<detail::DeviceNativeState*>(owner_device_state);
         if (state->device == VK_NULL_HANDLE || state->dispatch.getSemaphoreCounterValue == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "vkGetSemaphoreCounterValue is not resolved");
         }
 
-        uint64_t       currentValue = 0u;
-        const VkResult result       = state->dispatch.getSemaphoreCounterValue(
+        auto       current_value = uint64_t{0u};
+        const auto result        = state->dispatch.getSemaphoreCounterValue(
             state->device,
-            detail::uint64ToHandle<VkSemaphore>(baseSemaphore.nativeHandle),
-            &currentValue
+            detail::uint64ToHandle<VkSemaphore>(native_handle),
+            &current_value
         );
         if (result != VK_SUCCESS) {
             return aru::base::makeUnexpected(
@@ -149,28 +162,28 @@ namespace aru::graphics {
             );
         }
 
-        return currentValue;
+        return current_value;
     }
 
-    aru::base::Result<bool> handle::TimelineSemaphore::wait(uint64_t targetValue, uint64_t timeoutNanoseconds) const {
+    aru::base::Result<bool> TimelineSemaphore::wait(uint64_t target_value, uint64_t timeout_nanoseconds) const {
         if (!isValid()) {
-            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "TimelineSemaphore handle is not valid");
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "TimelineSemaphore is not valid");
         }
 
-        auto* state = static_cast<detail::DeviceNativeState*>(baseSemaphore.ownerDeviceState);
+        auto* state = static_cast<detail::DeviceNativeState*>(owner_device_state);
         if (state->device == VK_NULL_HANDLE || state->dispatch.waitSemaphores == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "vkWaitSemaphores is not resolved");
         }
 
-        const VkSemaphore vkSemaphore = detail::uint64ToHandle<VkSemaphore>(baseSemaphore.nativeHandle);
+        const auto vk_semaphore = detail::uint64ToHandle<VkSemaphore>(native_handle);
 
-        VkSemaphoreWaitInfo waitInfo{};
-        waitInfo.sType          = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO;
-        waitInfo.semaphoreCount = 1u;
-        waitInfo.pSemaphores    = &vkSemaphore;
-        waitInfo.pValues        = &targetValue;
+        auto wait_info           = VkSemaphoreWaitInfo{};
+        wait_info.sType          = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO;
+        wait_info.semaphoreCount = 1u;
+        wait_info.pSemaphores    = &vk_semaphore;
+        wait_info.pValues        = &target_value;
 
-        const VkResult result = state->dispatch.waitSemaphores(state->device, &waitInfo, timeoutNanoseconds);
+        const auto result = state->dispatch.waitSemaphores(state->device, &wait_info, timeout_nanoseconds);
         if (result == VK_SUCCESS) {
             return true;
         }
@@ -185,22 +198,22 @@ namespace aru::graphics {
         );
     }
 
-    aru::base::Result<void> handle::TimelineSemaphore::signal(uint64_t nextValue) const {
+    aru::base::Result<void> TimelineSemaphore::signal(uint64_t next_value) const {
         if (!isValid()) {
-            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "TimelineSemaphore handle is not valid");
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "TimelineSemaphore is not valid");
         }
 
-        auto* state = static_cast<detail::DeviceNativeState*>(baseSemaphore.ownerDeviceState);
+        auto* state = static_cast<detail::DeviceNativeState*>(owner_device_state);
         if (state->device == VK_NULL_HANDLE || state->dispatch.signalSemaphore == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "vkSignalSemaphore is not resolved");
         }
 
-        VkSemaphoreSignalInfo signalInfo{};
-        signalInfo.sType     = VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO;
-        signalInfo.semaphore = detail::uint64ToHandle<VkSemaphore>(baseSemaphore.nativeHandle);
-        signalInfo.value     = nextValue;
+        auto signal_info      = VkSemaphoreSignalInfo{};
+        signal_info.sType     = VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO;
+        signal_info.semaphore = detail::uint64ToHandle<VkSemaphore>(native_handle);
+        signal_info.value     = next_value;
 
-        const VkResult result = state->dispatch.signalSemaphore(state->device, &signalInfo);
+        const auto result = state->dispatch.signalSemaphore(state->device, &signal_info);
         if (result != VK_SUCCESS) {
             return aru::base::makeUnexpected(
                 aru::base::ErrorCode::GraphicsFailure,

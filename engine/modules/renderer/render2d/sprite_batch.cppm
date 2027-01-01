@@ -58,7 +58,7 @@ export namespace aru::render2d {
     class SpriteBatch;
     using SpriteBatchOwner = aru::base::Owner<SpriteBatch>;
 
-    [[nodiscard]] aru::base::Result<SpriteBatchOwner> createSpriteBatch(aru::graphics::handle::Device& device, const SpriteBatchDesc& desc);
+    [[nodiscard]] aru::base::Result<SpriteBatchOwner> createSpriteBatch(aru::graphics::Device& device, const SpriteBatchDesc& desc);
 
     class SpriteBatch {
         aru::graphics::PipelineHandle         pipeline{};
@@ -75,7 +75,7 @@ export namespace aru::render2d {
         SpriteBatch() noexcept = default;
 
         friend class handle::SpriteBatch;
-        friend aru::base::Result<SpriteBatchOwner> createSpriteBatch(aru::graphics::handle::Device& device, const SpriteBatchDesc& desc);
+        friend aru::base::Result<SpriteBatchOwner> createSpriteBatch(aru::graphics::Device& device, const SpriteBatchDesc& desc);
 
         public:
         ~SpriteBatch() noexcept;
@@ -102,16 +102,16 @@ export namespace aru::render2d {
             void                                   begin(const Camera2D& camera) noexcept;
             void                                   drawSprite(const SpriteDesc& sprite);
             void                                   end();
-            [[nodiscard]] aru::base::Result<uint32_t> flush(aru::graphics::handle::Device& device, const aru::graphics::handle::CommandBuffer& cmd, uint32_t frameSlot, aru::graphics::Extent2D targetExtent);
+            [[nodiscard]] aru::base::Result<uint32_t> flush(aru::graphics::Device& device, const aru::graphics::CommandBuffer& cmd, uint32_t frameSlot, aru::graphics::Extent2D targetExtent);
             [[nodiscard]] aru::base::Result<void>     reloadPipeline(
-                aru::graphics::handle::Device&                  device,
-                std::span<const uint32_t>                       shaderSpirvWords,
-                const aru::graphics::handle::TimelineSemaphore& retireTimeline,
-                uint64_t                                        retireValue
+                aru::graphics::Device&                  device,
+                std::span<const uint32_t>               shaderSpirvWords,
+                const aru::graphics::TimelineSemaphore& retireTimeline,
+                uint64_t                                retireValue
             );
             [[nodiscard]] uint32_t                 spriteCount() const noexcept;
             [[nodiscard]] uint32_t                 lastDrawCallCount() const noexcept;
-            void                                   destroy(aru::graphics::handle::Device& device) noexcept;
+            void                                   destroy(aru::graphics::Device& device) noexcept;
         };
     }
 }
