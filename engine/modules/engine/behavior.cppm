@@ -12,16 +12,22 @@ import aru.core;
 
 export namespace aru::engine {
     enum class BehaviorNodeKind : uint32_t {
-        OnPlay        = 0,
-        OnTick        = 1,
-        OnKeyHeld     = 2,
-        OnKeyPressed  = 3,
-        RotateEntity  = 4,
-        MoveEntity    = 5,
-        OrbitAround   = 6,
-        PulseScale    = 7,
-        SetColor      = 8,
-        ToggleVisible = 9
+        OnPlay            = 0,
+        OnTick            = 1,
+        OnKeyHeld         = 2,
+        OnKeyPressed      = 3,
+        RotateEntity      = 4,
+        MoveEntity        = 5,
+        OrbitAround       = 6,
+        PulseScale        = 7,
+        SetColor          = 8,
+        ToggleVisible     = 9,
+        OnTimer           = 10,
+        SetPosition       = 11,
+        SetRotation       = 12,
+        SetScale          = 13,
+        SetVisible        = 14,
+        SetLightIntensity = 15
     };
 
     [[nodiscard]] constexpr bool isBehaviorTrigger(BehaviorNodeKind kind) noexcept {
@@ -30,6 +36,7 @@ export namespace aru::engine {
             case BehaviorNodeKind::OnTick:
             case BehaviorNodeKind::OnKeyHeld:
             case BehaviorNodeKind::OnKeyPressed:
+            case BehaviorNodeKind::OnTimer:
                 return true;
             case BehaviorNodeKind::RotateEntity:
             case BehaviorNodeKind::MoveEntity:
@@ -37,6 +44,11 @@ export namespace aru::engine {
             case BehaviorNodeKind::PulseScale:
             case BehaviorNodeKind::SetColor:
             case BehaviorNodeKind::ToggleVisible:
+            case BehaviorNodeKind::SetPosition:
+            case BehaviorNodeKind::SetRotation:
+            case BehaviorNodeKind::SetScale:
+            case BehaviorNodeKind::SetVisible:
+            case BehaviorNodeKind::SetLightIntensity:
             default:
                 return false;
         }
@@ -64,6 +76,18 @@ export namespace aru::engine {
                 return "SetColor";
             case BehaviorNodeKind::ToggleVisible:
                 return "ToggleVisible";
+            case BehaviorNodeKind::OnTimer:
+                return "OnTimer";
+            case BehaviorNodeKind::SetPosition:
+                return "SetPosition";
+            case BehaviorNodeKind::SetRotation:
+                return "SetRotation";
+            case BehaviorNodeKind::SetScale:
+                return "SetScale";
+            case BehaviorNodeKind::SetVisible:
+                return "SetVisible";
+            case BehaviorNodeKind::SetLightIntensity:
+                return "SetLightIntensity";
             default:
                 return "OnTick";
         }
@@ -108,6 +132,30 @@ export namespace aru::engine {
         }
         if (name == "ToggleVisible") {
             out_kind = BehaviorNodeKind::ToggleVisible;
+            return true;
+        }
+        if (name == "OnTimer") {
+            out_kind = BehaviorNodeKind::OnTimer;
+            return true;
+        }
+        if (name == "SetPosition") {
+            out_kind = BehaviorNodeKind::SetPosition;
+            return true;
+        }
+        if (name == "SetRotation") {
+            out_kind = BehaviorNodeKind::SetRotation;
+            return true;
+        }
+        if (name == "SetScale") {
+            out_kind = BehaviorNodeKind::SetScale;
+            return true;
+        }
+        if (name == "SetVisible") {
+            out_kind = BehaviorNodeKind::SetVisible;
+            return true;
+        }
+        if (name == "SetLightIntensity") {
+            out_kind = BehaviorNodeKind::SetLightIntensity;
             return true;
         }
         return false;
@@ -564,6 +612,7 @@ export namespace aru::engine {
             float                     elapsed_seconds,
             bool                      just_entered_play
         ) noexcept;
+        friend size_t clearDanglingBehaviorTargets(Scene& scene) noexcept;
 
         public:
         BehaviorGraph() = default;
