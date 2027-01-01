@@ -67,8 +67,8 @@ namespace aru::graphics {
 
         VkWin32SurfaceCreateInfoKHR createInfo{};
         createInfo.sType     = VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR;
-        createInfo.hinstance = static_cast<HINSTANCE>(windowSurface.displayOrInstance);
-        createInfo.hwnd      = static_cast<HWND>(windowSurface.windowOrSurface);
+        createInfo.hinstance = static_cast<HINSTANCE>(windowSurface.display_or_instance);
+        createInfo.hwnd      = static_cast<HWND>(windowSurface.window_or_surface);
 
         VkSurfaceKHR   vkSurface = VK_NULL_HANDLE;
         const VkResult result    = state->dispatch.createWin32SurfaceKhr(state->instance, &createInfo, nullptr, &vkSurface);

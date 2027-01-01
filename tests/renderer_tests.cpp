@@ -355,8 +355,8 @@ ARU_TEST("renderer.SpriteBatch 1024 sprites in 1 GPU draw call") {
         return;
     }
 
-    win::ContextOwner    ctxOwner = std::move(ctxResult.value());
-    win::handle::Context ctx{*ctxOwner};
+    auto  ctx_owner = std::move(ctxResult.value());
+    auto& ctx       = *ctx_owner;
 
     auto winResult = ctx.createWindow(win::WindowDesc{
         .title  = "ArunimestaRendererTestHidden",
@@ -367,7 +367,8 @@ ARU_TEST("renderer.SpriteBatch 1024 sprites in 1 GPU draw call") {
     if (!winResult.has_value()) {
         return;
     }
-    win::handle::Window window = winResult.value();
+    auto  win_owner = std::move(winResult.value());
+    auto& window    = *win_owner;
 
     // Inner scope guarantees InstanceOwner is destroyed BEFORE ContextOwner.
     {
@@ -789,8 +790,8 @@ ARU_TEST("renderer.Renderer3D meshes, grid, gizmo with D32Sfloat depth buffer") 
         return;
     }
 
-    win::ContextOwner    ctxOwner = std::move(ctxResult.value());
-    win::handle::Context ctx{*ctxOwner};
+    auto  ctx_owner = std::move(ctxResult.value());
+    auto& ctx       = *ctx_owner;
 
     auto winResult = ctx.createWindow(win::WindowDesc{
         .title  = "ArunimestaRenderer3DTestHidden",
@@ -801,7 +802,8 @@ ARU_TEST("renderer.Renderer3D meshes, grid, gizmo with D32Sfloat depth buffer") 
     if (!winResult.has_value()) {
         return;
     }
-    win::handle::Window window = winResult.value();
+    auto  win_owner = std::move(winResult.value());
+    auto& window    = *win_owner;
 
     // Inner scope guarantees InstanceOwner is destroyed BEFORE ContextOwner.
     {
@@ -1055,8 +1057,8 @@ ARU_TEST("renderer.Pipeline hot-reload and deferred destruction") {
         return;
     }
 
-    win::ContextOwner    ctxOwner = std::move(ctxResult.value());
-    win::handle::Context ctx{*ctxOwner};
+    auto  ctx_owner = std::move(ctxResult.value());
+    auto& ctx       = *ctx_owner;
 
     auto winResult = ctx.createWindow(win::WindowDesc{
         .title  = "ArunimestaHotReloadTestHidden",
@@ -1067,7 +1069,8 @@ ARU_TEST("renderer.Pipeline hot-reload and deferred destruction") {
     if (!winResult.has_value()) {
         return;
     }
-    win::handle::Window window = winResult.value();
+    auto  win_owner = std::move(winResult.value());
+    auto& window    = *win_owner;
 
     // Inner scope guarantees InstanceOwner is destroyed BEFORE ContextOwner.
     {

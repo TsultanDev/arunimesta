@@ -7,59 +7,52 @@ module;
 
 export module aru.core:windowing.Context;
 
-import :base.Owner;
+import :base.Handle;
 import :base.Error;
 import :windowing.Event;
 import :windowing.Window;
 
+namespace aru::windowing {
+    struct ContextInternal;
+}
+
 export namespace aru::windowing {
-    namespace handle {
-        class Context;
-    }
-
     class Context;
-    using ContextOwner = aru::base::Owner<Context>;
+    using ContextHandle = aru::base::Handle<Context>;
 
-    [[nodiscard]] aru::base::Result<ContextOwner> createContext();
+    [[nodiscard]] aru::base::Result<ContextHandle> createContext();
 
     class Context {
-        void*                    nativeInstance{};
-        std::string              windowClassName{};
-        uint32_t                 nextWindowId{1u};
-        std::vector<WindowOwner> windows{};
-        std::vector<Event>       frameEvents{};
+        void*                native_instance{};
+        std::string          window_class_name{};
+        uint32_t             next_window_id{1u};
+        std::vector<Window*> windows{};
+        std::vector<Event>   frame_events{};
 
-        Context(void* instanceHandle, std::string className) noexcept;
+        Context(void* instance_handle, std::string class_name) noexcept;
 
-        friend class handle::Context;
-        friend aru::base::Result<ContextOwner> createContext();
+        friend struct ContextInternal;
+        friend aru::base::Result<ContextHandle> createContext();
 
         public:
         ~Context() noexcept;
 
-        Context(const Context&)            = delete;
-        Context& operator=(const Context&) = delete;
+        Context(const Context&)            = delete("Pinned engine object; manage via Handle<T>");
+        Context& operator=(const Context&) = delete("Pinned engine object; manage via Handle<T>");
 
-        Context(Context&&) noexcept            = delete;
-        Context& operator=(Context&&) noexcept = delete;
+        Context(Context&&) noexcept            = delete("Pinned engine object; manage via Handle<T>");
+        Context& operator=(Context&&) noexcept = delete("Pinned engine object; manage via Handle<T>");
+
+        [[nodiscard]] aru::base::Result<WindowHandle> createWindow(const WindowDesc& desc);
+        void                                          pollEvents() noexcept;
+        void                                          waitEvents(uint32_t timeout_ms = infinite_wait_ms) noexcept;
+        [[nodiscard]] std::span<const Event>          events() const noexcept;
+        [[nodiscard]] size_t                          windowCount() const noexcept;
     };
+}
 
-    namespace handle {
-        class Context {
-            aru::windowing::Context& baseContext;
-
-            public:
-            explicit Context(aru::windowing::Context& target) noexcept;
-
-            Context(const Context&) noexcept = default;
-            Context(Context&&) noexcept      = default;
-
-            [[nodiscard]] aru::base::Result<Window> createWindow(const WindowDesc& desc);
-            [[nodiscard]] bool                      destroyWindow(uint32_t windowId) noexcept;
-            void                                    pollEvents() noexcept;
-            void                                    waitEvents(uint32_t timeoutMs = infiniteWaitMs) noexcept;
-            [[nodiscard]] std::span<const Event>    events() const noexcept;
-            [[nodiscard]] size_t                    windowCount() const noexcept;
-        };
-    }
+namespace aru::windowing {
+    struct ContextInternal {
+        static void detachWindow(Context& context, Window* window) noexcept;
+    };
 }

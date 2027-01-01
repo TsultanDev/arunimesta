@@ -29,7 +29,7 @@ namespace aru::graphics {
         }
     }
 
-    Loader::Loader(aru::windowing::DynLibOwner loadedLibrary, void* state, ApiVersion apiVersion) noexcept
+    Loader::Loader(aru::windowing::DynLibHandle loadedLibrary, void* state, ApiVersion apiVersion) noexcept
         : library{std::move(loadedLibrary)},
           nativeState{state},
           runtimeApiVersion{apiVersion} {}
@@ -49,15 +49,14 @@ namespace aru::graphics {
             return aru::base::makeUnexpected(aru::base::ErrorCode::NotSupported, "No default Vulkan loader library is configured for this platform");
         }
 
-        aru::base::Result<aru::windowing::DynLibOwner> dynLibResult = aru::windowing::loadDynLib(libraryPath);
-        if (!dynLibResult.has_value()) {
-            return std::unexpected(dynLibResult.error());
+        auto dyn_lib_result = aru::windowing::loadDynLib(libraryPath);
+        if (!dyn_lib_result.has_value()) {
+            return std::unexpected(dyn_lib_result.error());
         }
 
-        aru::windowing::DynLibOwner    loadedLibrary = std::move(dynLibResult.value());
-        aru::windowing::handle::DynLib dynLib{*loadedLibrary};
+        auto loaded_library = std::move(dyn_lib_result.value());
 
-        const aru::base::Result<void*> getInstanceProcRaw = dynLib.symbolRaw("vkGetInstanceProcAddr");
+        const auto getInstanceProcRaw = loaded_library->symbolRaw("vkGetInstanceProcAddr");
         if (!getInstanceProcRaw.has_value()) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::GraphicsFailure, "Failed to resolve vkGetInstanceProcAddr from Vulkan loader", getInstanceProcRaw.error().native_code);
         }
@@ -101,21 +100,21 @@ namespace aru::graphics {
         state->dispatch          = dispatch;
         state->runtimeApiVersion = rawVersion;
 
-        return aru::base::adoptOwner(new Loader(std::move(loadedLibrary), static_cast<void*>(state), apiVersion));
+        return aru::base::adoptOwner(new Loader(std::move(loaded_library), static_cast<void*>(state), apiVersion));
     }
 
     handle::Loader::Loader(aru::graphics::Loader& target) noexcept
         : baseLoader{target} {}
 
     bool handle::Loader::isLoaded() const noexcept {
-        return (baseLoader.library != nullptr) && (baseLoader.nativeState != nullptr) && aru::windowing::handle::DynLib{*baseLoader.library}.isLoaded();
+        return (baseLoader.library != nullptr) && (baseLoader.nativeState != nullptr) && baseLoader.library->isLoaded();
     }
 
     std::string_view handle::Loader::libraryPath() const noexcept {
         if (baseLoader.library == nullptr) {
             return {};
         }
-        return aru::windowing::handle::DynLib{*baseLoader.library}.path();
+        return baseLoader.library->path();
     }
 
     ApiVersion handle::Loader::runtimeApiVersion() const noexcept {

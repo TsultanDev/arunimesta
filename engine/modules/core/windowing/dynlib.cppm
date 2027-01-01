@@ -6,61 +6,44 @@ module;
 
 export module aru.core:windowing.DynLib;
 
-import :base.Owner;
+import :base.Handle;
 import :base.Error;
 
 export namespace aru::windowing {
-    namespace handle {
-        class DynLib;
-    }
-
     class DynLib;
-    using DynLibOwner = aru::base::Owner<DynLib>;
+    using DynLibHandle = aru::base::Handle<DynLib>;
 
-    [[nodiscard]] aru::base::Result<DynLibOwner> loadDynLib(std::string_view libraryName);
+    [[nodiscard]] aru::base::Result<DynLibHandle> loadDynLib(std::string_view library_name);
 
     class DynLib {
-        void*       nativeHandle{};
-        std::string libraryPath{};
+        void*       native_handle{};
+        std::string library_path{};
 
-        DynLib(void* rawHandle, std::string path) noexcept;
+        DynLib(void* raw_handle, std::string path) noexcept;
 
-        friend class handle::DynLib;
-        friend aru::base::Result<DynLibOwner> loadDynLib(std::string_view libraryName);
+        friend aru::base::Result<DynLibHandle> loadDynLib(std::string_view library_name);
 
         public:
         ~DynLib() noexcept;
 
-        DynLib(const DynLib&)            = delete;
-        DynLib& operator=(const DynLib&) = delete;
+        DynLib(const DynLib&)            = delete("Pinned engine object; manage via Handle<T>");
+        DynLib& operator=(const DynLib&) = delete("Pinned engine object; manage via Handle<T>");
 
-        DynLib(DynLib&&) noexcept            = delete;
-        DynLib& operator=(DynLib&&) noexcept = delete;
-    };
+        DynLib(DynLib&&) noexcept            = delete("Pinned engine object; manage via Handle<T>");
+        DynLib& operator=(DynLib&&) noexcept = delete("Pinned engine object; manage via Handle<T>");
 
-    namespace handle {
-        class DynLib {
-            aru::windowing::DynLib& baseDynLib;
+        [[nodiscard]] bool                   isLoaded() const noexcept;
+        [[nodiscard]] std::string_view       path() const noexcept;
+        [[nodiscard]] aru::base::Result<void*> symbolRaw(std::string_view symbol_name) const;
 
-            public:
-            explicit DynLib(aru::windowing::DynLib& target) noexcept;
-
-            DynLib(const DynLib&) noexcept = default;
-            DynLib(DynLib&&) noexcept      = default;
-
-            [[nodiscard]] bool                   isLoaded() const noexcept;
-            [[nodiscard]] std::string_view       path() const noexcept;
-            [[nodiscard]] aru::base::Result<void*> symbolRaw(std::string_view symbolName) const;
-
-            template <typename FnPtr>
-            [[nodiscard]] aru::base::Result<FnPtr> symbol(std::string_view symbolName) const {
-                static_assert(std::is_pointer_v<FnPtr>, "handle::DynLib::symbol requires a pointer type");
-                const aru::base::Result<void*> rawResult = symbolRaw(symbolName);
-                if (!rawResult.has_value()) {
-                    return std::unexpected(rawResult.error());
-                }
-                return reinterpret_cast<FnPtr>(rawResult.value());
+        template <typename FnPtr>
+        [[nodiscard]] aru::base::Result<FnPtr> symbol(std::string_view symbol_name) const {
+            static_assert(std::is_pointer_v<FnPtr>, "DynLib::symbol requires a pointer type");
+            const auto raw_result = symbolRaw(symbol_name);
+            if (!raw_result.has_value()) {
+                return std::unexpected(raw_result.error());
             }
-        };
-    }
+            return reinterpret_cast<FnPtr>(raw_result.value());
+        }
+    };
 }

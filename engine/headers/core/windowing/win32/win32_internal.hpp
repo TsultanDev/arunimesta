@@ -38,14 +38,14 @@ namespace aru::windowing::win32 {
             return std::nullopt;
         }
 
-        const int inputLength = static_cast<int>(utf8.size());
-        const int wideLength  = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8.data(), inputLength, nullptr, 0);
-        if (wideLength <= 0) {
+        const auto input_length = static_cast<int>(utf8.size());
+        const auto wide_length  = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8.data(), input_length, nullptr, 0);
+        if (wide_length <= 0) {
             return std::nullopt;
         }
 
-        std::wstring result(static_cast<size_t>(wideLength), L'\0');
-        const int written = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8.data(), inputLength, result.data(), wideLength);
+        auto       result  = std::wstring(static_cast<size_t>(wide_length), L'\0');
+        const auto written = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8.data(), input_length, result.data(), wide_length);
         if (written <= 0) {
             return std::nullopt;
         }
@@ -54,4 +54,4 @@ namespace aru::windowing::win32 {
     }
 }
 
-extern "C" LRESULT CALLBACK aruWin32WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
+extern "C" LRESULT CALLBACK aruWin32WindowProc(HWND hwnd, UINT msg, WPARAM w_param, LPARAM l_param);

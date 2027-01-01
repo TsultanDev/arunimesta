@@ -18,65 +18,66 @@ import :base.Error;
 import :windowing.Event;
 import :windowing.Input;
 import :windowing.Window;
+import :windowing.Context;
 
 namespace aru::windowing {
     struct WindowInternal {
         static void setNativeHandle(Window& window, void* handle) noexcept {
-            window.nativeHandle = handle;
+            window.native_handle = handle;
         }
 
         static void pushEvent(Window& window, Event event) noexcept {
-            if (window.eventSink != nullptr) {
-                event.windowId = window.id;
-                window.eventSink->push_back(event);
+            if (window.event_sink != nullptr) {
+                event.window_id = window.window_id;
+                window.event_sink->push_back(event);
             }
         }
 
         static void handleClose(Window& window) noexcept {
-            window.closeRequested = true;
+            window.close_requested = true;
             pushEvent(window, Event{.type = EventType::WindowCloseRequested});
         }
 
-        static void handleSize(Window& window, uint32_t width, uint32_t height, bool isMinimized) noexcept {
-            const bool wasMinimized = window.minimized;
-            window.minimized        = isMinimized;
-            window.clientExtent     = WindowExtent{.width = width, .height = height};
+        static void handleSize(Window& window, uint32_t width, uint32_t height, bool is_minimized) noexcept {
+            const auto was_minimized = window.minimized;
+            window.minimized         = is_minimized;
+            window.client_extent     = WindowExtent{.width = width, .height = height};
 
-            if (isMinimized) {
-                if (!wasMinimized) {
+            if (is_minimized) {
+                if (!was_minimized) {
                     pushEvent(window, Event{.type = EventType::WindowMinimized, .width = width, .height = height});
                 }
             }
             else {
-                if (wasMinimized) {
+                if (was_minimized) {
                     pushEvent(window, Event{.type = EventType::WindowRestored, .width = width, .height = height});
                 }
                 pushEvent(window, Event{.type = EventType::WindowResized, .width = width, .height = height});
             }
         }
 
-        static void handleFocus(Window& window, bool isFocused) noexcept {
-            window.focused = isFocused;
-            pushEvent(window, Event{.type = isFocused ? EventType::WindowFocused : EventType::WindowUnfocused});
+        static void handleFocus(Window& window, bool is_focused) noexcept {
+            window.focused = is_focused;
+            pushEvent(window, Event{.type = is_focused ? EventType::WindowFocused : EventType::WindowUnfocused});
         }
 
         static void handleChar(Window& window, uint16_t unit, KeyModifierFlagBits modifiers) noexcept {
             if (unit < 0x20u || unit == 0x7Fu) {
-                window.pendingHighSurrogate = 0u;
+                window.pending_high_surrogate = 0u;
                 return;
             }
             if (unit >= 0xD800u && unit <= 0xDBFFu) {
-                window.pendingHighSurrogate = unit;
+                window.pending_high_surrogate = unit;
                 return;
             }
             if (unit >= 0xDC00u && unit <= 0xDFFFu) {
-                if (window.pendingHighSurrogate == 0u) {
+                if (window.pending_high_surrogate == 0u) {
                     return;
                 }
-                const uint32_t high         = static_cast<uint32_t>(window.pendingHighSurrogate);
-                const uint32_t low          = static_cast<uint32_t>(unit);
-                window.pendingHighSurrogate = 0u;
-                const uint32_t scalar       = 0x10000u + (((high - 0xD800u) << 10u) | (low - 0xDC00u));
+                const auto high               = static_cast<uint32_t>(window.pending_high_surrogate);
+                const auto low                = static_cast<uint32_t>(unit);
+                window.pending_high_surrogate = 0u;
+                const auto scalar             = uint32_t{0x10000u + (((high - 0xD800u) << 10u) | (low - 0xDC00u))};
                 pushEvent(window, Event{
                     .type      = EventType::TextInput,
                     .modifiers = modifiers,
@@ -85,7 +86,7 @@ namespace aru::windowing {
                 return;
             }
 
-            window.pendingHighSurrogate = 0u;
+            window.pending_high_surrogate = 0u;
             pushEvent(window, Event{
                 .type      = EventType::TextInput,
                 .modifiers = modifiers,
@@ -96,7 +97,7 @@ namespace aru::windowing {
 
     namespace {
         [[nodiscard]] KeyModifierFlagBits queryModifiers() noexcept {
-            KeyModifierFlagBits bits = static_cast<KeyModifierFlagBits>(KeyModifier::None);
+            auto bits = static_cast<KeyModifierFlagBits>(KeyModifier::None);
             if ((GetKeyState(VK_SHIFT) & 0x8000) != 0) {
                 bits |= static_cast<KeyModifierFlagBits>(KeyModifier::Shift);
             }
@@ -112,22 +113,22 @@ namespace aru::windowing {
             return bits;
         }
 
-        [[nodiscard]] KeyCode mapVirtualKey(WPARAM wParam, LPARAM lParam) noexcept {
-            const UINT virtualKey = static_cast<UINT>(wParam);
-            const bool extended   = (lParam & (static_cast<LPARAM>(1) << 24)) != 0;
-            const UINT scanCode   = static_cast<UINT>((lParam >> 16) & 0xFF);
+        [[nodiscard]] KeyCode mapVirtualKey(WPARAM w_param, LPARAM l_param) noexcept {
+            const auto virtual_key = static_cast<UINT>(w_param);
+            const auto extended    = (l_param & (static_cast<LPARAM>(1) << 24)) != 0;
+            const auto scan_code   = static_cast<UINT>((l_param >> 16) & 0xFF);
 
-            if (virtualKey >= 'A' && virtualKey <= 'Z') {
-                return static_cast<KeyCode>(static_cast<uint32_t>(KeyCode::A) + (virtualKey - 'A'));
+            if (virtual_key >= 'A' && virtual_key <= 'Z') {
+                return static_cast<KeyCode>(static_cast<uint32_t>(KeyCode::A) + (virtual_key - 'A'));
             }
-            if (virtualKey >= '0' && virtualKey <= '9') {
-                return static_cast<KeyCode>(static_cast<uint32_t>(KeyCode::Num0) + (virtualKey - '0'));
+            if (virtual_key >= '0' && virtual_key <= '9') {
+                return static_cast<KeyCode>(static_cast<uint32_t>(KeyCode::Num0) + (virtual_key - '0'));
             }
-            if (virtualKey >= VK_F1 && virtualKey <= VK_F12) {
-                return static_cast<KeyCode>(static_cast<uint32_t>(KeyCode::F1) + (virtualKey - VK_F1));
+            if (virtual_key >= VK_F1 && virtual_key <= VK_F12) {
+                return static_cast<KeyCode>(static_cast<uint32_t>(KeyCode::F1) + (virtual_key - VK_F1));
             }
 
-            switch (virtualKey) {
+            switch (virtual_key) {
                 case VK_ESCAPE:
                     return KeyCode::Escape;
                 case VK_RETURN:
@@ -149,7 +150,7 @@ namespace aru::windowing {
                 case VK_DOWN:
                     return KeyCode::Down;
                 case VK_SHIFT: {
-                    const UINT mapped = MapVirtualKeyW(scanCode, MAPVK_VSC_TO_VK_EX);
+                    const auto mapped = MapVirtualKeyW(scan_code, MAPVK_VSC_TO_VK_EX);
                     return (mapped == VK_RSHIFT) ? KeyCode::RightShift : KeyCode::LeftShift;
                 }
                 case VK_LSHIFT:
@@ -173,165 +174,167 @@ namespace aru::windowing {
             }
         }
 
-        [[nodiscard]] int32_t unpackCoordX(LPARAM lParam) noexcept {
-            return static_cast<int32_t>(static_cast<int16_t>(LOWORD(lParam)));
+        [[nodiscard]] int32_t unpackCoordX(LPARAM l_param) noexcept {
+            return static_cast<int32_t>(static_cast<int16_t>(LOWORD(l_param)));
         }
 
-        [[nodiscard]] int32_t unpackCoordY(LPARAM lParam) noexcept {
-            return static_cast<int32_t>(static_cast<int16_t>(HIWORD(lParam)));
+        [[nodiscard]] int32_t unpackCoordY(LPARAM l_param) noexcept {
+            return static_cast<int32_t>(static_cast<int16_t>(HIWORD(l_param)));
         }
     }
 
-    Window::Window(uint32_t windowId, void* instanceHandle, std::string windowTitle, WindowExtent extent, bool isVisible, std::vector<Event>* sink) noexcept
-        : id{windowId},
-          nativeInstance{instanceHandle},
-          title{std::move(windowTitle)},
-          clientExtent{extent},
-          visible{isVisible},
-          eventSink{sink} {}
+    Window::Window(uint32_t id_value, void* instance_handle, std::string title_value, WindowExtent extent_value, bool is_visible, Context* context_ptr, std::vector<Event>* sink) noexcept
+        : window_id{id_value},
+          native_instance{instance_handle},
+          window_title{std::move(title_value)},
+          client_extent{extent_value},
+          visible{is_visible},
+          owner_context{context_ptr},
+          event_sink{sink} {}
 
     Window::~Window() noexcept {
-        if (nativeHandle != nullptr) {
-            HWND hwnd = static_cast<HWND>(nativeHandle);
+        if (native_handle != nullptr) {
+            auto hwnd = static_cast<HWND>(native_handle);
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
             DestroyWindow(hwnd);
-            nativeHandle = nullptr;
+            native_handle = nullptr;
         }
-        if (nativeIcon != nullptr) {
-            DestroyIcon(static_cast<HICON>(nativeIcon));
-            nativeIcon = nullptr;
+        if (native_icon != nullptr) {
+            DestroyIcon(static_cast<HICON>(native_icon));
+            native_icon = nullptr;
         }
-        eventSink = nullptr;
+        if (owner_context != nullptr) {
+            ContextInternal::detachWindow(*owner_context, this);
+            owner_context = nullptr;
+        }
+        event_sink = nullptr;
     }
 
-    handle::Window::Window(aru::windowing::Window& target) noexcept
-        : baseWindow{target} {}
-
-    uint32_t handle::Window::id() const noexcept {
-        return baseWindow.id;
+    uint32_t Window::id() const noexcept {
+        return window_id;
     }
 
-    std::string_view handle::Window::title() const noexcept {
-        return baseWindow.title;
+    std::string_view Window::title() const noexcept {
+        return window_title;
     }
 
-    aru::base::Result<void> handle::Window::setTitle(std::string_view newTitle) {
-        if (baseWindow.nativeHandle == nullptr) {
+    aru::base::Result<void> Window::setTitle(std::string_view new_title) {
+        if (native_handle == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Window native handle is not initialized");
         }
 
-        const std::optional<std::wstring> wideTitle = win32::utf8ToWide(newTitle);
-        if (!wideTitle.has_value()) {
+        const auto wide_title = win32::utf8ToWide(new_title);
+        if (!wide_title.has_value()) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Window title is not valid UTF-8");
         }
 
-        if (SetWindowTextW(static_cast<HWND>(baseWindow.nativeHandle), wideTitle->c_str()) == 0) {
-            const DWORD errorCode = GetLastError();
-            return aru::base::makeUnexpected(aru::base::ErrorCode::PlatformFailure, "Failed to update window title", static_cast<int64_t>(errorCode));
+        if (SetWindowTextW(static_cast<HWND>(native_handle), wide_title->c_str()) == 0) {
+            const auto error_code = GetLastError();
+            return aru::base::makeUnexpected(aru::base::ErrorCode::PlatformFailure, "Failed to update window title", static_cast<int64_t>(error_code));
         }
 
-        baseWindow.title.assign(newTitle);
+        window_title.assign(new_title);
         return {};
     }
 
-    aru::base::Result<void> handle::Window::setIconRgba8(uint32_t width, uint32_t height, std::span<const std::byte> rgba8Pixels) {
-        if (baseWindow.nativeHandle == nullptr) {
+    aru::base::Result<void> Window::setIconRgba8(uint32_t width, uint32_t height, std::span<const std::byte> rgba8_pixels) {
+        if (native_handle == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Window native handle is not initialized");
         }
         if (width == 0u || height == 0u) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Window icon dimensions must be non-zero");
         }
 
-        const uint64_t totalBytes = static_cast<uint64_t>(rgba8Pixels.size());
-        const uint64_t pixelCount = static_cast<uint64_t>(width) * static_cast<uint64_t>(height);
-        if ((totalBytes % 4ull) != 0ull || pixelCount != (totalBytes / 4ull)) {
+        const auto total_bytes = static_cast<uint64_t>(rgba8_pixels.size());
+        const auto pixel_count = static_cast<uint64_t>(width) * static_cast<uint64_t>(height);
+        if ((total_bytes % 4ull) != 0ull || pixel_count != (total_bytes / 4ull)) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Window icon pixel buffer size does not match width * height * 4");
         }
 
-        constexpr uint32_t maxIconExtent = 64u;
-        uint32_t           dstWidth      = width;
-        uint32_t           dstHeight     = height;
-        if (width > maxIconExtent || height > maxIconExtent) {
+        constexpr auto max_icon_extent = uint32_t{64u};
+        auto           dst_width       = width;
+        auto           dst_height      = height;
+        if (width > max_icon_extent || height > max_icon_extent) {
             if (width >= height) {
-                dstWidth  = maxIconExtent;
-                dstHeight = std::clamp(
-                    static_cast<uint32_t>((static_cast<uint64_t>(height) * maxIconExtent + (static_cast<uint64_t>(width) / 2ull)) / static_cast<uint64_t>(width)),
+                dst_width  = max_icon_extent;
+                dst_height = std::clamp(
+                    static_cast<uint32_t>((static_cast<uint64_t>(height) * max_icon_extent + (static_cast<uint64_t>(width) / 2ull)) / static_cast<uint64_t>(width)),
                     1u,
-                    maxIconExtent);
+                    max_icon_extent);
             }
             else {
-                dstHeight = maxIconExtent;
-                dstWidth  = std::clamp(
-                    static_cast<uint32_t>((static_cast<uint64_t>(width) * maxIconExtent + (static_cast<uint64_t>(height) / 2ull)) / static_cast<uint64_t>(height)),
+                dst_height = max_icon_extent;
+                dst_width  = std::clamp(
+                    static_cast<uint32_t>((static_cast<uint64_t>(width) * max_icon_extent + (static_cast<uint64_t>(height) / 2ull)) / static_cast<uint64_t>(height)),
                     1u,
-                    maxIconExtent);
+                    max_icon_extent);
             }
         }
 
-        std::vector<uint8_t> downsampled{};
-        const uint8_t*       srcPixels = reinterpret_cast<const uint8_t*>(rgba8Pixels.data());
-        uint32_t             srcWidth  = width;
-        uint32_t             srcHeight = height;
+        auto        downsampled = std::vector<uint8_t>{};
+        const auto* src_pixels  = reinterpret_cast<const uint8_t*>(rgba8_pixels.data());
+        auto        src_width   = width;
+        auto        src_height  = height;
 
-        if (dstWidth != width || dstHeight != height) {
-            downsampled.resize(static_cast<size_t>(dstWidth) * static_cast<size_t>(dstHeight) * 4u);
-            for (uint32_t dy = 0u; dy < dstHeight; ++dy) {
-                const uint32_t y0 = static_cast<uint32_t>((static_cast<uint64_t>(dy) * static_cast<uint64_t>(height)) / static_cast<uint64_t>(dstHeight));
-                uint32_t       y1 = static_cast<uint32_t>((static_cast<uint64_t>(dy + 1u) * static_cast<uint64_t>(height)) / static_cast<uint64_t>(dstHeight));
+        if (dst_width != width || dst_height != height) {
+            downsampled.resize(static_cast<size_t>(dst_width) * static_cast<size_t>(dst_height) * 4u);
+            for (auto dy = uint32_t{0u}; dy < dst_height; ++dy) {
+                const auto y0 = static_cast<uint32_t>((static_cast<uint64_t>(dy) * static_cast<uint64_t>(height)) / static_cast<uint64_t>(dst_height));
+                auto       y1 = static_cast<uint32_t>((static_cast<uint64_t>(dy + 1u) * static_cast<uint64_t>(height)) / static_cast<uint64_t>(dst_height));
                 if (y1 <= y0) {
                     y1 = std::min(y0 + 1u, height);
                 }
 
-                for (uint32_t dx = 0u; dx < dstWidth; ++dx) {
-                    const uint32_t x0 = static_cast<uint32_t>((static_cast<uint64_t>(dx) * static_cast<uint64_t>(width)) / static_cast<uint64_t>(dstWidth));
-                    uint32_t       x1 = static_cast<uint32_t>((static_cast<uint64_t>(dx + 1u) * static_cast<uint64_t>(width)) / static_cast<uint64_t>(dstWidth));
+                for (auto dx = uint32_t{0u}; dx < dst_width; ++dx) {
+                    const auto x0 = static_cast<uint32_t>((static_cast<uint64_t>(dx) * static_cast<uint64_t>(width)) / static_cast<uint64_t>(dst_width));
+                    auto       x1 = static_cast<uint32_t>((static_cast<uint64_t>(dx + 1u) * static_cast<uint64_t>(width)) / static_cast<uint64_t>(dst_width));
                     if (x1 <= x0) {
                         x1 = std::min(x0 + 1u, width);
                     }
 
-                    uint64_t sumR  = 0ull;
-                    uint64_t sumG  = 0ull;
-                    uint64_t sumB  = 0ull;
-                    uint64_t sumA  = 0ull;
-                    uint64_t count = 0ull;
+                    auto sum_r = uint64_t{0ull};
+                    auto sum_g = uint64_t{0ull};
+                    auto sum_b = uint64_t{0ull};
+                    auto sum_a = uint64_t{0ull};
+                    auto count = uint64_t{0ull};
 
-                    for (uint32_t sy = y0; sy < y1; ++sy) {
-                        for (uint32_t sx = x0; sx < x1; ++sx) {
-                            const size_t   srcOffset = (static_cast<size_t>(sy) * static_cast<size_t>(width) + static_cast<size_t>(sx)) * 4u;
-                            const uint64_t alpha     = static_cast<uint64_t>(srcPixels[srcOffset + 3u]);
-                            sumR += static_cast<uint64_t>(srcPixels[srcOffset + 0u]) * alpha;
-                            sumG += static_cast<uint64_t>(srcPixels[srcOffset + 1u]) * alpha;
-                            sumB += static_cast<uint64_t>(srcPixels[srcOffset + 2u]) * alpha;
-                            sumA += alpha;
+                    for (auto sy = y0; sy < y1; ++sy) {
+                        for (auto sx = x0; sx < x1; ++sx) {
+                            const auto src_offset = (static_cast<size_t>(sy) * static_cast<size_t>(width) + static_cast<size_t>(sx)) * 4u;
+                            const auto alpha      = static_cast<uint64_t>(src_pixels[src_offset + 3u]);
+                            sum_r += static_cast<uint64_t>(src_pixels[src_offset + 0u]) * alpha;
+                            sum_g += static_cast<uint64_t>(src_pixels[src_offset + 1u]) * alpha;
+                            sum_b += static_cast<uint64_t>(src_pixels[src_offset + 2u]) * alpha;
+                            sum_a += alpha;
                             ++count;
                         }
                     }
 
-                    const size_t dstOffset = (static_cast<size_t>(dy) * static_cast<size_t>(dstWidth) + static_cast<size_t>(dx)) * 4u;
-                    if (sumA > 0ull) {
-                        downsampled[dstOffset + 0u] = static_cast<uint8_t>((sumR + (sumA / 2ull)) / sumA);
-                        downsampled[dstOffset + 1u] = static_cast<uint8_t>((sumG + (sumA / 2ull)) / sumA);
-                        downsampled[dstOffset + 2u] = static_cast<uint8_t>((sumB + (sumA / 2ull)) / sumA);
-                        downsampled[dstOffset + 3u] = static_cast<uint8_t>((sumA + (count / 2ull)) / count);
+                    const auto dst_offset = (static_cast<size_t>(dy) * static_cast<size_t>(dst_width) + static_cast<size_t>(dx)) * 4u;
+                    if (sum_a > 0ull) {
+                        downsampled[dst_offset + 0u] = static_cast<uint8_t>((sum_r + (sum_a / 2ull)) / sum_a);
+                        downsampled[dst_offset + 1u] = static_cast<uint8_t>((sum_g + (sum_a / 2ull)) / sum_a);
+                        downsampled[dst_offset + 2u] = static_cast<uint8_t>((sum_b + (sum_a / 2ull)) / sum_a);
+                        downsampled[dst_offset + 3u] = static_cast<uint8_t>((sum_a + (count / 2ull)) / count);
                     }
                     else {
-                        downsampled[dstOffset + 0u] = 0u;
-                        downsampled[dstOffset + 1u] = 0u;
-                        downsampled[dstOffset + 2u] = 0u;
-                        downsampled[dstOffset + 3u] = 0u;
+                        downsampled[dst_offset + 0u] = 0u;
+                        downsampled[dst_offset + 1u] = 0u;
+                        downsampled[dst_offset + 2u] = 0u;
+                        downsampled[dst_offset + 3u] = 0u;
                     }
                 }
             }
 
-            srcPixels = downsampled.data();
-            srcWidth  = dstWidth;
-            srcHeight = dstHeight;
+            src_pixels = downsampled.data();
+            src_width  = dst_width;
+            src_height = dst_height;
         }
 
-        BITMAPV5HEADER bi{};
+        auto bi           = BITMAPV5HEADER{};
         bi.bV5Size        = static_cast<DWORD>(sizeof(BITMAPV5HEADER));
-        bi.bV5Width       = static_cast<LONG>(dstWidth);
-        bi.bV5Height      = -static_cast<LONG>(dstHeight);
+        bi.bV5Width       = static_cast<LONG>(dst_width);
+        bi.bV5Height      = -static_cast<LONG>(dst_height);
         bi.bV5Planes      = static_cast<WORD>(1u);
         bi.bV5BitCount    = static_cast<WORD>(32u);
         bi.bV5Compression = BI_BITFIELDS;
@@ -340,123 +343,123 @@ namespace aru::windowing {
         bi.bV5BlueMask    = 0x000000FFu;
         bi.bV5AlphaMask   = 0xFF000000u;
 
-        HDC hdc = GetDC(nullptr);
+        auto hdc = GetDC(nullptr);
         if (hdc == nullptr) {
-            const DWORD errorCode = GetLastError();
-            return aru::base::makeUnexpected(aru::base::ErrorCode::PlatformFailure, "Failed to acquire screen DC for window icon", static_cast<int64_t>(errorCode));
+            const auto error_code = GetLastError();
+            return aru::base::makeUnexpected(aru::base::ErrorCode::PlatformFailure, "Failed to acquire screen DC for window icon", static_cast<int64_t>(error_code));
         }
 
-        void*       bits     = nullptr;
-        HBITMAP     hColor   = CreateDIBSection(hdc, reinterpret_cast<const BITMAPINFO*>(&bi), DIB_RGB_COLORS, &bits, nullptr, 0u);
-        const DWORD dibError = (hColor == nullptr) ? GetLastError() : 0u;
+        auto*      bits      = static_cast<void*>(nullptr);
+        auto       h_color   = CreateDIBSection(hdc, reinterpret_cast<const BITMAPINFO*>(&bi), DIB_RGB_COLORS, &bits, nullptr, 0u);
+        const auto dib_error = (h_color == nullptr) ? GetLastError() : DWORD{0u};
         ReleaseDC(nullptr, hdc);
 
-        if (hColor == nullptr || bits == nullptr) {
-            if (hColor != nullptr) {
-                DeleteObject(hColor);
+        if (h_color == nullptr || bits == nullptr) {
+            if (h_color != nullptr) {
+                DeleteObject(h_color);
             }
-            return aru::base::makeUnexpected(aru::base::ErrorCode::PlatformFailure, "Failed to create DIB section for window icon", static_cast<int64_t>(dibError));
+            return aru::base::makeUnexpected(aru::base::ErrorCode::PlatformFailure, "Failed to create DIB section for window icon", static_cast<int64_t>(dib_error));
         }
 
-        auto*        dstPixels  = static_cast<uint8_t*>(bits);
-        const size_t pixelTotal = static_cast<size_t>(srcWidth) * static_cast<size_t>(srcHeight);
-        for (size_t i = 0u; i < pixelTotal; ++i) {
-            const size_t offset    = i * 4u;
-            dstPixels[offset + 0u] = srcPixels[offset + 2u];
-            dstPixels[offset + 1u] = srcPixels[offset + 1u];
-            dstPixels[offset + 2u] = srcPixels[offset + 0u];
-            dstPixels[offset + 3u] = srcPixels[offset + 3u];
+        auto*      dst_pixels  = static_cast<uint8_t*>(bits);
+        const auto pixel_total = static_cast<size_t>(src_width) * static_cast<size_t>(src_height);
+        for (auto i = size_t{0u}; i < pixel_total; ++i) {
+            const auto offset       = i * 4u;
+            dst_pixels[offset + 0u] = src_pixels[offset + 2u];
+            dst_pixels[offset + 1u] = src_pixels[offset + 1u];
+            dst_pixels[offset + 2u] = src_pixels[offset + 0u];
+            dst_pixels[offset + 3u] = src_pixels[offset + 3u];
         }
 
-        const size_t         maskStride = ((static_cast<size_t>(dstWidth) + 15u) / 16u) * 2u;
-        std::vector<uint8_t> maskBits(maskStride * static_cast<size_t>(dstHeight), 0u);
-        HBITMAP              hMask = CreateBitmap(static_cast<int>(dstWidth), static_cast<int>(dstHeight), 1u, 1u, maskBits.data());
-        if (hMask == nullptr) {
-            const DWORD errorCode = GetLastError();
-            DeleteObject(hColor);
-            return aru::base::makeUnexpected(aru::base::ErrorCode::PlatformFailure, "Failed to create mask bitmap for window icon", static_cast<int64_t>(errorCode));
+        const auto mask_stride = ((static_cast<size_t>(dst_width) + 15u) / 16u) * 2u;
+        auto       mask_bits   = std::vector<uint8_t>(mask_stride * static_cast<size_t>(dst_height), 0u);
+        auto       h_mask      = CreateBitmap(static_cast<int>(dst_width), static_cast<int>(dst_height), 1u, 1u, mask_bits.data());
+        if (h_mask == nullptr) {
+            const auto error_code = GetLastError();
+            DeleteObject(h_color);
+            return aru::base::makeUnexpected(aru::base::ErrorCode::PlatformFailure, "Failed to create mask bitmap for window icon", static_cast<int64_t>(error_code));
         }
 
-        ICONINFO iconInfo{};
-        iconInfo.fIcon    = TRUE;
-        iconInfo.xHotspot = 0u;
-        iconInfo.yHotspot = 0u;
-        iconInfo.hbmMask  = hMask;
-        iconInfo.hbmColor = hColor;
+        auto icon_info     = ICONINFO{};
+        icon_info.fIcon    = TRUE;
+        icon_info.xHotspot = 0u;
+        icon_info.yHotspot = 0u;
+        icon_info.hbmMask  = h_mask;
+        icon_info.hbmColor = h_color;
 
-        HICON       hIcon     = CreateIconIndirect(&iconInfo);
-        const DWORD iconError = (hIcon == nullptr) ? GetLastError() : 0u;
+        auto       h_icon     = CreateIconIndirect(&icon_info);
+        const auto icon_error = (h_icon == nullptr) ? GetLastError() : DWORD{0u};
 
-        DeleteObject(hMask);
-        DeleteObject(hColor);
+        DeleteObject(h_mask);
+        DeleteObject(h_color);
 
-        if (hIcon == nullptr) {
-            return aru::base::makeUnexpected(aru::base::ErrorCode::PlatformFailure, "Failed to create window icon", static_cast<int64_t>(iconError));
+        if (h_icon == nullptr) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::PlatformFailure, "Failed to create window icon", static_cast<int64_t>(icon_error));
         }
 
-        HWND hwnd = static_cast<HWND>(baseWindow.nativeHandle);
-        SendMessageW(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(hIcon));
-        SendMessageW(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(hIcon));
+        auto hwnd = static_cast<HWND>(native_handle);
+        SendMessageW(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(h_icon));
+        SendMessageW(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(h_icon));
 
-        if (baseWindow.nativeIcon != nullptr) {
-            DestroyIcon(static_cast<HICON>(baseWindow.nativeIcon));
+        if (native_icon != nullptr) {
+            DestroyIcon(static_cast<HICON>(native_icon));
         }
-        baseWindow.nativeIcon = static_cast<void*>(hIcon);
+        native_icon = static_cast<void*>(h_icon);
         return {};
     }
 
-    WindowExtent handle::Window::extent() const noexcept {
-        return baseWindow.clientExtent;
+    WindowExtent Window::extent() const noexcept {
+        return client_extent;
     }
 
-    bool handle::Window::shouldClose() const noexcept {
-        return baseWindow.closeRequested;
+    bool Window::shouldClose() const noexcept {
+        return close_requested;
     }
 
-    void handle::Window::requestClose() noexcept {
-        baseWindow.closeRequested = true;
+    void Window::requestClose() noexcept {
+        close_requested = true;
     }
 
-    bool handle::Window::isMinimized() const noexcept {
-        return baseWindow.minimized;
+    bool Window::isMinimized() const noexcept {
+        return minimized;
     }
 
-    bool handle::Window::isFocused() const noexcept {
-        return baseWindow.focused;
+    bool Window::isFocused() const noexcept {
+        return focused;
     }
 
-    bool handle::Window::isVisible() const noexcept {
-        return baseWindow.visible;
+    bool Window::isVisible() const noexcept {
+        return visible;
     }
 
-    void handle::Window::show() noexcept {
-        if (baseWindow.nativeHandle != nullptr) {
-            ShowWindow(static_cast<HWND>(baseWindow.nativeHandle), SW_SHOW);
-            baseWindow.visible = true;
+    void Window::show() noexcept {
+        if (native_handle != nullptr) {
+            ShowWindow(static_cast<HWND>(native_handle), SW_SHOW);
+            visible = true;
         }
     }
 
-    void handle::Window::hide() noexcept {
-        if (baseWindow.nativeHandle != nullptr) {
-            ShowWindow(static_cast<HWND>(baseWindow.nativeHandle), SW_HIDE);
-            baseWindow.visible = false;
+    void Window::hide() noexcept {
+        if (native_handle != nullptr) {
+            ShowWindow(static_cast<HWND>(native_handle), SW_HIDE);
+            visible = false;
         }
     }
 
-    const InputState& handle::Window::input() const noexcept {
-        return baseWindow.input;
+    const InputState& Window::input() const noexcept {
+        return input_state;
     }
 
-    NativeSurfaceHandle handle::Window::nativeSurfaceHandle() const noexcept {
+    NativeSurfaceHandle Window::nativeSurfaceHandle() const noexcept {
         return NativeSurfaceHandle{
-            .platform          = aru::base::currentPlatform(),
-            .displayOrInstance = baseWindow.nativeInstance,
-            .windowOrSurface   = baseWindow.nativeHandle
+            .platform            = aru::base::currentPlatform(),
+            .display_or_instance = native_instance,
+            .window_or_surface   = native_handle
         };
     }
 }
 
-extern "C" LRESULT CALLBACK aruWin32WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+extern "C" LRESULT CALLBACK aruWin32WindowProc(HWND hwnd, UINT msg, WPARAM w_param, LPARAM l_param) {
     using aru::windowing::Event;
     using aru::windowing::EventType;
     using aru::windowing::KeyCode;
@@ -465,35 +468,35 @@ extern "C" LRESULT CALLBACK aruWin32WindowProc(HWND hwnd, UINT msg, WPARAM wPara
     using aru::windowing::WindowInternal;
 
     if (msg == WM_NCCREATE) {
-        const auto* createStruct = reinterpret_cast<const CREATESTRUCTW*>(lParam);
-        auto*       window       = static_cast<Window*>(createStruct->lpCreateParams);
+        const auto* create_struct = reinterpret_cast<const CREATESTRUCTW*>(l_param);
+        auto*       window        = static_cast<Window*>(create_struct->lpCreateParams);
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(window));
         if (window != nullptr) {
             WindowInternal::setNativeHandle(*window, static_cast<void*>(hwnd));
         }
-        return DefWindowProcW(hwnd, msg, wParam, lParam);
+        return DefWindowProcW(hwnd, msg, w_param, l_param);
     }
 
     auto* window = reinterpret_cast<Window*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     if (window == nullptr) {
-        return DefWindowProcW(hwnd, msg, wParam, lParam);
+        return DefWindowProcW(hwnd, msg, w_param, l_param);
     }
 
     switch (msg) {
         case WM_NCDESTROY: {
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
             WindowInternal::setNativeHandle(*window, nullptr);
-            return DefWindowProcW(hwnd, msg, wParam, lParam);
+            return DefWindowProcW(hwnd, msg, w_param, l_param);
         }
         case WM_CLOSE: {
             WindowInternal::handleClose(*window);
             return 0;
         }
         case WM_SIZE: {
-            const uint32_t width       = static_cast<uint32_t>(LOWORD(lParam));
-            const uint32_t height      = static_cast<uint32_t>(HIWORD(lParam));
-            const bool     isMinimized = (wParam == SIZE_MINIMIZED) || (width == 0u) || (height == 0u);
-            WindowInternal::handleSize(*window, width, height, isMinimized);
+            const auto width        = static_cast<uint32_t>(LOWORD(l_param));
+            const auto height       = static_cast<uint32_t>(HIWORD(l_param));
+            const auto is_minimized = (w_param == SIZE_MINIMIZED) || (width == 0u) || (height == 0u);
+            WindowInternal::handleSize(*window, width, height, is_minimized);
             return 0;
         }
         case WM_SETFOCUS: {
@@ -506,9 +509,9 @@ extern "C" LRESULT CALLBACK aruWin32WindowProc(HWND hwnd, UINT msg, WPARAM wPara
         }
         case WM_KEYDOWN:
         case WM_SYSKEYDOWN: {
-            const KeyCode key = aru::windowing::mapVirtualKey(wParam, lParam);
+            const auto key = aru::windowing::mapVirtualKey(w_param, l_param);
             if (key != KeyCode::Unknown) {
-                const bool repeated = (lParam & (static_cast<LPARAM>(1) << 30)) != 0;
+                const auto repeated = (l_param & (static_cast<LPARAM>(1) << 30)) != 0;
                 WindowInternal::pushEvent(*window, Event{
                     .type      = EventType::KeyDown,
                     .key       = key,
@@ -516,11 +519,11 @@ extern "C" LRESULT CALLBACK aruWin32WindowProc(HWND hwnd, UINT msg, WPARAM wPara
                     .repeated  = repeated
                 });
             }
-            return (msg == WM_SYSKEYDOWN) ? DefWindowProcW(hwnd, msg, wParam, lParam) : 0;
+            return (msg == WM_SYSKEYDOWN) ? DefWindowProcW(hwnd, msg, w_param, l_param) : 0;
         }
         case WM_KEYUP:
         case WM_SYSKEYUP: {
-            const KeyCode key = aru::windowing::mapVirtualKey(wParam, lParam);
+            const auto key = aru::windowing::mapVirtualKey(w_param, l_param);
             if (key != KeyCode::Unknown) {
                 WindowInternal::pushEvent(*window, Event{
                     .type      = EventType::KeyUp,
@@ -528,10 +531,10 @@ extern "C" LRESULT CALLBACK aruWin32WindowProc(HWND hwnd, UINT msg, WPARAM wPara
                     .modifiers = aru::windowing::queryModifiers()
                 });
             }
-            return (msg == WM_SYSKEYUP) ? DefWindowProcW(hwnd, msg, wParam, lParam) : 0;
+            return (msg == WM_SYSKEYUP) ? DefWindowProcW(hwnd, msg, w_param, l_param) : 0;
         }
         case WM_CHAR: {
-            const uint16_t unit = static_cast<uint16_t>(wParam);
+            const auto unit = static_cast<uint16_t>(w_param);
             WindowInternal::handleChar(*window, unit, aru::windowing::queryModifiers());
             return 0;
         }
@@ -539,90 +542,90 @@ extern "C" LRESULT CALLBACK aruWin32WindowProc(HWND hwnd, UINT msg, WPARAM wPara
             WindowInternal::pushEvent(*window, Event{
                 .type      = EventType::MouseMoved,
                 .modifiers = aru::windowing::queryModifiers(),
-                .mouseX    = aru::windowing::unpackCoordX(lParam),
-                .mouseY    = aru::windowing::unpackCoordY(lParam)
+                .mouse_x   = aru::windowing::unpackCoordX(l_param),
+                .mouse_y   = aru::windowing::unpackCoordY(l_param)
             });
             return 0;
         }
         case WM_LBUTTONDOWN:
         case WM_LBUTTONUP: {
             WindowInternal::pushEvent(*window, Event{
-                .type        = (msg == WM_LBUTTONDOWN) ? EventType::MouseButtonDown : EventType::MouseButtonUp,
-                .modifiers   = aru::windowing::queryModifiers(),
-                .mouseButton = MouseButton::Left,
-                .mouseX      = aru::windowing::unpackCoordX(lParam),
-                .mouseY      = aru::windowing::unpackCoordY(lParam)
+                .type         = (msg == WM_LBUTTONDOWN) ? EventType::MouseButtonDown : EventType::MouseButtonUp,
+                .modifiers    = aru::windowing::queryModifiers(),
+                .mouse_button = MouseButton::Left,
+                .mouse_x      = aru::windowing::unpackCoordX(l_param),
+                .mouse_y      = aru::windowing::unpackCoordY(l_param)
             });
             return 0;
         }
         case WM_RBUTTONDOWN:
         case WM_RBUTTONUP: {
             WindowInternal::pushEvent(*window, Event{
-                .type        = (msg == WM_RBUTTONDOWN) ? EventType::MouseButtonDown : EventType::MouseButtonUp,
-                .modifiers   = aru::windowing::queryModifiers(),
-                .mouseButton = MouseButton::Right,
-                .mouseX      = aru::windowing::unpackCoordX(lParam),
-                .mouseY      = aru::windowing::unpackCoordY(lParam)
+                .type         = (msg == WM_RBUTTONDOWN) ? EventType::MouseButtonDown : EventType::MouseButtonUp,
+                .modifiers    = aru::windowing::queryModifiers(),
+                .mouse_button = MouseButton::Right,
+                .mouse_x      = aru::windowing::unpackCoordX(l_param),
+                .mouse_y      = aru::windowing::unpackCoordY(l_param)
             });
             return 0;
         }
         case WM_MBUTTONDOWN:
         case WM_MBUTTONUP: {
             WindowInternal::pushEvent(*window, Event{
-                .type        = (msg == WM_MBUTTONDOWN) ? EventType::MouseButtonDown : EventType::MouseButtonUp,
-                .modifiers   = aru::windowing::queryModifiers(),
-                .mouseButton = MouseButton::Middle,
-                .mouseX      = aru::windowing::unpackCoordX(lParam),
-                .mouseY      = aru::windowing::unpackCoordY(lParam)
+                .type         = (msg == WM_MBUTTONDOWN) ? EventType::MouseButtonDown : EventType::MouseButtonUp,
+                .modifiers    = aru::windowing::queryModifiers(),
+                .mouse_button = MouseButton::Middle,
+                .mouse_x      = aru::windowing::unpackCoordX(l_param),
+                .mouse_y      = aru::windowing::unpackCoordY(l_param)
             });
             return 0;
         }
         case WM_XBUTTONDOWN:
         case WM_XBUTTONUP: {
-            const UINT        xButton = GET_XBUTTON_WPARAM(wParam);
-            const MouseButton button  = (xButton == XBUTTON2) ? MouseButton::Extra2 : MouseButton::Extra1;
+            const auto x_button = GET_XBUTTON_WPARAM(w_param);
+            const auto button   = (x_button == XBUTTON2) ? MouseButton::Extra2 : MouseButton::Extra1;
             WindowInternal::pushEvent(*window, Event{
-                .type        = (msg == WM_XBUTTONDOWN) ? EventType::MouseButtonDown : EventType::MouseButtonUp,
-                .modifiers   = aru::windowing::queryModifiers(),
-                .mouseButton = button,
-                .mouseX      = aru::windowing::unpackCoordX(lParam),
-                .mouseY      = aru::windowing::unpackCoordY(lParam)
+                .type         = (msg == WM_XBUTTONDOWN) ? EventType::MouseButtonDown : EventType::MouseButtonUp,
+                .modifiers    = aru::windowing::queryModifiers(),
+                .mouse_button = button,
+                .mouse_x      = aru::windowing::unpackCoordX(l_param),
+                .mouse_y      = aru::windowing::unpackCoordY(l_param)
             });
             return TRUE;
         }
         case WM_MOUSEWHEEL: {
-            POINT cursorPos{
-                .x = static_cast<LONG>(aru::windowing::unpackCoordX(lParam)),
-                .y = static_cast<LONG>(aru::windowing::unpackCoordY(lParam))
+            auto cursor_pos = POINT{
+                .x = static_cast<LONG>(aru::windowing::unpackCoordX(l_param)),
+                .y = static_cast<LONG>(aru::windowing::unpackCoordY(l_param))
             };
-            ScreenToClient(hwnd, &cursorPos);
-            const float scrollY = static_cast<float>(GET_WHEEL_DELTA_WPARAM(wParam)) / 120.0f;
+            ScreenToClient(hwnd, &cursor_pos);
+            const auto scroll_y = static_cast<float>(GET_WHEEL_DELTA_WPARAM(w_param)) / 120.0f;
             WindowInternal::pushEvent(*window, Event{
-                .type         = EventType::MouseScrolled,
-                .modifiers    = aru::windowing::queryModifiers(),
-                .mouseX       = static_cast<int32_t>(cursorPos.x),
-                .mouseY       = static_cast<int32_t>(cursorPos.y),
-                .scrollDeltaY = scrollY
+                .type           = EventType::MouseScrolled,
+                .modifiers      = aru::windowing::queryModifiers(),
+                .mouse_x        = static_cast<int32_t>(cursor_pos.x),
+                .mouse_y        = static_cast<int32_t>(cursor_pos.y),
+                .scroll_delta_y = scroll_y
             });
             return 0;
         }
         case WM_MOUSEHWHEEL: {
-            POINT cursorPos{
-                .x = static_cast<LONG>(aru::windowing::unpackCoordX(lParam)),
-                .y = static_cast<LONG>(aru::windowing::unpackCoordY(lParam))
+            auto cursor_pos = POINT{
+                .x = static_cast<LONG>(aru::windowing::unpackCoordX(l_param)),
+                .y = static_cast<LONG>(aru::windowing::unpackCoordY(l_param))
             };
-            ScreenToClient(hwnd, &cursorPos);
-            const float scrollX = static_cast<float>(GET_WHEEL_DELTA_WPARAM(wParam)) / 120.0f;
+            ScreenToClient(hwnd, &cursor_pos);
+            const auto scroll_x = static_cast<float>(GET_WHEEL_DELTA_WPARAM(w_param)) / 120.0f;
             WindowInternal::pushEvent(*window, Event{
-                .type         = EventType::MouseScrolled,
-                .modifiers    = aru::windowing::queryModifiers(),
-                .mouseX       = static_cast<int32_t>(cursorPos.x),
-                .mouseY       = static_cast<int32_t>(cursorPos.y),
-                .scrollDeltaX = scrollX
+                .type           = EventType::MouseScrolled,
+                .modifiers      = aru::windowing::queryModifiers(),
+                .mouse_x        = static_cast<int32_t>(cursor_pos.x),
+                .mouse_y        = static_cast<int32_t>(cursor_pos.y),
+                .scroll_delta_x = scroll_x
             });
             return 0;
         }
         default:
-            return DefWindowProcW(hwnd, msg, wParam, lParam);
+            return DefWindowProcW(hwnd, msg, w_param, l_param);
     }
 }

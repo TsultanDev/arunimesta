@@ -110,20 +110,20 @@ export namespace aru::windowing {
         TextInput            = 13
     };
 
-    inline constexpr uint32_t infiniteWaitMs = 0xFFFFFFFFu;
+    inline constexpr auto infinite_wait_ms = uint32_t{0xFFFFFFFFu};
 
     struct Event {
         EventType           type{EventType::None};
-        uint32_t            windowId{0u};
+        uint32_t            window_id{0u};
         uint32_t            width{0u};
         uint32_t            height{0u};
         KeyCode             key{KeyCode::Unknown};
         KeyModifierFlagBits modifiers{0u};
-        MouseButton         mouseButton{MouseButton::Left};
-        int32_t             mouseX{0};
-        int32_t             mouseY{0};
-        float               scrollDeltaX{0.0f};
-        float               scrollDeltaY{0.0f};
+        MouseButton         mouse_button{MouseButton::Left};
+        int32_t             mouse_x{0};
+        int32_t             mouse_y{0};
+        float               scroll_delta_x{0.0f};
+        float               scroll_delta_y{0.0f};
         uint32_t            codepoint{0u};
         bool                repeated{false};
     };

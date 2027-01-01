@@ -293,8 +293,8 @@ ARU_TEST("graphics.Instance end-to-end Surface, Adapter, Device, and Queue lifec
         return;
     }
 
-    win::ContextOwner ctxOwner = std::move(ctxResult.value());
-    win::handle::Context ctx{*ctxOwner};
+    auto  ctx_owner = std::move(ctxResult.value());
+    auto& ctx       = *ctx_owner;
 
     auto winResult = ctx.createWindow(win::WindowDesc{
         .title  = "ArunimestaGraphicsTestHidden",
@@ -306,7 +306,8 @@ ARU_TEST("graphics.Instance end-to-end Surface, Adapter, Device, and Queue lifec
         return;
     }
 
-    win::handle::Window window = winResult.value();
+    auto  win_owner = std::move(winResult.value());
+    auto& window    = *win_owner;
     ARU_EXPECT(!window.isVisible());
     ARU_EXPECT(window.nativeSurfaceHandle().isValid());
 
@@ -456,8 +457,8 @@ ARU_TEST("graphics.Instance repeated full lifecycle cycles") {
             return;
         }
 
-        win::ContextOwner ctxOwner = std::move(ctxResult.value());
-        win::handle::Context ctx{*ctxOwner};
+        auto  ctx_owner = std::move(ctxResult.value());
+        auto& ctx       = *ctx_owner;
 
         auto winResult = ctx.createWindow(win::WindowDesc{
             .title  = (cycle == 0) ? "ArunimestaCycleOne" : "ArunimestaCycleTwo",
@@ -469,7 +470,8 @@ ARU_TEST("graphics.Instance repeated full lifecycle cycles") {
             return;
         }
 
-        win::handle::Window window = winResult.value();
+        auto  win_owner = std::move(winResult.value());
+    auto& window    = *win_owner;
         ARU_EXPECT(!window.isVisible());
         ARU_EXPECT(window.nativeSurfaceHandle().isValid());
 
@@ -522,9 +524,10 @@ ARU_TEST("graphics.Instance repeated full lifecycle cycles") {
         );
         ARU_EXPECT_EQ(inst.validationErrorCount(), uint64_t{0u});
 
-        // Explicit reverse teardown: Instance BEFORE Context.
+        // Explicit reverse teardown: Instance BEFORE Window and Context.
         instOwner.reset();
-        ctxOwner.reset();
+        win_owner.reset();
+        ctx_owner.reset();
     }
 }
 
@@ -535,8 +538,8 @@ ARU_TEST("graphics.Sync") {
         return;
     }
 
-    win::ContextOwner    ctxOwner = std::move(ctxResult.value());
-    win::handle::Context ctx{*ctxOwner};
+    auto  ctx_owner = std::move(ctxResult.value());
+    auto& ctx       = *ctx_owner;
 
     auto winResult = ctx.createWindow(win::WindowDesc{
         .title  = "ArunimestaGraphicsSyncTestHidden",
@@ -548,7 +551,8 @@ ARU_TEST("graphics.Sync") {
         return;
     }
 
-    win::handle::Window window = winResult.value();
+    auto  win_owner = std::move(winResult.value());
+    auto& window    = *win_owner;
     ARU_EXPECT(!window.isVisible());
     ARU_EXPECT(window.nativeSurfaceHandle().isValid());
 
@@ -676,8 +680,8 @@ ARU_TEST("graphics.Command") {
         return;
     }
 
-    win::ContextOwner    ctxOwner = std::move(ctxResult.value());
-    win::handle::Context ctx{*ctxOwner};
+    auto  ctx_owner = std::move(ctxResult.value());
+    auto& ctx       = *ctx_owner;
 
     auto winResult = ctx.createWindow(win::WindowDesc{
         .title  = "ArunimestaGraphicsCommandTestHidden",
@@ -689,7 +693,8 @@ ARU_TEST("graphics.Command") {
         return;
     }
 
-    win::handle::Window window = winResult.value();
+    auto  win_owner = std::move(winResult.value());
+    auto& window    = *win_owner;
     ARU_EXPECT(!window.isVisible());
     ARU_EXPECT(window.nativeSurfaceHandle().isValid());
 
@@ -793,8 +798,8 @@ ARU_TEST("graphics.Swapchain and Clear Screen loop") {
         return;
     }
 
-    win::ContextOwner    ctxOwner = std::move(ctxResult.value());
-    win::handle::Context ctx{*ctxOwner};
+    auto  ctx_owner = std::move(ctxResult.value());
+    auto& ctx       = *ctx_owner;
 
     auto winResult = ctx.createWindow(win::WindowDesc{
         .title  = "ArunimestaGraphicsSwapchainTestHidden",
@@ -806,7 +811,8 @@ ARU_TEST("graphics.Swapchain and Clear Screen loop") {
         return;
     }
 
-    win::handle::Window window = winResult.value();
+    auto  win_owner = std::move(winResult.value());
+    auto& window    = *win_owner;
     ARU_EXPECT(!window.isVisible());
     ARU_EXPECT(window.nativeSurfaceHandle().isValid());
 
@@ -1138,8 +1144,8 @@ ARU_TEST("graphics.Memory and Buffer lifecycle") {
         return;
     }
 
-    win::ContextOwner    ctxOwner = std::move(ctxResult.value());
-    win::handle::Context ctx{*ctxOwner};
+    auto  ctx_owner = std::move(ctxResult.value());
+    auto& ctx       = *ctx_owner;
 
     auto winResult = ctx.createWindow(win::WindowDesc{
         .title  = "ArunimestaGraphicsBufferLifecycleHidden",
@@ -1151,7 +1157,8 @@ ARU_TEST("graphics.Memory and Buffer lifecycle") {
         return;
     }
 
-    win::handle::Window window = winResult.value();
+    auto  win_owner = std::move(winResult.value());
+    auto& window    = *win_owner;
     ARU_EXPECT(!window.isVisible());
     ARU_EXPECT(window.nativeSurfaceHandle().isValid());
 
@@ -1439,8 +1446,8 @@ ARU_TEST("graphics.Buffer GPU staging upload and readback round-trip") {
         return;
     }
 
-    win::ContextOwner    ctxOwner = std::move(ctxResult.value());
-    win::handle::Context ctx{*ctxOwner};
+    auto  ctx_owner = std::move(ctxResult.value());
+    auto& ctx       = *ctx_owner;
 
     auto winResult = ctx.createWindow(win::WindowDesc{
         .title  = "ArunimestaGraphicsBufferRoundTripHidden",
@@ -1452,7 +1459,8 @@ ARU_TEST("graphics.Buffer GPU staging upload and readback round-trip") {
         return;
     }
 
-    win::handle::Window window = winResult.value();
+    auto  win_owner = std::move(winResult.value());
+    auto& window    = *win_owner;
     ARU_EXPECT(!window.isVisible());
     ARU_EXPECT(window.nativeSurfaceHandle().isValid());
 
@@ -1696,8 +1704,8 @@ ARU_TEST("graphics.Buffer deferred destruction via TimelineSemaphore") {
         return;
     }
 
-    win::ContextOwner    ctxOwner = std::move(ctxResult.value());
-    win::handle::Context ctx{*ctxOwner};
+    auto  ctx_owner = std::move(ctxResult.value());
+    auto& ctx       = *ctx_owner;
 
     auto winResult = ctx.createWindow(win::WindowDesc{
         .title  = "ArunimestaGraphicsBufferDeferredHidden",
@@ -1709,7 +1717,8 @@ ARU_TEST("graphics.Buffer deferred destruction via TimelineSemaphore") {
         return;
     }
 
-    win::handle::Window window = winResult.value();
+    auto  win_owner = std::move(winResult.value());
+    auto& window    = *win_owner;
     ARU_EXPECT(!window.isVisible());
     ARU_EXPECT(window.nativeSurfaceHandle().isValid());
 
@@ -1851,8 +1860,8 @@ ARU_TEST("graphics.Shader and Pipeline lifecycle") {
         return;
     }
 
-    win::ContextOwner    ctxOwner = std::move(ctxResult.value());
-    win::handle::Context ctx{*ctxOwner};
+    auto  ctx_owner = std::move(ctxResult.value());
+    auto& ctx       = *ctx_owner;
 
     auto winResult = ctx.createWindow(win::WindowDesc{
         .title  = "ArunimestaGraphicsShaderPipelineHidden",
@@ -1864,7 +1873,8 @@ ARU_TEST("graphics.Shader and Pipeline lifecycle") {
         return;
     }
 
-    win::handle::Window window = winResult.value();
+    auto  win_owner = std::move(winResult.value());
+    auto& window    = *win_owner;
     ARU_EXPECT(!window.isVisible());
     ARU_EXPECT(window.nativeSurfaceHandle().isValid());
 
@@ -2225,8 +2235,8 @@ ARU_TEST("graphics.First Triangle draw and indexed draw") {
         return;
     }
 
-    win::ContextOwner    ctxOwner = std::move(ctxResult.value());
-    win::handle::Context ctx{*ctxOwner};
+    auto  ctx_owner = std::move(ctxResult.value());
+    auto& ctx       = *ctx_owner;
 
     auto winResult = ctx.createWindow(win::WindowDesc{
         .title  = "ArunimestaGraphicsFirstTriangleHidden",
@@ -2238,7 +2248,8 @@ ARU_TEST("graphics.First Triangle draw and indexed draw") {
         return;
     }
 
-    win::handle::Window window = winResult.value();
+    auto  win_owner = std::move(winResult.value());
+    auto& window    = *win_owner;
     ARU_EXPECT(!window.isVisible());
     ARU_EXPECT(window.nativeSurfaceHandle().isValid());
 
@@ -2703,8 +2714,8 @@ ARU_TEST("graphics.Image, Sampler, and Bindless Offscreen Rendering") {
         return;
     }
 
-    win::ContextOwner    ctxOwner = std::move(ctxResult.value());
-    win::handle::Context ctx{*ctxOwner};
+    auto  ctx_owner = std::move(ctxResult.value());
+    auto& ctx       = *ctx_owner;
 
     auto winResult = ctx.createWindow(win::WindowDesc{
         .title  = "ArunimestaGraphicsBindlessTestHidden",
@@ -2716,7 +2727,8 @@ ARU_TEST("graphics.Image, Sampler, and Bindless Offscreen Rendering") {
         return;
     }
 
-    win::handle::Window window = winResult.value();
+    auto  win_owner = std::move(winResult.value());
+    auto& window    = *win_owner;
     ARU_EXPECT(!window.isVisible());
     ARU_EXPECT(window.nativeSurfaceHandle().isValid());
 
@@ -3388,8 +3400,8 @@ ARU_TEST("graphics.Depth attachment, image transitions, and pipeline state") {
         return;
     }
 
-    win::ContextOwner    ctxOwner = std::move(ctxResult.value());
-    win::handle::Context ctx{*ctxOwner};
+    auto  ctx_owner = std::move(ctxResult.value());
+    auto& ctx       = *ctx_owner;
 
     auto winResult = ctx.createWindow(win::WindowDesc{
         .title  = "ArunimestaGraphicsDepthTestHidden",
@@ -3400,7 +3412,8 @@ ARU_TEST("graphics.Depth attachment, image transitions, and pipeline state") {
     if (!winResult.has_value()) {
         return;
     }
-    win::handle::Window window = winResult.value();
+    auto  win_owner = std::move(winResult.value());
+    auto& window    = *win_owner;
 
     // Inner scope guarantees InstanceOwner is destroyed BEFORE ContextOwner.
     {

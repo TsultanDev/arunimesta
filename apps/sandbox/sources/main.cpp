@@ -664,7 +664,8 @@ namespace {
             return 1;
         }
 
-        win::handle::Context context{*contextResult.value()};
+        auto  context_owner = std::move(contextResult.value());
+        auto& context       = *context_owner;
 
         const win::WindowDesc desc{
             .title  = "Arunimesta Smoke",
@@ -678,7 +679,8 @@ namespace {
             return 1;
         }
 
-        win::handle::Window window = windowResult.value();
+        auto  window_owner = std::move(windowResult.value());
+        auto& window       = *window_owner;
         if (window.isVisible()) {
             base::logError("Sandbox", "Smoke window should start hidden");
             return 1;
@@ -710,7 +712,8 @@ namespace {
             return 1;
         }
 
-        win::handle::DynLib kernel32{*dynLibResult.value()};
+        auto  kernel32_owner = std::move(dynLibResult.value());
+        auto& kernel32       = *kernel32_owner;
         const auto          getPidResult = kernel32.symbol<GetCurrentProcessIdFn>("GetCurrentProcessId");
         if (!getPidResult.has_value()) {
             base::logError("Sandbox", "Failed to resolve GetCurrentProcessId: {}", getPidResult.error().format());
@@ -954,8 +957,8 @@ namespace {
         }
 
         const win::WindowExtent windowExtent = window.extent();
-        const bool              destroyed    = context.destroyWindow(window.id());
-        if (!destroyed || context.windowCount() != 0u) {
+        window_owner.reset();
+        if (context.windowCount() != 0u) {
             base::logError("Sandbox", "Failed to destroy smoke window cleanly");
             return 1;
         }
@@ -975,7 +978,8 @@ namespace {
             return 1;
         }
 
-        win::handle::Context context{*contextResult.value()};
+        auto  context_owner = std::move(contextResult.value());
+        auto& context       = *context_owner;
 
         const base::Flags<win::WindowFlag> windowFlags = win::WindowFlag::Resizable | (win::WindowFlag::Visible | (win::WindowFlag::Centered | base::Flags<win::WindowFlag>{win::WindowFlag::HighDpi}));
         const win::WindowDesc              desc{
@@ -990,7 +994,8 @@ namespace {
             return 1;
         }
 
-        win::handle::Window window = windowResult.value();
+        auto  window_owner = std::move(windowResult.value());
+        auto& window       = *window_owner;
         base::logInfo("Sandbox", "Window opened (id={}, extent={}x{})", window.id(), window.extent().width, window.extent().height);
 
         int exitCode = 0;
@@ -1120,13 +1125,13 @@ namespace {
                             base::logInfo("Sandbox", "Event KeyUp: key={}, modifiers=0x{:X}", static_cast<uint32_t>(event.key), event.modifiers);
                             break;
                         case win::EventType::MouseButtonDown:
-                            base::logInfo("Sandbox", "Event MouseButtonDown: button={}, pos=({}, {})", static_cast<uint32_t>(event.mouseButton), event.mouseX, event.mouseY);
+                            base::logInfo("Sandbox", "Event MouseButtonDown: button={}, pos=({}, {})", static_cast<uint32_t>(event.mouse_button), event.mouse_x, event.mouse_y);
                             break;
                         case win::EventType::MouseButtonUp:
-                            base::logInfo("Sandbox", "Event MouseButtonUp: button={}, pos=({}, {})", static_cast<uint32_t>(event.mouseButton), event.mouseX, event.mouseY);
+                            base::logInfo("Sandbox", "Event MouseButtonUp: button={}, pos=({}, {})", static_cast<uint32_t>(event.mouse_button), event.mouse_x, event.mouse_y);
                             break;
                         case win::EventType::MouseScrolled:
-                            base::logInfo("Sandbox", "Event MouseScrolled: delta=({}, {})", event.scrollDeltaX, event.scrollDeltaY);
+                            base::logInfo("Sandbox", "Event MouseScrolled: delta=({}, {})", event.scroll_delta_x, event.scroll_delta_y);
                             break;
                         case win::EventType::None:
                         case win::EventType::MouseMoved:
@@ -1193,7 +1198,8 @@ namespace {
             }
         }
 
-        const bool destroyed = context.destroyWindow(window.id());
+        window_owner.reset();
+        const auto destroyed = (context.windowCount() == 0u);
         base::logInfo("Sandbox", "Sandbox exiting cleanly (destroyed={}, remainingWindows={})", destroyed, context.windowCount());
         return exitCode;
     }
@@ -1572,8 +1578,8 @@ namespace {
 
     struct SceneRuntimeAppState {
         aru::engine::Scene*                       scene{};
-        aru::windowing::handle::Context*          context{};
-        aru::windowing::handle::Window*           window{};
+        aru::windowing::Context*                  context{};
+        aru::windowing::Window*                   window{};
         aru::graphics::handle::Device*            device{};
         aru::graphics::handle::Swapchain*         swapchain{};
         const aru::graphics::handle::Queue*       graphicsQueue{};
@@ -1751,7 +1757,8 @@ namespace {
             base::logError("Sandbox", "Failed to create context: {}", contextResult.error().format());
             return 1;
         }
-        win::handle::Context context{*contextResult.value()};
+        auto  context_owner = std::move(contextResult.value());
+        auto& context       = *context_owner;
 
         const base::Flags<win::WindowFlag> windowFlags = smokeMode
             ? base::Flags<win::WindowFlag>{win::WindowFlag::Resizable}
@@ -1767,7 +1774,8 @@ namespace {
             base::logError("Sandbox", "Failed to create runtime window: {}", windowResult.error().format());
             return 1;
         }
-        win::handle::Window window = windowResult.value();
+        auto  window_owner = std::move(windowResult.value());
+        auto& window       = *window_owner;
 
         int exitCode = 0;
 
@@ -2011,8 +2019,9 @@ namespace {
             }
         }
 
-        const bool destroyed = context.destroyWindow(window.id());
-        if (!destroyed || context.windowCount() != 0u) {
+        window_owner.reset();
+        const auto destroyed = (context.windowCount() == 0u);
+        if (!destroyed) {
             base::logError("Sandbox", "Failed to destroy runtime window cleanly");
             return 1;
         }

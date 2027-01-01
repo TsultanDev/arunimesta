@@ -9,7 +9,7 @@ module;
 export module aru.core:windowing.Window;
 
 import :base.Types;
-import :base.Owner;
+import :base.Handle;
 import :base.Error;
 import :base.Flags;
 import :windowing.Event;
@@ -46,79 +46,61 @@ export namespace aru::windowing {
 
     struct NativeSurfaceHandle {
         aru::base::Platform platform{aru::base::currentPlatform()};
-        void*               displayOrInstance{};
-        void*               windowOrSurface{};
+        void*               display_or_instance{};
+        void*               window_or_surface{};
 
         [[nodiscard]] constexpr bool isValid() const noexcept {
-            return displayOrInstance != nullptr && windowOrSurface != nullptr;
+            return display_or_instance != nullptr && window_or_surface != nullptr;
         }
     };
-
-    namespace handle {
-        class Window;
-        class Context;
-    }
 
     class Context;
 
     class Window {
-        uint32_t            id{0u};
-        void*               nativeHandle{};
-        void*               nativeInstance{};
-        void*               nativeIcon{};
-        std::string         title{};
-        WindowExtent        clientExtent{};
-        bool                closeRequested{false};
+        uint32_t            window_id{0u};
+        void*               native_handle{};
+        void*               native_instance{};
+        void*               native_icon{};
+        std::string         window_title{};
+        WindowExtent        client_extent{};
+        bool                close_requested{false};
         bool                minimized{false};
         bool                focused{false};
         bool                visible{false};
-        uint16_t            pendingHighSurrogate{0u};
-        InputState          input{};
-        std::vector<Event>* eventSink{};
+        uint16_t            pending_high_surrogate{0u};
+        InputState          input_state{};
+        Context*            owner_context{};
+        std::vector<Event>* event_sink{};
 
-        Window(uint32_t windowId, void* instanceHandle, std::string windowTitle, WindowExtent extent, bool isVisible, std::vector<Event>* sink) noexcept;
+        Window(uint32_t id_value, void* instance_handle, std::string title_value, WindowExtent extent_value, bool is_visible, Context* context_ptr, std::vector<Event>* sink) noexcept;
 
         friend struct WindowInternal;
-        friend class handle::Window;
         friend class Context;
-        friend class handle::Context;
 
         public:
         ~Window() noexcept;
 
-        Window(const Window&)            = delete;
-        Window& operator=(const Window&) = delete;
+        Window(const Window&)            = delete("Pinned engine object; manage via Handle<T>");
+        Window& operator=(const Window&) = delete("Pinned engine object; manage via Handle<T>");
 
-        Window(Window&&) noexcept            = delete;
-        Window& operator=(Window&&) noexcept = delete;
+        Window(Window&&) noexcept            = delete("Pinned engine object; manage via Handle<T>");
+        Window& operator=(Window&&) noexcept = delete("Pinned engine object; manage via Handle<T>");
+
+        [[nodiscard]] uint32_t                id() const noexcept;
+        [[nodiscard]] std::string_view        title() const noexcept;
+        [[nodiscard]] aru::base::Result<void> setTitle(std::string_view new_title);
+        [[nodiscard]] aru::base::Result<void> setIconRgba8(uint32_t width, uint32_t height, std::span<const std::byte> rgba8_pixels);
+        [[nodiscard]] WindowExtent            extent() const noexcept;
+        [[nodiscard]] bool                    shouldClose() const noexcept;
+        void                                  requestClose() noexcept;
+        [[nodiscard]] bool                    isMinimized() const noexcept;
+        [[nodiscard]] bool                    isFocused() const noexcept;
+        [[nodiscard]] bool                    isVisible() const noexcept;
+        void                                  show() noexcept;
+        void                                  hide() noexcept;
+        [[nodiscard]] const InputState&       input() const noexcept;
+        [[nodiscard]] NativeSurfaceHandle     nativeSurfaceHandle() const noexcept;
     };
 
-    using WindowOwner = aru::base::Owner<Window>;
-
-    namespace handle {
-        class Window {
-            aru::windowing::Window& baseWindow;
-
-            public:
-            explicit Window(aru::windowing::Window& target) noexcept;
-
-            Window(const Window&) noexcept = default;
-            Window(Window&&) noexcept      = default;
-
-            [[nodiscard]] uint32_t                id() const noexcept;
-            [[nodiscard]] std::string_view        title() const noexcept;
-            [[nodiscard]] aru::base::Result<void> setTitle(std::string_view newTitle);
-            [[nodiscard]] aru::base::Result<void> setIconRgba8(uint32_t width, uint32_t height, std::span<const std::byte> rgba8Pixels);
-            [[nodiscard]] WindowExtent            extent() const noexcept;
-            [[nodiscard]] bool                    shouldClose() const noexcept;
-            void                                  requestClose() noexcept;
-            [[nodiscard]] bool                    isMinimized() const noexcept;
-            [[nodiscard]] bool                    isFocused() const noexcept;
-            [[nodiscard]] bool                    isVisible() const noexcept;
-            void                                  show() noexcept;
-            void                                  hide() noexcept;
-            [[nodiscard]] const InputState&       input() const noexcept;
-            [[nodiscard]] NativeSurfaceHandle     nativeSurfaceHandle() const noexcept;
-        };
-    }
+    using WindowHandle = aru::base::Handle<Window>;
 }

@@ -25,11 +25,11 @@ export namespace aru::graphics {
     [[nodiscard]] aru::base::Result<LoaderOwner> createLoader(std::string_view overrideLibraryPath = {});
 
     class Loader {
-        aru::windowing::DynLibOwner library{};
-        void*                       nativeState{};
-        ApiVersion                  runtimeApiVersion{};
+        aru::windowing::DynLibHandle library{};
+        void*                        nativeState{};
+        ApiVersion                   runtimeApiVersion{};
 
-        Loader(aru::windowing::DynLibOwner loadedLibrary, void* state, ApiVersion apiVersion) noexcept;
+        Loader(aru::windowing::DynLibHandle loadedLibrary, void* state, ApiVersion apiVersion) noexcept;
 
         friend struct LoaderInternal;
         friend class handle::Loader;
