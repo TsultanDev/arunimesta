@@ -31,59 +31,59 @@ namespace aru::render2d {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Image file path must not be empty.");
         }
 
-        const std::string pathStr{path};
-        DecodedImage      image{};
-        if (!detail::decodeRgba8FromFile(pathStr.c_str(), image.width, image.height, image.rgba8Pixels)) {
-            return aru::base::makeUnexpected(aru::base::ErrorCode::IoFailure, "Failed to decode image file: " + pathStr);
+        const auto path_str = std::string{path};
+        auto       image    = DecodedImage{};
+        if (!detail::decodeRgba8FromFile(path_str.c_str(), image.width, image.height, image.rgba8_pixels)) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::IoFailure, "Failed to decode image file: " + path_str);
         }
         return image;
     }
 
-    aru::base::Result<DecodedImage> decodeImageMemory(std::span<const std::byte> encodedBytes) {
-        if (encodedBytes.empty()) {
+    aru::base::Result<DecodedImage> decodeImageMemory(std::span<const std::byte> encoded_bytes) {
+        if (encoded_bytes.empty()) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Encoded image byte span must not be empty.");
         }
 
-        DecodedImage image{};
-        if (!detail::decodeRgba8FromMemory(encodedBytes.data(), encodedBytes.size(), image.width, image.height, image.rgba8Pixels)) {
+        auto image = DecodedImage{};
+        if (!detail::decodeRgba8FromMemory(encoded_bytes.data(), encoded_bytes.size(), image.width, image.height, image.rgba8_pixels)) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::IoFailure, "Failed to decode image from memory buffer.");
         }
         return image;
     }
 
-    DecodedImage makeCheckerboardImage(uint32_t width, uint32_t height, uint32_t cellSize) {
+    DecodedImage makeCheckerboardImage(uint32_t width, uint32_t height, uint32_t cell_size) {
         if (width == 0u || height == 0u) {
             return {};
         }
 
-        const auto   w     = static_cast<size_t>(width);
-        const auto   h     = static_cast<size_t>(height);
-        const size_t maxSz = std::numeric_limits<size_t>::max();
-        if (w > maxSz / h || (w * h) > maxSz / 4u) {
+        const auto w      = static_cast<size_t>(width);
+        const auto h      = static_cast<size_t>(height);
+        const auto max_sz = std::numeric_limits<size_t>::max();
+        if (w > max_sz / h || (w * h) > max_sz / 4u) {
             return {};
         }
 
-        const uint32_t safeCell = std::max(cellSize, 1u);
-        DecodedImage   image{};
-        image.width  = width;
-        image.height = height;
-        image.rgba8Pixels.resize(w * h * 4u);
+        const auto safe_cell = std::max(cell_size, 1u);
+        auto       image     = DecodedImage{};
+        image.width          = width;
+        image.height         = height;
+        image.rgba8_pixels.resize(w * h * 4u);
 
-        for (uint32_t y = 0u; y < height; ++y) {
-            for (uint32_t x = 0u; x < width; ++x) {
-                const bool   isLight = (((x / safeCell) + (y / safeCell)) & 1u) == 0u;
-                const size_t offset  = (static_cast<size_t>(y) * w + static_cast<size_t>(x)) * 4u;
-                if (isLight) {
-                    image.rgba8Pixels[offset + 0u] = std::byte{224};
-                    image.rgba8Pixels[offset + 1u] = std::byte{228};
-                    image.rgba8Pixels[offset + 2u] = std::byte{236};
-                    image.rgba8Pixels[offset + 3u] = std::byte{255};
+        for (auto y = uint32_t{0u}; y < height; ++y) {
+            for (auto x = uint32_t{0u}; x < width; ++x) {
+                const auto is_light = (((x / safe_cell) + (y / safe_cell)) & 1u) == 0u;
+                const auto offset   = (static_cast<size_t>(y) * w + static_cast<size_t>(x)) * 4u;
+                if (is_light) {
+                    image.rgba8_pixels[offset + 0u] = std::byte{224};
+                    image.rgba8_pixels[offset + 1u] = std::byte{228};
+                    image.rgba8_pixels[offset + 2u] = std::byte{236};
+                    image.rgba8_pixels[offset + 3u] = std::byte{255};
                 }
                 else {
-                    image.rgba8Pixels[offset + 0u] = std::byte{88};
-                    image.rgba8Pixels[offset + 1u] = std::byte{100};
-                    image.rgba8Pixels[offset + 2u] = std::byte{120};
-                    image.rgba8Pixels[offset + 3u] = std::byte{255};
+                    image.rgba8_pixels[offset + 0u] = std::byte{88};
+                    image.rgba8_pixels[offset + 1u] = std::byte{100};
+                    image.rgba8_pixels[offset + 2u] = std::byte{120};
+                    image.rgba8_pixels[offset + 3u] = std::byte{255};
                 }
             }
         }
@@ -104,15 +104,15 @@ namespace aru::render2d {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Texture2D format must be a 4-byte RGBA/BGRA color format.");
         }
 
-        const auto   w     = static_cast<size_t>(image.width);
-        const auto   h     = static_cast<size_t>(image.height);
-        const size_t maxSz = std::numeric_limits<size_t>::max();
-        if (w > maxSz / h || (w * h) > maxSz / 4u) {
+        const auto w      = static_cast<size_t>(image.width);
+        const auto h      = static_cast<size_t>(image.height);
+        const auto max_sz = std::numeric_limits<size_t>::max();
+        if (w > max_sz / h || (w * h) > max_sz / 4u) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Texture2D pixel byte count overflow.");
         }
 
-        const size_t expectedBytes = w * h * 4u;
-        if (image.rgba8Pixels.size() != expectedBytes) {
+        const auto expected_bytes = w * h * 4u;
+        if (image.rgba8_pixels.size() != expected_bytes) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Texture2D RGBA8 pixel buffer size does not match width * height * 4.");
         }
 
@@ -120,36 +120,36 @@ namespace aru::render2d {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Texture2D requires a valid, live sampler handle.");
         }
 
-        const aru::graphics::Extent2D extent{image.width, image.height};
-        const aru::graphics::ImageDesc imgDesc{
+        const auto extent   = aru::graphics::Extent2D{image.width, image.height};
+        const auto img_desc = aru::graphics::ImageDesc{
             .extent = extent,
             .format = format,
             .usage  = aru::base::Flags<aru::graphics::ImageUsageFlag>{aru::graphics::ImageUsageFlag::TransferDst} | aru::graphics::ImageUsageFlag::Sampled
         };
 
-        auto imgResult = device.createImage(imgDesc);
-        if (!imgResult) {
-            return std::unexpected(std::move(imgResult.error()));
+        auto img_result = device.createImage(img_desc);
+        if (!img_result) {
+            return std::unexpected(std::move(img_result.error()));
         }
-        const aru::graphics::ImageHandle imageHandle = *imgResult;
+        const auto image_handle = *img_result;
 
-        auto uploadResult = device.uploadImageData(imageHandle, image.rgba8Pixels, aru::graphics::ImageLayout::ShaderReadOnly);
-        if (!uploadResult) {
-            static_cast<void>(device.destroyImage(imageHandle));
-            return std::unexpected(std::move(uploadResult.error()));
+        auto upload_result = device.uploadImageData(image_handle, image.rgba8_pixels, aru::graphics::ImageLayout::ShaderReadOnly);
+        if (!upload_result) {
+            static_cast<void>(device.destroyImage(image_handle));
+            return std::unexpected(std::move(upload_result.error()));
         }
 
-        auto bindlessResult = device.registerBindlessTexture(imageHandle, sampler);
-        if (!bindlessResult) {
-            static_cast<void>(device.destroyImage(imageHandle));
-            return std::unexpected(std::move(bindlessResult.error()));
+        auto bindless_result = device.registerBindlessTexture(image_handle, sampler);
+        if (!bindless_result) {
+            static_cast<void>(device.destroyImage(image_handle));
+            return std::unexpected(std::move(bindless_result.error()));
         }
 
         return Texture2D{
-            .image         = imageHandle,
-            .bindlessIndex = *bindlessResult,
-            .extent        = extent,
-            .format        = format
+            .image          = image_handle,
+            .bindless_index = *bindless_result,
+            .extent         = extent,
+            .format         = format
         };
     }
 
@@ -167,8 +167,8 @@ namespace aru::render2d {
     }
 
     void destroyTexture2D(aru::graphics::Device& device, Texture2D& texture) noexcept {
-        if (texture.bindlessIndex != aru::graphics::invalid_bindless_index) {
-            static_cast<void>(device.unregisterBindlessTexture(texture.bindlessIndex));
+        if (texture.bindless_index != aru::graphics::invalid_bindless_index) {
+            static_cast<void>(device.unregisterBindlessTexture(texture.bindless_index));
         }
         if (texture.image.isValid()) {
             static_cast<void>(device.destroyImage(texture.image));

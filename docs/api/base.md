@@ -1,12 +1,13 @@
 # Referensi API Base — `aru.core:base.*`
 
-Dokumen ini adalah referensi API resmi untuk seluruh partisi fondasi Layer 1 pada primary module **`aru.core`** (partisi `:base.*`) dan facade publik **`aru`**. Seluruh deklarasi, tipe, konstanta, dan signature di bawah mengacu langsung pada implementasi aktual Phase 1.
+Dokumen ini adalah referensi API resmi untuk seluruh partisi fondasi Layer 1 pada primary module **`aru.core`** (partisi `:base.*`) dan facade publik **`aru`**. Seluruh deklarasi, tipe, konstanta, dan signature di bawah mengacu langsung pada implementasi aktual **C++26 GCC** pasca-refaktor `Handle<T>`.
 
 > **Konvensi Utama:**
 > - Primary module inti adalah **`aru.core`**, dengan partisi `aru.core:base.<Name>`.
 > - Namespace C++ yang diekspor adalah **`aru::base`** (**tanpa** prefiks `core::`).
 > - Seluruh tipe numerik dasar memakai standar C++ (`<cstdint>` / `<cstddef>`: `uint32_t`, `int64_t`, `size_t`, dll.) tanpa alias pendek Rust-style.
-> - Tidak ada C++ exceptions di kontrak API publik; kegagalan yang dapat dipulihkan dikembalikan lewat `aru::base::Result<T>` (`std::expected<T, Error>`).
+> - Penamaan: `PascalCase` (tipe/alias/partisi), `camelCase` (fungsi/method), `snake_case` (variabel, konstanta modul, parameter, member privat, & field struct publik).
+> - Tidak ada C++ exceptions (`-fno-exceptions`) maupun RTTI (`-fno-rtti`); kegagalan yang dapat dipulihkan dikembalikan lewat `aru::base::Result<T>` (`std::expected<T, Error>`).
 
 ---
 
@@ -16,23 +17,25 @@ Dokumen ini adalah referensi API resmi untuk seluruh partisi fondasi Layer 1 pad
 
 | Modul | File Interface (`.cppm`) | Keterangan |
 | :--- | :--- | :--- |
-| `aru.core` | [engine/modules/core/lib.cppm](../../engine/modules/core/lib.cppm) | Primary module inti; me-re-export `:base.*` (`Types`, `Owner`, `Error`, `Flags`, `Log`, `Pool`), `:math.*` (`Types`, `Vec`, `Rect`, `Mat`, `Quat`), `:windowing.*` (`Event`, `Input`, `DynLib`, `Window`, `Context`), dan 13 partisi `:graphics.*` Phase 3A–4B (`Types`, `Loader`, `Surface`, `Adapter`, `Sync`, `Swapchain`, `Buffer`, `Shader`, `Pipeline`, `Command`, `Queue`, `Device`, `Instance`) |
-| `aru` | [engine/modules/aru.cppm](../../engine/modules/aru.cppm) | Facade publik engine; me-re-export `aru.core` (tidak mengekspor modul tooling opsional terpisah `aru.ui` — lihat [ui.md](ui.md)) |
+| `aru.core` | [engine/modules/core/lib.cppm](../../engine/modules/core/lib.cppm) | Primary module inti; me-re-export `:base.*` (`Types`, `Handle`, `Error`, `Flags`, `Log`, `Pool`), `:math.*` (`Types`, `Vec`, `Rect`, `Mat`, `Quat`), `:windowing.*` (`Event`, `Input`, `DynLib`, `Window`, `Context`), dan 14 partisi `:graphics.*` (`Types`, `Loader`, `Surface`, `Adapter`, `Sync`, `Swapchain`, `Buffer`, `Image`, `Shader`, `Pipeline`, `Command`, `Queue`, `Device`, `Instance`) |
+| `aru` | [engine/modules/aru.cppm](../../engine/modules/aru.cppm) | Facade publik runtime engine; me-re-export **`aru.core`**, **`aru.renderer`**, dan **`aru.engine`** (tidak mengekspor modul tooling opsional `aru.ui` maupun `aru.editor`) |
 
 ### Partisi `aru.core:base.*`
 
 | Partisi | Namespace | File Interface (`.cppm`) | File Implementasi (`.cpp`) | Isi Utama |
 | :--- | :--- | :--- | :--- | :--- |
-| `aru.core:base.Types` | `aru::base` | [types.cppm](../../engine/modules/core/base/types.cppm) | — (*header/interface-only*) | `invalidIndex`, `invalidGeneration`, `Platform`, `currentPlatform()`, `platformName()` |
-| `aru.core:base.Owner` | `aru::base` | [owner.cppm](../../engine/modules/core/base/owner.cppm) | — (*template/interface-only*) | `Owner<T>`, `PinnedDataClass<T>`, `adoptOwner()` |
+| `aru.core:base.Types` | `aru::base` | [types.cppm](../../engine/modules/core/base/types.cppm) | — (*interface-only*) | `invalid_index`, `invalid_generation`, `Platform`, `currentPlatform()`, `platformName()` |
+| `aru.core:base.Handle` | `aru::base` | [handle.cppm](../../engine/modules/core/base/handle.cppm) | — (*template/interface-only*) | `Handle<T>`, `PinnedObject<T>`, `adoptHandle()` |
 | `aru.core:base.Error` | `aru::base` | [error.cppm](../../engine/modules/core/base/error.cppm) | [error.cpp](../../engine/sources/core/base/error.cpp) | `ErrorCode`, `errorCodeName()`, `Error`, `Result<T>`, `makeUnexpected()` |
 | `aru.core:base.Flags` | `aru::base` | [flags.cppm](../../engine/modules/core/base/flags.cppm) | — (*template/interface-only*) | `Uint32Enum`, helper raw `*FlagBits`, `Flags<Enum>` |
 | `aru.core:base.Log` | `aru::base` | [log.cppm](../../engine/modules/core/base/log.cppm) | [log.cpp](../../engine/sources/core/base/log.cpp) | `LogLevel`, `logLevelName()`, `setLogLevel()`, `getLogLevel()`, `logMessage()`, `log*()` |
 | `aru.core:base.Pool` | `aru::base` | [pool.cppm](../../engine/modules/core/base/pool.cppm) | — (*template/interface-only*) | `GenerationalHandle<Tag>`, `ResourcePool<Data, Tag>` |
 
+> **Perubahan dari Versi Sebelumnya:** Partisi `aru.core:base.Owner` (`owner.cppm`), alias `Owner<T>`, fungsi `adoptOwner()`, concept `PinnedDataClass<T>`, serta konstanta `invalidIndex` / `invalidGeneration` **telah dihapus** dan digantikan oleh `aru.core:base.Handle` (`handle.cppm`), `Handle<T>`, `adoptHandle()`, `PinnedObject<T>`, `invalid_index`, dan `invalid_generation`.
+
 ### Grafik Impor Internal
 
-- `:base.Types`, `:base.Owner`, `:base.Error`, `:base.Flags`, dan `:base.Log` hanya bergantung pada Standard Library C++23.
+- `:base.Types`, `:base.Handle`, `:base.Error`, `:base.Flags`, dan `:base.Log` hanya bergantung pada Standard Library C++26.
 - `:base.Pool` meng-import `:base.Types` dan `:base.Error`.
 
 ### Cara Mengimpor
@@ -58,8 +61,8 @@ Sumber: [engine/modules/core/base/types.cppm](../../engine/modules/core/base/typ
 ### Konstanta
 
 ```cpp
-inline constexpr uint32_t invalidIndex      = std::numeric_limits<uint32_t>::max();
-inline constexpr uint32_t invalidGeneration = 0u;
+inline constexpr auto invalid_index      = std::numeric_limits<uint32_t>::max();
+inline constexpr auto invalid_generation = uint32_t{0u};
 ```
 
 ### Enum `Platform`
@@ -86,34 +89,36 @@ enum class Platform : uint32_t {
 
 ---
 
-## 3. `aru.core:base.Owner`
+## 3. `aru.core:base.Handle`
 
-Sumber: [engine/modules/core/base/owner.cppm](../../engine/modules/core/base/owner.cppm) · Namespace: `aru::base`
+Sumber: [engine/modules/core/base/handle.cppm](../../engine/modules/core/base/handle.cppm) · Namespace: `aru::base`
 
-Partisi ini mendukung kategori kepemilikan **Hierarki Inti** (*data class* pinned + behavioral handle `handle::T`) pada [docs/architecture.md](../architecture.md).
+Partisi ini mendukung kategori kepemilikan **Hierarki Inti** (satu `class T` tunggal *pinned* + kepemilikan RAII caller via `Handle<T>`).
 
 ### Deklarasi Publik
 
 ```cpp
 template <typename T>
-using Owner = std::unique_ptr<T>;
+using Handle = std::unique_ptr<T>;
 
 template <typename T>
-concept PinnedDataClass = (!std::is_copy_constructible_v<T>)
+concept PinnedObject = (!std::is_copy_constructible_v<T>)
     && (!std::is_copy_assignable_v<T>)
     && (!std::is_move_constructible_v<T>)
     && (!std::is_move_assignable_v<T>);
 
 template <typename T>
-[[nodiscard]] Owner<T> adoptOwner(T* raw) noexcept;
+[[nodiscard]] Handle<T> adoptHandle(T* raw) noexcept {
+    return Handle<T>(raw);
+}
 ```
 
 ### Kontrak Penting & Keamanan
 
-- **`Owner<T>` khusus untuk *data class*:** Gunakan alias `std::unique_ptr<T>` ini untuk objek hierarki inti yang berumur panjang dan sensitif terhadap alamat memori (`Context`, `Window`, `Instance`, `Surface`, `Adapter`, `Device`, `Queue`, `Swapchain`). Jangan gunakan `Owner<T>` untuk resource GPU dinamis (`Buffer`, `Image`, `Pipeline`, dll.) — gunakan `ResourcePool`.
-- **`PinnedDataClass<T>`:** Concept ini memastikan sebuah *data class* benar-benar *pinned* (seluruh copy & move constructor/assignment bernilai `= delete`). Direkomendasikan untuk diverifikasi dengan `static_assert(PinnedDataClass<MyDataClass>);` sehingga referensi non-owning `T&` pada `handle::T` tidak pernah menjadi *dangling* akibat relokasi memori.
-- **Mengapa `adoptOwner(T*)` diperlukan:** `std::make_unique<T>(...)` tidak dapat memanggil konstruktor `private` milik *data class* walaupun fungsi pembuat berada di dalam class Factory yang dideklarasikan `friend`. Karena itu, Factory mengonstruksi objek dengan `new T(...)` lalu langsung menyerahkan kepemilikan ke `Owner<T>` melalui `aru::base::adoptOwner(new T(...))` agar tidak melanggar aturan `Owner<T>` dan meminimalkan penggunaan pointer mentah.
-- **Batasan pemakaian:** `adoptOwner(raw)` hanya melakukan `return Owner<T>(raw);` (tanpa validasi ganda). Jangan meneruskan pointer yang sudah dimiliki `Owner<T>`/smart pointer lain atau bukan hasil alokasi `new`.
+- **`Handle<T>` untuk *pinned object* Hierarki Inti:** Alias `std::unique_ptr<T>` ini menjadi pemegang kepemilikan RAII caller untuk objek berumur panjang dan sensitif alamat memori (`Context`, `Window`, `DynLib`, `Loader`, `Instance`, `Surface`, `Device`, `Swapchain`, `CommandPool`, `CommandBuffer`, `BinarySemaphore`, `TimelineSemaphore`, `SpriteBatch`, `Renderer3D`). Jangan gunakan `Handle<T>` untuk resource GPU dinamis (`Buffer`, `Image`, `Sampler`, `Shader`, `Pipeline`) — gunakan `ResourcePool` + `GenerationalHandle`.
+- **`PinnedObject<T>`:** Concept ini memastikan sebuah `class T` benar-benar *pinned* (seluruh copy & move constructor/assignment bernilai `= delete("...")`). Verifikasi dengan `static_assert(PinnedObject<T>);`.
+- **Mengapa `adoptHandle(T*)` diperlukan:** `std::make_unique<T>(...)` tidak dapat memanggil konstruktor `private` milik `class T` walaupun fungsi pembuat berada di dalam class Factory yang dideklarasikan `friend`. Factory mengonstruksi objek dengan `new T(...)` lalu langsung menyerahkan kepemilikan ke `Handle<T>` melalui `aru::base::adoptHandle(new T(...))`.
+- **Batasan pemakaian:** `adoptHandle(raw)` hanya melakukan `return Handle<T>(raw);` tanpa validasi ganda. Jangan meneruskan pointer yang sudah dimiliki smart pointer lain atau bukan hasil alokasi `new`.
 
 ---
 
@@ -149,9 +154,9 @@ enum class ErrorCode : uint32_t {
 struct Error {
     ErrorCode              code{ErrorCode::Unknown};
     std::string            message{};
-    std::optional<int64_t> nativeCode{std::nullopt};
+    std::optional<int64_t> native_code{std::nullopt};
 
-    [[nodiscard]] static Error make(ErrorCode code, std::string message, std::optional<int64_t> nativeCode = std::nullopt);
+    [[nodiscard]] static Error make(ErrorCode code, std::string message, std::optional<int64_t> native_code = std::nullopt);
     [[nodiscard]] std::string  format() const;
 };
 ```
@@ -164,16 +169,16 @@ struct Error {
 template <typename T>
 using Result = std::expected<T, Error>;
 
-[[nodiscard]] std::unexpected<Error> makeUnexpected(ErrorCode code, std::string message, std::optional<int64_t> nativeCode = std::nullopt);
+[[nodiscard]] std::unexpected<Error> makeUnexpected(ErrorCode code, std::string message, std::optional<int64_t> native_code = std::nullopt);
 ```
 
 ### Kontrak Penting
 
 - **`errorCodeName(code)`:** Mengembalikan nama string persis sesuai nama enumerator (mis. `"InvalidHandle"`, `"SwapchainOutOfDate"`). Nilai di luar daftar jatuh ke `"Unknown"`.
 - **`Error::format()`:**
-  - Tanpa `nativeCode`: `"[<ErrorCodeName>] <message>"` (contoh: `"[NotFound] Shader missing"`).
-  - Dengan `nativeCode`: `"[<ErrorCodeName>] <message> (native=<nativeCode>)"` (contoh: `"[GraphicsFailure] vkCreateInstance failed (native=-7)"`).
-- **`nativeCode`:** Bertipe `std::optional<int64_t>` agar cukup lebar untuk kode error OS (mis. Win32 `DWORD`/`HRESULT`, Linux `errno`) maupun `VkResult` tanpa pemotongan bit.
+  - Tanpa `native_code`: `"[<ErrorCodeName>] <message>"` (contoh: `"[NotFound] Shader missing"`).
+  - Dengan `native_code`: `"[<ErrorCodeName>] <message> (native=<native_code>)"`.
+- **`native_code`:** Bertipe `std::optional<int64_t>` agar cukup lebar untuk kode error OS maupun status error backend grafis tanpa pemotongan bit.
 - **`Result<T>` & `makeUnexpected(...)`:** `makeUnexpected(...)` membangun `std::unexpected<Error>` lewat `Error::make(...)` dengan `std::move(message)` sehingga praktis langsung dikembalikan dari fungsi bertipe `Result<T>` (`[[nodiscard]]`).
 
 ---
@@ -194,8 +199,8 @@ template <Uint32Enum Enum>
 template <Uint32Enum Enum>
 [[nodiscard]] constexpr bool hasFlag(uint32_t bits, Enum flag) noexcept;
 
-[[nodiscard]] constexpr bool hasAllFlags(uint32_t bits, uint32_t requiredBits) noexcept;
-[[nodiscard]] constexpr bool hasAnyFlag(uint32_t bits, uint32_t maskBits) noexcept;
+[[nodiscard]] constexpr bool hasAllFlags(uint32_t bits, uint32_t required_bits) noexcept;
+[[nodiscard]] constexpr bool hasAnyFlag(uint32_t bits, uint32_t mask_bits) noexcept;
 ```
 
 ### Class Template `Flags<Enum>`
@@ -208,7 +213,7 @@ class Flags {
     public:
     constexpr Flags() noexcept = default;
     constexpr Flags(Enum flag) noexcept;
-    constexpr explicit Flags(uint32_t rawBits) noexcept;
+    constexpr explicit Flags(uint32_t raw_bits) noexcept;
 
     [[nodiscard]] constexpr uint32_t bits() const noexcept;
     [[nodiscard]] constexpr bool     empty() const noexcept;
@@ -241,15 +246,12 @@ class Flags {
 
 ### Kontrak Penting & Keamanan
 
-- **Zero-overhead:** `Flags<Enum>` hanya menyimpan satu anggota `uint32_t mask{0u}`, sehingga `sizeof(Flags<Enum>) == sizeof(uint32_t)` (dijamin dengan `static_assert` di unit test).
+- **Zero-overhead:** `Flags<Enum>` hanya menyimpan satu anggota `uint32_t mask{0u}`, sehingga `sizeof(Flags<Enum>) == sizeof(uint32_t)`.
 - **Operator bitwise dengan LHS `Enum` (bebas isu ADL lintas namespace):**
   - `Flags<Enum>` menyediakan konstruktor implisit `Flags(Enum flag)` sehingga ekspresi dengan RHS `Enum` (mis. `flags | MyFlag::Read`) otomatis terkonversi.
-  - Untuk ekspresi dengan LHS `Enum` (mis. `MyFlag::Read | Flags<MyFlag>{MyFlag::Write}`), operator `|`, `&`, dan `^` didefinisikan sebagai *hidden friend* di dalam `Flags<Enum>`. Pendekatan ini membuat operator hanya ditemukan via ADL ketika salah satu operan bertipe `Flags<Enum>`, tanpa mengotori namespace global maupun bentrok dengan enum di namespace lain (termasuk lintas modul).
-  - Operasi `Enum | Enum` **sengaja tidak didefinisikan** sebagai operator bebas. Untuk menggabungkan dua enumerator mentah, gunakan `toFlagBits(a) | toFlagBits(b)` atau bungkus salah satunya menjadi `Flags<Enum>{a} | b` / `a | Flags<Enum>{b}`.
-- **Perilaku nilai bit `0` (`None`):**
-  - `hasFlag(bits, flag)` menghitung `(bits & toFlagBits(flag)) == toFlagBits(flag)`. Jika `flag` bernilai `0u`, hasilnya selalu `true`.
-  - `hasAllFlags(bits, requiredBits)` menghitung `(bits & requiredBits) == requiredBits` (`requiredBits == 0u` → `true`).
-  - `hasAnyFlag(bits, maskBits)` menghitung `(bits & maskBits) != 0u` (`maskBits == 0u` → `false`).
+  - Operator `|`, `&`, dan `^` dengan LHS `Enum` didefinisikan sebagai *hidden friend* di dalam `Flags<Enum>`.
+  - Operasi `Enum | Enum` **sengaja tidak didefinisikan** sebagai operator bebas. Gunakan `toFlagBits(a) | toFlagBits(b)` atau bungkus salah satunya menjadi `Flags<Enum>{a} | b` / `a | Flags<Enum>{b}`.
+- **Perilaku nilai bit `0` (`None`):** `hasFlag(bits, flag)` mengembalikan `true` jika `flag == 0u`; `hasAllFlags(bits, 0u)` mengembalikan `true`; `hasAnyFlag(bits, 0u)` mengembalikan `false`.
 
 ---
 
@@ -274,7 +276,7 @@ enum class LogLevel : uint32_t {
 
 ```cpp
 [[nodiscard]] std::string_view logLevelName(LogLevel level) noexcept;
-void                           setLogLevel(LogLevel minLevel) noexcept;
+void                           setLogLevel(LogLevel min_level) noexcept;
 [[nodiscard]] LogLevel         getLogLevel() noexcept;
 void                           logMessage(LogLevel level, std::string_view category, std::string_view message);
 
@@ -299,19 +301,11 @@ void logError(std::string_view category, std::format_string<Args...> fmt, Args&&
 
 ### Kontrak Penting
 
-- **Thread-safety ringan (`std::atomic<LogLevel>`):** Threshold minimum disimpan pada `gMinLogLevel` bertipe `std::atomic<LogLevel>` dan diakses memakai `std::memory_order_relaxed` pada `setLogLevel()` dan `getLogLevel()`.
-- **Nilai default Debug vs Release:**
-  - Ketika `ARU_DEBUG` terdefinisi dan bernilai benar (`ARU_DEBUG=1`, konfigurasi `Debug`): default **`LogLevel::Trace`**.
-  - Selain itu (`ARU_DEBUG=0`, misalnya `Release`): default **`LogLevel::Info`**.
-- **Early-return sebelum formatting:** Template `log()` memeriksa:
-  `minLevel == LogLevel::Off || level == LogLevel::Off || static_cast<uint32_t>(level) < static_cast<uint32_t>(minLevel)`
-  sebelum memanggil `std::format(fmt, std::forward<Args>(args)...)`. Log yang disaring tidak membayar biaya formatting string. `logMessage()` juga melakukan pengecekan ambang yang sama bila dipanggil langsung.
-- **Pemetaan stream & format output:**
-  - `LogLevel::Trace`, `LogLevel::Debug`, `LogLevel::Info` → **`stdout`**.
-  - `LogLevel::Warn`, `LogLevel::Error` → **`stderr`**.
-  - Format cetak menggunakan `std::println(stream, "[{}] [{}] {}", logLevelName(level), category, message)`.
-- **Label `logLevelName(level)`:** `"TRACE"`, `"DEBUG"`, `"INFO"`, `"WARN"`, `"ERROR"`, `"OFF"`, atau `"UNKNOWN"` untuk nilai di luar enum.
-- **Catatan MinGW:** Karena implementasi memakai `<print>` (`std::println`), target MinGW otomatis menautkan `stdc++exp` melalui `arunimesta_compiler_options` (lihat [building.md](../building.md)).
+- **Thread-safety ringan (`std::atomic<LogLevel>`):** Threshold minimum disimpan pada `g_min_log_level` bertipe `std::atomic<LogLevel>` dengan `std::memory_order_relaxed`.
+- **Nilai default Debug vs Release:** `ARU_DEBUG=1` → **`LogLevel::Trace`**; `ARU_DEBUG=0` → **`LogLevel::Info`**.
+- **Early-return sebelum formatting:** Template `log()` memeriksa ambang sebelum memanggil `std::format(...)`.
+- **Pemetaan stream & format output:** `Trace`/`Debug`/`Info` → **`stdout`**; `Warn`/`Error` → **`stderr`**; format `"[{}] [{}] {}"` via `std::println` (`<print>`, ditautkan ke `stdc++exp` pada MinGW — lihat [building.md](../building.md)).
+- **Label `logLevelName(level)`:** `"TRACE"`, `"DEBUG"`, `"INFO"`, `"WARN"`, `"ERROR"`, `"OFF"`, atau `"UNKNOWN"`.
 
 ---
 
@@ -319,22 +313,23 @@ void logError(std::string_view category, std::format_string<Args...> fmt, Args&&
 
 Sumber: [engine/modules/core/base/pool.cppm](../../engine/modules/core/base/pool.cppm) · Namespace: `aru::base` · Impor internal: `:base.Types`, `:base.Error`
 
-Partisi ini mendukung kategori kepemilikan **Resource GPU Dinamis** (`Buffer`, `Image`, `ImageView`, `Sampler`, `Shader`, `Pipeline`, `DescriptorSet`) pada [docs/architecture.md](../architecture.md).
+Partisi ini mendukung kategori kepemilikan **Resource GPU Dinamis** (`Buffer`, `Image`, `Sampler`, `Shader`, `Pipeline`, serta `AssetRegistry`).
 
 ### Struct `GenerationalHandle<Tag>`
 
 ```cpp
 template <typename Tag>
 struct GenerationalHandle {
-    uint32_t index{invalidIndex};
-    uint32_t generation{invalidGeneration};
+    uint32_t index{invalid_index};
+    uint32_t generation{invalid_generation};
 
-    [[nodiscard]] constexpr bool isValid() const noexcept;
+    [[nodiscard]] constexpr bool isValid() const noexcept {
+        return index != invalid_index && generation != invalid_generation;
+    }
+
     [[nodiscard]] constexpr bool operator==(const GenerationalHandle&) const noexcept = default;
 };
 ```
-
-`isValid()` mengembalikan `true` hanya bila `index != invalidIndex && generation != invalidGeneration`. Parameter template `Tag` memisahkan tipe handle secara statis (mis. `GenerationalHandle<BufferTag>` tidak dapat tertukar dengan `GenerationalHandle<ImageTag>`).
 
 ### Class Template `ResourcePool<Data, Tag>`
 
@@ -345,8 +340,8 @@ class ResourcePool {
     ResourcePool() = default;
     ~ResourcePool() noexcept;
 
-    ResourcePool(const ResourcePool&)            = delete;
-    ResourcePool& operator=(const ResourcePool&) = delete;
+    ResourcePool(const ResourcePool&)            = delete("ResourcePool is non-copyable; move instead");
+    ResourcePool& operator=(const ResourcePool&) = delete("ResourcePool is non-copyable; move instead");
 
     ResourcePool(ResourcePool&& other) noexcept;
     ResourcePool& operator=(ResourcePool&& other) noexcept;
@@ -379,29 +374,18 @@ class ResourcePool {
 
 ### Kontrak Penting & Keamanan
 
-- **Proteksi ABA pada `destroy()` dan pasca-`clear()`:**
-  - Setiap slot baru mulai dengan `generation = 1u`.
-  - Ketika `destroy(handle)` dipanggil pada handle yang masih hidup: data di-*reset*, `slot.generation` dinaikkan melalui `nextGeneration()` (melompati `invalidGeneration` / `0u` langsung ke `1u` saat wrap 32-bit), index dimasukkan ke `freeIndices`, dan `activeCount` dikurangi. Memanggil `destroy()` kedua kali pada handle lama atau memakai handle lama setelah slot dipakai ulang akan gagal dengan aman (`isAlive() == false`, `get() == nullptr`, `getChecked()` mengembalikan `ErrorCode::InvalidHandle`, `destroy() == false`).
-  - Ketika `clear()` dipanggil: setiap slot yang masih aktif juga dinaikkan generasinya sehingga seluruh handle sebelum `clear()` tetap kedaluwarsa meski slot-slot tersebut dipakai ulang sesudahnya.
-- **Urutan destruksi terbalik pada `clear()` (dan `~ResourcePool()`):**
-  - `clear()` menghancurkan slot aktif dari indeks tertinggi ke indeks `0` (`for (size_t i = slots.size(); i > 0u; --i)`).
-  - Setelah seluruh data dihancurkan, `freeIndices` diisi ulang dari `slots.size() - 1` turun ke `0`, sehingga `emplace()` berikutnya mengambil ulang indeks `0` lebih dulu.
-  - `~ResourcePool()` memanggil `clear()` secara otomatis.
-- **`freeIndices` di-reserve di muka pada `emplace()`:**
-  - Saat slot baru ditambahkan, `emplace()` memastikan `freeIndices.capacity() >= slots.size()` dengan memanggil `freeIndices.reserve(slots.size())`. Hal ini menjamin operasi `destroy()` dan `clear()` tidak pernah mengalokasi memori baru ataupun melempar exception (`noexcept`).
-- **Move semantics & non-copyable:**
-  - Copy constructor dan copy assignment dihapus (`= delete`).
-  - Move constructor memindahkan `slots` dan `freeIndices`, serta mengosongkan `other.activeCount` lewat `std::exchange(other.activeCount, 0u)`.
-  - Move assignment memeriksa *self-assignment* (`this != &other`), memanggil `clear()` pada target terlebih dahulu, lalu memindahkan seluruh state dan mengosongkan `other.activeCount`.
-- **Iterasi `forEachAlive(fn)`:** Memanggil `fn(handle, data)` secara berurutan dari indeks `0` hingga `slots.size() - 1` hanya untuk slot yang memiliki nilai (`slot.data.has_value()`).
-- **Syarat tipe `Data`:** Saat tumbuh, `emplace()` membangun `Slot` lokal lalu memasukkannya dengan `slots.push_back(std::move(slot))`. Karena itu, `Data` harus *move-constructible* (sehingga *data class* `PinnedDataClass` memang tidak boleh diletakkan di `ResourcePool`, melainkan dimiliki lewat `Owner<T>`).
-- **Error `getChecked()`:** Mengembalikan `ErrorCode::InvalidHandle` dengan pesan `"Handle is invalid or expired"` bila handle tidak valid atau sudah kedaluwarsa.
+- **Proteksi ABA pada `destroy()` dan pasca-`clear()`:** Setiap slot baru mulai dengan `generation = 1u`. Penghancuran slot maupun `clear()` menaikkan `generation` (melompati `invalid_generation` / `0u` ke `1u` saat wrap 32-bit).
+- **Urutan destruksi terbalik pada `clear()` dan `~ResourcePool()`:** Menghancurkan slot aktif dari indeks tertinggi ke `0`, lalu mengisi ulang `free_indices` dari `slots.size() - 1` turun ke `0`.
+- **`free_indices` di-reserve di muka pada `emplace()`:** Menjamin `destroy()` dan `clear()` tidak pernah mengalokasi memori baru (`noexcept`).
+- **Move-only:** Copy constructor & copy assignment memakai *C++26 deleted function reason* (`= delete("ResourcePool is non-copyable; move instead")`).
+- **Syarat tipe `Data`:** `Data` harus *move-constructible* (karena itu objek `PinnedObject<T>` dikelola lewat `Handle<T>`, bukan `ResourcePool`).
+- **Error `getChecked()`:** Mengembalikan `ErrorCode::InvalidHandle` dengan pesan `"Handle is invalid or expired"` bila handle tidak valid atau kedaluwarsa.
 
 ---
 
-## 8. Contoh Penggunaan C++23
+## 8. Contoh Penggunaan C++26
 
-Contoh berikut mengikuti [docs/coding-style.md](../coding-style.md) (indentasi 4 spasi, `AccessModifierOffset: 0`, attached braces, `PointerAlignment: Left`, tanpa alias Rust-style).
+Contoh berikut mengikuti [docs/coding-style.md](../coding-style.md) (AAA init, `snake_case` variabel/field, `camelCase` fungsi/method, `PascalCase` tipe, dan `= delete("...")`).
 
 ```cpp
 #include <cstdint>
@@ -411,49 +395,30 @@ Contoh berikut mengikuti [docs/coding-style.md](../coding-style.md) (indentasi 4
 import aru;
 
 namespace demo {
-    namespace handle {
-        class Session;
-    }
-
     class Session {
-        std::string name{};
-        uint32_t    frameCount{0u};
+        std::string session_name{};
+        uint32_t    frame_count{0u};
 
-        explicit Session(std::string sessionName) noexcept
-            : name{std::move(sessionName)} {
-        }
-
-        friend class handle::Session;
+        explicit Session(std::string name) noexcept
+            : session_name{std::move(name)} {}
 
         public:
         ~Session() noexcept = default;
 
-        Session(const Session&)            = delete;
-        Session& operator=(const Session&) = delete;
+        Session(const Session&)            = delete("Pinned engine object; manage via Handle<T>");
+        Session& operator=(const Session&) = delete("Pinned engine object; manage via Handle<T>");
 
-        Session(Session&&) noexcept            = delete;
-        Session& operator=(Session&&) noexcept = delete;
+        Session(Session&&) noexcept            = delete("Pinned engine object; manage via Handle<T>");
+        Session& operator=(Session&&) noexcept = delete("Pinned engine object; manage via Handle<T>");
 
-        [[nodiscard]] static aru::base::Owner<Session> create(std::string sessionName) {
-            return aru::base::adoptOwner(new Session(std::move(sessionName)));
+        [[nodiscard]] static aru::base::Handle<Session> create(std::string name) {
+            return aru::base::adoptHandle(new Session(std::move(name)));
         }
+
+        void                             advanceFrame() noexcept { ++frame_count; }
+        [[nodiscard]] const std::string& name() const noexcept { return session_name; }
+        [[nodiscard]] uint32_t           frameCount() const noexcept { return frame_count; }
     };
-
-    namespace handle {
-        class Session {
-            demo::Session& baseSession;
-
-            public:
-            explicit Session(demo::Session& target) noexcept
-                : baseSession{target} {
-            }
-
-            void advanceFrame() noexcept { ++baseSession.frameCount; }
-
-            [[nodiscard]] const std::string& name() const noexcept { return baseSession.name; }
-            [[nodiscard]] uint32_t           frameCount() const noexcept { return baseSession.frameCount; }
-        };
-    }
 
     enum class DemoFlag : uint32_t {
         None     = 0x00000000,
@@ -472,29 +437,28 @@ namespace demo {
 int main() {
     using namespace aru::base;
 
-    static_assert(PinnedDataClass<demo::Session>);
+    static_assert(PinnedObject<demo::Session>);
     static_assert(sizeof(Flags<demo::DemoFlag>) == sizeof(uint32_t));
 
-    Owner<demo::Session>  sessionOwner = demo::Session::create("Example");
-    demo::handle::Session session{*sessionOwner};
-    session.advanceFrame();
+    auto session = demo::Session::create("Example");
+    session->advanceFrame();
 
-    const Flags<demo::DemoFlag> flags = demo::DemoFlag::Graphics | Flags<demo::DemoFlag>{demo::DemoFlag::Transfer};
-    logInfo("Demo", "Platform={}, Session='{}', frame={}, flags=0x{:08X}", platformName(currentPlatform()), session.name(), session.frameCount(), flags.bits());
+    const auto flags = demo::DemoFlag::Graphics | Flags<demo::DemoFlag>{demo::DemoFlag::Transfer};
+    logInfo("Demo", "Platform={}, Session='{}', frame={}, flags=0x{:08X}", platformName(currentPlatform()), session->name(), session->frameCount(), flags.bits());
 
-    ResourcePool<demo::BufferData, demo::BufferTag> pool{};
-    const GenerationalHandle<demo::BufferTag>       buf = pool.emplace(demo::BufferData{.label = "VertexBuffer"});
+    auto       pool = ResourcePool<demo::BufferData, demo::BufferTag>{};
+    const auto buf  = pool.emplace(demo::BufferData{.label = "VertexBuffer"});
 
     if (const auto lookup = pool.getChecked(buf); lookup.has_value()) {
         logInfo("Demo", "Buffer alive: {}", lookup.value().get().label);
     }
 
-    const bool removed = pool.destroy(buf);
+    const auto removed = pool.destroy(buf);
     if (removed && !pool.isAlive(buf)) {
         logDebug("Demo", "Handle ({}, {}) expired cleanly", buf.index, buf.generation);
     }
 
-    const Result<uint32_t> failure = makeUnexpected(ErrorCode::NotSupported, "Feature not ready yet");
+    const auto failure = Result<uint32_t>{makeUnexpected(ErrorCode::NotSupported, "Feature not ready yet")};
     if (!failure.has_value()) {
         logWarn("Demo", "{}", failure.error().format());
     }
@@ -504,18 +468,32 @@ int main() {
 }
 ```
 
-Contoh lengkap yang terkompilasi dan diuji pada repo dapat dilihat di [apps/sandbox/sources/main.cpp](../../apps/sandbox/sources/main.cpp) dan [tests/core_base_tests.cpp](../../tests/core_base_tests.cpp).
+---
+
+## 9. Status Verifikasi
+
+Unit test [tests/core_base_tests.cpp](../../tests/core_base_tests.cpp) (`aru_core_base_tests`) memiliki **8 test**:
+
+1. `base.Types constants and platform helpers`
+2. `base.Handle pinned address stability and deterministic destruction`
+3. `base.Error formatting and Result helpers`
+4. `base.Flags raw helpers and wrapper operators`
+5. `base.Log level control and emission`
+6. `base.Pool invalid handles, emplace, lookup, and ABA reuse`
+7. `base.Pool clear destroys in reverse order and preserves ABA protection`
+8. `base.Pool move semantics transfer ownership cleanly`
 
 ---
 
-## 9. Referensi Terkait
+## 10. Referensi Terkait
 
-- [AGENTS.md](../../AGENTS.md) — Konvensi modul, hybrid ownership, & aturan kerja
-- [Referensi API Math](math.md) — Dokumentasi lengkap `aru.core:math.*` (Phase 5B)
+- [AGENTS.md](../../AGENTS.md) — Konvensi modul C++26, hybrid ownership, & aturan kerja
+- [Referensi API Math](math.md) — Dokumentasi lengkap `aru.core:math.*`
 - [Referensi API Windowing](windowing.md) — Dokumentasi lengkap `aru.core:windowing.*`
-- [Referensi API Graphics](graphics.md) — Dokumentasi lengkap `aru.core:graphics.*` (Phase 3A–4B)
-- [Referensi API UI](ui.md) — Dokumentasi lengkap modul opsional terpisah `aru.ui` (*headless core*, di luar facade `aru`)
-- [Panduan Build](../building.md) — Prasyarat, preset CMake, target, & troubleshooting
-- [Arsitektur Besar](../architecture.md) — Desain 5-layer & pola Factory → Product
+- [Referensi API Graphics](graphics.md) — Dokumentasi lengkap `aru.core:graphics.*`
+- [Referensi API Renderer](renderer.md) — Dokumentasi lengkap `aru.renderer`
+- [Referensi API Engine](engine.md) — Dokumentasi lengkap `aru.engine`
+- [Panduan Build](../building.md) — Prasyarat, preset CMake GCC-only, target, & troubleshooting
+- [Arsitektur Besar](../architecture.md) — Desain layer & pola Factory → Product
 - [Coding Style](../coding-style.md) — Aturan penamaan, formatting, & anatomi `.cppm` / `.cpp`
 - [Roadmap Phase 0–7](../roadmap.md) — Status pengembangan lintas fase

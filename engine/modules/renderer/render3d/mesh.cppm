@@ -9,8 +9,8 @@ import aru.core;
 
 export namespace aru::render3d {
     struct alignas(16) Vertex3D {
-        aru::math::Vec4 posU{};
-        aru::math::Vec4 normalV{};
+        aru::math::Vec4 pos_u{};
+        aru::math::Vec4 normal_v{};
         aru::math::Vec4 color{};
     };
 
@@ -23,18 +23,18 @@ export namespace aru::render3d {
     };
 
     struct GpuMesh {
-        aru::graphics::BufferHandle vertexBuffer{};
-        aru::graphics::BufferHandle indexBuffer{};
-        uint64_t                    vertexBufferAddress{0u};
-        uint32_t                    vertexCount{0u};
-        uint32_t                    indexCount{0u};
+        aru::graphics::BufferHandle vertex_buffer{};
+        aru::graphics::BufferHandle index_buffer{};
+        uint64_t                    vertex_buffer_address{0u};
+        uint32_t                    vertex_count{0u};
+        uint32_t                    index_count{0u};
 
         [[nodiscard]] bool isValid() const noexcept {
-            return vertexBuffer.isValid() && indexBuffer.isValid() && vertexBufferAddress != 0u && vertexCount > 0u && indexCount > 0u;
+            return vertex_buffer.isValid() && index_buffer.isValid() && vertex_buffer_address != 0u && vertex_count > 0u && index_count > 0u;
         }
     };
 
-    [[nodiscard]] MeshData makePyramidMesh(float baseSize = 1.4f, float height = 1.6f);
+    [[nodiscard]] MeshData makePyramidMesh(float base_size = 1.4f, float height = 1.6f);
     [[nodiscard]] MeshData makeCubeMesh(float size = 1.0f, const aru::math::Vec4& color = {1.0f, 1.0f, 1.0f, 1.0f});
     [[nodiscard]] MeshData makePlaneMesh(float width = 4.0f, float depth = 4.0f, const aru::math::Vec4& color = {1.0f, 1.0f, 1.0f, 1.0f});
     [[nodiscard]] MeshData makeUvSphereMesh(float radius = 0.5f, uint32_t rings = 16u, uint32_t sectors = 24u, const aru::math::Vec4& color = {1.0f, 1.0f, 1.0f, 1.0f});

@@ -19,8 +19,8 @@ export namespace aru::engine {
     template <typename T>
     class ComponentPool {
         std::vector<uint32_t> sparse{};
-        std::vector<EntityId> denseEntities{};
-        std::vector<T>        denseData{};
+        std::vector<EntityId> dense_entities{};
+        std::vector<T>        dense_data{};
 
         public:
         ComponentPool() = default;
@@ -30,45 +30,45 @@ export namespace aru::engine {
                 return nullptr;
             }
             if (entity.index >= sparse.size()) {
-                sparse.resize(static_cast<size_t>(entity.index) + 1u, aru::base::invalidIndex);
+                sparse.resize(static_cast<size_t>(entity.index) + 1u, aru::base::invalid_index);
             }
 
-            const uint32_t existingIdx = sparse[entity.index];
-            if (existingIdx != aru::base::invalidIndex) {
-                if (existingIdx < denseEntities.size() && denseEntities[existingIdx] == entity) {
-                    denseData[existingIdx] = std::move(value);
-                    return &denseData[existingIdx];
+            const auto existing_idx = sparse[entity.index];
+            if (existing_idx != aru::base::invalid_index) {
+                if (existing_idx < dense_entities.size() && dense_entities[existing_idx] == entity) {
+                    dense_data[existing_idx] = std::move(value);
+                    return &dense_data[existing_idx];
                 }
                 return nullptr;
             }
 
-            const auto denseIdx = static_cast<uint32_t>(denseEntities.size());
-            denseEntities.push_back(entity);
-            denseData.push_back(std::move(value));
-            sparse[entity.index] = denseIdx;
-            return &denseData[denseIdx];
+            const auto dense_idx = static_cast<uint32_t>(dense_entities.size());
+            dense_entities.push_back(entity);
+            dense_data.push_back(std::move(value));
+            sparse[entity.index] = dense_idx;
+            return &dense_data[dense_idx];
         }
 
         [[nodiscard]] bool has(EntityId entity) const noexcept {
             if (!entity.isValid() || entity.index >= sparse.size()) {
                 return false;
             }
-            const uint32_t denseIdx = sparse[entity.index];
-            return denseIdx != aru::base::invalidIndex && denseIdx < denseEntities.size() && denseEntities[denseIdx] == entity;
+            const auto dense_idx = sparse[entity.index];
+            return dense_idx != aru::base::invalid_index && dense_idx < dense_entities.size() && dense_entities[dense_idx] == entity;
         }
 
         [[nodiscard]] T* get(EntityId entity) noexcept {
             if (!has(entity)) {
                 return nullptr;
             }
-            return &denseData[sparse[entity.index]];
+            return &dense_data[sparse[entity.index]];
         }
 
         [[nodiscard]] const T* get(EntityId entity) const noexcept {
             if (!has(entity)) {
                 return nullptr;
             }
-            return &denseData[sparse[entity.index]];
+            return &dense_data[sparse[entity.index]];
         }
 
         bool remove(EntityId entity) noexcept {
@@ -76,38 +76,38 @@ export namespace aru::engine {
                 return false;
             }
 
-            const uint32_t denseIdx = sparse[entity.index];
-            const auto     lastIdx  = static_cast<uint32_t>(denseEntities.size() - 1u);
-            if (denseIdx != lastIdx) {
-                const EntityId movedEntity = denseEntities[lastIdx];
-                denseEntities[denseIdx]    = movedEntity;
-                denseData[denseIdx]        = std::move(denseData[lastIdx]);
-                sparse[movedEntity.index]  = denseIdx;
+            const auto dense_idx = sparse[entity.index];
+            const auto last_idx  = static_cast<uint32_t>(dense_entities.size() - 1u);
+            if (dense_idx != last_idx) {
+                const auto moved_entity   = dense_entities[last_idx];
+                dense_entities[dense_idx] = moved_entity;
+                dense_data[dense_idx]     = std::move(dense_data[last_idx]);
+                sparse[moved_entity.index] = dense_idx;
             }
 
-            denseEntities.pop_back();
-            denseData.pop_back();
-            sparse[entity.index] = aru::base::invalidIndex;
+            dense_entities.pop_back();
+            dense_data.pop_back();
+            sparse[entity.index] = aru::base::invalid_index;
             return true;
         }
 
         void clear() noexcept {
             sparse.clear();
-            denseEntities.clear();
-            denseData.clear();
+            dense_entities.clear();
+            dense_data.clear();
         }
 
         void swap(ComponentPool& other) noexcept {
             sparse.swap(other.sparse);
-            denseEntities.swap(other.denseEntities);
-            denseData.swap(other.denseData);
+            dense_entities.swap(other.dense_entities);
+            dense_data.swap(other.dense_data);
         }
 
-        [[nodiscard]] size_t                    size() const noexcept { return denseData.size(); }
-        [[nodiscard]] bool                      empty() const noexcept { return denseData.empty(); }
-        [[nodiscard]] std::span<const EntityId> entities() const noexcept { return denseEntities; }
-        [[nodiscard]] std::span<T>              data() noexcept { return denseData; }
-        [[nodiscard]] std::span<const T>        data() const noexcept { return denseData; }
+        [[nodiscard]] size_t                    size() const noexcept { return dense_data.size(); }
+        [[nodiscard]] bool                      empty() const noexcept { return dense_data.empty(); }
+        [[nodiscard]] std::span<const EntityId> entities() const noexcept { return dense_entities; }
+        [[nodiscard]] std::span<T>              data() noexcept { return dense_data; }
+        [[nodiscard]] std::span<const T>        data() const noexcept { return dense_data; }
     };
 
     struct NameComponent {
@@ -116,7 +116,7 @@ export namespace aru::engine {
 
     struct TransformComponent {
         aru::math::Vec3 position{0.0f, 0.0f, 0.0f};
-        aru::math::Vec3 rotationEuler{0.0f, 0.0f, 0.0f};
+        aru::math::Vec3 rotation_euler{0.0f, 0.0f, 0.0f};
         aru::math::Vec3 scale{1.0f, 1.0f, 1.0f};
         EntityId        parent{};
 
@@ -164,35 +164,35 @@ export namespace aru::engine {
     }
 
     struct MeshRendererComponent {
-        PrimitiveMeshKind meshKind{PrimitiveMeshKind::Cube};
+        PrimitiveMeshKind mesh_kind{PrimitiveMeshKind::Cube};
         aru::math::Vec4   color{1.0f, 1.0f, 1.0f, 1.0f};
-        aru::math::Vec4   rimColor{0.40f, 0.72f, 1.0f, 0.45f};
-        float             rimPower{3.0f};
+        aru::math::Vec4   rim_color{0.40f, 0.72f, 1.0f, 0.45f};
+        float             rim_power{3.0f};
         bool              visible{true};
-        float             spinSpeed{0.0f};
+        float             spin_speed{0.0f};
     };
 
     struct SpriteRendererComponent {
         aru::math::Vec2 size{128.0f, 128.0f};
         aru::math::Vec2 origin{0.5f, 0.5f};
         aru::math::Vec4 color{1.0f, 1.0f, 1.0f, 1.0f};
-        float           sortLayer{0.0f};
-        bool            useIconTexture{false};
+        float           sort_layer{0.0f};
+        bool            use_icon_texture{false};
         bool            visible{true};
     };
 
     struct CameraComponent {
-        float fovYRadians{0.78539816f};
-        float nearPlane{0.1f};
-        float farPlane{200.0f};
+        float fov_y_radians{0.78539816f};
+        float near_plane{0.1f};
+        float far_plane{200.0f};
         bool  primary{true};
     };
 
     struct LightComponent {
         aru::math::Vec3 direction{-0.45f, -0.82f, -0.35f};
         float           intensity{1.15f};
-        aru::math::Vec4 skyColor{0.34f, 0.44f, 0.62f, 1.0f};
-        aru::math::Vec4 groundColor{0.11f, 0.10f, 0.14f, 1.0f};
+        aru::math::Vec4 sky_color{0.34f, 0.44f, 0.62f, 1.0f};
+        aru::math::Vec4 ground_color{0.11f, 0.10f, 0.14f, 1.0f};
         bool            enabled{true};
     };
 
@@ -204,15 +204,15 @@ export namespace aru::engine {
         };
 
         std::vector<EntitySlot>                slots{};
-        std::vector<uint32_t>                  freeIndices{};
-        std::vector<EntityId>                  aliveOrder{};
-        uint64_t                               nextUid{1u};
-        ComponentPool<NameComponent>           namePool{};
-        ComponentPool<TransformComponent>      transformPool{};
-        ComponentPool<MeshRendererComponent>   meshPool{};
-        ComponentPool<SpriteRendererComponent> spritePool{};
-        ComponentPool<CameraComponent>         cameraPool{};
-        ComponentPool<LightComponent>          lightPool{};
+        std::vector<uint32_t>                  free_indices{};
+        std::vector<EntityId>                  alive_order{};
+        uint64_t                               next_uid{1u};
+        ComponentPool<NameComponent>           name_pool{};
+        ComponentPool<TransformComponent>      transform_pool{};
+        ComponentPool<MeshRendererComponent>   mesh_pool{};
+        ComponentPool<SpriteRendererComponent> sprite_pool{};
+        ComponentPool<CameraComponent>         camera_pool{};
+        ComponentPool<LightComponent>          light_pool{};
         BehaviorGraph                          behavior{};
 
         public:
@@ -261,9 +261,9 @@ export namespace aru::engine {
     uint32_t evaluateBehaviorStep(
         Scene&                    scene,
         const BehaviorInputState& input,
-        float                     fixedDeltaSeconds,
-        float                     elapsedSeconds,
-        bool                      justEnteredPlay
+        float                     fixed_delta_seconds,
+        float                     elapsed_seconds,
+        bool                      just_entered_play
     ) noexcept;
 
     void seedDefaultShowcaseScene(Scene& scene);

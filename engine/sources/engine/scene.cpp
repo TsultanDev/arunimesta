@@ -16,20 +16,20 @@ import :Behavior;
 import :Scene;
 
 namespace {
-    inline constexpr uint32_t maxParentCycleCheckDepth = 64u;
-    inline constexpr uint32_t maxWorldMatrixDepth      = 32u;
+    inline constexpr auto max_parent_cycle_check_depth = uint32_t{64u};
+    inline constexpr auto max_world_matrix_depth       = uint32_t{32u};
 
     [[nodiscard]] constexpr uint32_t advanceGeneration(uint32_t current) noexcept {
         ++current;
-        return (current == aru::base::invalidGeneration) ? 1u : current;
+        return (current == aru::base::invalid_generation) ? 1u : current;
     }
 }
 
 namespace aru::engine {
     aru::math::Mat4 TransformComponent::localMatrix() const noexcept {
-        const aru::math::Mat4 t = aru::math::Mat4::translate(position);
-        const aru::math::Mat4 r = aru::math::Quat::fromEuler(rotationEuler.x, rotationEuler.y, rotationEuler.z).toMat4();
-        const aru::math::Mat4 s = aru::math::Mat4::scale(scale);
+        const auto t = aru::math::Mat4::translate(position);
+        const auto r = aru::math::Quat::fromEuler(rotation_euler.x, rotation_euler.y, rotation_euler.z).toMat4();
+        const auto s = aru::math::Mat4::scale(scale);
         return t * r * s;
     }
 
@@ -38,48 +38,48 @@ namespace aru::engine {
     }
 
     EntityId Scene::createEntityWithUid(uint64_t uid, std::string_view name) {
-        uint64_t assignedUid = uid;
-        if (assignedUid == 0u || findEntityByUid(assignedUid).isValid()) {
+        auto assigned_uid = uid;
+        if (assigned_uid == 0u || findEntityByUid(assigned_uid).isValid()) {
             do {
-                assignedUid = nextUid;
-                if (nextUid < std::numeric_limits<uint64_t>::max()) {
-                    ++nextUid;
+                assigned_uid = next_uid;
+                if (next_uid < std::numeric_limits<uint64_t>::max()) {
+                    ++next_uid;
                 }
                 else {
-                    nextUid = 1u;
+                    next_uid = 1u;
                 }
-            } while (assignedUid == 0u || findEntityByUid(assignedUid).isValid());
+            } while (assigned_uid == 0u || findEntityByUid(assigned_uid).isValid());
         }
-        else if (assignedUid >= nextUid && assignedUid < std::numeric_limits<uint64_t>::max()) {
-            nextUid = assignedUid + 1u;
+        else if (assigned_uid >= next_uid && assigned_uid < std::numeric_limits<uint64_t>::max()) {
+            next_uid = assigned_uid + 1u;
         }
 
-        uint32_t index = aru::base::invalidIndex;
-        if (!freeIndices.empty()) {
-            index = freeIndices.back();
-            freeIndices.pop_back();
+        auto index = aru::base::invalid_index;
+        if (!free_indices.empty()) {
+            index = free_indices.back();
+            free_indices.pop_back();
             slots[index].alive = true;
-            slots[index].uid   = assignedUid;
+            slots[index].uid   = assigned_uid;
         }
         else {
             index = static_cast<uint32_t>(slots.size());
-            if (freeIndices.capacity() < slots.size() + 1u) {
-                freeIndices.reserve(slots.size() + 1u);
+            if (free_indices.capacity() < slots.size() + 1u) {
+                free_indices.reserve(slots.size() + 1u);
             }
             slots.push_back(EntitySlot{
                 .generation = 1u,
                 .alive      = true,
-                .uid        = assignedUid
+                .uid        = assigned_uid
             });
         }
 
-        const EntityId id{
+        const auto id = EntityId{
             .index      = index,
             .generation = slots[index].generation
         };
-        aliveOrder.push_back(id);
-        namePool.emplace(id, NameComponent{.name = std::string{name}});
-        transformPool.emplace(id, TransformComponent{});
+        alive_order.push_back(id);
+        name_pool.emplace(id, NameComponent{.name = std::string{name}});
+        transform_pool.emplace(id, TransformComponent{});
         return id;
     }
 
@@ -88,28 +88,28 @@ namespace aru::engine {
             return false;
         }
 
-        namePool.remove(entity);
-        transformPool.remove(entity);
-        meshPool.remove(entity);
-        spritePool.remove(entity);
-        cameraPool.remove(entity);
-        lightPool.remove(entity);
+        name_pool.remove(entity);
+        transform_pool.remove(entity);
+        mesh_pool.remove(entity);
+        sprite_pool.remove(entity);
+        camera_pool.remove(entity);
+        light_pool.remove(entity);
 
-        for (TransformComponent& transform : transformPool.data()) {
+        for (auto& transform : transform_pool.data()) {
             if (transform.parent == entity) {
                 transform.parent = {};
             }
         }
 
-        EntitySlot& slot = slots[entity.index];
-        slot.alive       = false;
-        slot.uid         = 0u;
-        slot.generation  = advanceGeneration(slot.generation);
-        freeIndices.push_back(entity.index);
+        auto& slot      = slots[entity.index];
+        slot.alive      = false;
+        slot.uid        = 0u;
+        slot.generation = advanceGeneration(slot.generation);
+        free_indices.push_back(entity.index);
 
-        const auto it = std::find(aliveOrder.begin(), aliveOrder.end(), entity);
-        if (it != aliveOrder.end()) {
-            aliveOrder.erase(it);
+        const auto it = std::find(alive_order.begin(), alive_order.end(), entity);
+        if (it != alive_order.end()) {
+            alive_order.erase(it);
         }
         return true;
     }
@@ -118,7 +118,7 @@ namespace aru::engine {
         if (!entity.isValid() || entity.index >= slots.size()) {
             return false;
         }
-        const EntitySlot& slot = slots[entity.index];
+        const auto& slot = slots[entity.index];
         return slot.alive && slot.generation == entity.generation;
     }
 
@@ -133,7 +133,7 @@ namespace aru::engine {
         if (uid == 0u) {
             return {};
         }
-        for (const EntityId id : aliveOrder) {
+        for (const auto id : alive_order) {
             if (isAlive(id) && slots[id.index].uid == uid) {
                 return id;
             }
@@ -142,8 +142,8 @@ namespace aru::engine {
     }
 
     EntityId Scene::findEntityByName(std::string_view name) const noexcept {
-        for (const EntityId id : aliveOrder) {
-            const NameComponent* comp = namePool.get(id);
+        for (const auto id : alive_order) {
+            const auto* comp = name_pool.get(id);
             if (comp != nullptr && comp->name == name) {
                 return id;
             }
@@ -152,48 +152,48 @@ namespace aru::engine {
     }
 
     size_t Scene::entityCount() const noexcept {
-        return aliveOrder.size();
+        return alive_order.size();
     }
 
     std::span<const EntityId> Scene::entities() const noexcept {
-        return aliveOrder;
+        return alive_order;
     }
 
     void Scene::clear() noexcept {
-        namePool.clear();
-        transformPool.clear();
-        meshPool.clear();
-        spritePool.clear();
-        cameraPool.clear();
-        lightPool.clear();
+        name_pool.clear();
+        transform_pool.clear();
+        mesh_pool.clear();
+        sprite_pool.clear();
+        camera_pool.clear();
+        light_pool.clear();
         behavior.clear();
-        aliveOrder.clear();
-        freeIndices.clear();
+        alive_order.clear();
+        free_indices.clear();
 
-        for (size_t i = slots.size(); i > 0u; --i) {
-            EntitySlot& slot = slots[i - 1u];
+        for (auto i = slots.size(); i > 0u; --i) {
+            auto& slot = slots[i - 1u];
             if (slot.alive) {
                 slot.alive      = false;
                 slot.uid        = 0u;
                 slot.generation = advanceGeneration(slot.generation);
             }
-            freeIndices.push_back(static_cast<uint32_t>(i - 1u));
+            free_indices.push_back(static_cast<uint32_t>(i - 1u));
         }
 
-        nextUid = 1u;
+        next_uid = 1u;
     }
 
     void Scene::swap(Scene& other) noexcept {
         slots.swap(other.slots);
-        freeIndices.swap(other.freeIndices);
-        aliveOrder.swap(other.aliveOrder);
-        std::swap(nextUid, other.nextUid);
-        namePool.swap(other.namePool);
-        transformPool.swap(other.transformPool);
-        meshPool.swap(other.meshPool);
-        spritePool.swap(other.spritePool);
-        cameraPool.swap(other.cameraPool);
-        lightPool.swap(other.lightPool);
+        free_indices.swap(other.free_indices);
+        alive_order.swap(other.alive_order);
+        std::swap(next_uid, other.next_uid);
+        name_pool.swap(other.name_pool);
+        transform_pool.swap(other.transform_pool);
+        mesh_pool.swap(other.mesh_pool);
+        sprite_pool.swap(other.sprite_pool);
+        camera_pool.swap(other.camera_pool);
+        light_pool.swap(other.light_pool);
         behavior.swap(other.behavior);
     }
 
@@ -201,40 +201,40 @@ namespace aru::engine {
         if (!isAlive(child)) {
             return false;
         }
-        TransformComponent* childTransform = transformPool.get(child);
-        if (childTransform == nullptr) {
+        auto* child_transform = transform_pool.get(child);
+        if (child_transform == nullptr) {
             return false;
         }
 
         if (!parent.isValid()) {
-            childTransform->parent = {};
+            child_transform->parent = {};
             return true;
         }
         if (!isAlive(parent) || child == parent) {
             return false;
         }
 
-        EntityId current = parent;
-        uint32_t depth   = 0u;
-        while (depth < maxParentCycleCheckDepth && current.isValid()) {
+        auto current = parent;
+        auto depth   = uint32_t{0u};
+        while (depth < max_parent_cycle_check_depth && current.isValid()) {
             if (current == child) {
                 return false;
             }
             if (!isAlive(current)) {
                 break;
             }
-            const TransformComponent* currentTransform = transformPool.get(current);
-            if (currentTransform == nullptr) {
+            const auto* current_transform = transform_pool.get(current);
+            if (current_transform == nullptr) {
                 break;
             }
-            current = currentTransform->parent;
+            current = current_transform->parent;
             ++depth;
         }
-        if (depth >= maxParentCycleCheckDepth && current.isValid()) {
+        if (depth >= max_parent_cycle_check_depth && current.isValid()) {
             return false;
         }
 
-        childTransform->parent = parent;
+        child_transform->parent = parent;
         return true;
     }
 
@@ -243,13 +243,13 @@ namespace aru::engine {
             return aru::math::Mat4::identity();
         }
 
-        aru::math::Mat4 world   = aru::math::Mat4::identity();
-        EntityId        current = entity;
-        for (uint32_t depth = 0u; depth < maxWorldMatrixDepth && current.isValid(); ++depth) {
+        auto world   = aru::math::Mat4::identity();
+        auto current = entity;
+        for (auto depth = uint32_t{0u}; depth < max_world_matrix_depth && current.isValid(); ++depth) {
             if (!isAlive(current)) {
                 break;
             }
-            const TransformComponent* transform = transformPool.get(current);
+            const auto* transform = transform_pool.get(current);
             if (transform == nullptr) {
                 break;
             }
@@ -260,91 +260,91 @@ namespace aru::engine {
     }
 
     aru::math::Vec3 Scene::worldPosition(EntityId entity) const noexcept {
-        const aru::math::Mat4 world = worldMatrix(entity);
+        const auto world = worldMatrix(entity);
         return {world[3].x, world[3].y, world[3].z};
     }
 
     ComponentPool<NameComponent>& Scene::names() noexcept {
-        return namePool;
+        return name_pool;
     }
 
     const ComponentPool<NameComponent>& Scene::names() const noexcept {
-        return namePool;
+        return name_pool;
     }
 
     ComponentPool<TransformComponent>& Scene::transforms() noexcept {
-        return transformPool;
+        return transform_pool;
     }
 
     const ComponentPool<TransformComponent>& Scene::transforms() const noexcept {
-        return transformPool;
+        return transform_pool;
     }
 
     ComponentPool<MeshRendererComponent>& Scene::meshRenderers() noexcept {
-        return meshPool;
+        return mesh_pool;
     }
 
     const ComponentPool<MeshRendererComponent>& Scene::meshRenderers() const noexcept {
-        return meshPool;
+        return mesh_pool;
     }
 
     ComponentPool<SpriteRendererComponent>& Scene::spriteRenderers() noexcept {
-        return spritePool;
+        return sprite_pool;
     }
 
     const ComponentPool<SpriteRendererComponent>& Scene::spriteRenderers() const noexcept {
-        return spritePool;
+        return sprite_pool;
     }
 
     ComponentPool<CameraComponent>& Scene::cameras() noexcept {
-        return cameraPool;
+        return camera_pool;
     }
 
     const ComponentPool<CameraComponent>& Scene::cameras() const noexcept {
-        return cameraPool;
+        return camera_pool;
     }
 
     ComponentPool<LightComponent>& Scene::lights() noexcept {
-        return lightPool;
+        return light_pool;
     }
 
     const ComponentPool<LightComponent>& Scene::lights() const noexcept {
-        return lightPool;
+        return light_pool;
     }
 
     bool Scene::setName(EntityId entity, std::string_view name) {
         if (!isAlive(entity)) {
             return false;
         }
-        return namePool.emplace(entity, NameComponent{.name = std::string{name}}) != nullptr;
+        return name_pool.emplace(entity, NameComponent{.name = std::string{name}}) != nullptr;
     }
 
     bool Scene::addMeshRenderer(EntityId entity, const MeshRendererComponent& component) {
         if (!isAlive(entity)) {
             return false;
         }
-        return meshPool.emplace(entity, component) != nullptr;
+        return mesh_pool.emplace(entity, component) != nullptr;
     }
 
     bool Scene::addSpriteRenderer(EntityId entity, const SpriteRendererComponent& component) {
         if (!isAlive(entity)) {
             return false;
         }
-        return spritePool.emplace(entity, component) != nullptr;
+        return sprite_pool.emplace(entity, component) != nullptr;
     }
 
     bool Scene::addCamera(EntityId entity, const CameraComponent& component) {
         if (!isAlive(entity)) {
             return false;
         }
-        return cameraPool.emplace(entity, component) != nullptr;
+        return camera_pool.emplace(entity, component) != nullptr;
     }
 
     bool Scene::addLight(EntityId entity, const LightComponent& component) {
         if (!isAlive(entity)) {
             return false;
         }
-        return lightPool.emplace(entity, component) != nullptr;
+        return light_pool.emplace(entity, component) != nullptr;
     }
 
     BehaviorGraph& Scene::behaviorGraph() noexcept {
@@ -358,117 +358,117 @@ namespace aru::engine {
     void seedDefaultShowcaseScene(Scene& scene) {
         scene.clear();
 
-        const EntityId pyramid = scene.createEntity("Pyramid3D");
-        if (TransformComponent* tr = scene.transforms().get(pyramid)) {
+        const auto pyramid = scene.createEntity("Pyramid3D");
+        if (auto* tr = scene.transforms().get(pyramid)) {
             tr->position = {0.0f, 0.4f, 0.0f};
         }
         scene.addMeshRenderer(pyramid, MeshRendererComponent{
-            .meshKind  = PrimitiveMeshKind::Pyramid,
-            .color     = {1.0f, 1.0f, 1.0f, 1.0f},
-            .rimColor  = {0.45f, 0.75f, 1.0f, 0.50f},
-            .rimPower  = 3.0f,
-            .visible   = true,
-            .spinSpeed = 0.75f
+            .mesh_kind  = PrimitiveMeshKind::Pyramid,
+            .color      = {1.0f, 1.0f, 1.0f, 1.0f},
+            .rim_color  = {0.45f, 0.75f, 1.0f, 0.50f},
+            .rim_power  = 3.0f,
+            .visible    = true,
+            .spin_speed = 0.75f
         });
 
-        const EntityId pedestal = scene.createEntity("PedestalCube");
-        if (TransformComponent* tr = scene.transforms().get(pedestal)) {
+        const auto pedestal = scene.createEntity("PedestalCube");
+        if (auto* tr = scene.transforms().get(pedestal)) {
             tr->position = {0.0f, 0.2f, 0.0f};
             tr->scale    = {1.8f, 0.4f, 1.8f};
         }
         scene.addMeshRenderer(pedestal, MeshRendererComponent{
-            .meshKind  = PrimitiveMeshKind::Cube,
-            .color     = {0.85f, 0.90f, 1.0f, 1.0f},
-            .rimColor  = {0.35f, 0.52f, 0.85f, 0.28f},
-            .rimPower  = 2.5f,
-            .visible   = true,
-            .spinSpeed = 0.0f
+            .mesh_kind  = PrimitiveMeshKind::Cube,
+            .color      = {0.85f, 0.90f, 1.0f, 1.0f},
+            .rim_color  = {0.35f, 0.52f, 0.85f, 0.28f},
+            .rim_power  = 2.5f,
+            .visible    = true,
+            .spin_speed = 0.0f
         });
 
-        const EntityId sphere = scene.createEntity("OrbitSphere");
-        if (TransformComponent* tr = scene.transforms().get(sphere)) {
+        const auto sphere = scene.createEntity("OrbitSphere");
+        if (auto* tr = scene.transforms().get(sphere)) {
             tr->position = {1.55f, 1.05f, 0.0f};
         }
         scene.addMeshRenderer(sphere, MeshRendererComponent{
-            .meshKind  = PrimitiveMeshKind::Sphere,
-            .color     = {1.0f, 0.86f, 0.55f, 1.0f},
-            .rimColor  = {1.0f, 0.72f, 0.30f, 0.55f},
-            .rimPower  = 3.2f,
-            .visible   = true,
-            .spinSpeed = 0.9f
+            .mesh_kind  = PrimitiveMeshKind::Sphere,
+            .color      = {1.0f, 0.86f, 0.55f, 1.0f},
+            .rim_color  = {1.0f, 0.72f, 0.30f, 0.55f},
+            .rim_power  = 3.2f,
+            .visible    = true,
+            .spin_speed = 0.9f
         });
 
-        const EntityId camera = scene.createEntity("MainCamera");
-        if (TransformComponent* tr = scene.transforms().get(camera)) {
+        const auto camera = scene.createEntity("MainCamera");
+        if (auto* tr = scene.transforms().get(camera)) {
             tr->position = {0.0f, 2.5f, 5.5f};
         }
         scene.addCamera(camera, CameraComponent{});
 
-        const EntityId sunLight = scene.createEntity("SunLight");
-        if (TransformComponent* tr = scene.transforms().get(sunLight)) {
+        const auto sun_light = scene.createEntity("SunLight");
+        if (auto* tr = scene.transforms().get(sun_light)) {
             tr->position = {0.0f, 5.0f, 0.0f};
         }
-        scene.addLight(sunLight, LightComponent{});
+        scene.addLight(sun_light, LightComponent{});
 
-        const EntityId heroSprite = scene.createEntity("HeroSprite");
-        if (TransformComponent* tr = scene.transforms().get(heroSprite)) {
+        const auto hero_sprite = scene.createEntity("HeroSprite");
+        if (auto* tr = scene.transforms().get(hero_sprite)) {
             tr->position = {0.0f, 0.0f, 0.0f};
         }
-        scene.addSpriteRenderer(heroSprite, SpriteRendererComponent{
-            .size           = {160.0f, 160.0f},
-            .origin         = {0.5f, 0.5f},
-            .color          = {1.0f, 1.0f, 1.0f, 1.0f},
-            .sortLayer      = 2.0f,
-            .useIconTexture = true,
-            .visible        = true
+        scene.addSpriteRenderer(hero_sprite, SpriteRendererComponent{
+            .size             = {160.0f, 160.0f},
+            .origin           = {0.5f, 0.5f},
+            .color            = {1.0f, 1.0f, 1.0f, 1.0f},
+            .sort_layer       = 2.0f,
+            .use_icon_texture = true,
+            .visible          = true
         });
 
-        BehaviorGraph& graph       = scene.behaviorGraph();
-        const uint32_t nTick       = graph.addNode(BehaviorNode{
-            .kind           = BehaviorNodeKind::OnTick,
-            .editorPosition = {20.0f, 12.0f}
+        auto&      graph        = scene.behaviorGraph();
+        const auto n_tick       = graph.addNode(BehaviorNode{
+            .kind            = BehaviorNodeKind::OnTick,
+            .editor_position = {20.0f, 12.0f}
         });
-        const uint32_t nRotPyr     = graph.addNode(BehaviorNode{
-            .kind            = BehaviorNodeKind::RotateEntity,
-            .targetEntityUid = scene.entityUid(pyramid),
-            .vecParam        = {0.0f, 1.0f, 0.0f},
-            .scalarA         = 0.85f,
-            .editorPosition  = {220.0f, 12.0f}
+        const auto n_rot_pyr    = graph.addNode(BehaviorNode{
+            .kind              = BehaviorNodeKind::RotateEntity,
+            .target_entity_uid = scene.entityUid(pyramid),
+            .vec_param         = {0.0f, 1.0f, 0.0f},
+            .scalar_a          = 0.85f,
+            .editor_position   = {220.0f, 12.0f}
         });
-        const uint32_t nOrbitSph   = graph.addNode(BehaviorNode{
-            .kind            = BehaviorNodeKind::OrbitAround,
-            .targetEntityUid = scene.entityUid(sphere),
-            .vecParam        = {0.0f, 1.05f, 0.0f},
-            .scalarA         = 1.55f,
-            .scalarB         = 0.90f,
-            .editorPosition  = {220.0f, 94.0f}
+        const auto n_orbit_sph  = graph.addNode(BehaviorNode{
+            .kind              = BehaviorNodeKind::OrbitAround,
+            .target_entity_uid = scene.entityUid(sphere),
+            .vec_param         = {0.0f, 1.05f, 0.0f},
+            .scalar_a          = 1.55f,
+            .scalar_b          = 0.90f,
+            .editor_position   = {220.0f, 94.0f}
         });
-        const uint32_t nKeyW       = graph.addNode(BehaviorNode{
-            .kind           = BehaviorNodeKind::OnKeyHeld,
-            .key            = aru::windowing::KeyCode::W,
-            .editorPosition = {440.0f, 12.0f}
+        const auto n_key_w      = graph.addNode(BehaviorNode{
+            .kind            = BehaviorNodeKind::OnKeyHeld,
+            .key             = aru::windowing::KeyCode::W,
+            .editor_position = {440.0f, 12.0f}
         });
-        const uint32_t nMovePyr    = graph.addNode(BehaviorNode{
-            .kind            = BehaviorNodeKind::MoveEntity,
-            .targetEntityUid = scene.entityUid(pyramid),
-            .vecParam        = {0.0f, 0.0f, -1.0f},
-            .scalarA         = 2.0f,
-            .editorPosition  = {640.0f, 12.0f}
+        const auto n_move_pyr   = graph.addNode(BehaviorNode{
+            .kind              = BehaviorNodeKind::MoveEntity,
+            .target_entity_uid = scene.entityUid(pyramid),
+            .vec_param         = {0.0f, 0.0f, -1.0f},
+            .scalar_a          = 2.0f,
+            .editor_position   = {640.0f, 12.0f}
         });
-        const uint32_t nKeySpace   = graph.addNode(BehaviorNode{
-            .kind           = BehaviorNodeKind::OnKeyPressed,
-            .key            = aru::windowing::KeyCode::Space,
-            .editorPosition = {440.0f, 94.0f}
+        const auto n_key_space  = graph.addNode(BehaviorNode{
+            .kind            = BehaviorNodeKind::OnKeyPressed,
+            .key             = aru::windowing::KeyCode::Space,
+            .editor_position = {440.0f, 94.0f}
         });
-        const uint32_t nToggleSph  = graph.addNode(BehaviorNode{
-            .kind            = BehaviorNodeKind::ToggleVisible,
-            .targetEntityUid = scene.entityUid(sphere),
-            .editorPosition  = {640.0f, 94.0f}
+        const auto n_toggle_sph = graph.addNode(BehaviorNode{
+            .kind              = BehaviorNodeKind::ToggleVisible,
+            .target_entity_uid = scene.entityUid(sphere),
+            .editor_position   = {640.0f, 94.0f}
         });
 
-        static_cast<void>(graph.connect(nTick, nRotPyr));
-        static_cast<void>(graph.connect(nTick, nOrbitSph));
-        static_cast<void>(graph.connect(nKeyW, nMovePyr));
-        static_cast<void>(graph.connect(nKeySpace, nToggleSph));
+        static_cast<void>(graph.connect(n_tick, n_rot_pyr));
+        static_cast<void>(graph.connect(n_tick, n_orbit_sph));
+        static_cast<void>(graph.connect(n_key_w, n_move_pyr));
+        static_cast<void>(graph.connect(n_key_space, n_toggle_sph));
     }
 }

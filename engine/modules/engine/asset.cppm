@@ -38,24 +38,24 @@ export namespace aru::engine {
 
     class AssetRegistry {
         aru::base::ResourcePool<AssetRecord, AssetTag> pool{};
-        std::vector<AssetId>                           pendingQueue{};
+        std::vector<AssetId>                           pending_queue{};
 
         public:
         AssetRegistry() = default;
 
-        [[nodiscard]] AssetId                     requestLoad(AssetKind kind, std::string_view uri, bool forceReload = false);
-        uint32_t                                  pollPending(uint32_t maxRequests = 8u);
-        [[nodiscard]] AssetId                     loadSync(AssetKind kind, std::string_view uri, bool forceReload = false);
+        [[nodiscard]] AssetId requestLoad(AssetKind kind, std::string_view uri, bool force_reload = false);
+        uint32_t              pollPending(uint32_t max_requests = 8u);
+        [[nodiscard]] AssetId loadSync(AssetKind kind, std::string_view uri, bool force_reload = false);
 
-        [[nodiscard]] bool                        isAlive(AssetId id) const noexcept;
-        [[nodiscard]] AssetStatus                 status(AssetId id) const noexcept;
-        [[nodiscard]] std::span<const std::byte>  bytes(AssetId id) const noexcept;
-        [[nodiscard]] std::string_view            text(AssetId id) const noexcept;
-        [[nodiscard]] const aru::base::Error*     error(AssetId id) const noexcept;
+        [[nodiscard]] bool                       isAlive(AssetId id) const noexcept;
+        [[nodiscard]] AssetStatus                status(AssetId id) const noexcept;
+        [[nodiscard]] std::span<const std::byte> bytes(AssetId id) const noexcept;
+        [[nodiscard]] std::string_view           text(AssetId id) const noexcept;
+        [[nodiscard]] const aru::base::Error*    error(AssetId id) const noexcept;
 
-        bool                                      unload(AssetId id) noexcept;
-        void                                      clear() noexcept;
-        [[nodiscard]] size_t                      assetCount() const noexcept;
-        [[nodiscard]] size_t                      pendingCount() const noexcept;
+        bool                 unload(AssetId id) noexcept;
+        void                 clear() noexcept;
+        [[nodiscard]] size_t assetCount() const noexcept;
+        [[nodiscard]] size_t pendingCount() const noexcept;
     };
 }

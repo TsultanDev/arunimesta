@@ -11,92 +11,92 @@ import aru.core;
 import :App;
 
 namespace {
-    inline constexpr float minFixedDeltaSeconds = 1.0e-4f;
-    inline constexpr float defaultFixedDelta    = 1.0f / 60.0f;
-    inline constexpr float defaultMaxFrameDelta = 0.1f;
+    inline constexpr auto min_fixed_delta_seconds = 1.0e-4f;
+    inline constexpr auto default_fixed_delta     = 1.0f / 60.0f;
+    inline constexpr auto default_max_frame_delta = 0.1f;
 
     [[nodiscard]] float sanitizeFixedDelta(float value) noexcept {
         if (!std::isfinite(value)) {
-            return defaultFixedDelta;
+            return default_fixed_delta;
         }
-        return std::max(value, minFixedDeltaSeconds);
+        return std::max(value, min_fixed_delta_seconds);
     }
 
     [[nodiscard]] float sanitizeMaxFrameDelta(float value) noexcept {
         if (!std::isfinite(value) || value <= 0.0f) {
-            return defaultMaxFrameDelta;
+            return default_max_frame_delta;
         }
         return value;
     }
 
-    [[nodiscard]] float clampRawFrameDelta(float rawDeltaSeconds, float maxFrameDeltaSeconds) noexcept {
-        if (!std::isfinite(rawDeltaSeconds) || rawDeltaSeconds <= 0.0f) {
+    [[nodiscard]] float clampRawFrameDelta(float raw_delta_seconds, float max_frame_delta_seconds) noexcept {
+        if (!std::isfinite(raw_delta_seconds) || raw_delta_seconds <= 0.0f) {
             return 0.0f;
         }
-        return std::min(rawDeltaSeconds, sanitizeMaxFrameDelta(maxFrameDeltaSeconds));
+        return std::min(raw_delta_seconds, sanitizeMaxFrameDelta(max_frame_delta_seconds));
     }
 }
 
 namespace aru::engine {
-    uint32_t FixedStepClock::beginFrame(float rawDeltaSeconds) noexcept {
-        const float safeFixed = sanitizeFixedDelta(fixedDeltaSeconds);
-        const float safeDt    = clampRawFrameDelta(rawDeltaSeconds, maxFrameDeltaSeconds);
+    uint32_t FixedStepClock::beginFrame(float raw_delta_seconds) noexcept {
+        const auto safe_fixed = sanitizeFixedDelta(fixed_delta_seconds);
+        const auto safe_dt    = clampRawFrameDelta(raw_delta_seconds, max_frame_delta_seconds);
 
-        fixedDeltaSeconds = safeFixed;
+        fixed_delta_seconds = safe_fixed;
         if (!std::isfinite(accumulator) || accumulator < 0.0f) {
             accumulator = 0.0f;
         }
 
-        accumulator += safeDt;
+        accumulator += safe_dt;
 
-        uint32_t steps = 0u;
-        while (steps < maxSubStepsPerFrame && accumulator >= safeFixed) {
-            accumulator -= safeFixed;
+        auto steps = uint32_t{0u};
+        while (steps < max_sub_steps_per_frame && accumulator >= safe_fixed) {
+            accumulator -= safe_fixed;
             ++steps;
         }
 
-        if (accumulator >= safeFixed) {
-            accumulator = std::fmod(accumulator, safeFixed);
+        if (accumulator >= safe_fixed) {
+            accumulator = std::fmod(accumulator, safe_fixed);
         }
         if (!std::isfinite(accumulator) || accumulator < 0.0f) {
             accumulator = 0.0f;
         }
 
-        elapsedSeconds += static_cast<double>(safeDt);
-        totalFixedSteps += static_cast<uint64_t>(steps);
-        ++frameIndex;
+        elapsed_seconds += static_cast<double>(safe_dt);
+        total_fixed_steps += static_cast<uint64_t>(steps);
+        ++frame_index;
         return steps;
     }
 
     float FixedStepClock::alpha() const noexcept {
-        const float safeFixed = sanitizeFixedDelta(fixedDeltaSeconds);
+        const auto safe_fixed = sanitizeFixedDelta(fixed_delta_seconds);
         if (!std::isfinite(accumulator) || accumulator <= 0.0f) {
             return 0.0f;
         }
-        return std::clamp(accumulator / safeFixed, 0.0f, 1.0f);
+        return std::clamp(accumulator / safe_fixed, 0.0f, 1.0f);
     }
 
-    FrameContext FixedStepClock::currentContext(float clampedDeltaSeconds) const noexcept {
-        const float safeDt = clampRawFrameDelta(clampedDeltaSeconds, maxFrameDeltaSeconds);
+    FrameContext FixedStepClock::currentContext(float clamped_delta_seconds) const noexcept {
+        const auto safe_dt = clampRawFrameDelta(clamped_delta_seconds, max_frame_delta_seconds);
         return FrameContext{
-            .deltaSeconds      = safeDt,
-            .fixedDeltaSeconds = sanitizeFixedDelta(fixedDeltaSeconds),
-            .elapsedSeconds    = elapsedSeconds,
-            .frameIndex        = frameIndex,
-            .fixedStepCount    = totalFixedSteps
+            .delta_seconds       = safe_dt,
+            .fixed_delta_seconds = sanitizeFixedDelta(fixed_delta_seconds),
+            .elapsed_seconds     = elapsed_seconds,
+            .frame_index         = frame_index,
+            .fixed_step_count    = total_fixed_steps
         };
     }
 
     void FixedStepClock::reset() noexcept {
-        accumulator     = 0.0f;
-        elapsedSeconds  = 0.0;
-        frameIndex      = 0u;
-        totalFixedSteps = 0u;
+        accumulator       = 0.0f;
+        elapsed_seconds   = 0.0;
+        frame_index       = 0u;
+        total_fixed_steps = 0u;
     }
 
-    StepApp::StepApp(AppCallbacks appCallbacks, float fixedDeltaSeconds) noexcept
-        : callbacks{appCallbacks} {
-        stepClock.fixedDeltaSeconds = sanitizeFixedDelta(fixedDeltaSeconds);
+    StepApp::StepApp(AppCallbacks app_callbacks, float fixed_delta_seconds) noexcept
+        : callbacks{app_callbacks} {
+        step_clock.fixed_delta_seconds = sanitizeFixedDelta(fixed_delta_seconds);
     }
 
     aru::base::Result<void> StepApp::init() {
@@ -104,11 +104,11 @@ namespace aru::engine {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "StepApp is already initialized.");
         }
 
-        stepClock.reset();
-        if (callbacks.onInit != nullptr) {
-            auto initResult = callbacks.onInit(callbacks.userState);
-            if (!initResult) {
-                return std::unexpected(std::move(initResult.error()));
+        step_clock.reset();
+        if (callbacks.on_init != nullptr) {
+            auto init_result = callbacks.on_init(callbacks.user_state);
+            if (!init_result) {
+                return std::unexpected(std::move(init_result.error()));
             }
         }
 
@@ -116,35 +116,35 @@ namespace aru::engine {
         return {};
     }
 
-    aru::base::Result<StepStatus> StepApp::step(float rawDeltaSeconds) {
+    aru::base::Result<StepStatus> StepApp::step(float raw_delta_seconds) {
         if (!initialized) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "StepApp must be initialized before step().");
         }
 
-        const float    clampedDt  = clampRawFrameDelta(rawDeltaSeconds, stepClock.maxFrameDeltaSeconds);
-        const uint32_t fixedSteps = stepClock.beginFrame(rawDeltaSeconds);
+        const auto clamped_dt  = clampRawFrameDelta(raw_delta_seconds, step_clock.max_frame_delta_seconds);
+        const auto fixed_steps = step_clock.beginFrame(raw_delta_seconds);
 
-        for (uint32_t i = 0u; i < fixedSteps; ++i) {
-            if (callbacks.onFixedTick != nullptr) {
-                const StepStatus status = callbacks.onFixedTick(callbacks.userState, stepClock.fixedDeltaSeconds);
+        for (auto i = uint32_t{0u}; i < fixed_steps; ++i) {
+            if (callbacks.on_fixed_tick != nullptr) {
+                const auto status = callbacks.on_fixed_tick(callbacks.user_state, step_clock.fixed_delta_seconds);
                 if (status == StepStatus::Exit) {
                     return StepStatus::Exit;
                 }
             }
         }
 
-        const FrameContext frame = stepClock.currentContext(clampedDt);
-        if (callbacks.onUpdate != nullptr) {
-            const StepStatus status = callbacks.onUpdate(callbacks.userState, frame);
+        const auto frame = step_clock.currentContext(clamped_dt);
+        if (callbacks.on_update != nullptr) {
+            const auto status = callbacks.on_update(callbacks.user_state, frame);
             if (status == StepStatus::Exit) {
                 return StepStatus::Exit;
             }
         }
 
-        if (callbacks.onRender != nullptr) {
-            auto renderResult = callbacks.onRender(callbacks.userState, frame);
-            if (!renderResult) {
-                return std::unexpected(std::move(renderResult.error()));
+        if (callbacks.on_render != nullptr) {
+            auto render_result = callbacks.on_render(callbacks.user_state, frame);
+            if (!render_result) {
+                return std::unexpected(std::move(render_result.error()));
             }
         }
 
@@ -155,8 +155,8 @@ namespace aru::engine {
         if (!initialized) {
             return;
         }
-        if (callbacks.onShutdown != nullptr) {
-            callbacks.onShutdown(callbacks.userState);
+        if (callbacks.on_shutdown != nullptr) {
+            callbacks.on_shutdown(callbacks.user_state);
         }
         initialized = false;
     }
@@ -166,6 +166,6 @@ namespace aru::engine {
     }
 
     const FixedStepClock& StepApp::clock() const noexcept {
-        return stepClock;
+        return step_clock;
     }
 }

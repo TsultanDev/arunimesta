@@ -11,44 +11,44 @@ import :graph.RenderGraph;
 
 namespace aru::renderer {
     void RenderGraph::clear() noexcept {
-        passList.clear();
-        nextPassId = 1u;
+        pass_list.clear();
+        next_pass_id = 1u;
     }
 
     RenderPassId RenderGraph::addPass(RenderPassDesc desc) {
-        if (nextPassId == invalidRenderPassId) {
-            return invalidRenderPassId;
+        if (next_pass_id == invalid_render_pass_id) {
+            return invalid_render_pass_id;
         }
 
-        const RenderPassId assignedId = nextPassId;
-        ++nextPassId;
+        const auto assigned_id = next_pass_id;
+        ++next_pass_id;
 
-        passList.push_back(RenderPassInfo{
-            .id         = assignedId,
-            .name       = std::move(desc.name),
-            .kind       = desc.kind,
-            .enabled    = desc.enabled,
-            .vulkanOnly = desc.vulkanOnly,
-            .clearColor = desc.clearColor,
-            .drawCalls  = 0u,
-            .primitives = 0u
+        pass_list.push_back(RenderPassInfo{
+            .id          = assigned_id,
+            .name        = std::move(desc.name),
+            .kind        = desc.kind,
+            .enabled     = desc.enabled,
+            .vulkan_only = desc.vulkan_only,
+            .clear_color = desc.clear_color,
+            .draw_calls  = 0u,
+            .primitives  = 0u
         });
-        return assignedId;
+        return assigned_id;
     }
 
     size_t RenderGraph::passCount() const noexcept {
-        return passList.size();
+        return pass_list.size();
     }
 
     std::span<const RenderPassInfo> RenderGraph::passes() const noexcept {
-        return passList;
+        return pass_list;
     }
 
     const RenderPassInfo* RenderGraph::findPass(RenderPassId id) const noexcept {
-        if (id == invalidRenderPassId) {
+        if (id == invalid_render_pass_id) {
             return nullptr;
         }
-        for (const RenderPassInfo& pass : passList) {
+        for (const auto& pass : pass_list) {
             if (pass.id == id) {
                 return &pass;
             }
@@ -57,7 +57,7 @@ namespace aru::renderer {
     }
 
     const RenderPassInfo* RenderGraph::findPassByName(std::string_view name) const noexcept {
-        for (const RenderPassInfo& pass : passList) {
+        for (const auto& pass : pass_list) {
             if (pass.name == name) {
                 return &pass;
             }
@@ -66,10 +66,10 @@ namespace aru::renderer {
     }
 
     bool RenderGraph::setPassEnabled(RenderPassId id, bool enabled) noexcept {
-        if (id == invalidRenderPassId) {
+        if (id == invalid_render_pass_id) {
             return false;
         }
-        for (RenderPassInfo& pass : passList) {
+        for (auto& pass : pass_list) {
             if (pass.id == id) {
                 pass.enabled = enabled;
                 return true;
@@ -78,13 +78,13 @@ namespace aru::renderer {
         return false;
     }
 
-    bool RenderGraph::setPassClearColor(RenderPassId id, const aru::graphics::ClearColor& clearColor) noexcept {
-        if (id == invalidRenderPassId) {
+    bool RenderGraph::setPassClearColor(RenderPassId id, const aru::graphics::ClearColor& clear_color) noexcept {
+        if (id == invalid_render_pass_id) {
             return false;
         }
-        for (RenderPassInfo& pass : passList) {
+        for (auto& pass : pass_list) {
             if (pass.id == id) {
-                pass.clearColor = clearColor;
+                pass.clear_color = clear_color;
                 return true;
             }
         }
@@ -92,19 +92,19 @@ namespace aru::renderer {
     }
 
     void RenderGraph::beginFrameStats() noexcept {
-        for (RenderPassInfo& pass : passList) {
-            pass.drawCalls  = 0u;
+        for (auto& pass : pass_list) {
+            pass.draw_calls = 0u;
             pass.primitives = 0u;
         }
     }
 
-    bool RenderGraph::recordPassStats(RenderPassId id, uint32_t drawCalls, uint32_t primitives) noexcept {
-        if (id == invalidRenderPassId) {
+    bool RenderGraph::recordPassStats(RenderPassId id, uint32_t draw_calls, uint32_t primitives) noexcept {
+        if (id == invalid_render_pass_id) {
             return false;
         }
-        for (RenderPassInfo& pass : passList) {
+        for (auto& pass : pass_list) {
             if (pass.id == id) {
-                pass.drawCalls  = drawCalls;
+                pass.draw_calls = draw_calls;
                 pass.primitives = primitives;
                 return true;
             }
@@ -113,18 +113,18 @@ namespace aru::renderer {
     }
 
     uint32_t RenderGraph::totalDrawCalls() const noexcept {
-        uint32_t total = 0u;
-        for (const RenderPassInfo& pass : passList) {
+        auto total = uint32_t{0u};
+        for (const auto& pass : pass_list) {
             if (pass.enabled) {
-                total += pass.drawCalls;
+                total += pass.draw_calls;
             }
         }
         return total;
     }
 
     uint32_t RenderGraph::totalPrimitives() const noexcept {
-        uint32_t total = 0u;
-        for (const RenderPassInfo& pass : passList) {
+        auto total = uint32_t{0u};
+        for (const auto& pass : pass_list) {
             if (pass.enabled) {
                 total += pass.primitives;
             }
@@ -133,8 +133,8 @@ namespace aru::renderer {
     }
 
     size_t RenderGraph::enabledPassCount() const noexcept {
-        size_t count = 0u;
-        for (const RenderPassInfo& pass : passList) {
+        auto count = size_t{0u};
+        for (const auto& pass : pass_list) {
             if (pass.enabled) {
                 ++count;
             }

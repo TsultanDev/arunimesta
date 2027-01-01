@@ -69,52 +69,52 @@ export namespace aru::engine {
         }
     }
 
-    [[nodiscard]] constexpr bool tryParseBehaviorNodeKind(std::string_view name, BehaviorNodeKind& outKind) noexcept {
+    [[nodiscard]] constexpr bool tryParseBehaviorNodeKind(std::string_view name, BehaviorNodeKind& out_kind) noexcept {
         if (name == "OnPlay") {
-            outKind = BehaviorNodeKind::OnPlay;
+            out_kind = BehaviorNodeKind::OnPlay;
             return true;
         }
         if (name == "OnTick") {
-            outKind = BehaviorNodeKind::OnTick;
+            out_kind = BehaviorNodeKind::OnTick;
             return true;
         }
         if (name == "OnKeyHeld") {
-            outKind = BehaviorNodeKind::OnKeyHeld;
+            out_kind = BehaviorNodeKind::OnKeyHeld;
             return true;
         }
         if (name == "OnKeyPressed") {
-            outKind = BehaviorNodeKind::OnKeyPressed;
+            out_kind = BehaviorNodeKind::OnKeyPressed;
             return true;
         }
         if (name == "RotateEntity") {
-            outKind = BehaviorNodeKind::RotateEntity;
+            out_kind = BehaviorNodeKind::RotateEntity;
             return true;
         }
         if (name == "MoveEntity") {
-            outKind = BehaviorNodeKind::MoveEntity;
+            out_kind = BehaviorNodeKind::MoveEntity;
             return true;
         }
         if (name == "OrbitAround") {
-            outKind = BehaviorNodeKind::OrbitAround;
+            out_kind = BehaviorNodeKind::OrbitAround;
             return true;
         }
         if (name == "PulseScale") {
-            outKind = BehaviorNodeKind::PulseScale;
+            out_kind = BehaviorNodeKind::PulseScale;
             return true;
         }
         if (name == "SetColor") {
-            outKind = BehaviorNodeKind::SetColor;
+            out_kind = BehaviorNodeKind::SetColor;
             return true;
         }
         if (name == "ToggleVisible") {
-            outKind = BehaviorNodeKind::ToggleVisible;
+            out_kind = BehaviorNodeKind::ToggleVisible;
             return true;
         }
         return false;
     }
 
     [[nodiscard]] constexpr BehaviorNodeKind parseBehaviorNodeKind(std::string_view name) noexcept {
-        BehaviorNodeKind kind = BehaviorNodeKind::OnTick;
+        auto kind = BehaviorNodeKind::OnTick;
         static_cast<void>(tryParseBehaviorNodeKind(name, kind));
         return kind;
     }
@@ -160,101 +160,101 @@ export namespace aru::engine {
         }
     }
 
-    [[nodiscard]] constexpr bool tryParseBehaviorKey(std::string_view name, aru::windowing::KeyCode& outKey) noexcept {
+    [[nodiscard]] constexpr bool tryParseBehaviorKey(std::string_view name, aru::windowing::KeyCode& out_key) noexcept {
         if (name == "Space") {
-            outKey = aru::windowing::KeyCode::Space;
+            out_key = aru::windowing::KeyCode::Space;
             return true;
         }
         if (name == "W") {
-            outKey = aru::windowing::KeyCode::W;
+            out_key = aru::windowing::KeyCode::W;
             return true;
         }
         if (name == "A") {
-            outKey = aru::windowing::KeyCode::A;
+            out_key = aru::windowing::KeyCode::A;
             return true;
         }
         if (name == "S") {
-            outKey = aru::windowing::KeyCode::S;
+            out_key = aru::windowing::KeyCode::S;
             return true;
         }
         if (name == "D") {
-            outKey = aru::windowing::KeyCode::D;
+            out_key = aru::windowing::KeyCode::D;
             return true;
         }
         if (name == "Q") {
-            outKey = aru::windowing::KeyCode::Q;
+            out_key = aru::windowing::KeyCode::Q;
             return true;
         }
         if (name == "E") {
-            outKey = aru::windowing::KeyCode::E;
+            out_key = aru::windowing::KeyCode::E;
             return true;
         }
         if (name == "Up") {
-            outKey = aru::windowing::KeyCode::Up;
+            out_key = aru::windowing::KeyCode::Up;
             return true;
         }
         if (name == "Down") {
-            outKey = aru::windowing::KeyCode::Down;
+            out_key = aru::windowing::KeyCode::Down;
             return true;
         }
         if (name == "Left") {
-            outKey = aru::windowing::KeyCode::Left;
+            out_key = aru::windowing::KeyCode::Left;
             return true;
         }
         if (name == "Right") {
-            outKey = aru::windowing::KeyCode::Right;
+            out_key = aru::windowing::KeyCode::Right;
             return true;
         }
         if (name == "Enter") {
-            outKey = aru::windowing::KeyCode::Enter;
+            out_key = aru::windowing::KeyCode::Enter;
             return true;
         }
         if (name == "Escape") {
-            outKey = aru::windowing::KeyCode::Escape;
+            out_key = aru::windowing::KeyCode::Escape;
             return true;
         }
         if (name == "Num1") {
-            outKey = aru::windowing::KeyCode::Num1;
+            out_key = aru::windowing::KeyCode::Num1;
             return true;
         }
         if (name == "Num2") {
-            outKey = aru::windowing::KeyCode::Num2;
+            out_key = aru::windowing::KeyCode::Num2;
             return true;
         }
         if (name == "Num3") {
-            outKey = aru::windowing::KeyCode::Num3;
+            out_key = aru::windowing::KeyCode::Num3;
             return true;
         }
         if (name == "Num4") {
-            outKey = aru::windowing::KeyCode::Num4;
+            out_key = aru::windowing::KeyCode::Num4;
             return true;
         }
         return false;
     }
 
     struct BehaviorNode {
-        uint32_t                  id{0u};
-        BehaviorNodeKind          kind{BehaviorNodeKind::OnTick};
-        uint64_t                  targetEntityUid{0u};
-        aru::windowing::KeyCode   key{aru::windowing::KeyCode::Space};
-        aru::math::Vec3           vecParam{0.0f, 1.0f, 0.0f};
-        aru::math::Vec4           colorParam{1.0f, 0.55f, 0.20f, 1.0f};
-        float                     scalarA{1.0f};
-        float                     scalarB{0.25f};
-        aru::math::Vec2           editorPosition{24.0f, 24.0f};
-        bool                      enabled{true};
+        uint32_t                id{0u};
+        BehaviorNodeKind        kind{BehaviorNodeKind::OnTick};
+        uint64_t                target_entity_uid{0u};
+        aru::windowing::KeyCode key{aru::windowing::KeyCode::Space};
+        aru::math::Vec3         vec_param{0.0f, 1.0f, 0.0f};
+        aru::math::Vec4         color_param{1.0f, 0.55f, 0.20f, 1.0f};
+        float                   scalar_a{1.0f};
+        float                   scalar_b{0.25f};
+        aru::math::Vec2         editor_position{24.0f, 24.0f};
+        bool                    enabled{true};
     };
 
     struct BehaviorEdge {
-        uint32_t fromNodeId{0u};
-        uint32_t toNodeId{0u};
+        uint32_t from_node_id{0u};
+        uint32_t to_node_id{0u};
 
         [[nodiscard]] constexpr bool operator==(const BehaviorEdge&) const noexcept = default;
     };
 
     struct BehaviorInputState {
-        std::array<bool, static_cast<size_t>(aru::windowing::KeyCode::Count)> keysDown{};
-        std::array<bool, static_cast<size_t>(aru::windowing::KeyCode::Count)> keysPressed{};
+        std::array<bool, static_cast<size_t>(aru::windowing::KeyCode::Count)> keys_down{};
+        std::array<bool, static_cast<size_t>(aru::windowing::KeyCode::Count)> keys_pressed{};
 
         void                                    setKeyDown(aru::windowing::KeyCode key, bool down) noexcept;
         void                                    setKeyPressed(aru::windowing::KeyCode key, bool pressed) noexcept;
@@ -267,21 +267,21 @@ export namespace aru::engine {
     };
 
     class BehaviorGraph {
-        std::vector<BehaviorNode> nodeList{};
-        std::vector<BehaviorEdge> edgeList{};
-        uint32_t                  nextNodeId{1u};
+        std::vector<BehaviorNode> node_list{};
+        std::vector<BehaviorEdge> edge_list{};
+        uint32_t                  next_node_id{1u};
 
         public:
         BehaviorGraph() = default;
 
         uint32_t addNode(BehaviorNode node);
         uint32_t addNodeWithId(uint32_t id, BehaviorNode node);
-        bool     removeNode(uint32_t nodeId) noexcept;
-        bool     connect(uint32_t fromNodeId, uint32_t toNodeId);
-        bool     disconnect(uint32_t fromNodeId, uint32_t toNodeId) noexcept;
+        bool     removeNode(uint32_t node_id) noexcept;
+        bool     connect(uint32_t from_node_id, uint32_t to_node_id);
+        bool     disconnect(uint32_t from_node_id, uint32_t to_node_id) noexcept;
 
-        [[nodiscard]] BehaviorNode*                 findNode(uint32_t nodeId) noexcept;
-        [[nodiscard]] const BehaviorNode*           findNode(uint32_t nodeId) const noexcept;
+        [[nodiscard]] BehaviorNode*                 findNode(uint32_t node_id) noexcept;
+        [[nodiscard]] const BehaviorNode*           findNode(uint32_t node_id) const noexcept;
         [[nodiscard]] std::span<const BehaviorNode> nodes() const noexcept;
         [[nodiscard]] std::span<const BehaviorEdge> edges() const noexcept;
         [[nodiscard]] size_t                        nodeCount() const noexcept;

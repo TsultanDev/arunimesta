@@ -81,46 +81,46 @@ namespace {
     }
 
     struct CallbackSpy {
-        int  initCalls{0};
-        int  fixedCalls{0};
-        int  updateCalls{0};
-        int  renderCalls{0};
-        int  shutdownCalls{0};
-        bool failInit{false};
-        bool exitOnFixed{false};
-        bool exitOnUpdate{false};
+        int  init_calls{0};
+        int  fixed_calls{0};
+        int  update_calls{0};
+        int  render_calls{0};
+        int  shutdown_calls{0};
+        bool fail_init{false};
+        bool exit_on_fixed{false};
+        bool exit_on_update{false};
     };
 
-    [[nodiscard]] base::Result<void> spyInit(void* userState) {
-        auto* spy = static_cast<CallbackSpy*>(userState);
-        ++spy->initCalls;
-        if (spy->failInit) {
+    [[nodiscard]] base::Result<void> spyInit(void* user_state) {
+        auto* spy = static_cast<CallbackSpy*>(user_state);
+        ++spy->init_calls;
+        if (spy->fail_init) {
             return base::makeUnexpected(base::ErrorCode::InvalidState, "Intentional init failure.");
         }
         return {};
     }
 
-    engine::StepStatus spyFixed(void* userState, float /*fixedDeltaSeconds*/) {
-        auto* spy = static_cast<CallbackSpy*>(userState);
-        ++spy->fixedCalls;
-        return spy->exitOnFixed ? engine::StepStatus::Exit : engine::StepStatus::Continue;
+    engine::StepStatus spyFixed(void* user_state, float /*fixed_delta_seconds*/) {
+        auto* spy = static_cast<CallbackSpy*>(user_state);
+        ++spy->fixed_calls;
+        return spy->exit_on_fixed ? engine::StepStatus::Exit : engine::StepStatus::Continue;
     }
 
-    engine::StepStatus spyUpdate(void* userState, const engine::FrameContext& /*frame*/) {
-        auto* spy = static_cast<CallbackSpy*>(userState);
-        ++spy->updateCalls;
-        return spy->exitOnUpdate ? engine::StepStatus::Exit : engine::StepStatus::Continue;
+    engine::StepStatus spyUpdate(void* user_state, const engine::FrameContext& /*frame*/) {
+        auto* spy = static_cast<CallbackSpy*>(user_state);
+        ++spy->update_calls;
+        return spy->exit_on_update ? engine::StepStatus::Exit : engine::StepStatus::Continue;
     }
 
-    [[nodiscard]] base::Result<void> spyRender(void* userState, const engine::FrameContext& /*frame*/) {
-        auto* spy = static_cast<CallbackSpy*>(userState);
-        ++spy->renderCalls;
+    [[nodiscard]] base::Result<void> spyRender(void* user_state, const engine::FrameContext& /*frame*/) {
+        auto* spy = static_cast<CallbackSpy*>(user_state);
+        ++spy->render_calls;
         return {};
     }
 
-    void spyShutdown(void* userState) noexcept {
-        auto* spy = static_cast<CallbackSpy*>(userState);
-        ++spy->shutdownCalls;
+    void spyShutdown(void* user_state) noexcept {
+        auto* spy = static_cast<CallbackSpy*>(user_state);
+        ++spy->shutdown_calls;
     }
 }
 
@@ -142,8 +142,8 @@ static_assert(!std::is_polymorphic_v<engine::BehaviorInputState>);
 static_assert(!std::is_polymorphic_v<engine::BehaviorGraph>);
 
 ARU_TEST("engine.FixedStepClock and StepApp lifecycle") {
-    engine::FixedStepClock clock{};
-    ARU_EXPECT_EQ(clock.maxSubStepsPerFrame, uint32_t{4u});
+    auto clock = engine::FixedStepClock{};
+    ARU_EXPECT_EQ(clock.max_sub_steps_per_frame, uint32_t{4u});
 
     // Non-finite and negative frame deltas are sanitized to 0.0f.
     ARU_EXPECT_EQ(clock.beginFrame(std::numeric_limits<float>::quiet_NaN()), uint32_t{0u});
@@ -151,110 +151,110 @@ ARU_TEST("engine.FixedStepClock and StepApp lifecycle") {
     ARU_EXPECT_EQ(clock.beginFrame(-std::numeric_limits<float>::infinity()), uint32_t{0u});
     ARU_EXPECT_EQ(clock.beginFrame(-0.25f), uint32_t{0u});
     ARU_EXPECT(approxEq(clock.accumulator, 0.0f));
-    ARU_EXPECT(approxEq(static_cast<float>(clock.elapsedSeconds), 0.0f));
+    ARU_EXPECT(approxEq(static_cast<float>(clock.elapsed_seconds), 0.0f));
     ARU_EXPECT(approxEq(clock.alpha(), 0.0f));
-    ARU_EXPECT_EQ(clock.totalFixedSteps, uint64_t{0u});
-    ARU_EXPECT_EQ(clock.frameIndex, uint64_t{4u});
+    ARU_EXPECT_EQ(clock.total_fixed_steps, uint64_t{0u});
+    ARU_EXPECT_EQ(clock.frame_index, uint64_t{4u});
 
-    // Large dt (0.5s) is clamped to maxFrameDeltaSeconds (0.1s) and capped to maxSubStepsPerFrame (4).
-    const uint32_t steps = clock.beginFrame(0.5f);
-    ARU_EXPECT_EQ(steps, clock.maxSubStepsPerFrame);
+    // Large dt (0.5s) is clamped to max_frame_delta_seconds (0.1s) and capped to max_sub_steps_per_frame (4).
+    const auto steps = clock.beginFrame(0.5f);
+    ARU_EXPECT_EQ(steps, clock.max_sub_steps_per_frame);
     ARU_EXPECT_EQ(steps, uint32_t{4u});
     ARU_EXPECT(clock.alpha() >= 0.0f && clock.alpha() <= 1.0f);
     ARU_EXPECT(std::isfinite(clock.alpha()));
-    ARU_EXPECT(approxEq(static_cast<float>(clock.elapsedSeconds), clock.maxFrameDeltaSeconds));
-    ARU_EXPECT_EQ(clock.totalFixedSteps, uint64_t{4u});
+    ARU_EXPECT(approxEq(static_cast<float>(clock.elapsed_seconds), clock.max_frame_delta_seconds));
+    ARU_EXPECT_EQ(clock.total_fixed_steps, uint64_t{4u});
 
-    // Even with a larger maxFrameDeltaSeconds, steps stay capped at 4 and alpha stays in [0, 1].
+    // Even with a larger max_frame_delta_seconds, steps stay capped at 4 and alpha stays in [0, 1].
     clock.reset();
-    ARU_EXPECT_EQ(clock.frameIndex, uint64_t{0u});
-    ARU_EXPECT_EQ(clock.totalFixedSteps, uint64_t{0u});
-    clock.maxFrameDeltaSeconds = 1.0f;
+    ARU_EXPECT_EQ(clock.frame_index, uint64_t{0u});
+    ARU_EXPECT_EQ(clock.total_fixed_steps, uint64_t{0u});
+    clock.max_frame_delta_seconds = 1.0f;
     ARU_EXPECT_EQ(clock.beginFrame(0.5f), uint32_t{4u});
     ARU_EXPECT(clock.alpha() >= 0.0f && clock.alpha() <= 1.0f);
 
     // StepApp failed init leaves isInitialized() false.
-    CallbackSpy failSpy{.failInit = true};
-    engine::StepApp failApp{engine::AppCallbacks{
-        .onInit      = &spyInit,
-        .onFixedTick = &spyFixed,
-        .onUpdate    = &spyUpdate,
-        .onRender    = &spyRender,
-        .onShutdown  = &spyShutdown,
-        .userState   = &failSpy
+    auto fail_spy = CallbackSpy{.fail_init = true};
+    auto fail_app = engine::StepApp{engine::AppCallbacks{
+        .on_init       = &spyInit,
+        .on_fixed_tick = &spyFixed,
+        .on_update     = &spyUpdate,
+        .on_render     = &spyRender,
+        .on_shutdown   = &spyShutdown,
+        .user_state    = &fail_spy
     }};
-    const auto failInitRes = failApp.init();
-    ARU_EXPECT(!failInitRes.has_value());
-    if (!failInitRes.has_value()) {
-        ARU_EXPECT_EQ(failInitRes.error().code, base::ErrorCode::InvalidState);
+    const auto fail_init_res = fail_app.init();
+    ARU_EXPECT(!fail_init_res.has_value());
+    if (!fail_init_res.has_value()) {
+        ARU_EXPECT_EQ(fail_init_res.error().code, base::ErrorCode::InvalidState);
     }
-    ARU_EXPECT(!failApp.isInitialized());
+    ARU_EXPECT(!fail_app.isInitialized());
 
     // StepApp full lifecycle.
-    CallbackSpy     spy{};
-    engine::StepApp app{engine::AppCallbacks{
-        .onInit      = &spyInit,
-        .onFixedTick = &spyFixed,
-        .onUpdate    = &spyUpdate,
-        .onRender    = &spyRender,
-        .onShutdown  = &spyShutdown,
-        .userState   = &spy
+    auto spy = CallbackSpy{};
+    auto app = engine::StepApp{engine::AppCallbacks{
+        .on_init       = &spyInit,
+        .on_fixed_tick = &spyFixed,
+        .on_update     = &spyUpdate,
+        .on_render     = &spyRender,
+        .on_shutdown   = &spyShutdown,
+        .user_state    = &spy
     }};
 
     ARU_EXPECT(!app.isInitialized());
-    const auto stepBeforeInit = app.step(1.0f / 60.0f);
-    ARU_EXPECT(!stepBeforeInit.has_value());
-    if (!stepBeforeInit.has_value()) {
-        ARU_EXPECT_EQ(stepBeforeInit.error().code, base::ErrorCode::InvalidState);
+    const auto step_before_init = app.step(1.0f / 60.0f);
+    ARU_EXPECT(!step_before_init.has_value());
+    if (!step_before_init.has_value()) {
+        ARU_EXPECT_EQ(step_before_init.error().code, base::ErrorCode::InvalidState);
     }
 
     ARU_EXPECT(app.init().has_value());
     ARU_EXPECT(app.isInitialized());
-    ARU_EXPECT_EQ(spy.initCalls, 1);
+    ARU_EXPECT_EQ(spy.init_calls, 1);
 
-    const auto doubleInit = app.init();
-    ARU_EXPECT(!doubleInit.has_value());
-    if (!doubleInit.has_value()) {
-        ARU_EXPECT_EQ(doubleInit.error().code, base::ErrorCode::InvalidState);
+    const auto double_init = app.init();
+    ARU_EXPECT(!double_init.has_value());
+    if (!double_init.has_value()) {
+        ARU_EXPECT_EQ(double_init.error().code, base::ErrorCode::InvalidState);
     }
-    ARU_EXPECT_EQ(spy.initCalls, 1);
+    ARU_EXPECT_EQ(spy.init_calls, 1);
 
-    const auto stepRes = app.step(0.05f);
-    ARU_EXPECT(stepRes.has_value());
-    if (stepRes.has_value()) {
-        ARU_EXPECT_EQ(stepRes.value(), engine::StepStatus::Continue);
+    const auto step_res = app.step(0.05f);
+    ARU_EXPECT(step_res.has_value());
+    if (step_res.has_value()) {
+        ARU_EXPECT_EQ(step_res.value(), engine::StepStatus::Continue);
     }
-    ARU_EXPECT(spy.fixedCalls >= 2);
-    ARU_EXPECT_EQ(spy.updateCalls, 1);
-    ARU_EXPECT_EQ(spy.renderCalls, 1);
+    ARU_EXPECT(spy.fixed_calls >= 2);
+    ARU_EXPECT_EQ(spy.update_calls, 1);
+    ARU_EXPECT_EQ(spy.render_calls, 1);
 
     // Callback returning StepStatus::Exit propagates Exit cleanly.
-    spy.exitOnUpdate = true;
-    const auto exitUpdateRes = app.step(1.0f / 60.0f);
-    ARU_EXPECT(exitUpdateRes.has_value());
-    if (exitUpdateRes.has_value()) {
-        ARU_EXPECT_EQ(exitUpdateRes.value(), engine::StepStatus::Exit);
+    spy.exit_on_update = true;
+    const auto exit_update_res = app.step(1.0f / 60.0f);
+    ARU_EXPECT(exit_update_res.has_value());
+    if (exit_update_res.has_value()) {
+        ARU_EXPECT_EQ(exit_update_res.value(), engine::StepStatus::Exit);
     }
-    ARU_EXPECT_EQ(spy.updateCalls, 2);
-    ARU_EXPECT_EQ(spy.renderCalls, 1);
+    ARU_EXPECT_EQ(spy.update_calls, 2);
+    ARU_EXPECT_EQ(spy.render_calls, 1);
 
-    spy.exitOnUpdate = false;
-    spy.exitOnFixed  = true;
-    const auto exitFixedRes = app.step(1.0f / 60.0f);
-    ARU_EXPECT(exitFixedRes.has_value());
-    if (exitFixedRes.has_value()) {
-        ARU_EXPECT_EQ(exitFixedRes.value(), engine::StepStatus::Exit);
+    spy.exit_on_update = false;
+    spy.exit_on_fixed  = true;
+    const auto exit_fixed_res = app.step(1.0f / 60.0f);
+    ARU_EXPECT(exit_fixed_res.has_value());
+    if (exit_fixed_res.has_value()) {
+        ARU_EXPECT_EQ(exit_fixed_res.value(), engine::StepStatus::Exit);
     }
-    ARU_EXPECT_EQ(spy.updateCalls, 2);
-    ARU_EXPECT_EQ(spy.renderCalls, 1);
+    ARU_EXPECT_EQ(spy.update_calls, 2);
+    ARU_EXPECT_EQ(spy.render_calls, 1);
 
     app.shutdown();
     ARU_EXPECT(!app.isInitialized());
-    ARU_EXPECT_EQ(spy.shutdownCalls, 1);
+    ARU_EXPECT_EQ(spy.shutdown_calls, 1);
 
     // Second shutdown is a safe no-op.
     app.shutdown();
-    ARU_EXPECT_EQ(spy.shutdownCalls, 1);
+    ARU_EXPECT_EQ(spy.shutdown_calls, 1);
 }
 
 ARU_TEST("engine.Scene Sparse-Set ECS, hierarchy, and stale handles") {
@@ -270,7 +270,7 @@ ARU_TEST("engine.Scene Sparse-Set ECS, hierarchy, and stale handles") {
     const uint64_t e0Uid = scene.entityUid(e0);
     ARU_EXPECT(e0Uid != 0u);
     ARU_EXPECT_EQ(scene.findEntityByUid(e0Uid), e0);
-    ARU_EXPECT(scene.addMeshRenderer(e0, engine::MeshRendererComponent{.meshKind = engine::PrimitiveMeshKind::Cube}));
+    ARU_EXPECT(scene.addMeshRenderer(e0, engine::MeshRendererComponent{.mesh_kind = engine::PrimitiveMeshKind::Cube}));
     ARU_EXPECT(scene.meshRenderers().has(e0));
     ARU_EXPECT(scene.meshRenderers().get(e0) != nullptr);
 
@@ -416,110 +416,110 @@ ARU_TEST("engine.Arucsn Serializer round-trip and error resilience") {
     const engine::EntityId pyramid = srcScene.findEntityByName("Pyramid3D");
     ARU_EXPECT(pyramid.isValid());
 
-    const engine::EntityId custom = srcScene.createEntityWithUid(9001u, "CustomRig");
+    const auto custom = srcScene.createEntityWithUid(9001u, "CustomRig");
     ARU_EXPECT(srcScene.setParent(custom, pyramid));
     if (auto* tr = srcScene.transforms().get(custom)) {
-        tr->position      = {1.25f, -2.5f, 3.75f};
-        tr->rotationEuler = {0.35f, -1.15f, 0.65f};
-        tr->scale         = {1.5f, 0.75f, 2.25f};
+        tr->position       = {1.25f, -2.5f, 3.75f};
+        tr->rotation_euler = {0.35f, -1.15f, 0.65f};
+        tr->scale          = {1.5f, 0.75f, 2.25f};
     }
     ARU_EXPECT(srcScene.addMeshRenderer(custom, engine::MeshRendererComponent{
-        .meshKind  = engine::PrimitiveMeshKind::Plane,
-        .color     = {0.25f, 0.5f, 0.75f, 0.9f},
-        .rimColor  = {0.9f, 0.4f, 0.2f, 0.6f},
-        .rimPower  = 4.25f,
-        .visible   = false,
-        .spinSpeed = 1.75f
+        .mesh_kind  = engine::PrimitiveMeshKind::Plane,
+        .color      = {0.25f, 0.5f, 0.75f, 0.9f},
+        .rim_color  = {0.9f, 0.4f, 0.2f, 0.6f},
+        .rim_power  = 4.25f,
+        .visible    = false,
+        .spin_speed = 1.75f
     }));
     ARU_EXPECT(srcScene.addSpriteRenderer(custom, engine::SpriteRendererComponent{
-        .size           = {96.0f, 64.0f},
-        .origin         = {0.25f, 0.75f},
-        .color          = {0.8f, 0.7f, 0.6f, 0.5f},
-        .sortLayer      = 5.5f,
-        .useIconTexture = true,
-        .visible        = false
+        .size             = {96.0f, 64.0f},
+        .origin           = {0.25f, 0.75f},
+        .color            = {0.8f, 0.7f, 0.6f, 0.5f},
+        .sort_layer       = 5.5f,
+        .use_icon_texture = true,
+        .visible          = false
     }));
     ARU_EXPECT(srcScene.addCamera(custom, engine::CameraComponent{
-        .fovYRadians = 1.05f,
-        .nearPlane   = 0.25f,
-        .farPlane    = 350.0f,
-        .primary     = false
+        .fov_y_radians = 1.05f,
+        .near_plane    = 0.25f,
+        .far_plane     = 350.0f,
+        .primary       = false
     }));
     ARU_EXPECT(srcScene.addLight(custom, engine::LightComponent{
-        .direction   = {-0.2f, -0.9f, 0.3f},
-        .intensity   = 2.35f,
-        .skyColor    = {0.1f, 0.2f, 0.3f, 1.0f},
-        .groundColor = {0.4f, 0.3f, 0.2f, 1.0f},
-        .enabled     = false
+        .direction    = {-0.2f, -0.9f, 0.3f},
+        .intensity    = 2.35f,
+        .sky_color    = {0.1f, 0.2f, 0.3f, 1.0f},
+        .ground_color = {0.4f, 0.3f, 0.2f, 1.0f},
+        .enabled      = false
     }));
 
-    const std::string text = engine::serializeSceneToArucsn(srcScene, "QA RoundTrip");
+    const auto text = engine::serializeSceneToArucsn(srcScene, "QA RoundTrip");
     ARU_EXPECT(!text.empty());
 
-    engine::Scene dstScene{};
-    std::string   dstName{};
-    const auto    roundTripRes = engine::deserializeSceneFromArucsn(text, dstScene, &dstName);
-    ARU_EXPECT(roundTripRes.has_value());
-    if (roundTripRes.has_value()) {
-        ARU_EXPECT_EQ(dstName, std::string{"QA RoundTrip"});
-        ARU_EXPECT_EQ(dstScene.entityCount(), srcScene.entityCount());
+    auto       dst_scene      = engine::Scene{};
+    auto       dst_name       = std::string{};
+    const auto round_trip_res = engine::deserializeSceneFromArucsn(text, dst_scene, &dst_name);
+    ARU_EXPECT(round_trip_res.has_value());
+    if (round_trip_res.has_value()) {
+        ARU_EXPECT_EQ(dst_name, std::string{"QA RoundTrip"});
+        ARU_EXPECT_EQ(dst_scene.entityCount(), srcScene.entityCount());
 
-        for (const engine::EntityId srcId : srcScene.entities()) {
-            const uint64_t         uid   = srcScene.entityUid(srcId);
-            const engine::EntityId dstId = dstScene.findEntityByUid(uid);
-            ARU_EXPECT(dstId.isValid());
-            if (!dstId.isValid()) {
+        for (const auto src_id : srcScene.entities()) {
+            const auto uid    = srcScene.entityUid(src_id);
+            const auto dst_id = dst_scene.findEntityByUid(uid);
+            ARU_EXPECT(dst_id.isValid());
+            if (!dst_id.isValid()) {
                 continue;
             }
-            const auto* srcNameComp = srcScene.names().get(srcId);
-            const auto* dstNameComp = dstScene.names().get(dstId);
-            ARU_EXPECT(srcNameComp != nullptr && dstNameComp != nullptr && srcNameComp->name == dstNameComp->name);
+            const auto* src_name_comp = srcScene.names().get(src_id);
+            const auto* dst_name_comp = dst_scene.names().get(dst_id);
+            ARU_EXPECT(src_name_comp != nullptr && dst_name_comp != nullptr && src_name_comp->name == dst_name_comp->name);
 
-            const auto* srcTr = srcScene.transforms().get(srcId);
-            const auto* dstTr = dstScene.transforms().get(dstId);
-            ARU_EXPECT(srcTr != nullptr && dstTr != nullptr);
-            if (srcTr != nullptr && dstTr != nullptr) {
-                ARU_EXPECT(vec3ApproxEq(srcTr->position, dstTr->position));
-                ARU_EXPECT(vec3ApproxEq(srcTr->rotationEuler, dstTr->rotationEuler));
-                ARU_EXPECT(vec3ApproxEq(srcTr->scale, dstTr->scale));
-                ARU_EXPECT_EQ(srcScene.entityUid(srcTr->parent), dstScene.entityUid(dstTr->parent));
+            const auto* src_tr = srcScene.transforms().get(src_id);
+            const auto* dst_tr = dst_scene.transforms().get(dst_id);
+            ARU_EXPECT(src_tr != nullptr && dst_tr != nullptr);
+            if (src_tr != nullptr && dst_tr != nullptr) {
+                ARU_EXPECT(vec3ApproxEq(src_tr->position, dst_tr->position));
+                ARU_EXPECT(vec3ApproxEq(src_tr->rotation_euler, dst_tr->rotation_euler));
+                ARU_EXPECT(vec3ApproxEq(src_tr->scale, dst_tr->scale));
+                ARU_EXPECT_EQ(srcScene.entityUid(src_tr->parent), dst_scene.entityUid(dst_tr->parent));
             }
         }
 
-        const engine::EntityId dstCustom = dstScene.findEntityByUid(9001u);
-        ARU_EXPECT(dstCustom.isValid());
-        const auto* mesh   = dstScene.meshRenderers().get(dstCustom);
-        const auto* sprite = dstScene.spriteRenderers().get(dstCustom);
-        const auto* camera = dstScene.cameras().get(dstCustom);
-        const auto* light  = dstScene.lights().get(dstCustom);
+        const auto  dst_custom = dst_scene.findEntityByUid(9001u);
+        ARU_EXPECT(dst_custom.isValid());
+        const auto* mesh   = dst_scene.meshRenderers().get(dst_custom);
+        const auto* sprite = dst_scene.spriteRenderers().get(dst_custom);
+        const auto* camera = dst_scene.cameras().get(dst_custom);
+        const auto* light  = dst_scene.lights().get(dst_custom);
         ARU_EXPECT(mesh != nullptr && sprite != nullptr && camera != nullptr && light != nullptr);
         if (mesh != nullptr) {
-            ARU_EXPECT_EQ(mesh->meshKind, engine::PrimitiveMeshKind::Plane);
+            ARU_EXPECT_EQ(mesh->mesh_kind, engine::PrimitiveMeshKind::Plane);
             ARU_EXPECT(vec4ApproxEq(mesh->color, {0.25f, 0.5f, 0.75f, 0.9f}));
-            ARU_EXPECT(vec4ApproxEq(mesh->rimColor, {0.9f, 0.4f, 0.2f, 0.6f}));
-            ARU_EXPECT(approxEq(mesh->rimPower, 4.25f));
+            ARU_EXPECT(vec4ApproxEq(mesh->rim_color, {0.9f, 0.4f, 0.2f, 0.6f}));
+            ARU_EXPECT(approxEq(mesh->rim_power, 4.25f));
             ARU_EXPECT(!mesh->visible);
-            ARU_EXPECT(approxEq(mesh->spinSpeed, 1.75f));
+            ARU_EXPECT(approxEq(mesh->spin_speed, 1.75f));
         }
         if (sprite != nullptr) {
             ARU_EXPECT(vec2ApproxEq(sprite->size, {96.0f, 64.0f}));
             ARU_EXPECT(vec2ApproxEq(sprite->origin, {0.25f, 0.75f}));
             ARU_EXPECT(vec4ApproxEq(sprite->color, {0.8f, 0.7f, 0.6f, 0.5f}));
-            ARU_EXPECT(approxEq(sprite->sortLayer, 5.5f));
-            ARU_EXPECT(sprite->useIconTexture);
+            ARU_EXPECT(approxEq(sprite->sort_layer, 5.5f));
+            ARU_EXPECT(sprite->use_icon_texture);
             ARU_EXPECT(!sprite->visible);
         }
         if (camera != nullptr) {
-            ARU_EXPECT(approxEq(camera->fovYRadians, 1.05f));
-            ARU_EXPECT(approxEq(camera->nearPlane, 0.25f));
-            ARU_EXPECT(approxEq(camera->farPlane, 350.0f));
+            ARU_EXPECT(approxEq(camera->fov_y_radians, 1.05f));
+            ARU_EXPECT(approxEq(camera->near_plane, 0.25f));
+            ARU_EXPECT(approxEq(camera->far_plane, 350.0f));
             ARU_EXPECT(!camera->primary);
         }
         if (light != nullptr) {
             ARU_EXPECT(vec3ApproxEq(light->direction, {-0.2f, -0.9f, 0.3f}));
             ARU_EXPECT(approxEq(light->intensity, 2.35f));
-            ARU_EXPECT(vec4ApproxEq(light->skyColor, {0.1f, 0.2f, 0.3f, 1.0f}));
-            ARU_EXPECT(vec4ApproxEq(light->groundColor, {0.4f, 0.3f, 0.2f, 1.0f}));
+            ARU_EXPECT(vec4ApproxEq(light->sky_color, {0.1f, 0.2f, 0.3f, 1.0f}));
+            ARU_EXPECT(vec4ApproxEq(light->ground_color, {0.4f, 0.3f, 0.2f, 1.0f}));
             ARU_EXPECT(!light->enabled);
         }
     }
@@ -716,71 +716,71 @@ ARU_TEST("engine.BehaviorGraph DAG invariants and evaluateBehaviorStep") {
     ARU_EXPECT_EQ(graph.edgeCount(), static_cast<size_t>(0u));
 
     // Verify all 4 trigger kinds and all 6 action kinds via evaluateBehaviorStep().
-    engine::Scene          scene{};
-    const engine::EntityId ent = scene.createEntityWithUid(100u, "Actor");
+    auto       scene = engine::Scene{};
+    const auto ent   = scene.createEntityWithUid(100u, "Actor");
     ARU_EXPECT(scene.addMeshRenderer(ent, engine::MeshRendererComponent{
-        .meshKind = engine::PrimitiveMeshKind::Cube,
-        .color    = {0.1f, 0.2f, 0.3f, 1.0f},
-        .visible  = true
+        .mesh_kind = engine::PrimitiveMeshKind::Cube,
+        .color     = {0.1f, 0.2f, 0.3f, 1.0f},
+        .visible   = true
     }));
     ARU_EXPECT(scene.addSpriteRenderer(ent, engine::SpriteRendererComponent{
         .color   = {0.1f, 0.2f, 0.3f, 1.0f},
         .visible = true
     }));
 
-    engine::BehaviorGraph& sg        = scene.behaviorGraph();
-    const uint32_t         tPlay     = sg.addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::OnPlay});
-    const uint32_t         tTick     = sg.addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::OnTick});
-    const uint32_t         tKeyHeld  = sg.addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::OnKeyHeld, .key = aru::windowing::KeyCode::W});
-    const uint32_t         tKeyPress = sg.addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::OnKeyPressed, .key = aru::windowing::KeyCode::Space});
+    auto&      sg          = scene.behaviorGraph();
+    const auto t_play      = sg.addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::OnPlay});
+    const auto t_tick      = sg.addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::OnTick});
+    const auto t_key_held  = sg.addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::OnKeyHeld, .key = aru::windowing::KeyCode::W});
+    const auto t_key_press = sg.addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::OnKeyPressed, .key = aru::windowing::KeyCode::Space});
 
-    const uint32_t aColor  = sg.addNode(engine::BehaviorNode{
-        .kind            = engine::BehaviorNodeKind::SetColor,
-        .targetEntityUid = 100u,
-        .colorParam      = {0.9f, 0.4f, 0.2f, 1.0f}
+    const auto a_color = sg.addNode(engine::BehaviorNode{
+        .kind              = engine::BehaviorNodeKind::SetColor,
+        .target_entity_uid = 100u,
+        .color_param       = {0.9f, 0.4f, 0.2f, 1.0f}
     });
-    const uint32_t aRot    = sg.addNode(engine::BehaviorNode{
-        .kind            = engine::BehaviorNodeKind::RotateEntity,
-        .targetEntityUid = 100u,
-        .vecParam        = {0.0f, 1.0f, 0.0f},
-        .scalarA         = 2.0f
+    const auto a_rot = sg.addNode(engine::BehaviorNode{
+        .kind              = engine::BehaviorNodeKind::RotateEntity,
+        .target_entity_uid = 100u,
+        .vec_param         = {0.0f, 1.0f, 0.0f},
+        .scalar_a          = 2.0f
     });
-    const uint32_t aMove   = sg.addNode(engine::BehaviorNode{
-        .kind            = engine::BehaviorNodeKind::MoveEntity,
-        .targetEntityUid = 100u,
-        .vecParam        = {1.0f, 0.0f, 0.0f},
-        .scalarA         = 4.0f
+    const auto a_move = sg.addNode(engine::BehaviorNode{
+        .kind              = engine::BehaviorNodeKind::MoveEntity,
+        .target_entity_uid = 100u,
+        .vec_param         = {1.0f, 0.0f, 0.0f},
+        .scalar_a          = 4.0f
     });
-    const uint32_t aToggle = sg.addNode(engine::BehaviorNode{
-        .kind            = engine::BehaviorNodeKind::ToggleVisible,
-        .targetEntityUid = 100u
+    const auto a_toggle = sg.addNode(engine::BehaviorNode{
+        .kind              = engine::BehaviorNodeKind::ToggleVisible,
+        .target_entity_uid = 100u
     });
-    const uint32_t aOrbit  = sg.addNode(engine::BehaviorNode{
-        .kind            = engine::BehaviorNodeKind::OrbitAround,
-        .targetEntityUid = 100u,
-        .vecParam        = {2.0f, 3.0f, -1.0f},
-        .scalarA         = 5.0f,
-        .scalarB         = 1.0f
+    const auto a_orbit = sg.addNode(engine::BehaviorNode{
+        .kind              = engine::BehaviorNodeKind::OrbitAround,
+        .target_entity_uid = 100u,
+        .vec_param         = {2.0f, 3.0f, -1.0f},
+        .scalar_a          = 5.0f,
+        .scalar_b          = 1.0f
     });
-    const uint32_t aPulse  = sg.addNode(engine::BehaviorNode{
-        .kind            = engine::BehaviorNodeKind::PulseScale,
-        .targetEntityUid = 100u,
-        .scalarA         = 1.0f,
-        .scalarB         = 0.5f
+    const auto a_pulse = sg.addNode(engine::BehaviorNode{
+        .kind              = engine::BehaviorNodeKind::PulseScale,
+        .target_entity_uid = 100u,
+        .scalar_a          = 1.0f,
+        .scalar_b          = 0.5f
     });
 
-    ARU_EXPECT(sg.connect(tPlay, aColor));
-    ARU_EXPECT(sg.connect(tTick, aRot));
-    ARU_EXPECT(sg.connect(tKeyHeld, aMove));
-    ARU_EXPECT(sg.connect(tKeyPress, aToggle));
+    ARU_EXPECT(sg.connect(t_play, a_color));
+    ARU_EXPECT(sg.connect(t_tick, a_rot));
+    ARU_EXPECT(sg.connect(t_key_held, a_move));
+    ARU_EXPECT(sg.connect(t_key_press, a_toggle));
 
-    constexpr float            dt  = 0.5f;
-    engine::BehaviorInputState inp{};
+    constexpr auto dt  = 0.5f;
+    auto           inp = engine::BehaviorInputState{};
 
     // Step 1: justEnteredPlay = false -> OnPlay does NOT fire, only OnTick -> RotateEntity fires.
     ARU_EXPECT_EQ(engine::evaluateBehaviorStep(scene, inp, dt, 0.0f, false), uint32_t{1u});
     ARU_EXPECT(vec4ApproxEq(scene.meshRenderers().get(ent)->color, {0.1f, 0.2f, 0.3f, 1.0f}));
-    ARU_EXPECT(vec3ApproxEq(scene.transforms().get(ent)->rotationEuler, {0.0f, 1.0f, 0.0f}));
+    ARU_EXPECT(vec3ApproxEq(scene.transforms().get(ent)->rotation_euler, {0.0f, 1.0f, 0.0f}));
     ARU_EXPECT(vec3ApproxEq(scene.transforms().get(ent)->position, {0.0f, 0.0f, 0.0f}));
     ARU_EXPECT(scene.meshRenderers().get(ent)->visible);
 
@@ -790,81 +790,81 @@ ARU_TEST("engine.BehaviorGraph DAG invariants and evaluateBehaviorStep") {
     ARU_EXPECT_EQ(engine::evaluateBehaviorStep(scene, inp, dt, 0.0f, true), uint32_t{4u});
     ARU_EXPECT(vec4ApproxEq(scene.meshRenderers().get(ent)->color, {0.9f, 0.4f, 0.2f, 1.0f}));
     ARU_EXPECT(vec4ApproxEq(scene.spriteRenderers().get(ent)->color, {0.9f, 0.4f, 0.2f, 1.0f}));
-    ARU_EXPECT(vec3ApproxEq(scene.transforms().get(ent)->rotationEuler, {0.0f, 2.0f, 0.0f}));
+    ARU_EXPECT(vec3ApproxEq(scene.transforms().get(ent)->rotation_euler, {0.0f, 2.0f, 0.0f}));
     ARU_EXPECT(vec3ApproxEq(scene.transforms().get(ent)->position, {2.0f, 0.0f, 0.0f}));
     ARU_EXPECT(!scene.meshRenderers().get(ent)->visible);
     ARU_EXPECT(!scene.spriteRenderers().get(ent)->visible);
 
     // OrbitAround & PulseScale exact evaluation.
-    engine::Scene          orbitScene{};
-    const engine::EntityId orbEnt = orbitScene.createEntityWithUid(200u, "Orb");
-    const uint32_t         ot     = orbitScene.behaviorGraph().addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::OnTick});
-    const uint32_t         oo     = orbitScene.behaviorGraph().addNode(engine::BehaviorNode{
-        .kind            = engine::BehaviorNodeKind::OrbitAround,
-        .targetEntityUid = 200u,
-        .vecParam        = {2.0f, 3.0f, -1.0f},
-        .scalarA         = 5.0f,
-        .scalarB         = 1.0f
+    auto       orbit_scene = engine::Scene{};
+    const auto orb_ent     = orbit_scene.createEntityWithUid(200u, "Orb");
+    const auto ot          = orbit_scene.behaviorGraph().addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::OnTick});
+    const auto oo          = orbit_scene.behaviorGraph().addNode(engine::BehaviorNode{
+        .kind              = engine::BehaviorNodeKind::OrbitAround,
+        .target_entity_uid = 200u,
+        .vec_param         = {2.0f, 3.0f, -1.0f},
+        .scalar_a          = 5.0f,
+        .scalar_b          = 1.0f
     });
-    const uint32_t         op     = orbitScene.behaviorGraph().addNode(engine::BehaviorNode{
-        .kind            = engine::BehaviorNodeKind::PulseScale,
-        .targetEntityUid = 200u,
-        .scalarA         = 1.0f,
-        .scalarB         = 0.5f
+    const auto op = orbit_scene.behaviorGraph().addNode(engine::BehaviorNode{
+        .kind              = engine::BehaviorNodeKind::PulseScale,
+        .target_entity_uid = 200u,
+        .scalar_a          = 1.0f,
+        .scalar_b          = 0.5f
     });
-    ARU_EXPECT(orbitScene.behaviorGraph().connect(ot, oo));
-    ARU_EXPECT(orbitScene.behaviorGraph().connect(ot, op));
-    static_cast<void>(aOrbit);
-    static_cast<void>(aPulse);
-    const float elapsed = 0.25f;
-    ARU_EXPECT_EQ(engine::evaluateBehaviorStep(orbitScene, engine::BehaviorInputState{}, dt, elapsed, false), uint32_t{2u});
-    const math::Vec3 expectedOrbPos{
+    ARU_EXPECT(orbit_scene.behaviorGraph().connect(ot, oo));
+    ARU_EXPECT(orbit_scene.behaviorGraph().connect(ot, op));
+    static_cast<void>(a_orbit);
+    static_cast<void>(a_pulse);
+    const auto elapsed = 0.25f;
+    ARU_EXPECT_EQ(engine::evaluateBehaviorStep(orbit_scene, engine::BehaviorInputState{}, dt, elapsed, false), uint32_t{2u});
+    const auto expected_orb_pos = math::Vec3{
         2.0f + std::cos(elapsed * 1.0f) * 5.0f,
         3.0f + 0.35f * std::sin(elapsed * 1.6f),
         -1.0f + std::sin(elapsed * 1.0f) * 5.0f
     };
-    const float expectedScale = 1.0f + 0.5f * std::sin(elapsed * 4.0f);
-    ARU_EXPECT(vec3ApproxEq(orbitScene.transforms().get(orbEnt)->position, expectedOrbPos));
-    ARU_EXPECT(vec3ApproxEq(orbitScene.transforms().get(orbEnt)->scale, {expectedScale, expectedScale, expectedScale}));
+    const auto expected_scale = 1.0f + 0.5f * std::sin(elapsed * 4.0f);
+    ARU_EXPECT(vec3ApproxEq(orbit_scene.transforms().get(orb_ent)->position, expected_orb_pos));
+    ARU_EXPECT(vec3ApproxEq(orbit_scene.transforms().get(orb_ent)->scale, {expected_scale, expected_scale, expected_scale}));
 
     // Disabled intermediate node cuts off traversal.
-    engine::Scene          cutScene{};
-    const engine::EntityId cutEnt = cutScene.createEntityWithUid(300u, "Cut");
-    ARU_EXPECT(cutScene.addMeshRenderer(cutEnt, engine::MeshRendererComponent{.visible = true}));
-    auto&          cg   = cutScene.behaviorGraph();
-    const uint32_t cTr  = cg.addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::OnTick});
-    const uint32_t cMid = cg.addNode(engine::BehaviorNode{
-        .kind            = engine::BehaviorNodeKind::RotateEntity,
-        .targetEntityUid = 300u,
-        .vecParam        = {0.0f, 1.0f, 0.0f},
-        .scalarA         = 1.0f,
-        .enabled         = false
+    auto       cut_scene = engine::Scene{};
+    const auto cut_ent   = cut_scene.createEntityWithUid(300u, "Cut");
+    ARU_EXPECT(cut_scene.addMeshRenderer(cut_ent, engine::MeshRendererComponent{.visible = true}));
+    auto&      cg    = cut_scene.behaviorGraph();
+    const auto c_tr  = cg.addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::OnTick});
+    const auto c_mid = cg.addNode(engine::BehaviorNode{
+        .kind              = engine::BehaviorNodeKind::RotateEntity,
+        .target_entity_uid = 300u,
+        .vec_param         = {0.0f, 1.0f, 0.0f},
+        .scalar_a          = 1.0f,
+        .enabled           = false
     });
-    const uint32_t cEnd = cg.addNode(engine::BehaviorNode{
-        .kind            = engine::BehaviorNodeKind::ToggleVisible,
-        .targetEntityUid = 300u
+    const auto c_end = cg.addNode(engine::BehaviorNode{
+        .kind              = engine::BehaviorNodeKind::ToggleVisible,
+        .target_entity_uid = 300u
     });
-    ARU_EXPECT(cg.connect(cTr, cMid));
-    ARU_EXPECT(cg.connect(cMid, cEnd));
-    ARU_EXPECT_EQ(engine::evaluateBehaviorStep(cutScene, engine::BehaviorInputState{}, dt, 0.0f, false), uint32_t{0u});
-    ARU_EXPECT(cutScene.meshRenderers().get(cutEnt)->visible);
+    ARU_EXPECT(cg.connect(c_tr, c_mid));
+    ARU_EXPECT(cg.connect(c_mid, c_end));
+    ARU_EXPECT_EQ(engine::evaluateBehaviorStep(cut_scene, engine::BehaviorInputState{}, dt, 0.0f, false), uint32_t{0u});
+    ARU_EXPECT(cut_scene.meshRenderers().get(cut_ent)->visible);
 
     // Diamond DAG executes shared sink action at most once per trigger firing.
-    engine::Scene          diaScene{};
-    const engine::EntityId diaEnt = diaScene.createEntityWithUid(400u, "Dia");
-    ARU_EXPECT(diaScene.addMeshRenderer(diaEnt, engine::MeshRendererComponent{.visible = true}));
-    auto&          dg      = diaScene.behaviorGraph();
-    const uint32_t dRoot   = dg.addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::OnTick});
-    const uint32_t dLeft   = dg.addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::RotateEntity, .targetEntityUid = 400u, .vecParam = {1.0f, 0.0f, 0.0f}, .scalarA = 1.0f});
-    const uint32_t dRight  = dg.addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::RotateEntity, .targetEntityUid = 400u, .vecParam = {0.0f, 0.0f, 1.0f}, .scalarA = 1.0f});
-    const uint32_t dShared = dg.addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::ToggleVisible, .targetEntityUid = 400u});
-    ARU_EXPECT(dg.connect(dRoot, dLeft));
-    ARU_EXPECT(dg.connect(dRoot, dRight));
-    ARU_EXPECT(dg.connect(dLeft, dShared));
-    ARU_EXPECT(dg.connect(dRight, dShared));
-    ARU_EXPECT_EQ(engine::evaluateBehaviorStep(diaScene, engine::BehaviorInputState{}, 1.0f, 0.0f, false), uint32_t{3u});
+    auto       dia_scene = engine::Scene{};
+    const auto dia_ent   = dia_scene.createEntityWithUid(400u, "Dia");
+    ARU_EXPECT(dia_scene.addMeshRenderer(dia_ent, engine::MeshRendererComponent{.visible = true}));
+    auto&      dg       = dia_scene.behaviorGraph();
+    const auto d_root   = dg.addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::OnTick});
+    const auto d_left   = dg.addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::RotateEntity, .target_entity_uid = 400u, .vec_param = {1.0f, 0.0f, 0.0f}, .scalar_a = 1.0f});
+    const auto d_right  = dg.addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::RotateEntity, .target_entity_uid = 400u, .vec_param = {0.0f, 0.0f, 1.0f}, .scalar_a = 1.0f});
+    const auto d_shared = dg.addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::ToggleVisible, .target_entity_uid = 400u});
+    ARU_EXPECT(dg.connect(d_root, d_left));
+    ARU_EXPECT(dg.connect(d_root, d_right));
+    ARU_EXPECT(dg.connect(d_left, d_shared));
+    ARU_EXPECT(dg.connect(d_right, d_shared));
+    ARU_EXPECT_EQ(engine::evaluateBehaviorStep(dia_scene, engine::BehaviorInputState{}, 1.0f, 0.0f, false), uint32_t{3u});
     // Toggled exactly once: true -> false (not twice back to true).
-    ARU_EXPECT(!diaScene.meshRenderers().get(diaEnt)->visible);
+    ARU_EXPECT(!dia_scene.meshRenderers().get(dia_ent)->visible);
 
     // BehaviorInputState::clear() resets both arrays.
     inp.clear();
@@ -885,50 +885,50 @@ ARU_TEST("engine.Arucsn behavior round-trip and Phase 7A backward compat") {
     ARU_EXPECT_EQ(srcScene.behaviorGraph().nodeCount(), static_cast<size_t>(7u));
     ARU_EXPECT_EQ(srcScene.behaviorGraph().edgeCount(), static_cast<size_t>(4u));
 
-    // Customize one seeded node to exercise non-default colorParam/enabled/scalarB/editorPosition.
-    if (engine::BehaviorNode* firstNode = srcScene.behaviorGraph().findNode(1u)) {
-        firstNode->colorParam     = {0.25f, 0.50f, 0.75f, 0.90f};
-        firstNode->scalarB        = 1.625f;
-        firstNode->editorPosition = {33.5f, 44.25f};
-        firstNode->enabled        = false;
+    // Customize one seeded node to exercise non-default color_param/enabled/scalar_b/editor_position.
+    if (auto* first_node = srcScene.behaviorGraph().findNode(1u)) {
+        first_node->color_param     = {0.25f, 0.50f, 0.75f, 0.90f};
+        first_node->scalar_b        = 1.625f;
+        first_node->editor_position = {33.5f, 44.25f};
+        first_node->enabled         = false;
     }
 
-    const std::string text = engine::serializeSceneToArucsn(srcScene, "BehaviorRT");
+    const auto text = engine::serializeSceneToArucsn(srcScene, "BehaviorRT");
     ARU_EXPECT(text.find("[behavior_node ") != std::string::npos);
     ARU_EXPECT(text.find("[behavior_edge]") != std::string::npos);
 
-    engine::Scene dstScene{};
-    std::string   dstName{};
-    const auto    rtRes = engine::deserializeSceneFromArucsn(text, dstScene, &dstName);
-    ARU_EXPECT(rtRes.has_value());
-    if (rtRes.has_value()) {
-        ARU_EXPECT_EQ(dstName, std::string{"BehaviorRT"});
-        ARU_EXPECT_EQ(dstScene.entityCount(), srcScene.entityCount());
-        ARU_EXPECT_EQ(dstScene.behaviorGraph().nodeCount(), static_cast<size_t>(7u));
-        ARU_EXPECT_EQ(dstScene.behaviorGraph().edgeCount(), static_cast<size_t>(4u));
+    auto       dst_scene = engine::Scene{};
+    auto       dst_name  = std::string{};
+    const auto rt_res    = engine::deserializeSceneFromArucsn(text, dst_scene, &dst_name);
+    ARU_EXPECT(rt_res.has_value());
+    if (rt_res.has_value()) {
+        ARU_EXPECT_EQ(dst_name, std::string{"BehaviorRT"});
+        ARU_EXPECT_EQ(dst_scene.entityCount(), srcScene.entityCount());
+        ARU_EXPECT_EQ(dst_scene.behaviorGraph().nodeCount(), static_cast<size_t>(7u));
+        ARU_EXPECT_EQ(dst_scene.behaviorGraph().edgeCount(), static_cast<size_t>(4u));
 
-        for (const engine::BehaviorNode& srcNode : srcScene.behaviorGraph().nodes()) {
-            const engine::BehaviorNode* dstNode = dstScene.behaviorGraph().findNode(srcNode.id);
-            ARU_EXPECT(dstNode != nullptr);
-            if (dstNode == nullptr) {
+        for (const auto& src_node : srcScene.behaviorGraph().nodes()) {
+            const auto* dst_node = dst_scene.behaviorGraph().findNode(src_node.id);
+            ARU_EXPECT(dst_node != nullptr);
+            if (dst_node == nullptr) {
                 continue;
             }
-            ARU_EXPECT_EQ(dstNode->kind, srcNode.kind);
-            ARU_EXPECT_EQ(dstNode->targetEntityUid, srcNode.targetEntityUid);
-            ARU_EXPECT_EQ(dstNode->key, srcNode.key);
-            ARU_EXPECT(vec3ApproxEq(dstNode->vecParam, srcNode.vecParam));
-            ARU_EXPECT(vec4ApproxEq(dstNode->colorParam, srcNode.colorParam));
-            ARU_EXPECT(approxEq(dstNode->scalarA, srcNode.scalarA));
-            ARU_EXPECT(approxEq(dstNode->scalarB, srcNode.scalarB));
-            ARU_EXPECT(vec2ApproxEq(dstNode->editorPosition, srcNode.editorPosition));
-            ARU_EXPECT_EQ(dstNode->enabled, srcNode.enabled);
+            ARU_EXPECT_EQ(dst_node->kind, src_node.kind);
+            ARU_EXPECT_EQ(dst_node->target_entity_uid, src_node.target_entity_uid);
+            ARU_EXPECT_EQ(dst_node->key, src_node.key);
+            ARU_EXPECT(vec3ApproxEq(dst_node->vec_param, src_node.vec_param));
+            ARU_EXPECT(vec4ApproxEq(dst_node->color_param, src_node.color_param));
+            ARU_EXPECT(approxEq(dst_node->scalar_a, src_node.scalar_a));
+            ARU_EXPECT(approxEq(dst_node->scalar_b, src_node.scalar_b));
+            ARU_EXPECT(vec2ApproxEq(dst_node->editor_position, src_node.editor_position));
+            ARU_EXPECT_EQ(dst_node->enabled, src_node.enabled);
         }
 
-        const auto srcEdges = srcScene.behaviorGraph().edges();
-        const auto dstEdges = dstScene.behaviorGraph().edges();
-        ARU_EXPECT_EQ(dstEdges.size(), srcEdges.size());
-        for (size_t i = 0u; i < srcEdges.size() && i < dstEdges.size(); ++i) {
-            ARU_EXPECT(dstEdges[i] == srcEdges[i]);
+        const auto src_edges = srcScene.behaviorGraph().edges();
+        const auto dst_edges = dst_scene.behaviorGraph().edges();
+        ARU_EXPECT_EQ(dst_edges.size(), src_edges.size());
+        for (auto i = size_t{0u}; i < src_edges.size() && i < dst_edges.size(); ++i) {
+            ARU_EXPECT(dst_edges[i] == src_edges[i]);
         }
     }
 
@@ -974,12 +974,12 @@ ARU_TEST("engine.Arucsn behavior round-trip and Phase 7A backward compat") {
         "pos = 10.5, 20.25\n";
     engine::Scene sciScene{};
     ARU_EXPECT(engine::deserializeSceneFromArucsn(sciFloatText, sciScene, nullptr).has_value());
-    const engine::BehaviorNode* sciNode = sciScene.behaviorGraph().findNode(1u);
-    ARU_EXPECT(sciNode != nullptr);
-    if (sciNode != nullptr) {
-        ARU_EXPECT(approxEq(sciNode->scalarA, 0.015f));
-        ARU_EXPECT(approxEq(sciNode->scalarB, -22.5f));
-        ARU_EXPECT(vec2ApproxEq(sciNode->editorPosition, {10.5f, 20.25f}));
+    const auto* sci_node = sciScene.behaviorGraph().findNode(1u);
+    ARU_EXPECT(sci_node != nullptr);
+    if (sci_node != nullptr) {
+        ARU_EXPECT(approxEq(sci_node->scalar_a, 0.015f));
+        ARU_EXPECT(approxEq(sci_node->scalar_b, -22.5f));
+        ARU_EXPECT(vec2ApproxEq(sci_node->editor_position, {10.5f, 20.25f}));
     }
 
     // Malformed behavior inputs must return InvalidArgument and MUST NOT mutate outScene.
@@ -1053,11 +1053,11 @@ ARU_TEST("engine.BehaviorInputState latchFromInputState and clearPressed") {
         .kind = engine::BehaviorNodeKind::OnKeyPressed,
         .key  = aru::windowing::KeyCode::Space
     });
-    const uint32_t actToggle = graph.addNode(engine::BehaviorNode{
-        .kind            = engine::BehaviorNodeKind::ToggleVisible,
-        .targetEntityUid = 500u
+    const auto act_toggle = graph.addNode(engine::BehaviorNode{
+        .kind              = engine::BehaviorNodeKind::ToggleVisible,
+        .target_entity_uid = 500u
     });
-    ARU_EXPECT(graph.connect(trigSpace, actToggle));
+    ARU_EXPECT(graph.connect(trigSpace, act_toggle));
 
     uint32_t totalFired = 0u;
     for (uint32_t substep = 0u; substep < 3u; ++substep) {

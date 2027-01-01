@@ -12,16 +12,16 @@ import :render2d.Camera2D;
 namespace aru::render2d {
     struct SpriteInstanceBufferSlot {
         aru::graphics::BufferHandle buffer{};
-        uint64_t                    deviceAddress{0u};
-        uint32_t                    capacitySprites{0u};
+        uint64_t                    device_address{0u};
+        uint32_t                    capacity_sprites{0u};
     };
 
     struct GpuSpriteInstance {
-        aru::math::Vec4 posAndSize{};
-        aru::math::Vec4 uvRect{};
+        aru::math::Vec4 pos_and_size{};
+        aru::math::Vec4 uv_rect{};
         aru::math::Vec4 color{};
-        aru::math::Vec4 originAndRot{};
-        uint32_t        textureIndex{0u};
+        aru::math::Vec4 origin_and_rot{};
+        uint32_t        texture_index{0u};
         uint32_t        pad0{0u};
         uint32_t        pad1{0u};
         uint32_t        pad2{0u};
@@ -36,82 +36,65 @@ export namespace aru::render2d {
         aru::math::Vec2 position{0.0f, 0.0f};
         aru::math::Vec2 size{64.0f, 64.0f};
         aru::math::Vec2 origin{0.5f, 0.5f};
-        float           rotationRadians{0.0f};
-        aru::math::Vec2 uvMin{0.0f, 0.0f};
-        aru::math::Vec2 uvMax{1.0f, 1.0f};
+        float           rotation_radians{0.0f};
+        aru::math::Vec2 uv_min{0.0f, 0.0f};
+        aru::math::Vec2 uv_max{1.0f, 1.0f};
         aru::math::Vec4 color{1.0f, 1.0f, 1.0f, 1.0f};
-        uint32_t        bindlessTextureIndex{0u};
-        float           sortLayer{0.0f};
+        uint32_t        bindless_texture_index{0u};
+        float           sort_layer{0.0f};
     };
 
     struct SpriteBatchDesc {
-        aru::graphics::Format     colorFormat{aru::graphics::Format::R8G8B8A8Unorm};
-        std::span<const uint32_t> shaderSpirvWords{};
-        uint32_t                  maxFramesInFlight{2u};
-        uint32_t                  initialSpriteCapacity{1024u};
+        aru::graphics::Format     color_format{aru::graphics::Format::R8G8B8A8Unorm};
+        std::span<const uint32_t> shader_spirv_words{};
+        uint32_t                  max_frames_in_flight{2u};
+        uint32_t                  initial_sprite_capacity{1024u};
     };
 
-    namespace handle {
-        class SpriteBatch;
-    }
-
     class SpriteBatch;
-    using SpriteBatchOwner = aru::base::Owner<SpriteBatch>;
+    using SpriteBatchHandle = aru::base::Handle<SpriteBatch>;
 
-    [[nodiscard]] aru::base::Result<SpriteBatchOwner> createSpriteBatch(aru::graphics::Device& device, const SpriteBatchDesc& desc);
+    [[nodiscard]] aru::base::Result<SpriteBatchHandle> createSpriteBatch(aru::graphics::Device& device, const SpriteBatchDesc& desc);
 
     class SpriteBatch {
         aru::graphics::PipelineHandle         pipeline{};
-        aru::graphics::Format                 colorFormat{aru::graphics::Format::Unknown};
-        std::vector<SpriteInstanceBufferSlot> instanceBuffers{};
+        aru::graphics::Format                 color_format{aru::graphics::Format::Unknown};
+        std::vector<SpriteInstanceBufferSlot> instance_buffers{};
         std::vector<SpriteDesc>               sprites{};
-        std::vector<GpuSpriteInstance>        gpuInstances{};
-        Camera2D                              activeCamera{};
-        float                                 lastSortLayer{0.0f};
-        uint32_t                              lastDrawCalls{0u};
-        bool                                  inFrame{false};
-        bool                                  needsSort{false};
+        std::vector<GpuSpriteInstance>        gpu_instances{};
+        Camera2D                              active_camera{};
+        float                                 last_sort_layer{0.0f};
+        uint32_t                              last_draw_calls{0u};
+        bool                                  in_frame{false};
+        bool                                  needs_sort{false};
 
         SpriteBatch() noexcept = default;
 
-        friend class handle::SpriteBatch;
-        friend aru::base::Result<SpriteBatchOwner> createSpriteBatch(aru::graphics::Device& device, const SpriteBatchDesc& desc);
+        friend aru::base::Result<SpriteBatchHandle> createSpriteBatch(aru::graphics::Device& device, const SpriteBatchDesc& desc);
 
         public:
         ~SpriteBatch() noexcept;
 
-        SpriteBatch(const SpriteBatch&)            = delete;
-        SpriteBatch& operator=(const SpriteBatch&) = delete;
+        SpriteBatch(const SpriteBatch&)            = delete("Pinned engine object; manage via Handle<T>");
+        SpriteBatch& operator=(const SpriteBatch&) = delete("Pinned engine object; manage via Handle<T>");
 
-        SpriteBatch(SpriteBatch&&) noexcept            = delete;
-        SpriteBatch& operator=(SpriteBatch&&) noexcept = delete;
+        SpriteBatch(SpriteBatch&&) noexcept            = delete("Pinned engine object; manage via Handle<T>");
+        SpriteBatch& operator=(SpriteBatch&&) noexcept = delete("Pinned engine object; manage via Handle<T>");
+
+        void                                      begin(const Camera2D& camera) noexcept;
+        void                                      drawSprite(const SpriteDesc& sprite);
+        void                                      end();
+        [[nodiscard]] aru::base::Result<uint32_t> flush(aru::graphics::Device& device, const aru::graphics::CommandBuffer& cmd, uint32_t frame_slot, aru::graphics::Extent2D target_extent);
+        [[nodiscard]] aru::base::Result<void>     reloadPipeline(
+            aru::graphics::Device&                  device,
+            std::span<const uint32_t>               shader_spirv_words,
+            const aru::graphics::TimelineSemaphore& retire_timeline,
+            uint64_t                                retire_value
+        );
+        [[nodiscard]] uint32_t spriteCount() const noexcept;
+        [[nodiscard]] uint32_t lastDrawCallCount() const noexcept;
+        void                   destroy(aru::graphics::Device& device) noexcept;
     };
 
-    static_assert(aru::base::PinnedDataClass<SpriteBatch>);
-
-    namespace handle {
-        class SpriteBatch {
-            aru::render2d::SpriteBatch& batch;
-
-            public:
-            explicit SpriteBatch(aru::render2d::SpriteBatch& target) noexcept;
-
-            SpriteBatch(const SpriteBatch&) noexcept = default;
-            SpriteBatch(SpriteBatch&&) noexcept      = default;
-
-            void                                   begin(const Camera2D& camera) noexcept;
-            void                                   drawSprite(const SpriteDesc& sprite);
-            void                                   end();
-            [[nodiscard]] aru::base::Result<uint32_t> flush(aru::graphics::Device& device, const aru::graphics::CommandBuffer& cmd, uint32_t frameSlot, aru::graphics::Extent2D targetExtent);
-            [[nodiscard]] aru::base::Result<void>     reloadPipeline(
-                aru::graphics::Device&                  device,
-                std::span<const uint32_t>               shaderSpirvWords,
-                const aru::graphics::TimelineSemaphore& retireTimeline,
-                uint64_t                                retireValue
-            );
-            [[nodiscard]] uint32_t                 spriteCount() const noexcept;
-            [[nodiscard]] uint32_t                 lastDrawCallCount() const noexcept;
-            void                                   destroy(aru::graphics::Device& device) noexcept;
-        };
-    }
+    static_assert(aru::base::PinnedObject<SpriteBatch>);
 }

@@ -14,8 +14,8 @@
 import aru;
 
 namespace {
-    using GetCurrentProcessIdFn            = uint32_t (*)();
-    inline constexpr uint32_t maxFramesInFlight = 2u;
+    using GetCurrentProcessIdFn = uint32_t (*)();
+    inline constexpr auto max_frames_in_flight = uint32_t{2u};
 
     enum class FrameOutcome : uint32_t {
         Presented     = 0,
@@ -24,16 +24,16 @@ namespace {
     };
 
     struct FrameSyncState {
-        std::vector<aru::graphics::CommandPoolHandle>     commandPools{};
-        std::vector<aru::graphics::CommandBufferHandle>   commandBuffers{};
-        std::vector<aru::graphics::BinarySemaphoreHandle> acquireSemaphores{};
-        std::array<uint64_t, maxFramesInFlight>           slotTimelineValues{0u, 0u};
-        uint64_t                                          nextTimelineValue{1u};
+        std::vector<aru::graphics::CommandPoolHandle>     command_pools{};
+        std::vector<aru::graphics::CommandBufferHandle>   command_buffers{};
+        std::vector<aru::graphics::BinarySemaphoreHandle> acquire_semaphores{};
+        std::array<uint64_t, max_frames_in_flight>        slot_timeline_values{0u, 0u};
+        uint64_t                                          next_timeline_value{1u};
         uint32_t                                          slot{0u};
     };
 
-    [[nodiscard]] aru::graphics::ClearColor computeClearColor(std::chrono::steady_clock::time_point startTime) noexcept {
-        const float elapsed = std::chrono::duration<float>(std::chrono::steady_clock::now() - startTime).count();
+    [[nodiscard]] aru::graphics::ClearColor computeClearColor(std::chrono::steady_clock::time_point start_time) noexcept {
+        const auto elapsed = std::chrono::duration<float>(std::chrono::steady_clock::now() - start_time).count();
         return aru::graphics::ClearColor{
             .r = 0.08f + 0.07f * std::sin(elapsed * 1.1f),
             .g = 0.14f + 0.10f * std::sin(elapsed * 1.1f + 2.0943951f),
@@ -42,32 +42,32 @@ namespace {
         };
     }
 
-    [[nodiscard]] bool initFrameSyncState(aru::graphics::Device& device, FrameSyncState& frameState) {
-        frameState.commandPools.reserve(maxFramesInFlight);
-        frameState.commandBuffers.reserve(maxFramesInFlight);
-        frameState.acquireSemaphores.reserve(maxFramesInFlight);
+    [[nodiscard]] bool initFrameSyncState(aru::graphics::Device& device, FrameSyncState& frame_state) {
+        frame_state.command_pools.reserve(max_frames_in_flight);
+        frame_state.command_buffers.reserve(max_frames_in_flight);
+        frame_state.acquire_semaphores.reserve(max_frames_in_flight);
 
-        for (uint32_t i = 0u; i < maxFramesInFlight; ++i) {
-            auto poolResult = device.createCommandPool();
-            if (!poolResult.has_value()) {
-                aru::base::logError("Sandbox", "Failed to create command pool {}: {}", i, poolResult.error().format());
+        for (auto i = uint32_t{0u}; i < max_frames_in_flight; ++i) {
+            auto pool_result = device.createCommandPool();
+            if (!pool_result.has_value()) {
+                aru::base::logError("Sandbox", "Failed to create command pool {}: {}", i, pool_result.error().format());
                 return false;
             }
-            frameState.commandPools.push_back(std::move(poolResult.value()));
+            frame_state.command_pools.push_back(std::move(pool_result.value()));
 
-            auto cmdResult = frameState.commandPools.back()->allocateCommandBuffer();
-            if (!cmdResult.has_value()) {
-                aru::base::logError("Sandbox", "Failed to allocate command buffer {}: {}", i, cmdResult.error().format());
+            auto cmd_result = frame_state.command_pools.back()->allocateCommandBuffer();
+            if (!cmd_result.has_value()) {
+                aru::base::logError("Sandbox", "Failed to allocate command buffer {}: {}", i, cmd_result.error().format());
                 return false;
             }
-            frameState.commandBuffers.push_back(std::move(cmdResult.value()));
+            frame_state.command_buffers.push_back(std::move(cmd_result.value()));
 
-            auto semResult = device.createBinarySemaphore();
-            if (!semResult.has_value()) {
-                aru::base::logError("Sandbox", "Failed to create acquire semaphore {}: {}", i, semResult.error().format());
+            auto sem_result = device.createBinarySemaphore();
+            if (!sem_result.has_value()) {
+                aru::base::logError("Sandbox", "Failed to create acquire semaphore {}: {}", i, sem_result.error().format());
                 return false;
             }
-            frameState.acquireSemaphores.push_back(std::move(semResult.value()));
+            frame_state.acquire_semaphores.push_back(std::move(sem_result.value()));
         }
 
         return true;
@@ -80,17 +80,17 @@ namespace {
     static_assert(sizeof(TriangleVertex) == 32u);
 
     struct TrianglePushConstants {
-        uint64_t vertexBufferAddress{0u};
+        uint64_t vertex_buffer_address{0u};
         float    time{0.0f};
-        float    aspectRatio{1.0f};
+        float    aspect_ratio{1.0f};
     };
     static_assert(sizeof(TrianglePushConstants) == 16u);
 
     struct TriangleResources {
-        aru::graphics::BufferHandle   vertexBuffer{};
-        uint64_t                      vertexBufferAddress{0u};
+        aru::graphics::BufferHandle   vertex_buffer{};
+        uint64_t                      vertex_buffer_address{0u};
         aru::graphics::PipelineHandle pipeline{};
-        aru::graphics::Format         pipelineFormat{aru::graphics::Format::Unknown};
+        aru::graphics::Format         pipeline_format{aru::graphics::Format::Unknown};
     };
 
     [[nodiscard]] std::vector<uint32_t> readSpirvFile(std::string_view path) {
@@ -161,20 +161,20 @@ namespace {
         }
         gfx::SamplerHandle spriteSampler = samplerResult.value();
 
-        render2d::Texture2D            texture{};
-        render2d::SpriteBatchOwner     batchOwner{};
-        gfx::ImageHandle               offscreenImage{};
-        bool                           ok = false;
+        auto texture          = render2d::Texture2D{};
+        auto batch_owner      = render2d::SpriteBatchHandle{};
+        auto offscreen_image  = gfx::ImageHandle{};
+        auto ok               = false;
 
         const auto cleanup = [&]() noexcept {
             static_cast<void>(device.waitIdle());
-            if (batchOwner) {
-                render2d::handle::SpriteBatch{*batchOwner}.destroy(device);
-                batchOwner.reset();
+            if (batch_owner) {
+                batch_owner->destroy(device);
+                batch_owner.reset();
             }
-            if (offscreenImage.isValid()) {
-                static_cast<void>(device.destroyImage(offscreenImage));
-                offscreenImage = {};
+            if (offscreen_image.isValid()) {
+                static_cast<void>(device.destroyImage(offscreen_image));
+                offscreen_image = {};
             }
             render2d::destroyTexture2D(device, texture);
             if (spriteSampler.isValid()) {
@@ -192,31 +192,31 @@ namespace {
         texture = texResult.value();
 
         auto batchResult = render2d::createSpriteBatch(device, render2d::SpriteBatchDesc{
-            .colorFormat           = gfx::Format::R8G8B8A8Unorm,
-            .shaderSpirvWords      = std::span{spriteSpirv},
-            .maxFramesInFlight     = 1u,
-            .initialSpriteCapacity = 128u
+            .color_format            = gfx::Format::R8G8B8A8Unorm,
+            .shader_spirv_words      = std::span{spriteSpirv},
+            .max_frames_in_flight    = 1u,
+            .initial_sprite_capacity = 128u
         });
         if (!batchResult.has_value()) {
             base::logError("Sandbox", "Failed to create SpriteBatch: {}", batchResult.error().format());
             cleanup();
             return false;
         }
-        batchOwner = std::move(batchResult.value());
+        batch_owner = std::move(batchResult.value());
 
-        constexpr gfx::Extent2D                offscreenExtent{.width = 128u, .height = 128u};
-        const base::Flags<gfx::ImageUsageFlag> offscreenUsage = base::Flags<gfx::ImageUsageFlag>{gfx::ImageUsageFlag::ColorAttachment} | gfx::ImageUsageFlag::Sampled;
-        const auto                             imgResult      = device.createImage(gfx::ImageDesc{
-            .extent = offscreenExtent,
+        constexpr auto offscreen_extent = gfx::Extent2D{.width = 128u, .height = 128u};
+        const auto     offscreen_usage  = base::Flags<gfx::ImageUsageFlag>{gfx::ImageUsageFlag::ColorAttachment} | gfx::ImageUsageFlag::Sampled;
+        const auto     img_result       = device.createImage(gfx::ImageDesc{
+            .extent = offscreen_extent,
             .format = gfx::Format::R8G8B8A8Unorm,
-            .usage  = offscreenUsage
+            .usage  = offscreen_usage
         });
-        if (!imgResult.has_value()) {
-            base::logError("Sandbox", "Failed to create offscreen SpriteBatch image: {}", imgResult.error().format());
+        if (!img_result.has_value()) {
+            base::logError("Sandbox", "Failed to create offscreen SpriteBatch image: {}", img_result.error().format());
             cleanup();
             return false;
         }
-        offscreenImage = imgResult.value();
+        offscreen_image = img_result.value();
 
         if (const auto waitResult = device.waitIdle(); !waitResult.has_value()) {
             base::logError("Sandbox", "device.waitIdle failed before SpriteBatch smoke render: {}", waitResult.error().format());
@@ -224,54 +224,54 @@ namespace {
             return false;
         }
 
-        if (const auto resetResult = frameState.commandPools[0]->reset(); !resetResult.has_value()) {
+        if (const auto resetResult = frameState.command_pools[0]->reset(); !resetResult.has_value()) {
             base::logError("Sandbox", "CommandPool reset failed for SpriteBatch smoke render: {}", resetResult.error().format());
             cleanup();
             return false;
         }
 
-        const gfx::CommandBuffer& cmd = *frameState.commandBuffers[0];
+        const auto& cmd = *frameState.command_buffers[0];
         if (const auto beginResult = cmd.begin(gfx::CommandBufferUsageFlag::OneTimeSubmit); !beginResult.has_value()) {
             base::logError("Sandbox", "CommandBuffer begin failed for SpriteBatch smoke render: {}", beginResult.error().format());
             cleanup();
             return false;
         }
 
-        if (const auto b1 = cmd.transitionImage(offscreenImage, gfx::ImageLayout::Undefined, gfx::ImageLayout::ColorAttachment); !b1.has_value()) {
+        if (const auto b1 = cmd.transitionImage(offscreen_image, gfx::ImageLayout::Undefined, gfx::ImageLayout::ColorAttachment); !b1.has_value()) {
             base::logError("Sandbox", "Offscreen transition Undefined -> ColorAttachment failed: {}", b1.error().format());
             cleanup();
             return false;
         }
 
-        if (const auto r1 = cmd.beginRendering(offscreenImage, gfx::ColorAttachmentDesc{.load_op = gfx::LoadOp::Clear, .store_op = gfx::StoreOp::Store, .clear_color = {0.06f, 0.08f, 0.12f, 1.0f}}); !r1.has_value()) {
+        if (const auto r1 = cmd.beginRendering(offscreen_image, gfx::ColorAttachmentDesc{.load_op = gfx::LoadOp::Clear, .store_op = gfx::StoreOp::Store, .clear_color = {0.06f, 0.08f, 0.12f, 1.0f}}); !r1.has_value()) {
             base::logError("Sandbox", "Offscreen beginRendering failed: {}", r1.error().format());
             cleanup();
             return false;
         }
 
-        render2d::Camera2D cam{};
-        cam.viewportSize = {static_cast<float>(offscreenExtent.width), static_cast<float>(offscreenExtent.height)};
+        auto cam = render2d::Camera2D{};
+        cam.viewport_size = {static_cast<float>(offscreen_extent.width), static_cast<float>(offscreen_extent.height)};
 
-        render2d::handle::SpriteBatch spriteBatch{*batchOwner};
-        spriteBatch.begin(cam);
-        for (uint32_t i = 0u; i < 128u; ++i) {
-            const float x = -56.0f + static_cast<float>(i % 16u) * 7.5f;
-            const float y = -56.0f + static_cast<float>(i / 16u) * 14.0f;
-            spriteBatch.drawSprite(render2d::SpriteDesc{
-                .position             = {x, y},
-                .size                 = {12.0f, 12.0f},
-                .origin               = {0.5f, 0.5f},
-                .rotationRadians      = static_cast<float>(i) * 0.05f,
-                .uvMin                = {0.0f, 0.0f},
-                .uvMax                = {1.0f, 1.0f},
-                .color                = {1.0f, 1.0f, 1.0f, 1.0f},
-                .bindlessTextureIndex = texture.bindlessIndex,
-                .sortLayer            = static_cast<float>(i % 4u)
+        auto& sprite_batch = *batch_owner;
+        sprite_batch.begin(cam);
+        for (auto i = uint32_t{0u}; i < 128u; ++i) {
+            const auto x = -56.0f + static_cast<float>(i % 16u) * 7.5f;
+            const auto y = -56.0f + static_cast<float>(i / 16u) * 14.0f;
+            sprite_batch.drawSprite(render2d::SpriteDesc{
+                .position               = {x, y},
+                .size                   = {12.0f, 12.0f},
+                .origin                 = {0.5f, 0.5f},
+                .rotation_radians       = static_cast<float>(i) * 0.05f,
+                .uv_min                 = {0.0f, 0.0f},
+                .uv_max                 = {1.0f, 1.0f},
+                .color                  = {1.0f, 1.0f, 1.0f, 1.0f},
+                .bindless_texture_index = texture.bindless_index,
+                .sort_layer             = static_cast<float>(i % 4u)
             });
         }
-        spriteBatch.end();
+        sprite_batch.end();
 
-        const auto flushResult = spriteBatch.flush(device, cmd, 0u, offscreenExtent);
+        const auto flushResult = sprite_batch.flush(device, cmd, 0u, offscreen_extent);
         cmd.endRendering();
         if (!flushResult.has_value()) {
             base::logError("Sandbox", "SpriteBatch::flush failed in smoke mode: {}", flushResult.error().format());
@@ -279,14 +279,14 @@ namespace {
             return false;
         }
 
-        const uint32_t draws = flushResult.value();
+        const auto draws = flushResult.value();
         if (draws != 1u) {
             base::logError("Sandbox", "Expected SpriteBatch::flush to emit 1 draw call for 128 sprites, got {}", draws);
             cleanup();
             return false;
         }
 
-        if (const auto b2 = cmd.transitionImage(offscreenImage, gfx::ImageLayout::ColorAttachment, gfx::ImageLayout::ShaderReadOnly); !b2.has_value()) {
+        if (const auto b2 = cmd.transitionImage(offscreen_image, gfx::ImageLayout::ColorAttachment, gfx::ImageLayout::ShaderReadOnly); !b2.has_value()) {
             base::logError("Sandbox", "Offscreen transition ColorAttachment -> ShaderReadOnly failed: {}", b2.error().format());
             cleanup();
             return false;
@@ -298,10 +298,10 @@ namespace {
             return false;
         }
 
-        const uint64_t                               signalValue = frameState.nextTimelineValue;
+        const auto                                     signal_value = frameState.next_timeline_value;
         const std::array<const gfx::CommandBuffer*, 1> cmdBuffers{&cmd};
         const std::array<gfx::TimelineSemaphoreOp, 1>  signalTimeline{
-            gfx::TimelineSemaphoreOp{.semaphore = &frameTimeline, .value = signalValue, .stage = gfx::PipelineStageFlag::AllCommands}
+            gfx::TimelineSemaphoreOp{.semaphore = &frameTimeline, .value = signal_value, .stage = gfx::PipelineStageFlag::AllCommands}
         };
         if (const auto submitResult = graphicsQueue.submit(gfx::QueueSubmitDesc{
                 .command_buffers            = std::span{cmdBuffers},
@@ -311,16 +311,16 @@ namespace {
             cleanup();
             return false;
         }
-        frameState.slotTimelineValues[0] = signalValue;
-        ++frameState.nextTimelineValue;
+        frameState.slot_timeline_values[0] = signal_value;
+        ++frameState.next_timeline_value;
 
-        if (const auto waitResult = frameTimeline.wait(signalValue); !waitResult.has_value()) {
+        if (const auto waitResult = frameTimeline.wait(signal_value); !waitResult.has_value()) {
             base::logError("Sandbox", "SpriteBatch smoke timeline wait failed: {}", waitResult.error().format());
             cleanup();
             return false;
         }
 
-        base::logInfo("Sandbox", "SpriteBatch facade smoke ok (sprites={}, draws={}, tex={}x{}, bindless={})", spriteBatch.spriteCount(), draws, texture.extent.width, texture.extent.height, texture.bindlessIndex);
+        base::logInfo("Sandbox", "SpriteBatch facade smoke ok (sprites={}, draws={}, tex={}x{}, bindless={})", sprite_batch.spriteCount(), draws, texture.extent.width, texture.extent.height, texture.bindless_index);
         ok = true;
         cleanup();
         return ok;
@@ -399,36 +399,36 @@ namespace {
             base::logError("Sandbox", "Failed to create triangle vertex buffer: {}", vbResult.error().format());
             return false;
         }
-        outResources.vertexBuffer = vbResult.value();
+        outResources.vertex_buffer = vbResult.value();
 
-        const auto uploadResult = device.uploadBufferData(outResources.vertexBuffer, 0u, std::as_bytes(std::span{vertices}));
+        const auto uploadResult = device.uploadBufferData(outResources.vertex_buffer, 0u, std::as_bytes(std::span{vertices}));
         if (!uploadResult.has_value()) {
             base::logError("Sandbox", "Failed to upload triangle vertex buffer: {}", uploadResult.error().format());
-            static_cast<void>(device.destroyBuffer(outResources.vertexBuffer));
-            outResources.vertexBuffer = {};
+            static_cast<void>(device.destroyBuffer(outResources.vertex_buffer));
+            outResources.vertex_buffer = {};
             return false;
         }
 
-        const auto infoResult = device.bufferInfo(outResources.vertexBuffer);
+        const auto infoResult = device.bufferInfo(outResources.vertex_buffer);
         if (!infoResult.has_value() || infoResult.value().device_address == 0u) {
             base::logError("Sandbox", "Failed to query valid device address for triangle vertex buffer");
-            static_cast<void>(device.destroyBuffer(outResources.vertexBuffer));
-            outResources.vertexBuffer = {};
+            static_cast<void>(device.destroyBuffer(outResources.vertex_buffer));
+            outResources.vertex_buffer = {};
             return false;
         }
-        outResources.vertexBufferAddress = infoResult.value().device_address;
+        outResources.vertex_buffer_address = infoResult.value().device_address;
 
         const auto pipelineResult = createTrianglePipeline(device, colorFormat);
         if (!pipelineResult.has_value()) {
             base::logError("Sandbox", "Failed to create triangle graphics pipeline: {}", pipelineResult.error().format());
-            static_cast<void>(device.destroyBuffer(outResources.vertexBuffer));
-            outResources.vertexBuffer        = {};
-            outResources.vertexBufferAddress = 0u;
+            static_cast<void>(device.destroyBuffer(outResources.vertex_buffer));
+            outResources.vertex_buffer         = {};
+            outResources.vertex_buffer_address = 0u;
             return false;
         }
 
-        outResources.pipeline       = pipelineResult.value();
-        outResources.pipelineFormat = colorFormat;
+        outResources.pipeline        = pipelineResult.value();
+        outResources.pipeline_format = colorFormat;
         return true;
     }
 
@@ -437,7 +437,7 @@ namespace {
         aru::graphics::Format  newFormat,
         TriangleResources&     resources
     ) {
-        if (resources.pipelineFormat == newFormat) {
+        if (resources.pipeline_format == newFormat) {
             return true;
         }
 
@@ -455,8 +455,8 @@ namespace {
             return false;
         }
 
-        resources.pipeline       = pipelineResult.value();
-        resources.pipelineFormat = newFormat;
+        resources.pipeline        = pipelineResult.value();
+        resources.pipeline_format = newFormat;
         return true;
     }
 
@@ -465,12 +465,12 @@ namespace {
             static_cast<void>(device.destroyPipeline(resources.pipeline));
             resources.pipeline = {};
         }
-        if (resources.vertexBuffer.isValid()) {
-            static_cast<void>(device.destroyBuffer(resources.vertexBuffer));
-            resources.vertexBuffer        = {};
-            resources.vertexBufferAddress = 0u;
+        if (resources.vertex_buffer.isValid()) {
+            static_cast<void>(device.destroyBuffer(resources.vertex_buffer));
+            resources.vertex_buffer         = {};
+            resources.vertex_buffer_address = 0u;
         }
-        resources.pipelineFormat = aru::graphics::Format::Unknown;
+        resources.pipeline_format = aru::graphics::Format::Unknown;
     }
 
     [[nodiscard]] FrameOutcome renderFrame(
@@ -487,43 +487,43 @@ namespace {
         namespace base = aru::base;
         namespace gfx  = aru::graphics;
 
-        const uint32_t slot = frameState.slot;
+        const auto slot = frameState.slot;
 
-        if (frameState.slotTimelineValues[slot] > 0u) {
-            const auto waitResult = frameTimeline.wait(frameState.slotTimelineValues[slot]);
+        if (frameState.slot_timeline_values[slot] > 0u) {
+            const auto waitResult = frameTimeline.wait(frameState.slot_timeline_values[slot]);
             if (!waitResult.has_value()) {
                 base::logError("Sandbox", "Timeline semaphore wait failed: {}", waitResult.error().format());
                 return FrameOutcome::Failed;
             }
         }
 
-        auto acquireResult = swapchain.acquireNextImage(*frameState.acquireSemaphores[slot]);
+        auto acquireResult = swapchain.acquireNextImage(*frameState.acquire_semaphores[slot]);
         if (!acquireResult.has_value()) {
             base::logError("Sandbox", "acquireNextImage failed: {}", acquireResult.error().format());
             return FrameOutcome::Failed;
         }
 
-        const gfx::AcquiredImage acquired = acquireResult.value();
+        const auto acquired = acquireResult.value();
         if (acquired.status == gfx::SwapchainStatus::OutOfDate) {
             needsRecreate = true;
             return FrameOutcome::NeedsRecreate;
         }
 
-        bool suboptimalAcquire = (acquired.status == gfx::SwapchainStatus::Suboptimal);
+        auto suboptimal_acquire = (acquired.status == gfx::SwapchainStatus::Suboptimal);
 
         auto renderFinishedResult = swapchain.renderFinishedSemaphore(acquired.image_index);
         if (!renderFinishedResult.has_value()) {
             base::logError("Sandbox", "renderFinishedSemaphore failed: {}", renderFinishedResult.error().format());
             return FrameOutcome::Failed;
         }
-        const gfx::BinarySemaphore& renderFinished = renderFinishedResult.value().get();
+        const auto& render_finished = renderFinishedResult.value().get();
 
-        if (const auto resetResult = frameState.commandPools[slot]->reset(); !resetResult.has_value()) {
+        if (const auto resetResult = frameState.command_pools[slot]->reset(); !resetResult.has_value()) {
             base::logError("Sandbox", "CommandPool reset failed: {}", resetResult.error().format());
             return FrameOutcome::Failed;
         }
 
-        const gfx::CommandBuffer& cmd = *frameState.commandBuffers[slot];
+        const auto& cmd = *frameState.command_buffers[slot];
         if (const auto beginResult = cmd.begin(gfx::CommandBufferUsageFlag::OneTimeSubmit); !beginResult.has_value()) {
             base::logError("Sandbox", "CommandBuffer begin failed: {}", beginResult.error().format());
             return FrameOutcome::Failed;
@@ -534,18 +534,18 @@ namespace {
             return FrameOutcome::Failed;
         }
 
-        const gfx::ColorAttachmentDesc colorAttachment{
+        const auto color_attachment = gfx::ColorAttachmentDesc{
             .load_op     = gfx::LoadOp::Clear,
             .store_op    = gfx::StoreOp::Store,
             .clear_color = clearColor
         };
-        if (const auto renderResult = cmd.beginSwapchainRendering(swapchain, acquired.image_index, colorAttachment); !renderResult.has_value()) {
+        if (const auto renderResult = cmd.beginSwapchainRendering(swapchain, acquired.image_index, color_attachment); !renderResult.has_value()) {
             base::logError("Sandbox", "beginSwapchainRendering failed: {}", renderResult.error().format());
             return FrameOutcome::Failed;
         }
 
-        const gfx::Extent2D extent      = swapchain.extent();
-        const float         aspectRatio = (extent.height > 0u) ? (static_cast<float>(extent.width) / static_cast<float>(extent.height)) : 1.0f;
+        const auto extent       = swapchain.extent();
+        const auto aspect_ratio = (extent.height > 0u) ? (static_cast<float>(extent.width) / static_cast<float>(extent.height)) : 1.0f;
 
         cmd.setViewport(gfx::Viewport{
             .x         = 0.0f,
@@ -568,10 +568,10 @@ namespace {
             return FrameOutcome::Failed;
         }
 
-        const TrianglePushConstants pc{
-            .vertexBufferAddress = triangle.vertexBufferAddress,
-            .time                = elapsedSeconds,
-            .aspectRatio         = aspectRatio
+        const auto pc = TrianglePushConstants{
+            .vertex_buffer_address = triangle.vertex_buffer_address,
+            .time                  = elapsedSeconds,
+            .aspect_ratio          = aspect_ratio
         };
         if (const auto pushResult = cmd.pushConstants(triangle.pipeline, gfx::ShaderStageFlag::Vertex, 0u, std::as_bytes(std::span{&pc, 1u})); !pushResult.has_value()) {
             base::logError("Sandbox", "pushConstants failed: {}", pushResult.error().format());
@@ -592,60 +592,60 @@ namespace {
             return FrameOutcome::Failed;
         }
 
-        const uint64_t signalValue = frameState.nextTimelineValue;
+        const auto signal_value = frameState.next_timeline_value;
 
         const std::array<const gfx::CommandBuffer*, 1> cmdBuffers{&cmd};
         const std::array<gfx::BinarySemaphoreOp, 1>    waitBinary{
             gfx::BinarySemaphoreOp{
-                .semaphore = frameState.acquireSemaphores[slot].get(),
+                .semaphore = frameState.acquire_semaphores[slot].get(),
                 .stage     = gfx::PipelineStageFlag::ColorAttachmentOutput
             }
         };
         const std::array<gfx::BinarySemaphoreOp, 1> signalBinary{
             gfx::BinarySemaphoreOp{
-                .semaphore = &renderFinished,
+                .semaphore = &render_finished,
                 .stage     = gfx::PipelineStageFlag::AllCommands
             }
         };
         const std::array<gfx::TimelineSemaphoreOp, 1> signalTimeline{
             gfx::TimelineSemaphoreOp{
                 .semaphore = &frameTimeline,
-                .value     = signalValue,
+                .value     = signal_value,
                 .stage     = gfx::PipelineStageFlag::AllCommands
             }
         };
 
-        const gfx::QueueSubmitDesc submitDesc{
+        const auto submit_desc = gfx::QueueSubmitDesc{
             .command_buffers            = std::span{cmdBuffers},
             .wait_binary_semaphores     = std::span{waitBinary},
             .signal_binary_semaphores   = std::span{signalBinary},
             .signal_timeline_semaphores = std::span{signalTimeline}
         };
 
-        if (const auto submitResult = graphicsQueue.submit(submitDesc); !submitResult.has_value()) {
+        if (const auto submitResult = graphicsQueue.submit(submit_desc); !submitResult.has_value()) {
             base::logError("Sandbox", "graphicsQueue.submit failed: {}", submitResult.error().format());
             return FrameOutcome::Failed;
         }
 
-        const std::array<const gfx::BinarySemaphore*, 1> presentWaits{&renderFinished};
-        const gfx::QueuePresentDesc                      presentDesc{
+        const std::array<const gfx::BinarySemaphore*, 1> presentWaits{&render_finished};
+        const auto present_desc = gfx::QueuePresentDesc{
             .swapchain       = &swapchain,
             .image_index     = acquired.image_index,
             .wait_semaphores = std::span{presentWaits}
         };
 
-        const auto presentResult = presentQueue.present(presentDesc);
+        const auto presentResult = presentQueue.present(present_desc);
         if (!presentResult.has_value()) {
             base::logError("Sandbox", "presentQueue.present failed: {}", presentResult.error().format());
             return FrameOutcome::Failed;
         }
 
-        frameState.slotTimelineValues[slot] = signalValue;
-        ++frameState.nextTimelineValue;
-        frameState.slot = (slot + 1u) % maxFramesInFlight;
+        frameState.slot_timeline_values[slot] = signal_value;
+        ++frameState.next_timeline_value;
+        frameState.slot = (slot + 1u) % max_frames_in_flight;
 
-        const gfx::SwapchainStatus presentStatus = presentResult.value();
-        if (suboptimalAcquire || presentStatus == gfx::SwapchainStatus::OutOfDate || presentStatus == gfx::SwapchainStatus::Suboptimal) {
+        const auto present_status = presentResult.value();
+        if (suboptimal_acquire || present_status == gfx::SwapchainStatus::OutOfDate || present_status == gfx::SwapchainStatus::Suboptimal) {
             needsRecreate = true;
             return FrameOutcome::NeedsRecreate;
         }
@@ -852,7 +852,7 @@ namespace {
                     }
                     if (outcome == FrameOutcome::Presented || (outcome == FrameOutcome::NeedsRecreate && needsRecreate)) {
                         // Count a frame once submit+present ran; only retry without incrementing when acquire returned OutOfDate.
-                        if (frameState.nextTimelineValue > framesCompleted + 1u) {
+                        if (frameState.next_timeline_value > framesCompleted + 1u) {
                             ++done;
                             ++framesCompleted;
                             retries = 0u;
@@ -896,7 +896,7 @@ namespace {
                 return 1;
             }
 
-            const uint64_t vertexBufferAddress = triangle.vertexBufferAddress;
+            const auto vertex_buffer_address = triangle.vertex_buffer_address;
             destroyTriangleResources(device, triangle);
 
             if (device.imageCount() != 0u) {
@@ -940,7 +940,7 @@ namespace {
             base::logInfo(
                 "Sandbox",
                 "Phase 4B Triangle + Phase 6A SpriteBatch smoke ok (vertexBufferAddress=0x{:X}, images={}, samplers={}, bindless={}, pipelines={}, shaders={}, buffers={}, allocations={}, frames={}, recreates={}, validationErrors={}, validationWarnings={})",
-                vertexBufferAddress,
+                vertex_buffer_address,
                 device.imageCount(),
                 device.samplerCount(),
                 device.bindlessTextureCount(),
@@ -1214,25 +1214,25 @@ namespace {
         return exitCode;
     }
     struct SceneRuntimeResources {
-        aru::graphics::ImageHandle     depthImage{};
-        aru::graphics::Extent2D        depthExtent{};
-        aru::render3d::Renderer3DOwner renderer3dOwner{};
-        aru::graphics::Format          rendererColorFormat{aru::graphics::Format::Unknown};
-        aru::render3d::GpuMesh         pyramidMesh{};
-        aru::render3d::GpuMesh         cubeMesh{};
-        aru::render3d::GpuMesh         sphereMesh{};
-        aru::render3d::GpuMesh         planeMesh{};
-        std::vector<uint32_t>          meshSpirv{};
-        std::vector<uint32_t>          gridSpirv{};
-        std::vector<uint32_t>          gizmoSpirv{};
+        aru::graphics::ImageHandle      depth_image{};
+        aru::graphics::Extent2D         depth_extent{};
+        aru::render3d::Renderer3DHandle renderer3d_owner{};
+        aru::graphics::Format           renderer_color_format{aru::graphics::Format::Unknown};
+        aru::render3d::GpuMesh          pyramid_mesh{};
+        aru::render3d::GpuMesh          cube_mesh{};
+        aru::render3d::GpuMesh          sphere_mesh{};
+        aru::render3d::GpuMesh          plane_mesh{};
+        std::vector<uint32_t>           mesh_spirv{};
+        std::vector<uint32_t>           grid_spirv{};
+        std::vector<uint32_t>           gizmo_spirv{};
     };
 
     void destroySceneDepthImage(aru::graphics::Device& device, SceneRuntimeResources& resources) noexcept {
-        if (resources.depthImage.isValid()) {
-            static_cast<void>(device.destroyImage(resources.depthImage));
-            resources.depthImage = {};
+        if (resources.depth_image.isValid()) {
+            static_cast<void>(device.destroyImage(resources.depth_image));
+            resources.depth_image = {};
         }
-        resources.depthExtent = {};
+        resources.depth_extent = {};
     }
 
     [[nodiscard]] bool ensureSceneDepthImage(
@@ -1243,14 +1243,14 @@ namespace {
         namespace base = aru::base;
         namespace gfx  = aru::graphics;
 
-        if (resources.depthImage.isValid() && resources.depthExtent == extent) {
+        if (resources.depth_image.isValid() && resources.depth_extent == extent) {
             return true;
         }
         if (extent.width == 0u || extent.height == 0u) {
             return false;
         }
 
-        if (resources.depthImage.isValid()) {
+        if (resources.depth_image.isValid()) {
             if (const auto waitResult = device.waitIdle(); !waitResult.has_value()) {
                 base::logError("Sandbox", "device.waitIdle failed before depth image recreate: {}", waitResult.error().format());
                 return false;
@@ -1268,8 +1268,8 @@ namespace {
             return false;
         }
 
-        resources.depthImage  = depthResult.value();
-        resources.depthExtent = extent;
+        resources.depth_image  = depthResult.value();
+        resources.depth_extent = extent;
         return true;
     }
 
@@ -1281,36 +1281,36 @@ namespace {
         namespace base = aru::base;
         namespace gfx  = aru::graphics;
 
-        if (resources.renderer3dOwner && resources.rendererColorFormat == colorFormat) {
+        if (resources.renderer3d_owner && resources.renderer_color_format == colorFormat) {
             return true;
         }
 
-        if (resources.renderer3dOwner) {
+        if (resources.renderer3d_owner) {
             if (const auto waitResult = device.waitIdle(); !waitResult.has_value()) {
                 base::logError("Sandbox", "device.waitIdle failed before Renderer3D recreate: {}", waitResult.error().format());
                 return false;
             }
-            aru::render3d::handle::Renderer3D{*resources.renderer3dOwner}.destroy(device);
-            resources.renderer3dOwner.reset();
-            resources.rendererColorFormat = gfx::Format::Unknown;
+            resources.renderer3d_owner->destroy(device);
+            resources.renderer3d_owner.reset();
+            resources.renderer_color_format = gfx::Format::Unknown;
         }
 
         auto rendererResult = aru::render3d::createRenderer3D(device, aru::render3d::Renderer3DDesc{
-            .colorFormat         = colorFormat,
-            .depthFormat         = gfx::Format::D32Sfloat,
-            .meshSpirvWords      = std::span{resources.meshSpirv},
-            .gridSpirvWords      = std::span{resources.gridSpirv},
-            .gizmoSpirvWords     = std::span{resources.gizmoSpirv},
-            .maxFramesInFlight   = maxFramesInFlight,
-            .initialDrawCapacity = 256u
+            .color_format          = colorFormat,
+            .depth_format          = gfx::Format::D32Sfloat,
+            .mesh_spirv_words      = std::span{resources.mesh_spirv},
+            .grid_spirv_words      = std::span{resources.grid_spirv},
+            .gizmo_spirv_words     = std::span{resources.gizmo_spirv},
+            .max_frames_in_flight  = max_frames_in_flight,
+            .initial_draw_capacity = 256u
         });
         if (!rendererResult.has_value()) {
             base::logError("Sandbox", "Failed to create runtime Renderer3D: {}", rendererResult.error().format());
             return false;
         }
 
-        resources.renderer3dOwner     = std::move(rendererResult.value());
-        resources.rendererColorFormat = colorFormat;
+        resources.renderer3d_owner      = std::move(rendererResult.value());
+        resources.renderer_color_format = colorFormat;
         return true;
     }
 
@@ -1320,10 +1320,10 @@ namespace {
         aru::graphics::Extent2D extent,
         SceneRuntimeResources&  resources
     ) {
-        resources.meshSpirv  = loadShaderSpirv("mesh3d.spv");
-        resources.gridSpirv  = loadShaderSpirv("grid3d.spv");
-        resources.gizmoSpirv = loadShaderSpirv("gizmo3d.spv");
-        if (resources.meshSpirv.empty() || resources.gridSpirv.empty() || resources.gizmoSpirv.empty()) {
+        resources.mesh_spirv  = loadShaderSpirv("mesh3d.spv");
+        resources.grid_spirv  = loadShaderSpirv("grid3d.spv");
+        resources.gizmo_spirv = loadShaderSpirv("gizmo3d.spv");
+        if (resources.mesh_spirv.empty() || resources.grid_spirv.empty() || resources.gizmo_spirv.empty()) {
             aru::base::logError("Sandbox", "Failed to load mesh3d/grid3d/gizmo3d SPIR-V shaders for runtime mode");
             return false;
         }
@@ -1345,22 +1345,22 @@ namespace {
             return true;
         };
 
-        return uploadOne(aru::render3d::makePyramidMesh(), resources.pyramidMesh, "pyramid") &&
-               uploadOne(aru::render3d::makeCubeMesh(), resources.cubeMesh, "cube") &&
-               uploadOne(aru::render3d::makeUvSphereMesh(), resources.sphereMesh, "sphere") &&
-               uploadOne(aru::render3d::makePlaneMesh(), resources.planeMesh, "plane");
+        return uploadOne(aru::render3d::makePyramidMesh(), resources.pyramid_mesh, "pyramid") &&
+               uploadOne(aru::render3d::makeCubeMesh(), resources.cube_mesh, "cube") &&
+               uploadOne(aru::render3d::makeUvSphereMesh(), resources.sphere_mesh, "sphere") &&
+               uploadOne(aru::render3d::makePlaneMesh(), resources.plane_mesh, "plane");
     }
 
     void destroySceneRuntimeResources(aru::graphics::Device& device, SceneRuntimeResources& resources) noexcept {
-        aru::render3d::destroyMesh(device, resources.planeMesh);
-        aru::render3d::destroyMesh(device, resources.sphereMesh);
-        aru::render3d::destroyMesh(device, resources.cubeMesh);
-        aru::render3d::destroyMesh(device, resources.pyramidMesh);
-        if (resources.renderer3dOwner) {
-            aru::render3d::handle::Renderer3D{*resources.renderer3dOwner}.destroy(device);
-            resources.renderer3dOwner.reset();
+        aru::render3d::destroyMesh(device, resources.plane_mesh);
+        aru::render3d::destroyMesh(device, resources.sphere_mesh);
+        aru::render3d::destroyMesh(device, resources.cube_mesh);
+        aru::render3d::destroyMesh(device, resources.pyramid_mesh);
+        if (resources.renderer3d_owner) {
+            resources.renderer3d_owner->destroy(device);
+            resources.renderer3d_owner.reset();
         }
-        resources.rendererColorFormat = aru::graphics::Format::Unknown;
+        resources.renderer_color_format = aru::graphics::Format::Unknown;
         destroySceneDepthImage(device, resources);
     }
 
@@ -1370,13 +1370,13 @@ namespace {
     ) noexcept {
         switch (kind) {
             case aru::engine::PrimitiveMeshKind::Pyramid:
-                return &resources.pyramidMesh;
+                return &resources.pyramid_mesh;
             case aru::engine::PrimitiveMeshKind::Cube:
-                return &resources.cubeMesh;
+                return &resources.cube_mesh;
             case aru::engine::PrimitiveMeshKind::Sphere:
-                return &resources.sphereMesh;
+                return &resources.sphere_mesh;
             case aru::engine::PrimitiveMeshKind::Plane:
-                return &resources.planeMesh;
+                return &resources.plane_mesh;
             case aru::engine::PrimitiveMeshKind::None:
             default:
                 return nullptr;
@@ -1398,43 +1398,43 @@ namespace {
         namespace base = aru::base;
         namespace gfx  = aru::graphics;
 
-        const uint32_t slot = frameState.slot;
+        const auto slot = frameState.slot;
 
-        if (frameState.slotTimelineValues[slot] > 0u) {
-            const auto waitResult = frameTimeline.wait(frameState.slotTimelineValues[slot]);
+        if (frameState.slot_timeline_values[slot] > 0u) {
+            const auto waitResult = frameTimeline.wait(frameState.slot_timeline_values[slot]);
             if (!waitResult.has_value()) {
                 base::logError("Sandbox", "Runtime timeline semaphore wait failed: {}", waitResult.error().format());
                 return FrameOutcome::Failed;
             }
         }
 
-        auto acquireResult = swapchain.acquireNextImage(*frameState.acquireSemaphores[slot]);
+        auto acquireResult = swapchain.acquireNextImage(*frameState.acquire_semaphores[slot]);
         if (!acquireResult.has_value()) {
             base::logError("Sandbox", "Runtime acquireNextImage failed: {}", acquireResult.error().format());
             return FrameOutcome::Failed;
         }
 
-        const gfx::AcquiredImage acquired = acquireResult.value();
+        const auto acquired = acquireResult.value();
         if (acquired.status == gfx::SwapchainStatus::OutOfDate) {
             needsRecreate = true;
             return FrameOutcome::NeedsRecreate;
         }
 
-        const bool suboptimalAcquire = (acquired.status == gfx::SwapchainStatus::Suboptimal);
+        const auto suboptimal_acquire = (acquired.status == gfx::SwapchainStatus::Suboptimal);
 
         auto renderFinishedResult = swapchain.renderFinishedSemaphore(acquired.image_index);
         if (!renderFinishedResult.has_value()) {
             base::logError("Sandbox", "Runtime renderFinishedSemaphore failed: {}", renderFinishedResult.error().format());
             return FrameOutcome::Failed;
         }
-        const gfx::BinarySemaphore& renderFinished = renderFinishedResult.value().get();
+        const auto& render_finished = renderFinishedResult.value().get();
 
-        if (const auto resetResult = frameState.commandPools[slot]->reset(); !resetResult.has_value()) {
+        if (const auto resetResult = frameState.command_pools[slot]->reset(); !resetResult.has_value()) {
             base::logError("Sandbox", "Runtime CommandPool reset failed: {}", resetResult.error().format());
             return FrameOutcome::Failed;
         }
 
-        const gfx::CommandBuffer& cmd = *frameState.commandBuffers[slot];
+        const auto& cmd = *frameState.command_buffers[slot];
         if (const auto beginResult = cmd.begin(gfx::CommandBufferUsageFlag::OneTimeSubmit); !beginResult.has_value()) {
             base::logError("Sandbox", "Runtime CommandBuffer begin failed: {}", beginResult.error().format());
             return FrameOutcome::Failed;
@@ -1444,60 +1444,60 @@ namespace {
             base::logError("Sandbox", "Runtime color transition Undefined -> ColorAttachment failed: {}", barrierResult.error().format());
             return FrameOutcome::Failed;
         }
-        if (const auto depthBarrier = cmd.transitionImage(resources.depthImage, gfx::ImageLayout::Undefined, gfx::ImageLayout::DepthStencilAttachment); !depthBarrier.has_value()) {
+        if (const auto depthBarrier = cmd.transitionImage(resources.depth_image, gfx::ImageLayout::Undefined, gfx::ImageLayout::DepthStencilAttachment); !depthBarrier.has_value()) {
             base::logError("Sandbox", "Runtime depth transition Undefined -> DepthStencilAttachment failed: {}", depthBarrier.error().format());
             return FrameOutcome::Failed;
         }
 
-        const gfx::ColorAttachmentDesc colorAttachment{
+        const auto color_attachment = gfx::ColorAttachmentDesc{
             .load_op     = gfx::LoadOp::Clear,
             .store_op    = gfx::StoreOp::Store,
             .clear_color = {0.06f, 0.08f, 0.12f, 1.0f}
         };
-        const gfx::DepthAttachmentDesc depthAttachment{
+        const auto depth_attachment = gfx::DepthAttachmentDesc{
             .load_op     = gfx::LoadOp::Clear,
             .store_op    = gfx::StoreOp::DontCare,
             .clear_value = gfx::ClearDepthStencil{.depth = 1.0f, .stencil = 0u}
         };
-        if (const auto renderResult = cmd.beginSwapchainRendering(swapchain, acquired.image_index, colorAttachment, resources.depthImage, depthAttachment); !renderResult.has_value()) {
+        if (const auto renderResult = cmd.beginSwapchainRendering(swapchain, acquired.image_index, color_attachment, resources.depth_image, depth_attachment); !renderResult.has_value()) {
             base::logError("Sandbox", "Runtime beginSwapchainRendering failed: {}", renderResult.error().format());
             return FrameOutcome::Failed;
         }
 
-        const gfx::Extent2D     extent = swapchain.extent();
-        aru::render3d::Camera3D camera = baseCamera;
+        const auto extent = swapchain.extent();
+        auto       camera = baseCamera;
         if (extent.width > 0u && extent.height > 0u) {
-            camera.viewportSize = {static_cast<float>(extent.width), static_cast<float>(extent.height)};
+            camera.viewport_size = {static_cast<float>(extent.width), static_cast<float>(extent.height)};
         }
 
-        aru::render3d::SceneLighting3D lighting{};
-        for (const aru::engine::LightComponent& light : scene.lights().data()) {
+        auto lighting = aru::render3d::SceneLighting3D{};
+        for (const auto& light : scene.lights().data()) {
             if (light.enabled) {
-                lighting.lightDirection = light.direction;
-                lighting.lightIntensity = light.intensity;
-                lighting.skyColor       = light.skyColor;
-                lighting.groundColor    = light.groundColor;
+                lighting.light_direction = light.direction;
+                lighting.light_intensity = light.intensity;
+                lighting.sky_color       = light.sky_color;
+                lighting.ground_color    = light.ground_color;
                 break;
             }
         }
 
-        aru::render3d::handle::Renderer3D renderer3d{*resources.renderer3dOwner};
+        auto& renderer3d = *resources.renderer3d_owner;
         renderer3d.begin(camera, lighting);
 
-        for (const aru::engine::EntityId entity : scene.entities()) {
-            const aru::engine::MeshRendererComponent* mesh = scene.meshRenderers().get(entity);
-            if (mesh == nullptr || !mesh->visible || mesh->meshKind == aru::engine::PrimitiveMeshKind::None) {
+        for (const auto entity : scene.entities()) {
+            const auto* mesh = scene.meshRenderers().get(entity);
+            if (mesh == nullptr || !mesh->visible || mesh->mesh_kind == aru::engine::PrimitiveMeshKind::None) {
                 continue;
             }
-            const aru::render3d::GpuMesh* gpuMesh = resolveRuntimePrimitiveMesh(resources, mesh->meshKind);
-            if (gpuMesh == nullptr || !gpuMesh->isValid()) {
+            const auto* gpu_mesh = resolveRuntimePrimitiveMesh(resources, mesh->mesh_kind);
+            if (gpu_mesh == nullptr || !gpu_mesh->isValid()) {
                 continue;
             }
-            renderer3d.drawMesh(*gpuMesh, aru::render3d::MeshDrawDesc{
-                .modelMatrix = scene.worldMatrix(entity),
-                .baseColor   = mesh->color,
-                .rimColor    = mesh->rimColor,
-                .rimPower    = mesh->rimPower
+            renderer3d.drawMesh(*gpu_mesh, aru::render3d::MeshDrawDesc{
+                .model_matrix = scene.worldMatrix(entity),
+                .base_color   = mesh->color,
+                .rim_color    = mesh->rim_color,
+                .rim_power    = mesh->rim_power
             });
         }
 
@@ -1525,60 +1525,60 @@ namespace {
             return FrameOutcome::Failed;
         }
 
-        const uint64_t signalValue = frameState.nextTimelineValue;
+        const auto signal_value = frameState.next_timeline_value;
 
         const std::array<const gfx::CommandBuffer*, 1> cmdBuffers{&cmd};
         const std::array<gfx::BinarySemaphoreOp, 1>    waitBinary{
             gfx::BinarySemaphoreOp{
-                .semaphore = frameState.acquireSemaphores[slot].get(),
+                .semaphore = frameState.acquire_semaphores[slot].get(),
                 .stage     = gfx::PipelineStageFlag::ColorAttachmentOutput
             }
         };
         const std::array<gfx::BinarySemaphoreOp, 1> signalBinary{
             gfx::BinarySemaphoreOp{
-                .semaphore = &renderFinished,
+                .semaphore = &render_finished,
                 .stage     = gfx::PipelineStageFlag::AllCommands
             }
         };
         const std::array<gfx::TimelineSemaphoreOp, 1> signalTimeline{
             gfx::TimelineSemaphoreOp{
                 .semaphore = &frameTimeline,
-                .value     = signalValue,
+                .value     = signal_value,
                 .stage     = gfx::PipelineStageFlag::AllCommands
             }
         };
 
-        const gfx::QueueSubmitDesc submitDesc{
+        const auto submit_desc = gfx::QueueSubmitDesc{
             .command_buffers            = std::span{cmdBuffers},
             .wait_binary_semaphores     = std::span{waitBinary},
             .signal_binary_semaphores   = std::span{signalBinary},
             .signal_timeline_semaphores = std::span{signalTimeline}
         };
 
-        if (const auto submitResult = graphicsQueue.submit(submitDesc); !submitResult.has_value()) {
+        if (const auto submitResult = graphicsQueue.submit(submit_desc); !submitResult.has_value()) {
             base::logError("Sandbox", "Runtime graphicsQueue.submit failed: {}", submitResult.error().format());
             return FrameOutcome::Failed;
         }
 
-        const std::array<const gfx::BinarySemaphore*, 1> presentWaits{&renderFinished};
-        const gfx::QueuePresentDesc                      presentDesc{
+        const std::array<const gfx::BinarySemaphore*, 1> presentWaits{&render_finished};
+        const auto present_desc = gfx::QueuePresentDesc{
             .swapchain       = &swapchain,
             .image_index     = acquired.image_index,
             .wait_semaphores = std::span{presentWaits}
         };
 
-        const auto presentResult = presentQueue.present(presentDesc);
+        const auto presentResult = presentQueue.present(present_desc);
         if (!presentResult.has_value()) {
             base::logError("Sandbox", "Runtime presentQueue.present failed: {}", presentResult.error().format());
             return FrameOutcome::Failed;
         }
 
-        frameState.slotTimelineValues[slot] = signalValue;
-        ++frameState.nextTimelineValue;
-        frameState.slot = (slot + 1u) % maxFramesInFlight;
+        frameState.slot_timeline_values[slot] = signal_value;
+        ++frameState.next_timeline_value;
+        frameState.slot = (slot + 1u) % max_frames_in_flight;
 
-        const gfx::SwapchainStatus presentStatus = presentResult.value();
-        if (suboptimalAcquire || presentStatus == gfx::SwapchainStatus::OutOfDate || presentStatus == gfx::SwapchainStatus::Suboptimal) {
+        const auto present_status = presentResult.value();
+        if (suboptimal_acquire || present_status == gfx::SwapchainStatus::OutOfDate || present_status == gfx::SwapchainStatus::Suboptimal) {
             needsRecreate = true;
             return FrameOutcome::NeedsRecreate;
         }
@@ -1706,8 +1706,8 @@ namespace {
             state->needsRecreate = false;
         }
 
-        const uint64_t prevNextTimeline = state->frameState->nextTimelineValue;
-        const FrameOutcome outcome = renderSceneRuntimeFrame(
+        const auto prev_next_timeline = state->frameState->next_timeline_value;
+        const auto outcome            = renderSceneRuntimeFrame(
             *state->device,
             *state->swapchain,
             *state->graphicsQueue,
@@ -1722,20 +1722,20 @@ namespace {
         if (outcome == FrameOutcome::Failed) {
             return base::makeUnexpected(base::ErrorCode::GraphicsFailure, "Runtime frame rendering failed.");
         }
-        if (state->frameState->nextTimelineValue > prevNextTimeline) {
+        if (state->frameState->next_timeline_value > prev_next_timeline) {
             ++state->framesCompleted;
         }
         return {};
     }
 
     [[nodiscard]] bool sceneHasActiveTickBehavior(const aru::engine::Scene& scene) noexcept {
-        const aru::engine::BehaviorGraph& graph = scene.behaviorGraph();
-        for (const aru::engine::BehaviorNode& node : graph.nodes()) {
+        const auto& graph = scene.behaviorGraph();
+        for (const auto& node : graph.nodes()) {
             if (!node.enabled || node.kind != aru::engine::BehaviorNodeKind::OnTick) {
                 continue;
             }
-            for (const aru::engine::BehaviorEdge& edge : graph.edges()) {
-                if (edge.fromNodeId == node.id) {
+            for (const auto& edge : graph.edges()) {
+                if (edge.from_node_id == node.id) {
                     return true;
                 }
             }
@@ -1879,26 +1879,26 @@ namespace {
                 .smokeMode     = smokeMode
             };
 
-            for (const aru::engine::EntityId entity : scene.entities()) {
-                const aru::engine::CameraComponent* cam = scene.cameras().get(entity);
+            for (const auto entity : scene.entities()) {
+                const auto* cam = scene.cameras().get(entity);
                 if (cam != nullptr && cam->primary) {
-                    appState.camera.fovYRadians = cam->fovYRadians;
-                    appState.camera.nearPlane   = cam->nearPlane;
-                    appState.camera.farPlane    = cam->farPlane;
+                    appState.camera.fov_y_radians = cam->fov_y_radians;
+                    appState.camera.near_plane    = cam->near_plane;
+                    appState.camera.far_plane     = cam->far_plane;
                     break;
                 }
             }
 
-            aru::engine::StepApp stepApp{
+            auto step_app = aru::engine::StepApp{
                 aru::engine::AppCallbacks{
-                    .onFixedTick = onSceneRuntimeFixedTick,
-                    .onUpdate    = onSceneRuntimeUpdate,
-                    .onRender    = onSceneRuntimeRender,
-                    .userState   = &appState
+                    .on_fixed_tick = onSceneRuntimeFixedTick,
+                    .on_update     = onSceneRuntimeUpdate,
+                    .on_render     = onSceneRuntimeRender,
+                    .user_state    = &appState
                 },
                 1.0f / 60.0f
             };
-            if (const auto initRes = stepApp.init(); !initRes.has_value()) {
+            if (const auto initRes = step_app.init(); !initRes.has_value()) {
                 base::logError("Sandbox", "Runtime StepApp::init failed: {}", initRes.error().format());
                 static_cast<void>(device.waitIdle());
                 destroySceneRuntimeResources(device, resources);
@@ -1906,7 +1906,7 @@ namespace {
             }
 
             if (smokeMode) {
-                uint32_t retries = 0u;
+                auto retries = uint32_t{0u};
                 while (appState.framesCompleted < 8u) {
                     context.pollEvents();
                     appState.latchedInput.latchFromInputState(window.input());
@@ -1928,14 +1928,14 @@ namespace {
                         appState.needsRecreate = false;
                     }
 
-                    const uint32_t beforeFrames = appState.framesCompleted;
-                    const auto     stepRes      = stepApp.step(1.0f / 60.0f);
-                    if (!stepRes.has_value()) {
-                        base::logError("Sandbox", "Runtime smoke StepApp::step failed: {}", stepRes.error().format());
+                    const auto before_frames = appState.framesCompleted;
+                    const auto step_res      = step_app.step(1.0f / 60.0f);
+                    if (!step_res.has_value()) {
+                        base::logError("Sandbox", "Runtime smoke StepApp::step failed: {}", step_res.error().format());
                         exitCode = 1;
                         break;
                     }
-                    if (appState.framesCompleted == beforeFrames) {
+                    if (appState.framesCompleted == before_frames) {
                         if (++retries > 8u) {
                             base::logError("Sandbox", "Runtime smoke exceeded frame retry limit");
                             exitCode = 1;
@@ -1948,29 +1948,29 @@ namespace {
                 }
             }
             else {
-                auto prevTime = std::chrono::steady_clock::now();
+                auto prev_time = std::chrono::steady_clock::now();
                 while (!window.shouldClose()) {
                     context.pollEvents();
                     appState.latchedInput.latchFromInputState(window.input());
                     device.collectDeferredDestructions();
 
-                    const auto  now = std::chrono::steady_clock::now();
-                    const float dt  = std::chrono::duration<float>(now - prevTime).count();
-                    prevTime        = now;
+                    const auto now = std::chrono::steady_clock::now();
+                    const auto dt  = std::chrono::duration<float>(now - prev_time).count();
+                    prev_time      = now;
 
-                    const auto stepRes = stepApp.step(dt);
-                    if (!stepRes.has_value()) {
-                        base::logError("Sandbox", "Runtime StepApp::step failed: {}", stepRes.error().format());
+                    const auto step_res = step_app.step(dt);
+                    if (!step_res.has_value()) {
+                        base::logError("Sandbox", "Runtime StepApp::step failed: {}", step_res.error().format());
                         exitCode = 1;
                         break;
                     }
-                    if (stepRes.value() == aru::engine::StepStatus::Exit) {
+                    if (step_res.value() == aru::engine::StepStatus::Exit) {
                         break;
                     }
                 }
             }
 
-            stepApp.shutdown();
+            step_app.shutdown();
 
             if (const auto waitResult = device.waitIdle(); !waitResult.has_value()) {
                 base::logError("Sandbox", "Runtime device.waitIdle failed on exit: {}", waitResult.error().format());

@@ -23,7 +23,7 @@ import :Scene;
 import :Serializer;
 
 namespace {
-    inline constexpr std::string_view arucsnHeader = "ARUCSN 1";
+    inline constexpr auto arucsn_header = std::string_view{"ARUCSN 1"};
 
     enum class SectionKind : uint32_t {
         None         = 0,
@@ -35,10 +35,10 @@ namespace {
 
     struct PendingBehaviorEdgeData {
         bool     active{false};
-        bool     hasFrom{false};
-        bool     hasTo{false};
-        uint32_t fromNodeId{0u};
-        uint32_t toNodeId{0u};
+        bool     has_from{false};
+        bool     has_to{false};
+        uint32_t from_node_id{0u};
+        uint32_t to_node_id{0u};
     };
 
     struct PendingBehaviorNodeData {
@@ -48,20 +48,20 @@ namespace {
 
     struct PendingParentLink {
         aru::engine::EntityId child{};
-        uint64_t              parentUid{0u};
+        uint64_t              parent_uid{0u};
     };
 
     struct PendingEntityData {
-        aru::engine::EntityId                               id{};
-        bool                                                hasMesh{false};
-        bool                                                hasSprite{false};
-        bool                                                hasCamera{false};
-        bool                                                hasLight{false};
-        aru::engine::MeshRendererComponent                  mesh{};
-        aru::engine::SpriteRendererComponent                sprite{};
-        aru::engine::CameraComponent                        camera{};
-        aru::engine::LightComponent                         light{};
-        uint64_t                                            parentUid{0u};
+        aru::engine::EntityId                id{};
+        bool                                 has_mesh{false};
+        bool                                 has_sprite{false};
+        bool                                 has_camera{false};
+        bool                                 has_light{false};
+        aru::engine::MeshRendererComponent   mesh{};
+        aru::engine::SpriteRendererComponent sprite{};
+        aru::engine::CameraComponent         camera{};
+        aru::engine::LightComponent          light{};
+        uint64_t                             parent_uid{0u};
     };
 
     [[nodiscard]] constexpr bool isWhitespace(char ch) noexcept {
@@ -79,9 +79,9 @@ namespace {
     }
 
     [[nodiscard]] std::string sanitizeSingleLine(std::string_view sv) {
-        std::string out{};
+        auto out = std::string{};
         out.reserve(sv.size());
-        for (const char ch : sv) {
+        for (const auto ch : sv) {
             if (ch != '\r' && ch != '\n') {
                 out.push_back(ch);
             }
@@ -90,8 +90,8 @@ namespace {
     }
 
     void appendFloat(std::string& out, float value) {
-        const float safe = std::isfinite(value) ? value : 0.0f;
-        std::array<char, 32> buf{};
+        const auto safe      = std::isfinite(value) ? value : 0.0f;
+        auto       buf       = std::array<char, 32>{};
         const auto [ptr, ec] = std::to_chars(buf.data(), buf.data() + buf.size(), safe);
         if (ec == std::errc{}) {
             out.append(buf.data(), static_cast<size_t>(ptr - buf.data()));
@@ -130,13 +130,13 @@ namespace {
     }
 
     [[nodiscard]] aru::base::Result<uint64_t> parseUint64(std::string_view raw) {
-        const std::string_view token = trimView(raw);
+        const auto token = trimView(raw);
         if (token.empty()) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "ARUCSN integer value is empty.");
         }
-        uint64_t    value = 0u;
-        const char* begin = token.data();
-        const char* end   = token.data() + token.size();
+        auto       value     = uint64_t{0u};
+        const auto begin     = token.data();
+        const auto end       = token.data() + token.size();
         const auto [ptr, ec] = std::from_chars(begin, end, value);
         if (ec != std::errc{} || ptr != end) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "ARUCSN integer value is invalid.");
@@ -156,13 +156,13 @@ namespace {
     }
 
     [[nodiscard]] aru::base::Result<float> parseFloat(std::string_view raw) {
-        const std::string_view token = trimView(raw);
+        const auto token = trimView(raw);
         if (token.empty()) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "ARUCSN float value is empty.");
         }
-        float       value = 0.0f;
-        const char* begin = token.data();
-        const char* end   = token.data() + token.size();
+        auto       value     = 0.0f;
+        const auto begin     = token.data();
+        const auto end       = token.data() + token.size();
         const auto [ptr, ec] = std::from_chars(begin, end, value);
         if (ec != std::errc{} || ptr != end || !std::isfinite(value)) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "ARUCSN float value is invalid or non-finite.");
@@ -171,7 +171,7 @@ namespace {
     }
 
     [[nodiscard]] aru::base::Result<bool> parseBool(std::string_view raw) {
-        const std::string_view token = trimView(raw);
+        const auto token = trimView(raw);
         if (token == "true" || token == "1") {
             return true;
         }
@@ -183,33 +183,33 @@ namespace {
 
     template <size_t N>
     [[nodiscard]] aru::base::Result<std::array<float, N>> parseFloatTuple(std::string_view raw) {
-        std::array<float, N> result{};
-        std::string_view     remaining = raw;
-        for (size_t i = 0u; i < N; ++i) {
-            const size_t commaPos = remaining.find(',');
-            if (i + 1u < N && commaPos == std::string_view::npos) {
+        auto result    = std::array<float, N>{};
+        auto remaining = raw;
+        for (auto i = size_t{0u}; i < N; ++i) {
+            const auto comma_pos = remaining.find(',');
+            if (i + 1u < N && comma_pos == std::string_view::npos) {
                 return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "ARUCSN vector has too few components.");
             }
-            if (i + 1u == N && commaPos != std::string_view::npos) {
+            if (i + 1u == N && comma_pos != std::string_view::npos) {
                 return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "ARUCSN vector has too many components.");
             }
 
-            const std::string_view part = (commaPos == std::string_view::npos) ? remaining : remaining.substr(0u, commaPos);
-            auto parsed                 = parseFloat(part);
+            const auto part   = (comma_pos == std::string_view::npos) ? remaining : remaining.substr(0u, comma_pos);
+            auto       parsed = parseFloat(part);
             if (!parsed) {
                 return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
             }
             result[i] = *parsed;
 
-            if (commaPos != std::string_view::npos) {
-                remaining.remove_prefix(commaPos + 1u);
+            if (comma_pos != std::string_view::npos) {
+                remaining.remove_prefix(comma_pos + 1u);
             }
         }
         return result;
     }
 
     [[nodiscard]] aru::base::Result<aru::engine::PrimitiveMeshKind> parseMeshKindStrict(std::string_view raw) {
-        const std::string_view token = trimView(raw);
+        const auto token = trimView(raw);
         if (token == "None") {
             return aru::engine::PrimitiveMeshKind::None;
         }
@@ -231,27 +231,27 @@ namespace {
     void commitPendingEntity(
         aru::engine::Scene&             scene,
         PendingEntityData&              pending,
-        std::vector<PendingParentLink>& parentLinks
+        std::vector<PendingParentLink>& parent_links
     ) {
         if (!pending.id.isValid()) {
             return;
         }
-        if (pending.hasMesh) {
+        if (pending.has_mesh) {
             static_cast<void>(scene.addMeshRenderer(pending.id, pending.mesh));
         }
-        if (pending.hasSprite) {
+        if (pending.has_sprite) {
             static_cast<void>(scene.addSpriteRenderer(pending.id, pending.sprite));
         }
-        if (pending.hasCamera) {
+        if (pending.has_camera) {
             static_cast<void>(scene.addCamera(pending.id, pending.camera));
         }
-        if (pending.hasLight) {
+        if (pending.has_light) {
             static_cast<void>(scene.addLight(pending.id, pending.light));
         }
-        if (pending.parentUid != 0u) {
-            parentLinks.push_back(PendingParentLink{
-                .child     = pending.id,
-                .parentUid = pending.parentUid
+        if (pending.parent_uid != 0u) {
+            parent_links.push_back(PendingParentLink{
+                .child      = pending.id,
+                .parent_uid = pending.parent_uid
             });
         }
         pending = PendingEntityData{};
@@ -272,7 +272,7 @@ namespace {
             if (!parsed) {
                 return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
             }
-            pending.parentUid = *parsed;
+            pending.parent_uid = *parsed;
             return {};
         }
         if (key == "transform.pos") {
@@ -280,7 +280,7 @@ namespace {
             if (!parsed) {
                 return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
             }
-            if (aru::engine::TransformComponent* tr = scene.transforms().get(pending.id)) {
+            if (auto* tr = scene.transforms().get(pending.id)) {
                 tr->position = {(*parsed)[0], (*parsed)[1], (*parsed)[2]};
             }
             return {};
@@ -290,8 +290,8 @@ namespace {
             if (!parsed) {
                 return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
             }
-            if (aru::engine::TransformComponent* tr = scene.transforms().get(pending.id)) {
-                tr->rotationEuler = {(*parsed)[0], (*parsed)[1], (*parsed)[2]};
+            if (auto* tr = scene.transforms().get(pending.id)) {
+                tr->rotation_euler = {(*parsed)[0], (*parsed)[1], (*parsed)[2]};
             }
             return {};
         }
@@ -300,7 +300,7 @@ namespace {
             if (!parsed) {
                 return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
             }
-            if (aru::engine::TransformComponent* tr = scene.transforms().get(pending.id)) {
+            if (auto* tr = scene.transforms().get(pending.id)) {
                 tr->scale = {(*parsed)[0], (*parsed)[1], (*parsed)[2]};
             }
             return {};
@@ -310,8 +310,8 @@ namespace {
             if (!parsed) {
                 return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
             }
-            pending.hasMesh       = true;
-            pending.mesh.meshKind = *parsed;
+            pending.has_mesh       = true;
+            pending.mesh.mesh_kind = *parsed;
             return {};
         }
         if (key == "mesh.color") {
@@ -319,7 +319,7 @@ namespace {
             if (!parsed) {
                 return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
             }
-            pending.hasMesh    = true;
+            pending.has_mesh   = true;
             pending.mesh.color = {(*parsed)[0], (*parsed)[1], (*parsed)[2], (*parsed)[3]};
             return {};
         }
@@ -328,8 +328,8 @@ namespace {
             if (!parsed) {
                 return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
             }
-            pending.hasMesh       = true;
-            pending.mesh.rimColor = {(*parsed)[0], (*parsed)[1], (*parsed)[2], (*parsed)[3]};
+            pending.has_mesh       = true;
+            pending.mesh.rim_color = {(*parsed)[0], (*parsed)[1], (*parsed)[2], (*parsed)[3]};
             return {};
         }
         if (key == "mesh.rimPower") {
@@ -337,8 +337,8 @@ namespace {
             if (!parsed) {
                 return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
             }
-            pending.hasMesh       = true;
-            pending.mesh.rimPower = *parsed;
+            pending.has_mesh       = true;
+            pending.mesh.rim_power = *parsed;
             return {};
         }
         if (key == "mesh.visible") {
@@ -346,7 +346,7 @@ namespace {
             if (!parsed) {
                 return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
             }
-            pending.hasMesh      = true;
+            pending.has_mesh     = true;
             pending.mesh.visible = *parsed;
             return {};
         }
@@ -355,8 +355,8 @@ namespace {
             if (!parsed) {
                 return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
             }
-            pending.hasMesh        = true;
-            pending.mesh.spinSpeed = *parsed;
+            pending.has_mesh        = true;
+            pending.mesh.spin_speed = *parsed;
             return {};
         }
         if (key == "sprite.size") {
@@ -364,7 +364,7 @@ namespace {
             if (!parsed) {
                 return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
             }
-            pending.hasSprite   = true;
+            pending.has_sprite  = true;
             pending.sprite.size = {(*parsed)[0], (*parsed)[1]};
             return {};
         }
@@ -373,7 +373,7 @@ namespace {
             if (!parsed) {
                 return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
             }
-            pending.hasSprite     = true;
+            pending.has_sprite    = true;
             pending.sprite.origin = {(*parsed)[0], (*parsed)[1]};
             return {};
         }
@@ -382,7 +382,7 @@ namespace {
             if (!parsed) {
                 return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
             }
-            pending.hasSprite    = true;
+            pending.has_sprite   = true;
             pending.sprite.color = {(*parsed)[0], (*parsed)[1], (*parsed)[2], (*parsed)[3]};
             return {};
         }
@@ -391,8 +391,8 @@ namespace {
             if (!parsed) {
                 return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
             }
-            pending.hasSprite        = true;
-            pending.sprite.sortLayer = *parsed;
+            pending.has_sprite        = true;
+            pending.sprite.sort_layer = *parsed;
             return {};
         }
         if (key == "sprite.useIcon") {
@@ -400,8 +400,8 @@ namespace {
             if (!parsed) {
                 return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
             }
-            pending.hasSprite             = true;
-            pending.sprite.useIconTexture = *parsed;
+            pending.has_sprite              = true;
+            pending.sprite.use_icon_texture = *parsed;
             return {};
         }
         if (key == "sprite.visible") {
@@ -409,7 +409,7 @@ namespace {
             if (!parsed) {
                 return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
             }
-            pending.hasSprite      = true;
+            pending.has_sprite     = true;
             pending.sprite.visible = *parsed;
             return {};
         }
@@ -418,8 +418,8 @@ namespace {
             if (!parsed) {
                 return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
             }
-            pending.hasCamera          = true;
-            pending.camera.fovYRadians = *parsed;
+            pending.has_camera           = true;
+            pending.camera.fov_y_radians = *parsed;
             return {};
         }
         if (key == "camera.near") {
@@ -427,8 +427,8 @@ namespace {
             if (!parsed) {
                 return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
             }
-            pending.hasCamera        = true;
-            pending.camera.nearPlane = *parsed;
+            pending.has_camera        = true;
+            pending.camera.near_plane = *parsed;
             return {};
         }
         if (key == "camera.far") {
@@ -436,8 +436,8 @@ namespace {
             if (!parsed) {
                 return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
             }
-            pending.hasCamera       = true;
-            pending.camera.farPlane = *parsed;
+            pending.has_camera       = true;
+            pending.camera.far_plane = *parsed;
             return {};
         }
         if (key == "camera.primary") {
@@ -445,7 +445,7 @@ namespace {
             if (!parsed) {
                 return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
             }
-            pending.hasCamera      = true;
+            pending.has_camera     = true;
             pending.camera.primary = *parsed;
             return {};
         }
@@ -454,7 +454,7 @@ namespace {
             if (!parsed) {
                 return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
             }
-            pending.hasLight        = true;
+            pending.has_light       = true;
             pending.light.direction = {(*parsed)[0], (*parsed)[1], (*parsed)[2]};
             return {};
         }
@@ -463,7 +463,7 @@ namespace {
             if (!parsed) {
                 return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
             }
-            pending.hasLight        = true;
+            pending.has_light       = true;
             pending.light.intensity = *parsed;
             return {};
         }
@@ -472,8 +472,8 @@ namespace {
             if (!parsed) {
                 return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
             }
-            pending.hasLight       = true;
-            pending.light.skyColor = {(*parsed)[0], (*parsed)[1], (*parsed)[2], (*parsed)[3]};
+            pending.has_light       = true;
+            pending.light.sky_color = {(*parsed)[0], (*parsed)[1], (*parsed)[2], (*parsed)[3]};
             return {};
         }
         if (key == "light.ground") {
@@ -481,8 +481,8 @@ namespace {
             if (!parsed) {
                 return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
             }
-            pending.hasLight          = true;
-            pending.light.groundColor = {(*parsed)[0], (*parsed)[1], (*parsed)[2], (*parsed)[3]};
+            pending.has_light          = true;
+            pending.light.ground_color = {(*parsed)[0], (*parsed)[1], (*parsed)[2], (*parsed)[3]};
             return {};
         }
         if (key == "light.enabled") {
@@ -490,7 +490,7 @@ namespace {
             if (!parsed) {
                 return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
             }
-            pending.hasLight      = true;
+            pending.has_light     = true;
             pending.light.enabled = *parsed;
             return {};
         }
@@ -514,18 +514,18 @@ namespace {
     }
 
     [[nodiscard]] aru::base::Result<void> commitPendingBehaviorEdge(
-        PendingBehaviorEdgeData&                  pending,
-        std::vector<aru::engine::BehaviorEdge>&   pendingEdges
+        PendingBehaviorEdgeData&                pending,
+        std::vector<aru::engine::BehaviorEdge>& pending_edges
     ) {
         if (!pending.active) {
             return {};
         }
-        if (!pending.hasFrom || !pending.hasTo || pending.fromNodeId == 0u || pending.toNodeId == 0u) {
+        if (!pending.has_from || !pending.has_to || pending.from_node_id == 0u || pending.to_node_id == 0u) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "ARUCSN [behavior_edge] requires positive 'from' and 'to' node IDs.");
         }
-        pendingEdges.push_back(aru::engine::BehaviorEdge{
-            .fromNodeId = pending.fromNodeId,
-            .toNodeId   = pending.toNodeId
+        pending_edges.push_back(aru::engine::BehaviorEdge{
+            .from_node_id = pending.from_node_id,
+            .to_node_id   = pending.to_node_id
         });
         pending = PendingBehaviorEdgeData{};
         return {};
@@ -537,7 +537,7 @@ namespace {
         std::string_view         value
     ) {
         if (key == "kind") {
-            aru::engine::BehaviorNodeKind kind = aru::engine::BehaviorNodeKind::OnTick;
+            auto kind = aru::engine::BehaviorNodeKind::OnTick;
             if (!aru::engine::tryParseBehaviorNodeKind(trimView(value), kind)) {
                 return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "ARUCSN behavior node kind is unknown.");
             }
@@ -549,15 +549,15 @@ namespace {
             if (!parsed) {
                 return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
             }
-            pending.node.targetEntityUid = *parsed;
+            pending.node.target_entity_uid = *parsed;
             return {};
         }
         if (key == "key") {
-            aru::windowing::KeyCode parsedKey = aru::windowing::KeyCode::Space;
-            if (!aru::engine::tryParseBehaviorKey(trimView(value), parsedKey)) {
+            auto parsed_key = aru::windowing::KeyCode::Space;
+            if (!aru::engine::tryParseBehaviorKey(trimView(value), parsed_key)) {
                 return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "ARUCSN behavior node key is unknown.");
             }
-            pending.node.key = parsedKey;
+            pending.node.key = parsed_key;
             return {};
         }
         if (key == "vec") {
@@ -565,7 +565,7 @@ namespace {
             if (!parsed) {
                 return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
             }
-            pending.node.vecParam = {(*parsed)[0], (*parsed)[1], (*parsed)[2]};
+            pending.node.vec_param = {(*parsed)[0], (*parsed)[1], (*parsed)[2]};
             return {};
         }
         if (key == "color") {
@@ -573,7 +573,7 @@ namespace {
             if (!parsed) {
                 return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
             }
-            pending.node.colorParam = {(*parsed)[0], (*parsed)[1], (*parsed)[2], (*parsed)[3]};
+            pending.node.color_param = {(*parsed)[0], (*parsed)[1], (*parsed)[2], (*parsed)[3]};
             return {};
         }
         if (key == "scalarA") {
@@ -581,7 +581,7 @@ namespace {
             if (!parsed) {
                 return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
             }
-            pending.node.scalarA = *parsed;
+            pending.node.scalar_a = *parsed;
             return {};
         }
         if (key == "scalarB") {
@@ -589,7 +589,7 @@ namespace {
             if (!parsed) {
                 return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
             }
-            pending.node.scalarB = *parsed;
+            pending.node.scalar_b = *parsed;
             return {};
         }
         if (key == "pos") {
@@ -597,7 +597,7 @@ namespace {
             if (!parsed) {
                 return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
             }
-            pending.node.editorPosition = {(*parsed)[0], (*parsed)[1]};
+            pending.node.editor_position = {(*parsed)[0], (*parsed)[1]};
             return {};
         }
         if (key == "enabled") {
@@ -621,8 +621,8 @@ namespace {
             if (!parsed || *parsed == 0u) {
                 return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "ARUCSN behavior edge 'from' must be a positive integer.");
             }
-            pending.fromNodeId = *parsed;
-            pending.hasFrom    = true;
+            pending.from_node_id = *parsed;
+            pending.has_from     = true;
             return {};
         }
         if (key == "to") {
@@ -630,8 +630,8 @@ namespace {
             if (!parsed || *parsed == 0u) {
                 return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "ARUCSN behavior edge 'to' must be a positive integer.");
             }
-            pending.toNodeId = *parsed;
-            pending.hasTo    = true;
+            pending.to_node_id = *parsed;
+            pending.has_to     = true;
             return {};
         }
         return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Unknown ARUCSN behavior edge property key.");
@@ -639,19 +639,19 @@ namespace {
 }
 
 namespace aru::engine {
-    std::string serializeSceneToArucsn(const Scene& scene, std::string_view sceneName) {
-        std::string out{};
+    std::string serializeSceneToArucsn(const Scene& scene, std::string_view scene_name) {
+        auto out = std::string{};
         out.reserve(512u + scene.entityCount() * 256u);
 
-        out.append(arucsnHeader);
+        out.append(arucsn_header);
         out.push_back('\n');
         out.append("[scene]\n");
         out.append("name = ");
-        out.append(sanitizeSingleLine(sceneName));
+        out.append(sanitizeSingleLine(scene_name));
         out.push_back('\n');
 
-        for (const EntityId id : scene.entities()) {
-            const uint64_t uid = scene.entityUid(id);
+        for (const auto id : scene.entities()) {
+            const auto uid = scene.entityUid(id);
             if (uid == 0u) {
                 continue;
             }
@@ -660,15 +660,15 @@ namespace aru::engine {
             out.append(std::to_string(uid));
             out.append("]\n");
 
-            const NameComponent* nameComp = scene.names().get(id);
+            const auto* name_comp = scene.names().get(id);
             out.append("name = ");
-            out.append(sanitizeSingleLine((nameComp != nullptr) ? nameComp->name : std::string_view{"Entity"}));
+            out.append(sanitizeSingleLine((name_comp != nullptr) ? name_comp->name : std::string_view{"Entity"}));
             out.push_back('\n');
 
-            if (const TransformComponent* tr = scene.transforms().get(id)) {
-                const uint64_t parentUid = scene.entityUid(tr->parent);
+            if (const auto* tr = scene.transforms().get(id)) {
+                const auto parent_uid = scene.entityUid(tr->parent);
                 out.append("parent = ");
-                out.append(std::to_string(parentUid));
+                out.append(std::to_string(parent_uid));
                 out.push_back('\n');
 
                 out.append("transform.pos = ");
@@ -676,7 +676,7 @@ namespace aru::engine {
                 out.push_back('\n');
 
                 out.append("transform.rot = ");
-                appendVec3(out, tr->rotationEuler);
+                appendVec3(out, tr->rotation_euler);
                 out.push_back('\n');
 
                 out.append("transform.scale = ");
@@ -684,9 +684,9 @@ namespace aru::engine {
                 out.push_back('\n');
             }
 
-            if (const MeshRendererComponent* mesh = scene.meshRenderers().get(id)) {
+            if (const auto* mesh = scene.meshRenderers().get(id)) {
                 out.append("mesh.kind = ");
-                out.append(primitiveMeshKindName(mesh->meshKind));
+                out.append(primitiveMeshKindName(mesh->mesh_kind));
                 out.push_back('\n');
 
                 out.append("mesh.color = ");
@@ -694,11 +694,11 @@ namespace aru::engine {
                 out.push_back('\n');
 
                 out.append("mesh.rimColor = ");
-                appendVec4(out, mesh->rimColor);
+                appendVec4(out, mesh->rim_color);
                 out.push_back('\n');
 
                 out.append("mesh.rimPower = ");
-                appendFloat(out, mesh->rimPower);
+                appendFloat(out, mesh->rim_power);
                 out.push_back('\n');
 
                 out.append("mesh.visible = ");
@@ -706,11 +706,11 @@ namespace aru::engine {
                 out.push_back('\n');
 
                 out.append("mesh.spinSpeed = ");
-                appendFloat(out, mesh->spinSpeed);
+                appendFloat(out, mesh->spin_speed);
                 out.push_back('\n');
             }
 
-            if (const SpriteRendererComponent* sprite = scene.spriteRenderers().get(id)) {
+            if (const auto* sprite = scene.spriteRenderers().get(id)) {
                 out.append("sprite.size = ");
                 appendVec2(out, sprite->size);
                 out.push_back('\n');
@@ -724,11 +724,11 @@ namespace aru::engine {
                 out.push_back('\n');
 
                 out.append("sprite.sortLayer = ");
-                appendFloat(out, sprite->sortLayer);
+                appendFloat(out, sprite->sort_layer);
                 out.push_back('\n');
 
                 out.append("sprite.useIcon = ");
-                appendBool(out, sprite->useIconTexture);
+                appendBool(out, sprite->use_icon_texture);
                 out.push_back('\n');
 
                 out.append("sprite.visible = ");
@@ -736,17 +736,17 @@ namespace aru::engine {
                 out.push_back('\n');
             }
 
-            if (const CameraComponent* camera = scene.cameras().get(id)) {
+            if (const auto* camera = scene.cameras().get(id)) {
                 out.append("camera.fovY = ");
-                appendFloat(out, camera->fovYRadians);
+                appendFloat(out, camera->fov_y_radians);
                 out.push_back('\n');
 
                 out.append("camera.near = ");
-                appendFloat(out, camera->nearPlane);
+                appendFloat(out, camera->near_plane);
                 out.push_back('\n');
 
                 out.append("camera.far = ");
-                appendFloat(out, camera->farPlane);
+                appendFloat(out, camera->far_plane);
                 out.push_back('\n');
 
                 out.append("camera.primary = ");
@@ -754,7 +754,7 @@ namespace aru::engine {
                 out.push_back('\n');
             }
 
-            if (const LightComponent* light = scene.lights().get(id)) {
+            if (const auto* light = scene.lights().get(id)) {
                 out.append("light.dir = ");
                 appendVec3(out, light->direction);
                 out.push_back('\n');
@@ -764,11 +764,11 @@ namespace aru::engine {
                 out.push_back('\n');
 
                 out.append("light.sky = ");
-                appendVec4(out, light->skyColor);
+                appendVec4(out, light->sky_color);
                 out.push_back('\n');
 
                 out.append("light.ground = ");
-                appendVec4(out, light->groundColor);
+                appendVec4(out, light->ground_color);
                 out.push_back('\n');
 
                 out.append("light.enabled = ");
@@ -777,8 +777,8 @@ namespace aru::engine {
             }
         }
 
-        const BehaviorGraph& behavior = scene.behaviorGraph();
-        for (const BehaviorNode& node : behavior.nodes()) {
+        const auto& behavior = scene.behaviorGraph();
+        for (const auto& node : behavior.nodes()) {
             if (node.id == 0u) {
                 continue;
             }
@@ -791,7 +791,7 @@ namespace aru::engine {
             out.push_back('\n');
 
             out.append("target = ");
-            out.append(std::to_string(node.targetEntityUid));
+            out.append(std::to_string(node.target_entity_uid));
             out.push_back('\n');
 
             out.append("key = ");
@@ -799,23 +799,23 @@ namespace aru::engine {
             out.push_back('\n');
 
             out.append("vec = ");
-            appendVec3(out, node.vecParam);
+            appendVec3(out, node.vec_param);
             out.push_back('\n');
 
             out.append("color = ");
-            appendVec4(out, node.colorParam);
+            appendVec4(out, node.color_param);
             out.push_back('\n');
 
             out.append("scalarA = ");
-            appendFloat(out, node.scalarA);
+            appendFloat(out, node.scalar_a);
             out.push_back('\n');
 
             out.append("scalarB = ");
-            appendFloat(out, node.scalarB);
+            appendFloat(out, node.scalar_b);
             out.push_back('\n');
 
             out.append("pos = ");
-            appendVec2(out, node.editorPosition);
+            appendVec2(out, node.editor_position);
             out.push_back('\n');
 
             out.append("enabled = ");
@@ -823,14 +823,14 @@ namespace aru::engine {
             out.push_back('\n');
         }
 
-        for (const BehaviorEdge& edge : behavior.edges()) {
+        for (const auto& edge : behavior.edges()) {
             out.append("\n[behavior_edge]\n");
             out.append("from = ");
-            out.append(std::to_string(edge.fromNodeId));
+            out.append(std::to_string(edge.from_node_id));
             out.push_back('\n');
 
             out.append("to = ");
-            out.append(std::to_string(edge.toNodeId));
+            out.append(std::to_string(edge.to_node_id));
             out.push_back('\n');
         }
 
@@ -839,46 +839,46 @@ namespace aru::engine {
 
     aru::base::Result<void> deserializeSceneFromArucsn(
         std::string_view text,
-        Scene&           outScene,
-        std::string*     outSceneName
+        Scene&           out_scene,
+        std::string*     out_scene_name
     ) {
-        Scene                          tempScene{};
-        std::string                    parsedSceneName{"Untitled"};
-        std::vector<PendingParentLink> parentLinks{};
-        std::vector<BehaviorEdge>      pendingEdges{};
-        PendingEntityData              pendingEntity{};
-        PendingBehaviorNodeData        pendingBehaviorNode{};
-        PendingBehaviorEdgeData        pendingBehaviorEdge{};
-        SectionKind                    section    = SectionKind::None;
-        bool                           sawHeader  = false;
-        size_t                         cursor     = 0u;
+        auto temp_scene            = Scene{};
+        auto parsed_scene_name     = std::string{"Untitled"};
+        auto parent_links          = std::vector<PendingParentLink>{};
+        auto pending_edges         = std::vector<BehaviorEdge>{};
+        auto pending_entity        = PendingEntityData{};
+        auto pending_behavior_node = PendingBehaviorNodeData{};
+        auto pending_behavior_edge = PendingBehaviorEdgeData{};
+        auto section               = SectionKind::None;
+        auto saw_header            = false;
+        auto cursor                = size_t{0u};
 
-        const auto commitPendingSection = [&]() -> aru::base::Result<void> {
-            commitPendingEntity(tempScene, pendingEntity, parentLinks);
-            auto nodeRes = commitPendingBehaviorNode(tempScene, pendingBehaviorNode);
-            if (!nodeRes) {
-                return nodeRes;
+        const auto commit_pending_section = [&]() -> aru::base::Result<void> {
+            commitPendingEntity(temp_scene, pending_entity, parent_links);
+            auto node_res = commitPendingBehaviorNode(temp_scene, pending_behavior_node);
+            if (!node_res) {
+                return node_res;
             }
-            return commitPendingBehaviorEdge(pendingBehaviorEdge, pendingEdges);
+            return commitPendingBehaviorEdge(pending_behavior_edge, pending_edges);
         };
 
         while (cursor < text.size()) {
-            const size_t           lineEnd = text.find('\n', cursor);
-            const std::string_view rawLine = (lineEnd == std::string_view::npos)
+            const auto line_end = text.find('\n', cursor);
+            const auto raw_line = (line_end == std::string_view::npos)
                 ? text.substr(cursor)
-                : text.substr(cursor, lineEnd - cursor);
-            cursor = (lineEnd == std::string_view::npos) ? text.size() : (lineEnd + 1u);
+                : text.substr(cursor, line_end - cursor);
+            cursor = (line_end == std::string_view::npos) ? text.size() : (line_end + 1u);
 
-            const std::string_view line = trimView(rawLine);
+            const auto line = trimView(raw_line);
             if (line.empty() || line.front() == '#') {
                 continue;
             }
 
-            if (!sawHeader) {
-                if (line != arucsnHeader) {
+            if (!saw_header) {
+                if (line != arucsn_header) {
                     return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Invalid or missing ARUCSN 1 header.");
                 }
-                sawHeader = true;
+                saw_header = true;
                 continue;
             }
 
@@ -886,89 +886,89 @@ namespace aru::engine {
                 if (line.back() != ']') {
                     return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Malformed ARUCSN section header.");
                 }
-                auto commitRes = commitPendingSection();
-                if (!commitRes) {
-                    return commitRes;
+                auto commit_res = commit_pending_section();
+                if (!commit_res) {
+                    return commit_res;
                 }
 
-                const std::string_view header = trimView(line.substr(1u, line.size() - 2u));
+                const auto header = trimView(line.substr(1u, line.size() - 2u));
                 if (header == "scene") {
                     section = SectionKind::Scene;
                     continue;
                 }
 
-                constexpr std::string_view entityPrefix = "entity ";
-                if (header.starts_with(entityPrefix)) {
-                    auto uidResult = parseUint64(header.substr(entityPrefix.size()));
-                    if (!uidResult || *uidResult == 0u) {
+                constexpr auto entity_prefix = std::string_view{"entity "};
+                if (header.starts_with(entity_prefix)) {
+                    auto uid_result = parseUint64(header.substr(entity_prefix.size()));
+                    if (!uid_result || *uid_result == 0u) {
                         return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "ARUCSN entity UID must be a positive integer.");
                     }
-                    if (tempScene.findEntityByUid(*uidResult).isValid()) {
+                    if (temp_scene.findEntityByUid(*uid_result).isValid()) {
                         return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "ARUCSN contains duplicate entity UID.");
                     }
-                    pendingEntity    = PendingEntityData{};
-                    pendingEntity.id = tempScene.createEntityWithUid(*uidResult, "Entity");
-                    section          = SectionKind::Entity;
+                    pending_entity    = PendingEntityData{};
+                    pending_entity.id = temp_scene.createEntityWithUid(*uid_result, "Entity");
+                    section           = SectionKind::Entity;
                     continue;
                 }
 
-                constexpr std::string_view behaviorNodePrefix = "behavior_node ";
-                if (header.starts_with(behaviorNodePrefix)) {
-                    auto nodeIdResult = parseUint32(header.substr(behaviorNodePrefix.size()));
-                    if (!nodeIdResult || *nodeIdResult == 0u) {
+                constexpr auto behavior_node_prefix = std::string_view{"behavior_node "};
+                if (header.starts_with(behavior_node_prefix)) {
+                    auto node_id_result = parseUint32(header.substr(behavior_node_prefix.size()));
+                    if (!node_id_result || *node_id_result == 0u) {
                         return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "ARUCSN behavior node ID must be a positive integer.");
                     }
-                    if (tempScene.behaviorGraph().findNode(*nodeIdResult) != nullptr) {
+                    if (temp_scene.behaviorGraph().findNode(*node_id_result) != nullptr) {
                         return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "ARUCSN contains duplicate behavior node ID.");
                     }
-                    pendingBehaviorNode         = PendingBehaviorNodeData{};
-                    pendingBehaviorNode.active  = true;
-                    pendingBehaviorNode.node.id = *nodeIdResult;
-                    section                     = SectionKind::BehaviorNode;
+                    pending_behavior_node         = PendingBehaviorNodeData{};
+                    pending_behavior_node.active  = true;
+                    pending_behavior_node.node.id = *node_id_result;
+                    section                       = SectionKind::BehaviorNode;
                     continue;
                 }
 
                 if (header == "behavior_edge") {
-                    pendingBehaviorEdge        = PendingBehaviorEdgeData{};
-                    pendingBehaviorEdge.active = true;
-                    section                    = SectionKind::BehaviorEdge;
+                    pending_behavior_edge        = PendingBehaviorEdgeData{};
+                    pending_behavior_edge.active = true;
+                    section                      = SectionKind::BehaviorEdge;
                     continue;
                 }
 
                 return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Unknown ARUCSN section name.");
             }
 
-            const size_t eqPos = line.find('=');
-            if (eqPos == std::string_view::npos) {
+            const auto eq_pos = line.find('=');
+            if (eq_pos == std::string_view::npos) {
                 return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Malformed ARUCSN key-value line.");
             }
-            const std::string_view key   = trimView(line.substr(0u, eqPos));
-            const std::string_view value = trimView(line.substr(eqPos + 1u));
+            const auto key   = trimView(line.substr(0u, eq_pos));
+            const auto value = trimView(line.substr(eq_pos + 1u));
 
             if (section == SectionKind::Scene) {
                 if (key == "name") {
-                    parsedSceneName = sanitizeSingleLine(value);
+                    parsed_scene_name = sanitizeSingleLine(value);
                 }
                 else {
                     return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Unknown ARUCSN [scene] property key.");
                 }
             }
             else if (section == SectionKind::Entity) {
-                auto applyResult = applyEntityProperty(tempScene, pendingEntity, key, value);
-                if (!applyResult) {
-                    return applyResult;
+                auto apply_result = applyEntityProperty(temp_scene, pending_entity, key, value);
+                if (!apply_result) {
+                    return apply_result;
                 }
             }
             else if (section == SectionKind::BehaviorNode) {
-                auto applyResult = applyBehaviorNodeProperty(pendingBehaviorNode, key, value);
-                if (!applyResult) {
-                    return applyResult;
+                auto apply_result = applyBehaviorNodeProperty(pending_behavior_node, key, value);
+                if (!apply_result) {
+                    return apply_result;
                 }
             }
             else if (section == SectionKind::BehaviorEdge) {
-                auto applyResult = applyBehaviorEdgeProperty(pendingBehaviorEdge, key, value);
-                if (!applyResult) {
-                    return applyResult;
+                auto apply_result = applyBehaviorEdgeProperty(pending_behavior_edge, key, value);
+                if (!apply_result) {
+                    return apply_result;
                 }
             }
             else {
@@ -976,54 +976,54 @@ namespace aru::engine {
             }
         }
 
-        if (!sawHeader) {
+        if (!saw_header) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "ARUCSN content is empty.");
         }
 
-        auto finalCommitRes = commitPendingSection();
-        if (!finalCommitRes) {
-            return finalCommitRes;
+        auto final_commit_res = commit_pending_section();
+        if (!final_commit_res) {
+            return final_commit_res;
         }
 
-        for (const PendingParentLink& link : parentLinks) {
-            const EntityId parentId = tempScene.findEntityByUid(link.parentUid);
-            if (!parentId.isValid()) {
+        for (const auto& link : parent_links) {
+            const auto parent_id = temp_scene.findEntityByUid(link.parent_uid);
+            if (!parent_id.isValid()) {
                 return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "ARUCSN references a missing parent entity UID.");
             }
-            if (!tempScene.setParent(link.child, parentId)) {
+            if (!temp_scene.setParent(link.child, parent_id)) {
                 return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "ARUCSN parent hierarchy is invalid or cyclic.");
             }
         }
 
-        for (const BehaviorEdge& edge : pendingEdges) {
-            if (!tempScene.behaviorGraph().connect(edge.fromNodeId, edge.toNodeId)) {
+        for (const auto& edge : pending_edges) {
+            if (!temp_scene.behaviorGraph().connect(edge.from_node_id, edge.to_node_id)) {
                 return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "ARUCSN behavior edge is invalid, duplicate, or cyclic.");
             }
         }
 
-        outScene.swap(tempScene);
-        if (outSceneName != nullptr) {
-            *outSceneName = std::move(parsedSceneName);
+        out_scene.swap(temp_scene);
+        if (out_scene_name != nullptr) {
+            *out_scene_name = std::move(parsed_scene_name);
         }
         return {};
     }
 
     aru::base::Result<void> saveSceneFile(
         const Scene&     scene,
-        std::string_view filePath,
-        std::string_view sceneName
+        std::string_view file_path,
+        std::string_view scene_name
     ) {
-        if (filePath.empty()) {
+        if (file_path.empty()) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Scene file path must not be empty.");
         }
 
-        const std::string pathStr{filePath};
-        std::ofstream     out{pathStr, std::ios::binary | std::ios::trunc};
+        const auto path_str = std::string{file_path};
+        auto       out      = std::ofstream{path_str, std::ios::binary | std::ios::trunc};
         if (!out.is_open()) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::IoFailure, "Failed to open scene file for writing.");
         }
 
-        const std::string serialized = serializeSceneToArucsn(scene, sceneName);
+        const auto serialized = serializeSceneToArucsn(scene, scene_name);
         out.write(serialized.data(), static_cast<std::streamsize>(serialized.size()));
         out.flush();
         if (!out.good()) {
@@ -1033,39 +1033,39 @@ namespace aru::engine {
     }
 
     aru::base::Result<void> loadSceneFile(
-        std::string_view filePath,
-        Scene&           outScene,
-        std::string*     outSceneName
+        std::string_view file_path,
+        Scene&           out_scene,
+        std::string*     out_scene_name
     ) {
-        if (filePath.empty()) {
+        if (file_path.empty()) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Scene file path must not be empty.");
         }
 
-        const std::string pathStr{filePath};
-        std::ifstream     in{pathStr, std::ios::binary | std::ios::ate};
+        const auto path_str = std::string{file_path};
+        auto       in       = std::ifstream{path_str, std::ios::binary | std::ios::ate};
         if (!in.is_open()) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::IoFailure, "Failed to open scene file for reading.");
         }
 
-        const std::streampos endPos = in.tellg();
-        if (endPos < 0) {
+        const auto end_pos = in.tellg();
+        if (end_pos < 0) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::IoFailure, "Failed to determine scene file size.");
         }
 
-        const auto fileSize = static_cast<size_t>(endPos);
+        const auto file_size = static_cast<size_t>(end_pos);
         in.seekg(0, std::ios::beg);
         if (!in.good()) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::IoFailure, "Failed to rewind scene file stream.");
         }
 
-        std::string content(fileSize, '\0');
-        if (fileSize > 0u) {
-            in.read(content.data(), static_cast<std::streamsize>(fileSize));
-            if (in.bad() || static_cast<size_t>(in.gcount()) != fileSize) {
+        auto content = std::string(file_size, '\0');
+        if (file_size > 0u) {
+            in.read(content.data(), static_cast<std::streamsize>(file_size));
+            if (in.bad() || static_cast<size_t>(in.gcount()) != file_size) {
                 return aru::base::makeUnexpected(aru::base::ErrorCode::IoFailure, "Failed to read complete scene file.");
             }
         }
 
-        return deserializeSceneFromArucsn(content, outScene, outSceneName);
+        return deserializeSceneFromArucsn(content, out_scene, out_scene_name);
     }
 }

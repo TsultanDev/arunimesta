@@ -21,10 +21,10 @@ import :render3d.Renderer3D;
 
 namespace {
     struct MeshPushConstants {
-        uint64_t frameAddress{0u};
-        uint64_t drawsAddress{0u};
-        uint64_t verticesAddress{0u};
-        uint32_t drawIndex{0u};
+        uint64_t frame_address{0u};
+        uint64_t draws_address{0u};
+        uint64_t vertices_address{0u};
+        uint32_t draw_index{0u};
         uint32_t pad0{0u};
     };
 
@@ -32,12 +32,12 @@ namespace {
     static_assert(std::is_trivially_copyable_v<MeshPushConstants>);
 
     struct GridPushConstants {
-        uint64_t frameAddress{0u};
-        float    gridSpacing{1.0f};
-        float    majorInterval{5.0f};
-        float    fadeDistance{36.0f};
-        float    gridExtent{64.0f};
-        float    axisWidth{1.6f};
+        uint64_t frame_address{0u};
+        float    grid_spacing{1.0f};
+        float    major_interval{5.0f};
+        float    fade_distance{36.0f};
+        float    grid_extent{64.0f};
+        float    axis_width{1.6f};
         float    opacity{0.72f};
     };
 
@@ -45,12 +45,12 @@ namespace {
     static_assert(std::is_trivially_copyable_v<GridPushConstants>);
 
     struct GizmoPushConstants {
-        uint64_t        frameAddress{0u};
-        uint64_t        verticesAddress{0u};
-        aru::math::Vec4 originAndScale{};
-        aru::math::Vec4 cornerRect{};
+        uint64_t        frame_address{0u};
+        uint64_t        vertices_address{0u};
+        aru::math::Vec4 origin_and_scale{};
+        aru::math::Vec4 corner_rect{};
         uint32_t        mode{0u};
-        uint32_t        highlightedAxis{0u};
+        uint32_t        highlighted_axis{0u};
         uint32_t        pad1{0u};
         uint32_t        pad2{0u};
     };
@@ -58,34 +58,34 @@ namespace {
     static_assert(sizeof(GizmoPushConstants) == 64u);
     static_assert(std::is_trivially_copyable_v<GizmoPushConstants>);
 
-    inline constexpr uint32_t maxDrawCapacity = 1u << 22u;
+    inline constexpr auto max_draw_capacity = uint32_t{1u << 22u};
 
     void computeNormalColumns(
         const aru::math::Mat4& model,
-        aru::math::Vec4&       outCol0,
-        aru::math::Vec4&       outCol1,
-        aru::math::Vec4&       outCol2
+        aru::math::Vec4&       out_col0,
+        aru::math::Vec4&       out_col1,
+        aru::math::Vec4&       out_col2
     ) noexcept {
-        const aru::math::Vec3 c0{model[0].x, model[0].y, model[0].z};
-        const aru::math::Vec3 c1{model[1].x, model[1].y, model[1].z};
-        const aru::math::Vec3 c2{model[2].x, model[2].y, model[2].z};
+        const auto c0 = aru::math::Vec3{model[0].x, model[0].y, model[0].z};
+        const auto c1 = aru::math::Vec3{model[1].x, model[1].y, model[1].z};
+        const auto c2 = aru::math::Vec3{model[2].x, model[2].y, model[2].z};
 
-        const aru::math::Vec3 cof0 = aru::math::cross(c1, c2);
-        const aru::math::Vec3 cof1 = aru::math::cross(c2, c0);
-        const aru::math::Vec3 cof2 = aru::math::cross(c0, c1);
-        const float           det  = aru::math::dot(c0, cof0);
+        const auto cof0 = aru::math::cross(c1, c2);
+        const auto cof1 = aru::math::cross(c2, c0);
+        const auto cof2 = aru::math::cross(c0, c1);
+        const auto det  = aru::math::dot(c0, cof0);
 
         if (!std::isfinite(det) || std::abs(det) <= 1.0e-8f) {
-            outCol0 = {c0.x, c0.y, c0.z, 0.0f};
-            outCol1 = {c1.x, c1.y, c1.z, 0.0f};
-            outCol2 = {c2.x, c2.y, c2.z, 0.0f};
+            out_col0 = {c0.x, c0.y, c0.z, 0.0f};
+            out_col1 = {c1.x, c1.y, c1.z, 0.0f};
+            out_col2 = {c2.x, c2.y, c2.z, 0.0f};
             return;
         }
 
-        const float invDet = 1.0f / det;
-        outCol0            = {cof0.x * invDet, cof0.y * invDet, cof0.z * invDet, 0.0f};
-        outCol1            = {cof1.x * invDet, cof1.y * invDet, cof1.z * invDet, 0.0f};
-        outCol2            = {cof2.x * invDet, cof2.y * invDet, cof2.z * invDet, 0.0f};
+        const auto inv_det = 1.0f / det;
+        out_col0           = {cof0.x * inv_det, cof0.y * inv_det, cof0.z * inv_det, 0.0f};
+        out_col1           = {cof1.x * inv_det, cof1.y * inv_det, cof1.z * inv_det, 0.0f};
+        out_col2           = {cof2.x * inv_det, cof2.y * inv_det, cof2.z * inv_det, 0.0f};
     }
 
     void appendGizmoTri(
@@ -94,11 +94,11 @@ namespace {
         const aru::math::Vec3&                   p1,
         const aru::math::Vec3&                   p2,
         const aru::math::Vec4&                   color,
-        float                                    axisTag = 0.0f
+        float                                    axis_tag = 0.0f
     ) {
-        out.push_back(aru::render3d::GizmoVertex{.posAndPad = {p0.x, p0.y, p0.z, axisTag}, .color = color});
-        out.push_back(aru::render3d::GizmoVertex{.posAndPad = {p1.x, p1.y, p1.z, axisTag}, .color = color});
-        out.push_back(aru::render3d::GizmoVertex{.posAndPad = {p2.x, p2.y, p2.z, axisTag}, .color = color});
+        out.push_back(aru::render3d::GizmoVertex{.pos_and_pad = {p0.x, p0.y, p0.z, axis_tag}, .color = color});
+        out.push_back(aru::render3d::GizmoVertex{.pos_and_pad = {p1.x, p1.y, p1.z, axis_tag}, .color = color});
+        out.push_back(aru::render3d::GizmoVertex{.pos_and_pad = {p2.x, p2.y, p2.z, axis_tag}, .color = color});
     }
 
     void appendGizmoQuad(
@@ -108,10 +108,10 @@ namespace {
         const aru::math::Vec3&                   p2,
         const aru::math::Vec3&                   p3,
         const aru::math::Vec4&                   color,
-        float                                    axisTag = 0.0f
+        float                                    axis_tag = 0.0f
     ) {
-        appendGizmoTri(out, p0, p1, p2, color, axisTag);
-        appendGizmoTri(out, p0, p2, p3, color, axisTag);
+        appendGizmoTri(out, p0, p1, p2, color, axis_tag);
+        appendGizmoTri(out, p0, p2, p3, color, axis_tag);
     }
 
     void appendAxisArrow(
@@ -119,160 +119,160 @@ namespace {
         const aru::math::Vec3&                   axis,
         const aru::math::Vec3&                   u,
         const aru::math::Vec3&                   v,
-        const aru::math::Vec4&                   brightColor,
-        const aru::math::Vec4&                   darkColor,
-        float                                    axisTag
+        const aru::math::Vec4&                   bright_color,
+        const aru::math::Vec4&                   dark_color,
+        float                                    axis_tag
     ) {
-        constexpr float shaftRadius = 0.028f;
-        constexpr float shaftStart  = 0.045f;
-        constexpr float shaftEnd    = 0.72f;
-        constexpr float headRadius  = 0.082f;
-        constexpr float headTip     = 0.98f;
+        constexpr auto shaft_radius = 0.028f;
+        constexpr auto shaft_start  = 0.045f;
+        constexpr auto shaft_end    = 0.72f;
+        constexpr auto head_radius  = 0.082f;
+        constexpr auto head_tip     = 0.98f;
 
-        const std::array<aru::math::Vec3, 4> shaftOffsets{
-            (u + v) * shaftRadius,
-            (-u + v) * shaftRadius,
-            (-u - v) * shaftRadius,
-            (u - v) * shaftRadius
+        const auto shaft_offsets = std::array<aru::math::Vec3, 4>{
+            (u + v) * shaft_radius,
+            (-u + v) * shaft_radius,
+            (-u - v) * shaft_radius,
+            (u - v) * shaft_radius
         };
-        const std::array<aru::math::Vec3, 4> headOffsets{
-            (u + v) * headRadius,
-            (-u + v) * headRadius,
-            (-u - v) * headRadius,
-            (u - v) * headRadius
+        const auto head_offsets = std::array<aru::math::Vec3, 4>{
+            (u + v) * head_radius,
+            (-u + v) * head_radius,
+            (-u - v) * head_radius,
+            (u - v) * head_radius
         };
 
-        const aru::math::Vec3 s0 = axis * shaftStart;
-        const aru::math::Vec3 s1 = axis * shaftEnd;
-        const aru::math::Vec3 tip = axis * headTip;
+        const auto s0  = axis * shaft_start;
+        const auto s1  = axis * shaft_end;
+        const auto tip = axis * head_tip;
 
-        for (size_t i = 0u; i < 4u; ++i) {
-            const size_t           next      = (i + 1u) % 4u;
-            const aru::math::Vec4& sideColor = ((i % 2u) == 0u) ? brightColor : darkColor;
+        for (auto i = size_t{0u}; i < 4u; ++i) {
+            const auto  next       = (i + 1u) % 4u;
+            const auto& side_color = ((i % 2u) == 0u) ? bright_color : dark_color;
             appendGizmoQuad(
                 out,
-                s0 + shaftOffsets[i],
-                s0 + shaftOffsets[next],
-                s1 + shaftOffsets[next],
-                s1 + shaftOffsets[i],
-                sideColor,
-                axisTag
+                s0 + shaft_offsets[i],
+                s0 + shaft_offsets[next],
+                s1 + shaft_offsets[next],
+                s1 + shaft_offsets[i],
+                side_color,
+                axis_tag
             );
-            appendGizmoTri(out, s1 + headOffsets[i], s1 + headOffsets[next], tip, sideColor, axisTag);
+            appendGizmoTri(out, s1 + head_offsets[i], s1 + head_offsets[next], tip, side_color, axis_tag);
         }
 
         appendGizmoQuad(
             out,
-            s1 + headOffsets[0],
-            s1 + headOffsets[3],
-            s1 + headOffsets[2],
-            s1 + headOffsets[1],
-            darkColor,
-            axisTag
+            s1 + head_offsets[0],
+            s1 + head_offsets[3],
+            s1 + head_offsets[2],
+            s1 + head_offsets[1],
+            dark_color,
+            axis_tag
         );
     }
 
     [[nodiscard]] std::vector<aru::render3d::GizmoVertex> buildGizmoVertices() {
-        std::vector<aru::render3d::GizmoVertex> verts{};
+        auto verts = std::vector<aru::render3d::GizmoVertex>{};
         verts.reserve(180u);
 
-        const aru::math::Vec4 xBright{0.937f, 0.267f, 0.267f, 1.0f};
-        const aru::math::Vec4 xDark{0.720f, 0.160f, 0.160f, 1.0f};
-        const aru::math::Vec4 yBright{0.133f, 0.773f, 0.369f, 1.0f};
-        const aru::math::Vec4 yDark{0.085f, 0.560f, 0.260f, 1.0f};
-        const aru::math::Vec4 zBright{0.231f, 0.510f, 0.965f, 1.0f};
-        const aru::math::Vec4 zDark{0.135f, 0.345f, 0.740f, 1.0f};
+        const auto x_bright = aru::math::Vec4{0.937f, 0.267f, 0.267f, 1.0f};
+        const auto x_dark   = aru::math::Vec4{0.720f, 0.160f, 0.160f, 1.0f};
+        const auto y_bright = aru::math::Vec4{0.133f, 0.773f, 0.369f, 1.0f};
+        const auto y_dark   = aru::math::Vec4{0.085f, 0.560f, 0.260f, 1.0f};
+        const auto z_bright = aru::math::Vec4{0.231f, 0.510f, 0.965f, 1.0f};
+        const auto z_dark   = aru::math::Vec4{0.135f, 0.345f, 0.740f, 1.0f};
 
-        appendAxisArrow(verts, {1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, xBright, xDark, 1.0f);
-        appendAxisArrow(verts, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f}, yBright, yDark, 2.0f);
-        appendAxisArrow(verts, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, zBright, zDark, 3.0f);
+        appendAxisArrow(verts, {1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, x_bright, x_dark, 1.0f);
+        appendAxisArrow(verts, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f}, y_bright, y_dark, 2.0f);
+        appendAxisArrow(verts, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, z_bright, z_dark, 3.0f);
 
         // Center plane handle quads (XY -> blue, XZ -> green, YZ -> red).
-        constexpr float p0 = 0.12f;
-        constexpr float p1 = 0.28f;
+        constexpr auto p0 = 0.12f;
+        constexpr auto p1 = 0.28f;
         appendGizmoQuad(verts, {p0, p0, 0.0f}, {p1, p0, 0.0f}, {p1, p1, 0.0f}, {p0, p1, 0.0f}, {0.231f, 0.510f, 0.965f, 0.52f});
         appendGizmoQuad(verts, {p0, 0.0f, p0}, {p1, 0.0f, p0}, {p1, 0.0f, p1}, {p0, 0.0f, p1}, {0.133f, 0.773f, 0.369f, 0.52f});
         appendGizmoQuad(verts, {0.0f, p0, p0}, {0.0f, p1, p0}, {0.0f, p1, p1}, {0.0f, p0, p1}, {0.937f, 0.267f, 0.267f, 0.52f});
 
         // Origin cube anchor.
-        constexpr float c = 0.048f;
-        const aru::math::Vec4 originColor{0.92f, 0.94f, 0.97f, 1.0f};
-        appendGizmoQuad(verts, {-c, -c, c}, {c, -c, c}, {c, c, c}, {-c, c, c}, originColor);
-        appendGizmoQuad(verts, {c, -c, -c}, {-c, -c, -c}, {-c, c, -c}, {c, c, -c}, originColor);
-        appendGizmoQuad(verts, {c, -c, c}, {c, -c, -c}, {c, c, -c}, {c, c, c}, originColor);
-        appendGizmoQuad(verts, {-c, -c, -c}, {-c, -c, c}, {-c, c, c}, {-c, c, -c}, originColor);
-        appendGizmoQuad(verts, {-c, c, c}, {c, c, c}, {c, c, -c}, {-c, c, -c}, originColor);
-        appendGizmoQuad(verts, {-c, -c, -c}, {c, -c, -c}, {c, -c, c}, {-c, -c, c}, originColor);
+        constexpr auto c            = 0.048f;
+        const auto     origin_color = aru::math::Vec4{0.92f, 0.94f, 0.97f, 1.0f};
+        appendGizmoQuad(verts, {-c, -c, c}, {c, -c, c}, {c, c, c}, {-c, c, c}, origin_color);
+        appendGizmoQuad(verts, {c, -c, -c}, {-c, -c, -c}, {-c, c, -c}, {c, c, -c}, origin_color);
+        appendGizmoQuad(verts, {c, -c, c}, {c, -c, -c}, {c, c, -c}, {c, c, c}, origin_color);
+        appendGizmoQuad(verts, {-c, -c, -c}, {-c, -c, c}, {-c, c, c}, {-c, c, -c}, origin_color);
+        appendGizmoQuad(verts, {-c, c, c}, {c, c, c}, {c, c, -c}, {-c, c, -c}, origin_color);
+        appendGizmoQuad(verts, {-c, -c, -c}, {c, -c, -c}, {c, -c, c}, {-c, -c, c}, origin_color);
 
         return verts;
     }
 
     [[nodiscard]] aru::base::Result<aru::render3d::FrameBufferSlot> allocateFrameSlot(aru::graphics::Device& device) {
-        const aru::graphics::BufferDesc bufDesc{
+        const auto buf_desc = aru::graphics::BufferDesc{
             .size                = sizeof(aru::render3d::GpuFrame3D),
             .usage               = aru::base::Flags<aru::graphics::BufferUsageFlag>{aru::graphics::BufferUsageFlag::Uniform} | aru::graphics::BufferUsageFlag::Storage | aru::graphics::BufferUsageFlag::DeviceAddress,
             .memory_usage        = aru::graphics::MemoryUsage::CpuToGpu,
             .persistently_mapped = true
         };
-        auto bufferResult = device.createBuffer(bufDesc);
-        if (!bufferResult) {
-            return std::unexpected(std::move(bufferResult.error()));
+        auto buffer_result = device.createBuffer(buf_desc);
+        if (!buffer_result) {
+            return std::unexpected(std::move(buffer_result.error()));
         }
-        const aru::graphics::BufferHandle buffer = *bufferResult;
+        const auto buffer = *buffer_result;
 
-        auto infoResult = device.bufferInfo(buffer);
-        if (!infoResult || infoResult->device_address == 0u) {
+        auto info_result = device.bufferInfo(buffer);
+        if (!info_result || info_result->device_address == 0u) {
             static_cast<void>(device.destroyBuffer(buffer));
-            if (!infoResult) {
-                return std::unexpected(std::move(infoResult.error()));
+            if (!info_result) {
+                return std::unexpected(std::move(info_result.error()));
             }
             return aru::base::makeUnexpected(aru::base::ErrorCode::GraphicsFailure, "Renderer3D frame buffer returned null device address.");
         }
 
         return aru::render3d::FrameBufferSlot{
-            .buffer        = buffer,
-            .deviceAddress = infoResult->device_address
+            .buffer         = buffer,
+            .device_address = info_result->device_address
         };
     }
 
     [[nodiscard]] aru::base::Result<aru::render3d::DrawBufferSlot> allocateDrawSlot(
         aru::graphics::Device& device,
-        uint32_t               capacityDraws
+        uint32_t               capacity_draws
     ) {
-        if (capacityDraws == 0u) {
+        if (capacity_draws == 0u) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Renderer3D draw buffer capacity must be greater than zero.");
         }
 
-        const uint64_t stride = sizeof(aru::render3d::GpuMeshDrawItem);
-        if (static_cast<uint64_t>(capacityDraws) > std::numeric_limits<uint64_t>::max() / stride) {
+        const auto stride = static_cast<uint64_t>(sizeof(aru::render3d::GpuMeshDrawItem));
+        if (static_cast<uint64_t>(capacity_draws) > std::numeric_limits<uint64_t>::max() / stride) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Renderer3D draw buffer byte size overflow.");
         }
 
-        const aru::graphics::BufferDesc bufDesc{
-            .size                = static_cast<uint64_t>(capacityDraws) * stride,
+        const auto buf_desc = aru::graphics::BufferDesc{
+            .size                = static_cast<uint64_t>(capacity_draws) * stride,
             .usage               = aru::base::Flags<aru::graphics::BufferUsageFlag>{aru::graphics::BufferUsageFlag::Storage} | aru::graphics::BufferUsageFlag::DeviceAddress,
             .memory_usage        = aru::graphics::MemoryUsage::CpuToGpu,
             .persistently_mapped = true
         };
-        auto bufferResult = device.createBuffer(bufDesc);
-        if (!bufferResult) {
-            return std::unexpected(std::move(bufferResult.error()));
+        auto buffer_result = device.createBuffer(buf_desc);
+        if (!buffer_result) {
+            return std::unexpected(std::move(buffer_result.error()));
         }
-        const aru::graphics::BufferHandle buffer = *bufferResult;
+        const auto buffer = *buffer_result;
 
-        auto infoResult = device.bufferInfo(buffer);
-        if (!infoResult || infoResult->device_address == 0u) {
+        auto info_result = device.bufferInfo(buffer);
+        if (!info_result || info_result->device_address == 0u) {
             static_cast<void>(device.destroyBuffer(buffer));
-            if (!infoResult) {
-                return std::unexpected(std::move(infoResult.error()));
+            if (!info_result) {
+                return std::unexpected(std::move(info_result.error()));
             }
             return aru::base::makeUnexpected(aru::base::ErrorCode::GraphicsFailure, "Renderer3D draw buffer returned null device address.");
         }
 
         return aru::render3d::DrawBufferSlot{
-            .buffer        = buffer,
-            .deviceAddress = infoResult->device_address,
-            .capacityDraws = capacityDraws
+            .buffer         = buffer,
+            .device_address = info_result->device_address,
+            .capacity_draws = capacity_draws
         };
     }
 
@@ -300,18 +300,18 @@ namespace {
 
     [[nodiscard]] aru::base::Result<MeshPipelinesResult> createMeshPipelines(
         aru::graphics::Device&    device,
-        aru::graphics::Format     colorFormat,
-        aru::graphics::Format     depthFormat,
-        std::span<const uint32_t> meshSpirvWords
+        aru::graphics::Format     color_format,
+        aru::graphics::Format     depth_format,
+        std::span<const uint32_t> mesh_spirv_words
     ) {
-        auto meshShaderResult = device.createShader(aru::graphics::ShaderDesc{.spirv_words = meshSpirvWords});
-        if (!meshShaderResult) {
-            return std::unexpected(std::move(meshShaderResult.error()));
+        auto mesh_shader_result = device.createShader(aru::graphics::ShaderDesc{.spirv_words = mesh_spirv_words});
+        if (!mesh_shader_result) {
+            return std::unexpected(std::move(mesh_shader_result.error()));
         }
-        const aru::graphics::ShaderHandle meshShader = *meshShaderResult;
+        const auto mesh_shader = *mesh_shader_result;
 
-        const std::array<aru::graphics::Format, 1> colorFormats{colorFormat};
-        const std::array<aru::graphics::PushConstantRange, 1> meshPushRanges{
+        const auto color_formats    = std::array<aru::graphics::Format, 1>{color_format};
+        const auto mesh_push_ranges = std::array<aru::graphics::PushConstantRange, 1>{
             aru::graphics::PushConstantRange{
                 .stages = aru::graphics::ShaderStageFlag::AllGraphics,
                 .offset = 0u,
@@ -319,43 +319,43 @@ namespace {
             }
         };
 
-        aru::graphics::GraphicsPipelineDesc solidDesc{};
-        solidDesc.vertex_stage             = {.shader = meshShader, .stage = aru::graphics::ShaderStageFlag::Vertex, .entry_point = "vsMain"};
-        solidDesc.fragment_stage           = {.shader = meshShader, .stage = aru::graphics::ShaderStageFlag::Fragment, .entry_point = "fsMain"};
-        solidDesc.color_attachment_formats = colorFormats;
-        solidDesc.depth_attachment_format  = depthFormat;
-        solidDesc.push_constant_ranges     = meshPushRanges;
-        solidDesc.topology                 = aru::graphics::PrimitiveTopology::TriangleList;
-        solidDesc.polygon_mode             = aru::graphics::PolygonMode::Fill;
-        solidDesc.cull_mode                = aru::graphics::CullMode::Back;
-        solidDesc.front_face               = aru::graphics::FrontFace::CounterClockwise;
-        solidDesc.blend_mode               = aru::graphics::BlendMode::Opaque;
-        solidDesc.use_bindless_textures    = false;
-        solidDesc.depth_test_enable        = true;
-        solidDesc.depth_write_enable       = true;
-        solidDesc.depth_compare_op         = aru::graphics::CompareOp::LessOrEqual;
+        auto solid_desc                     = aru::graphics::GraphicsPipelineDesc{};
+        solid_desc.vertex_stage             = {.shader = mesh_shader, .stage = aru::graphics::ShaderStageFlag::Vertex, .entry_point = "vsMain"};
+        solid_desc.fragment_stage           = {.shader = mesh_shader, .stage = aru::graphics::ShaderStageFlag::Fragment, .entry_point = "fsMain"};
+        solid_desc.color_attachment_formats = color_formats;
+        solid_desc.depth_attachment_format  = depth_format;
+        solid_desc.push_constant_ranges     = mesh_push_ranges;
+        solid_desc.topology                 = aru::graphics::PrimitiveTopology::TriangleList;
+        solid_desc.polygon_mode             = aru::graphics::PolygonMode::Fill;
+        solid_desc.cull_mode                = aru::graphics::CullMode::Back;
+        solid_desc.front_face               = aru::graphics::FrontFace::CounterClockwise;
+        solid_desc.blend_mode               = aru::graphics::BlendMode::Opaque;
+        solid_desc.use_bindless_textures    = false;
+        solid_desc.depth_test_enable        = true;
+        solid_desc.depth_write_enable       = true;
+        solid_desc.depth_compare_op         = aru::graphics::CompareOp::LessOrEqual;
 
-        auto solidResult = device.createGraphicsPipeline(solidDesc);
-        if (!solidResult) {
-            static_cast<void>(device.destroyShader(meshShader));
-            return std::unexpected(std::move(solidResult.error()));
+        auto solid_result = device.createGraphicsPipeline(solid_desc);
+        if (!solid_result) {
+            static_cast<void>(device.destroyShader(mesh_shader));
+            return std::unexpected(std::move(solid_result.error()));
         }
 
-        MeshPipelinesResult result{};
-        result.solid = *solidResult;
+        auto result  = MeshPipelinesResult{};
+        result.solid = *solid_result;
 
-        aru::graphics::GraphicsPipelineDesc wireDesc = solidDesc;
-        wireDesc.polygon_mode                        = aru::graphics::PolygonMode::Line;
-        wireDesc.cull_mode                           = aru::graphics::CullMode::None;
+        auto wire_desc         = solid_desc;
+        wire_desc.polygon_mode = aru::graphics::PolygonMode::Line;
+        wire_desc.cull_mode    = aru::graphics::CullMode::None;
 
-        auto wireResult = device.createGraphicsPipeline(wireDesc);
-        static_cast<void>(device.destroyShader(meshShader));
-        if (wireResult) {
-            result.wireframe = *wireResult;
+        auto wire_result = device.createGraphicsPipeline(wire_desc);
+        static_cast<void>(device.destroyShader(mesh_shader));
+        if (wire_result) {
+            result.wireframe = *wire_result;
         }
-        else if (wireResult.error().code != aru::base::ErrorCode::NotSupported) {
+        else if (wire_result.error().code != aru::base::ErrorCode::NotSupported) {
             static_cast<void>(device.destroyPipeline(result.solid));
-            return std::unexpected(std::move(wireResult.error()));
+            return std::unexpected(std::move(wire_result.error()));
         }
 
         return result;
@@ -363,18 +363,18 @@ namespace {
 
     [[nodiscard]] aru::base::Result<aru::graphics::PipelineHandle> createGridPipeline(
         aru::graphics::Device&    device,
-        aru::graphics::Format     colorFormat,
-        aru::graphics::Format     depthFormat,
-        std::span<const uint32_t> gridSpirvWords
+        aru::graphics::Format     color_format,
+        aru::graphics::Format     depth_format,
+        std::span<const uint32_t> grid_spirv_words
     ) {
-        auto gridShaderResult = device.createShader(aru::graphics::ShaderDesc{.spirv_words = gridSpirvWords});
-        if (!gridShaderResult) {
-            return std::unexpected(std::move(gridShaderResult.error()));
+        auto grid_shader_result = device.createShader(aru::graphics::ShaderDesc{.spirv_words = grid_spirv_words});
+        if (!grid_shader_result) {
+            return std::unexpected(std::move(grid_shader_result.error()));
         }
-        const aru::graphics::ShaderHandle gridShader = *gridShaderResult;
+        const auto grid_shader = *grid_shader_result;
 
-        const std::array<aru::graphics::Format, 1> colorFormats{colorFormat};
-        const std::array<aru::graphics::PushConstantRange, 1> gridPushRanges{
+        const auto color_formats    = std::array<aru::graphics::Format, 1>{color_format};
+        const auto grid_push_ranges = std::array<aru::graphics::PushConstantRange, 1>{
             aru::graphics::PushConstantRange{
                 .stages = aru::graphics::ShaderStageFlag::AllGraphics,
                 .offset = 0u,
@@ -382,41 +382,41 @@ namespace {
             }
         };
 
-        aru::graphics::GraphicsPipelineDesc gridDesc{};
-        gridDesc.vertex_stage             = {.shader = gridShader, .stage = aru::graphics::ShaderStageFlag::Vertex, .entry_point = "vsMain"};
-        gridDesc.fragment_stage           = {.shader = gridShader, .stage = aru::graphics::ShaderStageFlag::Fragment, .entry_point = "fsMain"};
-        gridDesc.color_attachment_formats = colorFormats;
-        gridDesc.depth_attachment_format  = depthFormat;
-        gridDesc.push_constant_ranges     = gridPushRanges;
-        gridDesc.topology                 = aru::graphics::PrimitiveTopology::TriangleList;
-        gridDesc.polygon_mode             = aru::graphics::PolygonMode::Fill;
-        gridDesc.cull_mode                = aru::graphics::CullMode::None;
-        gridDesc.front_face               = aru::graphics::FrontFace::CounterClockwise;
-        gridDesc.blend_mode               = aru::graphics::BlendMode::AlphaBlend;
-        gridDesc.use_bindless_textures    = false;
-        gridDesc.depth_test_enable        = true;
-        gridDesc.depth_write_enable       = false;
-        gridDesc.depth_compare_op         = aru::graphics::CompareOp::LessOrEqual;
+        auto grid_desc                     = aru::graphics::GraphicsPipelineDesc{};
+        grid_desc.vertex_stage             = {.shader = grid_shader, .stage = aru::graphics::ShaderStageFlag::Vertex, .entry_point = "vsMain"};
+        grid_desc.fragment_stage           = {.shader = grid_shader, .stage = aru::graphics::ShaderStageFlag::Fragment, .entry_point = "fsMain"};
+        grid_desc.color_attachment_formats = color_formats;
+        grid_desc.depth_attachment_format  = depth_format;
+        grid_desc.push_constant_ranges     = grid_push_ranges;
+        grid_desc.topology                 = aru::graphics::PrimitiveTopology::TriangleList;
+        grid_desc.polygon_mode             = aru::graphics::PolygonMode::Fill;
+        grid_desc.cull_mode                = aru::graphics::CullMode::None;
+        grid_desc.front_face               = aru::graphics::FrontFace::CounterClockwise;
+        grid_desc.blend_mode               = aru::graphics::BlendMode::AlphaBlend;
+        grid_desc.use_bindless_textures    = false;
+        grid_desc.depth_test_enable        = true;
+        grid_desc.depth_write_enable       = false;
+        grid_desc.depth_compare_op         = aru::graphics::CompareOp::LessOrEqual;
 
-        auto gridPipeResult = device.createGraphicsPipeline(gridDesc);
-        static_cast<void>(device.destroyShader(gridShader));
-        return gridPipeResult;
+        auto grid_pipe_result = device.createGraphicsPipeline(grid_desc);
+        static_cast<void>(device.destroyShader(grid_shader));
+        return grid_pipe_result;
     }
 
     [[nodiscard]] aru::base::Result<aru::graphics::PipelineHandle> createGizmoPipeline(
         aru::graphics::Device&    device,
-        aru::graphics::Format     colorFormat,
-        aru::graphics::Format     depthFormat,
-        std::span<const uint32_t> gizmoSpirvWords
+        aru::graphics::Format     color_format,
+        aru::graphics::Format     depth_format,
+        std::span<const uint32_t> gizmo_spirv_words
     ) {
-        auto gizmoShaderResult = device.createShader(aru::graphics::ShaderDesc{.spirv_words = gizmoSpirvWords});
-        if (!gizmoShaderResult) {
-            return std::unexpected(std::move(gizmoShaderResult.error()));
+        auto gizmo_shader_result = device.createShader(aru::graphics::ShaderDesc{.spirv_words = gizmo_spirv_words});
+        if (!gizmo_shader_result) {
+            return std::unexpected(std::move(gizmo_shader_result.error()));
         }
-        const aru::graphics::ShaderHandle gizmoShader = *gizmoShaderResult;
+        const auto gizmo_shader = *gizmo_shader_result;
 
-        const std::array<aru::graphics::Format, 1> colorFormats{colorFormat};
-        const std::array<aru::graphics::PushConstantRange, 1> gizmoPushRanges{
+        const auto color_formats     = std::array<aru::graphics::Format, 1>{color_format};
+        const auto gizmo_push_ranges = std::array<aru::graphics::PushConstantRange, 1>{
             aru::graphics::PushConstantRange{
                 .stages = aru::graphics::ShaderStageFlag::Vertex,
                 .offset = 0u,
@@ -424,635 +424,630 @@ namespace {
             }
         };
 
-        aru::graphics::GraphicsPipelineDesc gizmoDesc{};
-        gizmoDesc.vertex_stage             = {.shader = gizmoShader, .stage = aru::graphics::ShaderStageFlag::Vertex, .entry_point = "vsMain"};
-        gizmoDesc.fragment_stage           = {.shader = gizmoShader, .stage = aru::graphics::ShaderStageFlag::Fragment, .entry_point = "fsMain"};
-        gizmoDesc.color_attachment_formats = colorFormats;
-        gizmoDesc.depth_attachment_format  = depthFormat;
-        gizmoDesc.push_constant_ranges     = gizmoPushRanges;
-        gizmoDesc.topology                 = aru::graphics::PrimitiveTopology::TriangleList;
-        gizmoDesc.polygon_mode             = aru::graphics::PolygonMode::Fill;
-        gizmoDesc.cull_mode                = aru::graphics::CullMode::None;
-        gizmoDesc.front_face               = aru::graphics::FrontFace::CounterClockwise;
-        gizmoDesc.blend_mode               = aru::graphics::BlendMode::AlphaBlend;
-        gizmoDesc.use_bindless_textures    = false;
-        gizmoDesc.depth_test_enable        = false;
-        gizmoDesc.depth_write_enable       = false;
-        gizmoDesc.depth_compare_op         = aru::graphics::CompareOp::Always;
+        auto gizmo_desc                     = aru::graphics::GraphicsPipelineDesc{};
+        gizmo_desc.vertex_stage             = {.shader = gizmo_shader, .stage = aru::graphics::ShaderStageFlag::Vertex, .entry_point = "vsMain"};
+        gizmo_desc.fragment_stage           = {.shader = gizmo_shader, .stage = aru::graphics::ShaderStageFlag::Fragment, .entry_point = "fsMain"};
+        gizmo_desc.color_attachment_formats = color_formats;
+        gizmo_desc.depth_attachment_format  = depth_format;
+        gizmo_desc.push_constant_ranges     = gizmo_push_ranges;
+        gizmo_desc.topology                 = aru::graphics::PrimitiveTopology::TriangleList;
+        gizmo_desc.polygon_mode             = aru::graphics::PolygonMode::Fill;
+        gizmo_desc.cull_mode                = aru::graphics::CullMode::None;
+        gizmo_desc.front_face               = aru::graphics::FrontFace::CounterClockwise;
+        gizmo_desc.blend_mode               = aru::graphics::BlendMode::AlphaBlend;
+        gizmo_desc.use_bindless_textures    = false;
+        gizmo_desc.depth_test_enable        = false;
+        gizmo_desc.depth_write_enable       = false;
+        gizmo_desc.depth_compare_op         = aru::graphics::CompareOp::Always;
 
-        auto gizmoPipeResult = device.createGraphicsPipeline(gizmoDesc);
-        static_cast<void>(device.destroyShader(gizmoShader));
-        return gizmoPipeResult;
+        auto gizmo_pipe_result = device.createGraphicsPipeline(gizmo_desc);
+        static_cast<void>(device.destroyShader(gizmo_shader));
+        return gizmo_pipe_result;
     }
 }
 
 namespace aru::render3d {
     Renderer3D::~Renderer3D() noexcept = default;
 
-    aru::base::Result<Renderer3DOwner> createRenderer3D(
+    aru::base::Result<Renderer3DHandle> createRenderer3D(
         aru::graphics::Device& device,
         const Renderer3DDesc&  desc
     ) {
-        if (desc.meshSpirvWords.empty() || desc.gridSpirvWords.empty() || desc.gizmoSpirvWords.empty()) {
+        if (desc.mesh_spirv_words.empty() || desc.grid_spirv_words.empty() || desc.gizmo_spirv_words.empty()) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Renderer3D shader SPIR-V spans must not be empty.");
         }
-        if (desc.maxFramesInFlight == 0u) {
-            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Renderer3D maxFramesInFlight must be at least 1.");
+        if (desc.max_frames_in_flight == 0u) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Renderer3D max_frames_in_flight must be at least 1.");
         }
-        if (desc.colorFormat == aru::graphics::Format::Unknown) {
-            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Renderer3D colorFormat must not be Unknown.");
+        if (desc.color_format == aru::graphics::Format::Unknown) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Renderer3D color_format must not be Unknown.");
         }
-        if (!aru::graphics::isDepthFormat(desc.depthFormat)) {
-            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Renderer3D depthFormat must be a depth format.");
+        if (!aru::graphics::isDepthFormat(desc.depth_format)) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Renderer3D depth_format must be a depth format.");
         }
 
-        auto* rawRenderer = new (std::nothrow) Renderer3D();
-        if (rawRenderer == nullptr) {
+        auto* raw_renderer = new (std::nothrow) Renderer3D();
+        if (raw_renderer == nullptr) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfMemory, "Failed to allocate Renderer3D.");
         }
 
-        Renderer3DOwner owner = aru::base::adoptOwner(rawRenderer);
-        owner->colorFormat    = desc.colorFormat;
-        owner->depthFormat    = desc.depthFormat;
+        auto renderer          = aru::base::adoptHandle(raw_renderer);
+        renderer->color_format = desc.color_format;
+        renderer->depth_format = desc.depth_format;
 
         // 1. Solid & optional wireframe mesh pipelines.
         {
-            auto meshResult = createMeshPipelines(device, desc.colorFormat, desc.depthFormat, desc.meshSpirvWords);
-            if (!meshResult) {
-                return std::unexpected(std::move(meshResult.error()));
+            auto mesh_result = createMeshPipelines(device, desc.color_format, desc.depth_format, desc.mesh_spirv_words);
+            if (!mesh_result) {
+                return std::unexpected(std::move(mesh_result.error()));
             }
-            owner->solidMeshPipeline     = meshResult->solid;
-            owner->wireframeMeshPipeline = meshResult->wireframe;
+            renderer->solid_mesh_pipeline     = mesh_result->solid;
+            renderer->wireframe_mesh_pipeline = mesh_result->wireframe;
         }
 
         // 2. Infinite grid pipeline.
         {
-            auto gridPipeResult = createGridPipeline(device, desc.colorFormat, desc.depthFormat, desc.gridSpirvWords);
-            if (!gridPipeResult) {
-                handle::Renderer3D{*owner}.destroy(device);
-                return std::unexpected(std::move(gridPipeResult.error()));
+            auto grid_pipe_result = createGridPipeline(device, desc.color_format, desc.depth_format, desc.grid_spirv_words);
+            if (!grid_pipe_result) {
+                renderer->destroy(device);
+                return std::unexpected(std::move(grid_pipe_result.error()));
             }
-            owner->gridPipeline = *gridPipeResult;
+            renderer->grid_pipeline = *grid_pipe_result;
         }
 
         // 3. Gizmo overlay pipeline.
         {
-            auto gizmoPipeResult = createGizmoPipeline(device, desc.colorFormat, desc.depthFormat, desc.gizmoSpirvWords);
-            if (!gizmoPipeResult) {
-                handle::Renderer3D{*owner}.destroy(device);
-                return std::unexpected(std::move(gizmoPipeResult.error()));
+            auto gizmo_pipe_result = createGizmoPipeline(device, desc.color_format, desc.depth_format, desc.gizmo_spirv_words);
+            if (!gizmo_pipe_result) {
+                renderer->destroy(device);
+                return std::unexpected(std::move(gizmo_pipe_result.error()));
             }
-            owner->gizmoPipeline = *gizmoPipeResult;
+            renderer->gizmo_pipeline = *gizmo_pipe_result;
         }
 
         // 4. Static GPU-only gizmo vertex buffer.
         {
-            const std::vector<GizmoVertex> gizmoVerts = buildGizmoVertices();
-            const uint64_t                 byteSize   = static_cast<uint64_t>(gizmoVerts.size()) * sizeof(GizmoVertex);
+            const auto gizmo_verts = buildGizmoVertices();
+            const auto byte_size   = static_cast<uint64_t>(gizmo_verts.size()) * sizeof(GizmoVertex);
 
-            const aru::graphics::BufferDesc vbDesc{
-                .size                = byteSize,
+            const auto vb_desc = aru::graphics::BufferDesc{
+                .size                = byte_size,
                 .usage               = aru::base::Flags<aru::graphics::BufferUsageFlag>{aru::graphics::BufferUsageFlag::Vertex} | aru::graphics::BufferUsageFlag::DeviceAddress | aru::graphics::BufferUsageFlag::TransferDst,
                 .memory_usage        = aru::graphics::MemoryUsage::GpuOnly,
                 .persistently_mapped = false
             };
 
-            auto vbResult = device.createBuffer(vbDesc);
-            if (!vbResult) {
-                handle::Renderer3D{*owner}.destroy(device);
-                return std::unexpected(std::move(vbResult.error()));
+            auto vb_result = device.createBuffer(vb_desc);
+            if (!vb_result) {
+                renderer->destroy(device);
+                return std::unexpected(std::move(vb_result.error()));
             }
-            owner->gizmoVertexBuffer = *vbResult;
+            renderer->gizmo_vertex_buffer = *vb_result;
 
-            auto infoResult = device.bufferInfo(owner->gizmoVertexBuffer);
-            if (!infoResult || infoResult->device_address == 0u) {
-                handle::Renderer3D{*owner}.destroy(device);
-                if (!infoResult) {
-                    return std::unexpected(std::move(infoResult.error()));
+            auto info_result = device.bufferInfo(renderer->gizmo_vertex_buffer);
+            if (!info_result || info_result->device_address == 0u) {
+                renderer->destroy(device);
+                if (!info_result) {
+                    return std::unexpected(std::move(info_result.error()));
                 }
                 return aru::base::makeUnexpected(aru::base::ErrorCode::GraphicsFailure, "Renderer3D gizmo vertex buffer returned null device address.");
             }
-            owner->gizmoVertexBufferAddress = infoResult->device_address;
-            owner->gizmoVertexCount         = static_cast<uint32_t>(gizmoVerts.size());
+            renderer->gizmo_vertex_buffer_address = info_result->device_address;
+            renderer->gizmo_vertex_count          = static_cast<uint32_t>(gizmo_verts.size());
 
-            auto uploadResult = device.uploadBufferData(
-                owner->gizmoVertexBuffer,
+            auto upload_result = device.uploadBufferData(
+                renderer->gizmo_vertex_buffer,
                 0u,
-                std::as_bytes(std::span<const GizmoVertex>{gizmoVerts})
+                std::as_bytes(std::span<const GizmoVertex>{gizmo_verts})
             );
-            if (!uploadResult) {
-                handle::Renderer3D{*owner}.destroy(device);
-                return std::unexpected(std::move(uploadResult.error()));
+            if (!upload_result) {
+                renderer->destroy(device);
+                return std::unexpected(std::move(upload_result.error()));
             }
         }
 
         // 5. Per-frame uniform/draw buffers.
-        const uint32_t initialCapacity = std::clamp(desc.initialDrawCapacity, 1u, maxDrawCapacity);
-        owner->frameBuffers.reserve(desc.maxFramesInFlight);
-        owner->drawBuffers.reserve(desc.maxFramesInFlight);
+        const auto initial_capacity = std::clamp(desc.initial_draw_capacity, 1u, max_draw_capacity);
+        renderer->frame_buffers.reserve(desc.max_frames_in_flight);
+        renderer->draw_buffers.reserve(desc.max_frames_in_flight);
 
-        for (uint32_t slotIndex = 0u; slotIndex < desc.maxFramesInFlight; ++slotIndex) {
-            auto frameSlotResult = allocateFrameSlot(device);
-            if (!frameSlotResult) {
-                handle::Renderer3D{*owner}.destroy(device);
-                return std::unexpected(std::move(frameSlotResult.error()));
+        for (auto slot_index = uint32_t{0u}; slot_index < desc.max_frames_in_flight; ++slot_index) {
+            auto frame_slot_result = allocateFrameSlot(device);
+            if (!frame_slot_result) {
+                renderer->destroy(device);
+                return std::unexpected(std::move(frame_slot_result.error()));
             }
-            owner->frameBuffers.push_back(*frameSlotResult);
+            renderer->frame_buffers.push_back(*frame_slot_result);
 
-            auto drawSlotResult = allocateDrawSlot(device, initialCapacity);
-            if (!drawSlotResult) {
-                handle::Renderer3D{*owner}.destroy(device);
-                return std::unexpected(std::move(drawSlotResult.error()));
+            auto draw_slot_result = allocateDrawSlot(device, initial_capacity);
+            if (!draw_slot_result) {
+                renderer->destroy(device);
+                return std::unexpected(std::move(draw_slot_result.error()));
             }
-            owner->drawBuffers.push_back(*drawSlotResult);
+            renderer->draw_buffers.push_back(*draw_slot_result);
         }
 
-        owner->queuedDraws.reserve(initialCapacity);
-        owner->gpuDrawItems.reserve(initialCapacity);
-        return owner;
+        renderer->queued_draws.reserve(initial_capacity);
+        renderer->gpu_draw_items.reserve(initial_capacity);
+        return renderer;
     }
 
-    namespace handle {
-        Renderer3D::Renderer3D(aru::render3d::Renderer3D& target) noexcept
-            : renderer{target} {}
+    void Renderer3D::begin(const Camera3D& camera, const SceneLighting3D& lighting) noexcept {
+        active_camera        = camera;
+        active_lighting      = lighting;
+        last_mesh_draw_count = 0u;
+        queued_draws.clear();
+        gpu_draw_items.clear();
+        in_frame = true;
 
-        void Renderer3D::begin(const Camera3D& camera, const SceneLighting3D& lighting) noexcept {
-            renderer.activeCamera      = camera;
-            renderer.activeLighting    = lighting;
-            renderer.lastMeshDrawCount = 0u;
-            renderer.queuedDraws.clear();
-            renderer.gpuDrawItems.clear();
-            renderer.inFrame = true;
+        const auto view    = camera.viewMatrix();
+        const auto vp      = camera.projectionMatrix() * view;
+        const auto cam_pos = camera.position();
 
-            const aru::math::Mat4 view   = camera.viewMatrix();
-            const aru::math::Mat4 vp     = camera.projectionMatrix() * view;
-            const aru::math::Vec3 camPos = camera.position();
+        active_frame_data = GpuFrame3D{
+            .vp_col0                 = vp[0],
+            .vp_col1                 = vp[1],
+            .vp_col2                 = vp[2],
+            .vp_col3                 = vp[3],
+            .view_col0               = view[0],
+            .view_col1               = view[1],
+            .view_col2               = view[2],
+            .view_col3               = view[3],
+            .camera_pos_and_aspect   = {cam_pos.x, cam_pos.y, cam_pos.z, camera.aspectRatio()},
+            .light_dir_and_intensity = {lighting.light_direction.x, lighting.light_direction.y, lighting.light_direction.z, lighting.light_intensity},
+            .sky_color               = lighting.sky_color,
+            .ground_color            = lighting.ground_color
+        };
+    }
 
-            renderer.activeFrameData = GpuFrame3D{
-                .vpCol0               = vp[0],
-                .vpCol1               = vp[1],
-                .vpCol2               = vp[2],
-                .vpCol3               = vp[3],
-                .viewCol0             = view[0],
-                .viewCol1             = view[1],
-                .viewCol2             = view[2],
-                .viewCol3             = view[3],
-                .cameraPosAndAspect   = {camPos.x, camPos.y, camPos.z, camera.aspectRatio()},
-                .lightDirAndIntensity = {lighting.lightDirection.x, lighting.lightDirection.y, lighting.lightDirection.z, lighting.lightIntensity},
-                .skyColor             = lighting.skyColor,
-                .groundColor          = lighting.groundColor
-            };
+    void Renderer3D::drawMesh(const GpuMesh& mesh, const MeshDrawDesc& draw_desc) {
+        if (!in_frame || !mesh.isValid()) {
+            return;
+        }
+        if (gpu_draw_items.size() >= static_cast<size_t>(max_draw_capacity)) {
+            return;
         }
 
-        void Renderer3D::drawMesh(const GpuMesh& mesh, const MeshDrawDesc& drawDesc) {
-            if (!renderer.inFrame || !mesh.isValid()) {
-                return;
-            }
-            if (renderer.gpuDrawItems.size() >= static_cast<size_t>(maxDrawCapacity)) {
-                return;
-            }
+        auto normal_col0 = aru::math::Vec4{};
+        auto normal_col1 = aru::math::Vec4{};
+        auto normal_col2 = aru::math::Vec4{};
+        computeNormalColumns(draw_desc.model_matrix, normal_col0, normal_col1, normal_col2);
 
-            aru::math::Vec4 normalCol0{};
-            aru::math::Vec4 normalCol1{};
-            aru::math::Vec4 normalCol2{};
-            computeNormalColumns(drawDesc.modelMatrix, normalCol0, normalCol1, normalCol2);
+        const auto item_index = static_cast<uint32_t>(gpu_draw_items.size());
+        gpu_draw_items.push_back(GpuMeshDrawItem{
+            .model_col0          = draw_desc.model_matrix[0],
+            .model_col1          = draw_desc.model_matrix[1],
+            .model_col2          = draw_desc.model_matrix[2],
+            .model_col3          = draw_desc.model_matrix[3],
+            .normal_col0         = normal_col0,
+            .normal_col1         = normal_col1,
+            .normal_col2         = normal_col2,
+            .base_color          = draw_desc.base_color,
+            .rim_color_and_power = {draw_desc.rim_color.x, draw_desc.rim_color.y, draw_desc.rim_color.z, draw_desc.rim_power}
+        });
 
-            const auto itemIndex = static_cast<uint32_t>(renderer.gpuDrawItems.size());
-            renderer.gpuDrawItems.push_back(GpuMeshDrawItem{
-                .modelCol0        = drawDesc.modelMatrix[0],
-                .modelCol1        = drawDesc.modelMatrix[1],
-                .modelCol2        = drawDesc.modelMatrix[2],
-                .modelCol3        = drawDesc.modelMatrix[3],
-                .normalCol0       = normalCol0,
-                .normalCol1       = normalCol1,
-                .normalCol2       = normalCol2,
-                .baseColor        = drawDesc.baseColor,
-                .rimColorAndPower = {drawDesc.rimColor.x, drawDesc.rimColor.y, drawDesc.rimColor.z, drawDesc.rimPower}
-            });
+        queued_draws.push_back(QueuedMeshDraw{
+            .index_buffer          = mesh.index_buffer,
+            .vertex_buffer_address = mesh.vertex_buffer_address,
+            .index_count           = mesh.index_count,
+            .draw_item_index       = item_index
+        });
+    }
 
-            renderer.queuedDraws.push_back(QueuedMeshDraw{
-                .indexBuffer         = mesh.indexBuffer,
-                .vertexBufferAddress = mesh.vertexBufferAddress,
-                .indexCount          = mesh.indexCount,
-                .drawItemIndex       = itemIndex
-            });
+    void Renderer3D::end() noexcept {
+        in_frame = false;
+    }
+
+    aru::base::Result<void> Renderer3D::uploadFrameData(aru::graphics::Device& device, uint32_t frame_slot) {
+        if (frame_slot >= frame_buffers.size()) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Renderer3D frame_slot is out of range.");
+        }
+        const auto& slot = frame_buffers[frame_slot];
+        if (!slot.buffer.isValid() || !device.isBufferAlive(slot.buffer)) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Renderer3D frame buffer is not valid.");
         }
 
-        void Renderer3D::end() noexcept {
-            renderer.inFrame = false;
-        }
+        return device.writeBuffer(
+            slot.buffer,
+            0u,
+            std::as_bytes(std::span<const GpuFrame3D, 1>{&active_frame_data, 1u})
+        );
+    }
 
-        aru::base::Result<void> Renderer3D::uploadFrameData(aru::graphics::Device& device, uint32_t frameSlot) {
-            if (frameSlot >= renderer.frameBuffers.size()) {
-                return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Renderer3D frameSlot is out of range.");
-            }
-            const FrameBufferSlot& slot = renderer.frameBuffers[frameSlot];
-            if (!slot.buffer.isValid() || !device.isBufferAlive(slot.buffer)) {
-                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Renderer3D frame buffer is not valid.");
-            }
-
-            return device.writeBuffer(
-                slot.buffer,
-                0u,
-                std::as_bytes(std::span<const GpuFrame3D, 1>{&renderer.activeFrameData, 1u})
+    aru::base::Result<uint32_t> Renderer3D::flushMeshes(
+        aru::graphics::Device&              device,
+        const aru::graphics::CommandBuffer& cmd,
+        uint32_t                            frame_slot,
+        aru::graphics::Extent2D             target_extent,
+        bool                                wireframe
+    ) {
+        const auto target_pipeline = wireframe ? wireframe_mesh_pipeline : solid_mesh_pipeline;
+        if (!target_pipeline.isValid()) {
+            return aru::base::makeUnexpected(
+                wireframe ? aru::base::ErrorCode::NotSupported : aru::base::ErrorCode::InvalidHandle,
+                wireframe ? "Wireframe mesh pipeline is not supported on this device." : "Renderer3D solid mesh pipeline is not valid."
             );
         }
-
-        aru::base::Result<uint32_t> Renderer3D::flushMeshes(
-            aru::graphics::Device&              device,
-            const aru::graphics::CommandBuffer& cmd,
-            uint32_t                            frameSlot,
-            aru::graphics::Extent2D             targetExtent,
-            bool                                wireframe
-        ) {
-            const aru::graphics::PipelineHandle targetPipeline = wireframe ? renderer.wireframeMeshPipeline : renderer.solidMeshPipeline;
-            if (!targetPipeline.isValid()) {
-                return aru::base::makeUnexpected(
-                    wireframe ? aru::base::ErrorCode::NotSupported : aru::base::ErrorCode::InvalidHandle,
-                    wireframe ? "Wireframe mesh pipeline is not supported on this device." : "Renderer3D solid mesh pipeline is not valid."
-                );
-            }
-            if (!device.isPipelineAlive(targetPipeline)) {
-                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Renderer3D mesh pipeline is expired.");
-            }
-            if (frameSlot >= renderer.frameBuffers.size() || frameSlot >= renderer.drawBuffers.size()) {
-                return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Renderer3D frameSlot is out of range.");
-            }
-
-            if (renderer.queuedDraws.empty() || targetExtent.width == 0u || targetExtent.height == 0u) {
-                renderer.lastMeshDrawCount = 0u;
-                return 0u;
-            }
-
-            const auto      drawCount = static_cast<uint32_t>(renderer.gpuDrawItems.size());
-            DrawBufferSlot& drawSlot  = renderer.drawBuffers[frameSlot];
-
-            if (drawCount > drawSlot.capacityDraws) {
-                const uint32_t doubled      = (drawSlot.capacityDraws <= maxDrawCapacity / 2u) ? (drawSlot.capacityDraws * 2u) : maxDrawCapacity;
-                const uint32_t nextCapacity = std::max(doubled, drawCount);
-
-                auto grownSlot = allocateDrawSlot(device, nextCapacity);
-                if (!grownSlot) {
-                    return std::unexpected(std::move(grownSlot.error()));
-                }
-                if (drawSlot.buffer.isValid()) {
-                    static_cast<void>(device.destroyBuffer(drawSlot.buffer));
-                }
-                drawSlot = *grownSlot;
-            }
-
-            auto writeResult = device.writeBuffer(
-                drawSlot.buffer,
-                0u,
-                std::as_bytes(std::span<const GpuMeshDrawItem>{renderer.gpuDrawItems})
-            );
-            if (!writeResult) {
-                return std::unexpected(std::move(writeResult.error()));
-            }
-
-            setFullViewportAndScissor(cmd, targetExtent);
-            auto bindPipeResult = cmd.bindGraphicsPipeline(targetPipeline);
-            if (!bindPipeResult) {
-                return std::unexpected(std::move(bindPipeResult.error()));
-            }
-
-            const uint64_t              frameAddress = renderer.frameBuffers[frameSlot].deviceAddress;
-            aru::graphics::BufferHandle boundIndexBuffer{};
-            uint32_t                    issuedDraws = 0u;
-
-            for (const QueuedMeshDraw& draw : renderer.queuedDraws) {
-                if (!draw.indexBuffer.isValid() || draw.vertexBufferAddress == 0u || draw.indexCount == 0u) {
-                    continue;
-                }
-                if (draw.indexBuffer != boundIndexBuffer) {
-                    auto bindIbResult = cmd.bindIndexBuffer(draw.indexBuffer, 0u, aru::graphics::IndexType::Uint32);
-                    if (!bindIbResult) {
-                        return std::unexpected(std::move(bindIbResult.error()));
-                    }
-                    boundIndexBuffer = draw.indexBuffer;
-                }
-
-                const MeshPushConstants pc{
-                    .frameAddress    = frameAddress,
-                    .drawsAddress    = drawSlot.deviceAddress,
-                    .verticesAddress = draw.vertexBufferAddress,
-                    .drawIndex       = draw.drawItemIndex,
-                    .pad0            = 0u
-                };
-                auto pushResult = cmd.pushConstants(
-                    targetPipeline,
-                    aru::graphics::ShaderStageFlag::AllGraphics,
-                    0u,
-                    std::as_bytes(std::span<const MeshPushConstants, 1>{&pc, 1u})
-                );
-                if (!pushResult) {
-                    return std::unexpected(std::move(pushResult.error()));
-                }
-
-                cmd.drawIndexed(draw.indexCount);
-                ++issuedDraws;
-            }
-
-            renderer.lastMeshDrawCount = issuedDraws;
-            return issuedDraws;
+        if (!device.isPipelineAlive(target_pipeline)) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Renderer3D mesh pipeline is expired.");
+        }
+        if (frame_slot >= frame_buffers.size() || frame_slot >= draw_buffers.size()) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Renderer3D frame_slot is out of range.");
         }
 
-        aru::base::Result<uint32_t> Renderer3D::flushGrid(
-            const aru::graphics::CommandBuffer& cmd,
-            uint32_t                            frameSlot,
-            aru::graphics::Extent2D             targetExtent,
-            const Grid3DDesc&                   gridDesc
-        ) {
-            if (!renderer.gridPipeline.isValid()) {
-                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Renderer3D grid pipeline is not valid.");
+        if (queued_draws.empty() || target_extent.width == 0u || target_extent.height == 0u) {
+            last_mesh_draw_count = 0u;
+            return 0u;
+        }
+
+        const auto draw_count = static_cast<uint32_t>(gpu_draw_items.size());
+        auto&      draw_slot  = draw_buffers[frame_slot];
+
+        if (draw_count > draw_slot.capacity_draws) {
+            const auto doubled       = (draw_slot.capacity_draws <= max_draw_capacity / 2u) ? (draw_slot.capacity_draws * 2u) : max_draw_capacity;
+            const auto next_capacity = std::max(doubled, draw_count);
+
+            auto grown_slot = allocateDrawSlot(device, next_capacity);
+            if (!grown_slot) {
+                return std::unexpected(std::move(grown_slot.error()));
             }
-            if (frameSlot >= renderer.frameBuffers.size()) {
-                return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Renderer3D frameSlot is out of range.");
+            if (draw_slot.buffer.isValid()) {
+                static_cast<void>(device.destroyBuffer(draw_slot.buffer));
             }
-            if (targetExtent.width == 0u || targetExtent.height == 0u) {
-                return 0u;
+            draw_slot = *grown_slot;
+        }
+
+        auto write_result = device.writeBuffer(
+            draw_slot.buffer,
+            0u,
+            std::as_bytes(std::span<const GpuMeshDrawItem>{gpu_draw_items})
+        );
+        if (!write_result) {
+            return std::unexpected(std::move(write_result.error()));
+        }
+
+        setFullViewportAndScissor(cmd, target_extent);
+        auto bind_pipe_result = cmd.bindGraphicsPipeline(target_pipeline);
+        if (!bind_pipe_result) {
+            return std::unexpected(std::move(bind_pipe_result.error()));
+        }
+
+        const auto frame_address      = frame_buffers[frame_slot].device_address;
+        auto       bound_index_buffer = aru::graphics::BufferHandle{};
+        auto       issued_draws       = uint32_t{0u};
+
+        for (const auto& draw : queued_draws) {
+            if (!draw.index_buffer.isValid() || draw.vertex_buffer_address == 0u || draw.index_count == 0u) {
+                continue;
+            }
+            if (draw.index_buffer != bound_index_buffer) {
+                auto bind_ib_result = cmd.bindIndexBuffer(draw.index_buffer, 0u, aru::graphics::IndexType::Uint32);
+                if (!bind_ib_result) {
+                    return std::unexpected(std::move(bind_ib_result.error()));
+                }
+                bound_index_buffer = draw.index_buffer;
             }
 
-            setFullViewportAndScissor(cmd, targetExtent);
-            auto bindResult = cmd.bindGraphicsPipeline(renderer.gridPipeline);
-            if (!bindResult) {
-                return std::unexpected(std::move(bindResult.error()));
-            }
-
-            const GridPushConstants pc{
-                .frameAddress  = renderer.frameBuffers[frameSlot].deviceAddress,
-                .gridSpacing   = gridDesc.gridSpacing,
-                .majorInterval = gridDesc.majorInterval,
-                .fadeDistance  = gridDesc.fadeDistance,
-                .gridExtent    = gridDesc.gridExtent,
-                .axisWidth     = gridDesc.axisWidth,
-                .opacity       = gridDesc.opacity
+            const auto pc = MeshPushConstants{
+                .frame_address    = frame_address,
+                .draws_address    = draw_slot.device_address,
+                .vertices_address = draw.vertex_buffer_address,
+                .draw_index       = draw.draw_item_index,
+                .pad0             = 0u
             };
-            auto pushResult = cmd.pushConstants(
-                renderer.gridPipeline,
+            auto push_result = cmd.pushConstants(
+                target_pipeline,
                 aru::graphics::ShaderStageFlag::AllGraphics,
                 0u,
-                std::as_bytes(std::span<const GridPushConstants, 1>{&pc, 1u})
+                std::as_bytes(std::span<const MeshPushConstants, 1>{&pc, 1u})
             );
-            if (!pushResult) {
-                return std::unexpected(std::move(pushResult.error()));
+            if (!push_result) {
+                return std::unexpected(std::move(push_result.error()));
             }
 
-            cmd.draw(6u);
-            return 1u;
+            cmd.drawIndexed(draw.index_count);
+            ++issued_draws;
         }
 
-        aru::base::Result<uint32_t> Renderer3D::flushGizmo(
-            const aru::graphics::CommandBuffer& cmd,
-            uint32_t                            frameSlot,
-            aru::graphics::Extent2D             targetExtent,
-            const Gizmo3DDesc&                  gizmoDesc
-        ) {
-            if (!renderer.gizmoPipeline.isValid()) {
-                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Renderer3D gizmo pipeline is not valid.");
-            }
-            if (renderer.gizmoVertexBufferAddress == 0u || renderer.gizmoVertexCount == 0u) {
-                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Renderer3D gizmo geometry buffer is not initialized.");
-            }
-            if (frameSlot >= renderer.frameBuffers.size()) {
-                return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Renderer3D frameSlot is out of range.");
-            }
-            if (targetExtent.width == 0u || targetExtent.height == 0u || (!gizmoDesc.drawWorldGizmo && !gizmoDesc.drawCornerTriad)) {
-                return 0u;
-            }
+        last_mesh_draw_count = issued_draws;
+        return issued_draws;
+    }
 
-            setFullViewportAndScissor(cmd, targetExtent);
-            auto bindResult = cmd.bindGraphicsPipeline(renderer.gizmoPipeline);
-            if (!bindResult) {
-                return std::unexpected(std::move(bindResult.error()));
-            }
-
-            const uint64_t frameAddress = renderer.frameBuffers[frameSlot].deviceAddress;
-            uint32_t       issuedDraws  = 0u;
-
-            if (gizmoDesc.drawWorldGizmo) {
-                const float worldScale = std::max(renderer.activeCamera.safeDistance() * std::max(gizmoDesc.worldScaleFactor, 0.01f), 0.1f);
-                const GizmoPushConstants pc{
-                    .frameAddress    = frameAddress,
-                    .verticesAddress = renderer.gizmoVertexBufferAddress,
-                    .originAndScale  = {gizmoDesc.origin.x, gizmoDesc.origin.y, gizmoDesc.origin.z, worldScale},
-                    .cornerRect      = {gizmoDesc.cornerNdcX, gizmoDesc.cornerNdcY, gizmoDesc.cornerHalfSize, 0.0f},
-                    .mode            = 0u,
-                    .highlightedAxis = gizmoDesc.highlightedAxis,
-                    .pad1            = 0u,
-                    .pad2            = 0u
-                };
-                auto pushResult = cmd.pushConstants(
-                    renderer.gizmoPipeline,
-                    aru::graphics::ShaderStageFlag::Vertex,
-                    0u,
-                    std::as_bytes(std::span<const GizmoPushConstants, 1>{&pc, 1u})
-                );
-                if (!pushResult) {
-                    return std::unexpected(std::move(pushResult.error()));
-                }
-                cmd.draw(renderer.gizmoVertexCount);
-                ++issuedDraws;
-            }
-
-            if (gizmoDesc.drawCornerTriad) {
-                const GizmoPushConstants pc{
-                    .frameAddress    = frameAddress,
-                    .verticesAddress = renderer.gizmoVertexBufferAddress,
-                    .originAndScale  = {gizmoDesc.origin.x, gizmoDesc.origin.y, gizmoDesc.origin.z, 1.0f},
-                    .cornerRect      = {gizmoDesc.cornerNdcX, gizmoDesc.cornerNdcY, gizmoDesc.cornerHalfSize, 0.0f},
-                    .mode            = 1u,
-                    .highlightedAxis = 0u,
-                    .pad1            = 0u,
-                    .pad2            = 0u
-                };
-                auto pushResult = cmd.pushConstants(
-                    renderer.gizmoPipeline,
-                    aru::graphics::ShaderStageFlag::Vertex,
-                    0u,
-                    std::as_bytes(std::span<const GizmoPushConstants, 1>{&pc, 1u})
-                );
-                if (!pushResult) {
-                    return std::unexpected(std::move(pushResult.error()));
-                }
-                cmd.draw(renderer.gizmoVertexCount);
-                ++issuedDraws;
-            }
-
-            return issuedDraws;
+    aru::base::Result<uint32_t> Renderer3D::flushGrid(
+        const aru::graphics::CommandBuffer& cmd,
+        uint32_t                            frame_slot,
+        aru::graphics::Extent2D             target_extent,
+        const Grid3DDesc&                   grid_desc
+    ) {
+        if (!grid_pipeline.isValid()) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Renderer3D grid pipeline is not valid.");
+        }
+        if (frame_slot >= frame_buffers.size()) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Renderer3D frame_slot is out of range.");
+        }
+        if (target_extent.width == 0u || target_extent.height == 0u) {
+            return 0u;
         }
 
-        aru::base::Result<void> Renderer3D::reloadPipelines(
-            aru::graphics::Device&                  device,
-            const Renderer3DReloadDesc&             desc,
-            const aru::graphics::TimelineSemaphore& retireTimeline,
-            uint64_t                                retireValue
-        ) {
-            if (!retireTimeline.isValid()) {
-                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Renderer3D reload requires a valid retireTimeline.");
-            }
-            if (renderer.colorFormat == aru::graphics::Format::Unknown || !aru::graphics::isDepthFormat(renderer.depthFormat)) {
-                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Renderer3D color/depth format is not initialized.");
-            }
+        setFullViewportAndScissor(cmd, target_extent);
+        auto bind_result = cmd.bindGraphicsPipeline(grid_pipeline);
+        if (!bind_result) {
+            return std::unexpected(std::move(bind_result.error()));
+        }
 
-            const bool reloadMesh  = !desc.meshSpirvWords.empty();
-            const bool reloadGrid  = !desc.gridSpirvWords.empty();
-            const bool reloadGizmo = !desc.gizmoSpirvWords.empty();
-            if (!reloadMesh && !reloadGrid && !reloadGizmo) {
-                return {};
-            }
+        const auto pc = GridPushConstants{
+            .frame_address  = frame_buffers[frame_slot].device_address,
+            .grid_spacing   = grid_desc.grid_spacing,
+            .major_interval = grid_desc.major_interval,
+            .fade_distance  = grid_desc.fade_distance,
+            .grid_extent    = grid_desc.grid_extent,
+            .axis_width     = grid_desc.axis_width,
+            .opacity        = grid_desc.opacity
+        };
+        auto push_result = cmd.pushConstants(
+            grid_pipeline,
+            aru::graphics::ShaderStageFlag::AllGraphics,
+            0u,
+            std::as_bytes(std::span<const GridPushConstants, 1>{&pc, 1u})
+        );
+        if (!push_result) {
+            return std::unexpected(std::move(push_result.error()));
+        }
 
-            MeshPipelinesResult           newMesh{};
-            aru::graphics::PipelineHandle newGrid{};
-            aru::graphics::PipelineHandle newGizmo{};
+        cmd.draw(6u);
+        return 1u;
+    }
 
-            auto destroyNewPipelines = [&]() noexcept {
-                if (newGizmo.isValid()) {
-                    static_cast<void>(device.destroyPipeline(newGizmo));
-                    newGizmo = {};
-                }
-                if (newGrid.isValid()) {
-                    static_cast<void>(device.destroyPipeline(newGrid));
-                    newGrid = {};
-                }
-                if (newMesh.wireframe.isValid()) {
-                    static_cast<void>(device.destroyPipeline(newMesh.wireframe));
-                    newMesh.wireframe = {};
-                }
-                if (newMesh.solid.isValid()) {
-                    static_cast<void>(device.destroyPipeline(newMesh.solid));
-                    newMesh.solid = {};
-                }
+    aru::base::Result<uint32_t> Renderer3D::flushGizmo(
+        const aru::graphics::CommandBuffer& cmd,
+        uint32_t                            frame_slot,
+        aru::graphics::Extent2D             target_extent,
+        const Gizmo3DDesc&                  gizmo_desc
+    ) {
+        if (!gizmo_pipeline.isValid()) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Renderer3D gizmo pipeline is not valid.");
+        }
+        if (gizmo_vertex_buffer_address == 0u || gizmo_vertex_count == 0u) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Renderer3D gizmo geometry buffer is not initialized.");
+        }
+        if (frame_slot >= frame_buffers.size()) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Renderer3D frame_slot is out of range.");
+        }
+        if (target_extent.width == 0u || target_extent.height == 0u || (!gizmo_desc.draw_world_gizmo && !gizmo_desc.draw_corner_triad)) {
+            return 0u;
+        }
+
+        setFullViewportAndScissor(cmd, target_extent);
+        auto bind_result = cmd.bindGraphicsPipeline(gizmo_pipeline);
+        if (!bind_result) {
+            return std::unexpected(std::move(bind_result.error()));
+        }
+
+        const auto frame_address = frame_buffers[frame_slot].device_address;
+        auto       issued_draws  = uint32_t{0u};
+
+        if (gizmo_desc.draw_world_gizmo) {
+            const auto world_scale = std::max(active_camera.safeDistance() * std::max(gizmo_desc.world_scale_factor, 0.01f), 0.1f);
+            const auto pc          = GizmoPushConstants{
+                .frame_address    = frame_address,
+                .vertices_address = gizmo_vertex_buffer_address,
+                .origin_and_scale = {gizmo_desc.origin.x, gizmo_desc.origin.y, gizmo_desc.origin.z, world_scale},
+                .corner_rect      = {gizmo_desc.corner_ndc_x, gizmo_desc.corner_ndc_y, gizmo_desc.corner_half_size, 0.0f},
+                .mode             = 0u,
+                .highlighted_axis = gizmo_desc.highlighted_axis,
+                .pad1             = 0u,
+                .pad2             = 0u
             };
+            auto push_result = cmd.pushConstants(
+                gizmo_pipeline,
+                aru::graphics::ShaderStageFlag::Vertex,
+                0u,
+                std::as_bytes(std::span<const GizmoPushConstants, 1>{&pc, 1u})
+            );
+            if (!push_result) {
+                return std::unexpected(std::move(push_result.error()));
+            }
+            cmd.draw(gizmo_vertex_count);
+            ++issued_draws;
+        }
 
-            if (reloadMesh) {
-                auto meshResult = createMeshPipelines(device, renderer.colorFormat, renderer.depthFormat, desc.meshSpirvWords);
-                if (!meshResult) {
-                    destroyNewPipelines();
-                    return std::unexpected(std::move(meshResult.error()));
-                }
-                newMesh = *meshResult;
+        if (gizmo_desc.draw_corner_triad) {
+            const auto pc = GizmoPushConstants{
+                .frame_address    = frame_address,
+                .vertices_address = gizmo_vertex_buffer_address,
+                .origin_and_scale = {gizmo_desc.origin.x, gizmo_desc.origin.y, gizmo_desc.origin.z, 1.0f},
+                .corner_rect      = {gizmo_desc.corner_ndc_x, gizmo_desc.corner_ndc_y, gizmo_desc.corner_half_size, 0.0f},
+                .mode             = 1u,
+                .highlighted_axis = 0u,
+                .pad1             = 0u,
+                .pad2             = 0u
+            };
+            auto push_result = cmd.pushConstants(
+                gizmo_pipeline,
+                aru::graphics::ShaderStageFlag::Vertex,
+                0u,
+                std::as_bytes(std::span<const GizmoPushConstants, 1>{&pc, 1u})
+            );
+            if (!push_result) {
+                return std::unexpected(std::move(push_result.error()));
             }
+            cmd.draw(gizmo_vertex_count);
+            ++issued_draws;
+        }
 
-            if (reloadGrid) {
-                auto gridResult = createGridPipeline(device, renderer.colorFormat, renderer.depthFormat, desc.gridSpirvWords);
-                if (!gridResult) {
-                    destroyNewPipelines();
-                    return std::unexpected(std::move(gridResult.error()));
-                }
-                newGrid = *gridResult;
-            }
+        return issued_draws;
+    }
 
-            if (reloadGizmo) {
-                auto gizmoResult = createGizmoPipeline(device, renderer.colorFormat, renderer.depthFormat, desc.gizmoSpirvWords);
-                if (!gizmoResult) {
-                    destroyNewPipelines();
-                    return std::unexpected(std::move(gizmoResult.error()));
-                }
-                newGizmo = *gizmoResult;
-            }
+    aru::base::Result<void> Renderer3D::reloadPipelines(
+        aru::graphics::Device&                  device,
+        const Renderer3DReloadDesc&             desc,
+        const aru::graphics::TimelineSemaphore& retire_timeline,
+        uint64_t                                retire_value
+    ) {
+        if (!retire_timeline.isValid()) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Renderer3D reload requires a valid retire_timeline.");
+        }
+        if (color_format == aru::graphics::Format::Unknown || !aru::graphics::isDepthFormat(depth_format)) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Renderer3D color/depth format is not initialized.");
+        }
 
-            std::array<aru::graphics::PipelineHandle, 4> toRetire{};
-            size_t                                       retireCount = 0u;
-            if (reloadMesh) {
-                if (renderer.solidMeshPipeline.isValid()) {
-                    toRetire[retireCount++] = renderer.solidMeshPipeline;
-                }
-                if (renderer.wireframeMeshPipeline.isValid()) {
-                    toRetire[retireCount++] = renderer.wireframeMeshPipeline;
-                }
-            }
-            if (reloadGrid && renderer.gridPipeline.isValid()) {
-                toRetire[retireCount++] = renderer.gridPipeline;
-            }
-            if (reloadGizmo && renderer.gizmoPipeline.isValid()) {
-                toRetire[retireCount++] = renderer.gizmoPipeline;
-            }
-
-            for (size_t i = 0u; i < retireCount; ++i) {
-                if (!device.isPipelineAlive(toRetire[i])) {
-                    destroyNewPipelines();
-                    return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Existing Renderer3D pipeline handle is invalid or expired.");
-                }
-            }
-
-            for (size_t i = 0u; i < retireCount; ++i) {
-                auto deferResult = device.deferDestroyPipeline(toRetire[i], retireTimeline, retireValue);
-                if (!deferResult) {
-                    destroyNewPipelines();
-                    return std::unexpected(std::move(deferResult.error()));
-                }
-            }
-
-            if (reloadMesh) {
-                renderer.solidMeshPipeline     = newMesh.solid;
-                renderer.wireframeMeshPipeline = newMesh.wireframe;
-            }
-            if (reloadGrid) {
-                renderer.gridPipeline = newGrid;
-            }
-            if (reloadGizmo) {
-                renderer.gizmoPipeline = newGizmo;
-            }
-
+        const auto reload_mesh  = !desc.mesh_spirv_words.empty();
+        const auto reload_grid  = !desc.grid_spirv_words.empty();
+        const auto reload_gizmo = !desc.gizmo_spirv_words.empty();
+        if (!reload_mesh && !reload_grid && !reload_gizmo) {
             return {};
         }
 
-        bool Renderer3D::isWireframeSupported() const noexcept {
-            return renderer.wireframeMeshPipeline.isValid();
+        auto new_mesh  = MeshPipelinesResult{};
+        auto new_grid  = aru::graphics::PipelineHandle{};
+        auto new_gizmo = aru::graphics::PipelineHandle{};
+
+        const auto destroy_new_pipelines = [&]() noexcept {
+            if (new_gizmo.isValid()) {
+                static_cast<void>(device.destroyPipeline(new_gizmo));
+                new_gizmo = {};
+            }
+            if (new_grid.isValid()) {
+                static_cast<void>(device.destroyPipeline(new_grid));
+                new_grid = {};
+            }
+            if (new_mesh.wireframe.isValid()) {
+                static_cast<void>(device.destroyPipeline(new_mesh.wireframe));
+                new_mesh.wireframe = {};
+            }
+            if (new_mesh.solid.isValid()) {
+                static_cast<void>(device.destroyPipeline(new_mesh.solid));
+                new_mesh.solid = {};
+            }
+        };
+
+        if (reload_mesh) {
+            auto mesh_result = createMeshPipelines(device, color_format, depth_format, desc.mesh_spirv_words);
+            if (!mesh_result) {
+                destroy_new_pipelines();
+                return std::unexpected(std::move(mesh_result.error()));
+            }
+            new_mesh = *mesh_result;
         }
 
-        uint32_t Renderer3D::queuedMeshCount() const noexcept {
-            return static_cast<uint32_t>(renderer.queuedDraws.size());
+        if (reload_grid) {
+            auto grid_result = createGridPipeline(device, color_format, depth_format, desc.grid_spirv_words);
+            if (!grid_result) {
+                destroy_new_pipelines();
+                return std::unexpected(std::move(grid_result.error()));
+            }
+            new_grid = *grid_result;
         }
 
-        uint32_t Renderer3D::lastMeshDrawCalls() const noexcept {
-            return renderer.lastMeshDrawCount;
+        if (reload_gizmo) {
+            auto gizmo_result = createGizmoPipeline(device, color_format, depth_format, desc.gizmo_spirv_words);
+            if (!gizmo_result) {
+                destroy_new_pipelines();
+                return std::unexpected(std::move(gizmo_result.error()));
+            }
+            new_gizmo = *gizmo_result;
         }
 
-        void Renderer3D::destroy(aru::graphics::Device& device) noexcept {
-            for (DrawBufferSlot& slot : renderer.drawBuffers) {
-                if (slot.buffer.isValid()) {
-                    static_cast<void>(device.destroyBuffer(slot.buffer));
-                }
+        auto to_retire    = std::array<aru::graphics::PipelineHandle, 4>{};
+        auto retire_count = size_t{0u};
+        if (reload_mesh) {
+            if (solid_mesh_pipeline.isValid()) {
+                to_retire[retire_count++] = solid_mesh_pipeline;
             }
-            renderer.drawBuffers.clear();
-
-            for (FrameBufferSlot& slot : renderer.frameBuffers) {
-                if (slot.buffer.isValid()) {
-                    static_cast<void>(device.destroyBuffer(slot.buffer));
-                }
+            if (wireframe_mesh_pipeline.isValid()) {
+                to_retire[retire_count++] = wireframe_mesh_pipeline;
             }
-            renderer.frameBuffers.clear();
-
-            if (renderer.gizmoVertexBuffer.isValid()) {
-                static_cast<void>(device.destroyBuffer(renderer.gizmoVertexBuffer));
-                renderer.gizmoVertexBuffer = {};
-            }
-            renderer.gizmoVertexBufferAddress = 0u;
-            renderer.gizmoVertexCount         = 0u;
-
-            if (renderer.gizmoPipeline.isValid()) {
-                static_cast<void>(device.destroyPipeline(renderer.gizmoPipeline));
-                renderer.gizmoPipeline = {};
-            }
-            if (renderer.gridPipeline.isValid()) {
-                static_cast<void>(device.destroyPipeline(renderer.gridPipeline));
-                renderer.gridPipeline = {};
-            }
-            if (renderer.wireframeMeshPipeline.isValid()) {
-                static_cast<void>(device.destroyPipeline(renderer.wireframeMeshPipeline));
-                renderer.wireframeMeshPipeline = {};
-            }
-            if (renderer.solidMeshPipeline.isValid()) {
-                static_cast<void>(device.destroyPipeline(renderer.solidMeshPipeline));
-                renderer.solidMeshPipeline = {};
-            }
-
-            renderer.queuedDraws.clear();
-            renderer.gpuDrawItems.clear();
-            renderer.lastMeshDrawCount = 0u;
-            renderer.inFrame           = false;
         }
+        if (reload_grid && grid_pipeline.isValid()) {
+            to_retire[retire_count++] = grid_pipeline;
+        }
+        if (reload_gizmo && gizmo_pipeline.isValid()) {
+            to_retire[retire_count++] = gizmo_pipeline;
+        }
+
+        for (auto i = size_t{0u}; i < retire_count; ++i) {
+            if (!device.isPipelineAlive(to_retire[i])) {
+                destroy_new_pipelines();
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Existing Renderer3D pipeline handle is invalid or expired.");
+            }
+        }
+
+        for (auto i = size_t{0u}; i < retire_count; ++i) {
+            auto defer_result = device.deferDestroyPipeline(to_retire[i], retire_timeline, retire_value);
+            if (!defer_result) {
+                destroy_new_pipelines();
+                return std::unexpected(std::move(defer_result.error()));
+            }
+        }
+
+        if (reload_mesh) {
+            solid_mesh_pipeline     = new_mesh.solid;
+            wireframe_mesh_pipeline = new_mesh.wireframe;
+        }
+        if (reload_grid) {
+            grid_pipeline = new_grid;
+        }
+        if (reload_gizmo) {
+            gizmo_pipeline = new_gizmo;
+        }
+
+        return {};
+    }
+
+    bool Renderer3D::isWireframeSupported() const noexcept {
+        return wireframe_mesh_pipeline.isValid();
+    }
+
+    uint32_t Renderer3D::queuedMeshCount() const noexcept {
+        return static_cast<uint32_t>(queued_draws.size());
+    }
+
+    uint32_t Renderer3D::lastMeshDrawCalls() const noexcept {
+        return last_mesh_draw_count;
+    }
+
+    void Renderer3D::destroy(aru::graphics::Device& device) noexcept {
+        for (auto& slot : draw_buffers) {
+            if (slot.buffer.isValid()) {
+                static_cast<void>(device.destroyBuffer(slot.buffer));
+            }
+        }
+        draw_buffers.clear();
+
+        for (auto& slot : frame_buffers) {
+            if (slot.buffer.isValid()) {
+                static_cast<void>(device.destroyBuffer(slot.buffer));
+            }
+        }
+        frame_buffers.clear();
+
+        if (gizmo_vertex_buffer.isValid()) {
+            static_cast<void>(device.destroyBuffer(gizmo_vertex_buffer));
+            gizmo_vertex_buffer = {};
+        }
+        gizmo_vertex_buffer_address = 0u;
+        gizmo_vertex_count          = 0u;
+
+        if (gizmo_pipeline.isValid()) {
+            static_cast<void>(device.destroyPipeline(gizmo_pipeline));
+            gizmo_pipeline = {};
+        }
+        if (grid_pipeline.isValid()) {
+            static_cast<void>(device.destroyPipeline(grid_pipeline));
+            grid_pipeline = {};
+        }
+        if (wireframe_mesh_pipeline.isValid()) {
+            static_cast<void>(device.destroyPipeline(wireframe_mesh_pipeline));
+            wireframe_mesh_pipeline = {};
+        }
+        if (solid_mesh_pipeline.isValid()) {
+            static_cast<void>(device.destroyPipeline(solid_mesh_pipeline));
+            solid_mesh_pipeline = {};
+        }
+
+        queued_draws.clear();
+        gpu_draw_items.clear();
+        last_mesh_draw_count = 0u;
+        in_frame             = false;
     }
 }

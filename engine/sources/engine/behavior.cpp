@@ -21,26 +21,26 @@ namespace {
 
     [[nodiscard]] bool wouldCreateCycle(
         std::span<const aru::engine::BehaviorEdge> edges,
-        uint32_t                                   fromNodeId,
-        uint32_t                                   toNodeId
+        uint32_t                                   from_node_id,
+        uint32_t                                   to_node_id
     ) {
-        std::vector<uint32_t> queue{};
-        std::vector<uint32_t> visited{};
-        queue.push_back(toNodeId);
-        visited.push_back(toNodeId);
+        auto queue   = std::vector<uint32_t>{};
+        auto visited = std::vector<uint32_t>{};
+        queue.push_back(to_node_id);
+        visited.push_back(to_node_id);
 
-        for (size_t head = 0u; head < queue.size(); ++head) {
-            const uint32_t current = queue[head];
-            for (const aru::engine::BehaviorEdge& edge : edges) {
-                if (edge.fromNodeId != current) {
+        for (auto head = size_t{0u}; head < queue.size(); ++head) {
+            const auto current = queue[head];
+            for (const auto& edge : edges) {
+                if (edge.from_node_id != current) {
                     continue;
                 }
-                if (edge.toNodeId == fromNodeId) {
+                if (edge.to_node_id == from_node_id) {
                     return true;
                 }
-                if (!containsNodeId(visited, edge.toNodeId)) {
-                    visited.push_back(edge.toNodeId);
-                    queue.push_back(edge.toNodeId);
+                if (!containsNodeId(visited, edge.to_node_id)) {
+                    visited.push_back(edge.to_node_id);
+                    queue.push_back(edge.to_node_id);
                 }
             }
         }
@@ -50,73 +50,73 @@ namespace {
     [[nodiscard]] bool executeBehaviorAction(
         aru::engine::Scene&              scene,
         const aru::engine::BehaviorNode& action,
-        float                            fixedDeltaSeconds,
-        float                            elapsedSeconds
+        float                            fixed_delta_seconds,
+        float                            elapsed_seconds
     ) noexcept {
-        const aru::engine::EntityId target = scene.findEntityByUid(action.targetEntityUid);
+        const auto target = scene.findEntityByUid(action.target_entity_uid);
         if (!target.isValid()) {
             return false;
         }
 
         switch (action.kind) {
             case aru::engine::BehaviorNodeKind::RotateEntity: {
-                aru::engine::TransformComponent* tr = scene.transforms().get(target);
+                auto* tr = scene.transforms().get(target);
                 if (tr == nullptr) {
                     return false;
                 }
-                tr->rotationEuler += action.vecParam * (action.scalarA * fixedDeltaSeconds);
+                tr->rotation_euler += action.vec_param * (action.scalar_a * fixed_delta_seconds);
                 return true;
             }
             case aru::engine::BehaviorNodeKind::MoveEntity: {
-                aru::engine::TransformComponent* tr = scene.transforms().get(target);
+                auto* tr = scene.transforms().get(target);
                 if (tr == nullptr) {
                     return false;
                 }
-                tr->position += action.vecParam * (action.scalarA * fixedDeltaSeconds);
+                tr->position += action.vec_param * (action.scalar_a * fixed_delta_seconds);
                 return true;
             }
             case aru::engine::BehaviorNodeKind::OrbitAround: {
-                aru::engine::TransformComponent* tr = scene.transforms().get(target);
+                auto* tr = scene.transforms().get(target);
                 if (tr == nullptr) {
                     return false;
                 }
-                const float angle  = elapsedSeconds * action.scalarB;
-                const float radius = action.scalarA;
-                tr->position       = {
-                    action.vecParam.x + std::cos(angle) * radius,
-                    action.vecParam.y + 0.35f * std::sin(elapsedSeconds * 1.6f),
-                    action.vecParam.z + std::sin(angle) * radius
+                const auto angle  = elapsed_seconds * action.scalar_b;
+                const auto radius = action.scalar_a;
+                tr->position      = {
+                    action.vec_param.x + std::cos(angle) * radius,
+                    action.vec_param.y + 0.35f * std::sin(elapsed_seconds * 1.6f),
+                    action.vec_param.z + std::sin(angle) * radius
                 };
                 return true;
             }
             case aru::engine::BehaviorNodeKind::PulseScale: {
-                aru::engine::TransformComponent* tr = scene.transforms().get(target);
+                auto* tr = scene.transforms().get(target);
                 if (tr == nullptr) {
                     return false;
                 }
-                const float s = std::max(0.1f, action.scalarA + action.scalarB * std::sin(elapsedSeconds * 4.0f));
-                tr->scale     = {s, s, s};
+                const auto s = std::max(0.1f, action.scalar_a + action.scalar_b * std::sin(elapsed_seconds * 4.0f));
+                tr->scale    = {s, s, s};
                 return true;
             }
             case aru::engine::BehaviorNodeKind::SetColor: {
-                bool applied = false;
-                if (aru::engine::MeshRendererComponent* mesh = scene.meshRenderers().get(target)) {
-                    mesh->color = action.colorParam;
+                auto applied = false;
+                if (auto* mesh = scene.meshRenderers().get(target)) {
+                    mesh->color = action.color_param;
                     applied     = true;
                 }
-                if (aru::engine::SpriteRendererComponent* sprite = scene.spriteRenderers().get(target)) {
-                    sprite->color = action.colorParam;
+                if (auto* sprite = scene.spriteRenderers().get(target)) {
+                    sprite->color = action.color_param;
                     applied       = true;
                 }
                 return applied;
             }
             case aru::engine::BehaviorNodeKind::ToggleVisible: {
-                bool applied = false;
-                if (aru::engine::MeshRendererComponent* mesh = scene.meshRenderers().get(target)) {
+                auto applied = false;
+                if (auto* mesh = scene.meshRenderers().get(target)) {
                     mesh->visible = !mesh->visible;
                     applied       = true;
                 }
-                if (aru::engine::SpriteRendererComponent* sprite = scene.spriteRenderers().get(target)) {
+                if (auto* sprite = scene.spriteRenderers().get(target)) {
                     sprite->visible = !sprite->visible;
                     applied         = true;
                 }
@@ -135,55 +135,55 @@ namespace {
 namespace aru::engine {
     void BehaviorInputState::setKeyDown(aru::windowing::KeyCode key, bool down) noexcept {
         const auto idx = static_cast<size_t>(key);
-        if (idx < keysDown.size()) {
-            keysDown[idx] = down;
+        if (idx < keys_down.size()) {
+            keys_down[idx] = down;
         }
     }
 
     void BehaviorInputState::setKeyPressed(aru::windowing::KeyCode key, bool pressed) noexcept {
         const auto idx = static_cast<size_t>(key);
-        if (idx < keysPressed.size()) {
-            keysPressed[idx] = pressed;
+        if (idx < keys_pressed.size()) {
+            keys_pressed[idx] = pressed;
         }
     }
 
     bool BehaviorInputState::isKeyDown(aru::windowing::KeyCode key) const noexcept {
         const auto idx = static_cast<size_t>(key);
-        return (idx < keysDown.size()) ? keysDown[idx] : false;
+        return (idx < keys_down.size()) ? keys_down[idx] : false;
     }
 
     bool BehaviorInputState::isKeyPressed(aru::windowing::KeyCode key) const noexcept {
         const auto idx = static_cast<size_t>(key);
-        return (idx < keysPressed.size()) ? keysPressed[idx] : false;
+        return (idx < keys_pressed.size()) ? keys_pressed[idx] : false;
     }
 
     void BehaviorInputState::clear() noexcept {
-        keysDown.fill(false);
-        keysPressed.fill(false);
+        keys_down.fill(false);
+        keys_pressed.fill(false);
     }
 
     void BehaviorInputState::latchFromInputState(const aru::windowing::InputState& input) noexcept {
-        constexpr size_t count = static_cast<size_t>(aru::windowing::KeyCode::Count);
-        for (size_t i = 0u; i < count; ++i) {
+        constexpr auto count = static_cast<size_t>(aru::windowing::KeyCode::Count);
+        for (auto i = size_t{0u}; i < count; ++i) {
             const auto key = static_cast<aru::windowing::KeyCode>(i);
-            keysDown[i]    = input.isKeyDown(key);
+            keys_down[i]   = input.isKeyDown(key);
             if (input.isKeyPressed(key)) {
-                keysPressed[i] = true;
+                keys_pressed[i] = true;
             }
         }
     }
 
     void BehaviorInputState::clearPressed() noexcept {
-        keysPressed.fill(false);
+        keys_pressed.fill(false);
     }
 
     BehaviorInputState BehaviorInputState::fromInputState(const aru::windowing::InputState& input) noexcept {
-        BehaviorInputState state{};
-        constexpr size_t   count = static_cast<size_t>(aru::windowing::KeyCode::Count);
-        for (size_t i = 0u; i < count; ++i) {
-            const auto key       = static_cast<aru::windowing::KeyCode>(i);
-            state.keysDown[i]    = input.isKeyDown(key);
-            state.keysPressed[i] = input.isKeyPressed(key);
+        auto           state = BehaviorInputState{};
+        constexpr auto count = static_cast<size_t>(aru::windowing::KeyCode::Count);
+        for (auto i = size_t{0u}; i < count; ++i) {
+            const auto key        = static_cast<aru::windowing::KeyCode>(i);
+            state.keys_down[i]    = input.isKeyDown(key);
+            state.keys_pressed[i] = input.isKeyPressed(key);
         }
         return state;
     }
@@ -193,83 +193,83 @@ namespace aru::engine {
     }
 
     uint32_t BehaviorGraph::addNodeWithId(uint32_t id, BehaviorNode node) {
-        uint32_t assignedId = id;
-        if (assignedId == 0u || findNode(assignedId) != nullptr) {
+        auto assigned_id = id;
+        if (assigned_id == 0u || findNode(assigned_id) != nullptr) {
             do {
-                assignedId = nextNodeId;
-                if (nextNodeId < std::numeric_limits<uint32_t>::max()) {
-                    ++nextNodeId;
+                assigned_id = next_node_id;
+                if (next_node_id < std::numeric_limits<uint32_t>::max()) {
+                    ++next_node_id;
                 }
                 else {
-                    nextNodeId = 1u;
+                    next_node_id = 1u;
                 }
-            } while (assignedId == 0u || findNode(assignedId) != nullptr);
+            } while (assigned_id == 0u || findNode(assigned_id) != nullptr);
         }
-        else if (assignedId >= nextNodeId && assignedId < std::numeric_limits<uint32_t>::max()) {
-            nextNodeId = assignedId + 1u;
+        else if (assigned_id >= next_node_id && assigned_id < std::numeric_limits<uint32_t>::max()) {
+            next_node_id = assigned_id + 1u;
         }
 
-        node.id = assignedId;
-        nodeList.push_back(node);
-        return assignedId;
+        node.id = assigned_id;
+        node_list.push_back(node);
+        return assigned_id;
     }
 
-    bool BehaviorGraph::removeNode(uint32_t nodeId) noexcept {
-        const auto nodeIt = std::find_if(nodeList.begin(), nodeList.end(), [nodeId](const BehaviorNode& node) noexcept {
-            return node.id == nodeId;
+    bool BehaviorGraph::removeNode(uint32_t node_id) noexcept {
+        const auto node_it = std::find_if(node_list.begin(), node_list.end(), [node_id](const BehaviorNode& node) noexcept {
+            return node.id == node_id;
         });
-        if (nodeIt == nodeList.end()) {
+        if (node_it == node_list.end()) {
             return false;
         }
 
-        nodeList.erase(nodeIt);
-        const auto edgeRemoveIt = std::remove_if(edgeList.begin(), edgeList.end(), [nodeId](const BehaviorEdge& edge) noexcept {
-            return edge.fromNodeId == nodeId || edge.toNodeId == nodeId;
+        node_list.erase(node_it);
+        const auto edge_remove_it = std::remove_if(edge_list.begin(), edge_list.end(), [node_id](const BehaviorEdge& edge) noexcept {
+            return edge.from_node_id == node_id || edge.to_node_id == node_id;
         });
-        edgeList.erase(edgeRemoveIt, edgeList.end());
+        edge_list.erase(edge_remove_it, edge_list.end());
         return true;
     }
 
-    bool BehaviorGraph::connect(uint32_t fromNodeId, uint32_t toNodeId) {
-        if (fromNodeId == 0u || toNodeId == 0u || fromNodeId == toNodeId) {
+    bool BehaviorGraph::connect(uint32_t from_node_id, uint32_t to_node_id) {
+        if (from_node_id == 0u || to_node_id == 0u || from_node_id == to_node_id) {
             return false;
         }
-        if (findNode(fromNodeId) == nullptr || findNode(toNodeId) == nullptr) {
+        if (findNode(from_node_id) == nullptr || findNode(to_node_id) == nullptr) {
             return false;
         }
-        const BehaviorEdge newEdge{.fromNodeId = fromNodeId, .toNodeId = toNodeId};
-        if (std::find(edgeList.begin(), edgeList.end(), newEdge) != edgeList.end()) {
+        const auto new_edge = BehaviorEdge{.from_node_id = from_node_id, .to_node_id = to_node_id};
+        if (std::find(edge_list.begin(), edge_list.end(), new_edge) != edge_list.end()) {
             return false;
         }
-        if (wouldCreateCycle(edgeList, fromNodeId, toNodeId)) {
+        if (wouldCreateCycle(edge_list, from_node_id, to_node_id)) {
             return false;
         }
-        edgeList.push_back(newEdge);
+        edge_list.push_back(new_edge);
         return true;
     }
 
-    bool BehaviorGraph::disconnect(uint32_t fromNodeId, uint32_t toNodeId) noexcept {
-        const BehaviorEdge target{.fromNodeId = fromNodeId, .toNodeId = toNodeId};
-        const auto         it = std::find(edgeList.begin(), edgeList.end(), target);
-        if (it == edgeList.end()) {
+    bool BehaviorGraph::disconnect(uint32_t from_node_id, uint32_t to_node_id) noexcept {
+        const auto target = BehaviorEdge{.from_node_id = from_node_id, .to_node_id = to_node_id};
+        const auto it     = std::find(edge_list.begin(), edge_list.end(), target);
+        if (it == edge_list.end()) {
             return false;
         }
-        edgeList.erase(it);
+        edge_list.erase(it);
         return true;
     }
 
-    BehaviorNode* BehaviorGraph::findNode(uint32_t nodeId) noexcept {
-        for (BehaviorNode& node : nodeList) {
-            if (node.id == nodeId) {
+    BehaviorNode* BehaviorGraph::findNode(uint32_t node_id) noexcept {
+        for (auto& node : node_list) {
+            if (node.id == node_id) {
                 return &node;
             }
         }
         return nullptr;
     }
 
-    const BehaviorNode* BehaviorGraph::findNode(uint32_t nodeId) const noexcept {
-        for (const BehaviorNode& node : nodeList) {
-            if (node.id == nodeId) {
+    const BehaviorNode* BehaviorGraph::findNode(uint32_t node_id) const noexcept {
+        for (const auto& node : node_list) {
+            if (node.id == node_id) {
                 return &node;
             }
         }
@@ -277,64 +277,64 @@ namespace aru::engine {
     }
 
     std::span<const BehaviorNode> BehaviorGraph::nodes() const noexcept {
-        return nodeList;
+        return node_list;
     }
 
     std::span<const BehaviorEdge> BehaviorGraph::edges() const noexcept {
-        return edgeList;
+        return edge_list;
     }
 
     size_t BehaviorGraph::nodeCount() const noexcept {
-        return nodeList.size();
+        return node_list.size();
     }
 
     size_t BehaviorGraph::edgeCount() const noexcept {
-        return edgeList.size();
+        return edge_list.size();
     }
 
     void BehaviorGraph::clear() noexcept {
-        nodeList.clear();
-        edgeList.clear();
-        nextNodeId = 1u;
+        node_list.clear();
+        edge_list.clear();
+        next_node_id = 1u;
     }
 
     void BehaviorGraph::swap(BehaviorGraph& other) noexcept {
-        nodeList.swap(other.nodeList);
-        edgeList.swap(other.edgeList);
-        std::swap(nextNodeId, other.nextNodeId);
+        node_list.swap(other.node_list);
+        edge_list.swap(other.edge_list);
+        std::swap(next_node_id, other.next_node_id);
     }
 
     uint32_t evaluateBehaviorStep(
         Scene&                    scene,
         const BehaviorInputState& input,
-        float                     fixedDeltaSeconds,
-        float                     elapsedSeconds,
-        bool                      justEnteredPlay
+        float                     fixed_delta_seconds,
+        float                     elapsed_seconds,
+        bool                      just_entered_play
     ) noexcept {
-        const float safeDt      = std::isfinite(fixedDeltaSeconds) ? fixedDeltaSeconds : 0.0f;
-        const float safeElapsed = std::isfinite(elapsedSeconds) ? elapsedSeconds : 0.0f;
+        const auto safe_dt      = std::isfinite(fixed_delta_seconds) ? fixed_delta_seconds : 0.0f;
+        const auto safe_elapsed = std::isfinite(elapsed_seconds) ? elapsed_seconds : 0.0f;
 
-        const BehaviorGraph&          graph = scene.behaviorGraph();
-        std::span<const BehaviorNode> nodes = graph.nodes();
-        std::span<const BehaviorEdge> edges = graph.edges();
+        const auto& graph = scene.behaviorGraph();
+        const auto  nodes = graph.nodes();
+        const auto  edges = graph.edges();
 
         if (nodes.empty() || edges.empty()) {
             return 0u;
         }
 
-        uint32_t              executedCount = 0u;
-        std::vector<uint32_t> queue{};
-        std::vector<uint32_t> visited{};
+        auto executed_count = uint32_t{0u};
+        auto queue          = std::vector<uint32_t>{};
+        auto visited        = std::vector<uint32_t>{};
 
-        for (const BehaviorNode& trigger : nodes) {
+        for (const auto& trigger : nodes) {
             if (!trigger.enabled || !isBehaviorTrigger(trigger.kind)) {
                 continue;
             }
 
-            bool fired = false;
+            auto fired = false;
             switch (trigger.kind) {
                 case BehaviorNodeKind::OnPlay:
-                    fired = justEnteredPlay;
+                    fired = just_entered_play;
                     break;
                 case BehaviorNodeKind::OnTick:
                     fired = true;
@@ -359,30 +359,30 @@ namespace aru::engine {
             queue.push_back(trigger.id);
             visited.push_back(trigger.id);
 
-            for (size_t head = 0u; head < queue.size(); ++head) {
-                const uint32_t currentId = queue[head];
-                for (const BehaviorEdge& edge : edges) {
-                    if (edge.fromNodeId != currentId) {
+            for (auto head = size_t{0u}; head < queue.size(); ++head) {
+                const auto current_id = queue[head];
+                for (const auto& edge : edges) {
+                    if (edge.from_node_id != current_id) {
                         continue;
                     }
-                    if (containsNodeId(visited, edge.toNodeId)) {
-                        continue;
-                    }
-
-                    const BehaviorNode* nextNode = graph.findNode(edge.toNodeId);
-                    if (nextNode == nullptr || !nextNode->enabled || isBehaviorTrigger(nextNode->kind)) {
+                    if (containsNodeId(visited, edge.to_node_id)) {
                         continue;
                     }
 
-                    visited.push_back(nextNode->id);
-                    queue.push_back(nextNode->id);
-                    if (executeBehaviorAction(scene, *nextNode, safeDt, safeElapsed)) {
-                        ++executedCount;
+                    const auto* next_node = graph.findNode(edge.to_node_id);
+                    if (next_node == nullptr || !next_node->enabled || isBehaviorTrigger(next_node->kind)) {
+                        continue;
+                    }
+
+                    visited.push_back(next_node->id);
+                    queue.push_back(next_node->id);
+                    if (executeBehaviorAction(scene, *next_node, safe_dt, safe_elapsed)) {
+                        ++executed_count;
                     }
                 }
             }
         }
 
-        return executedCount;
+        return executed_count;
     }
 }

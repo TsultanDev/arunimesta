@@ -13,7 +13,7 @@ import aru.core;
 export namespace aru::renderer {
     using RenderPassId = uint32_t;
 
-    inline constexpr RenderPassId invalidRenderPassId = 0u;
+    inline constexpr auto invalid_render_pass_id = RenderPassId{0u};
 
     enum class RenderPassKind : uint32_t {
         Scene2D   = 0,
@@ -37,41 +37,41 @@ export namespace aru::renderer {
     }
 
     struct RenderPassDesc {
-        std::string                 name{};
-        RenderPassKind              kind{RenderPassKind::Custom};
-        bool                        enabled{true};
-        bool                        vulkanOnly{false};
-        aru::graphics::ClearColor   clearColor{0.08f, 0.10f, 0.14f, 1.0f};
+        std::string               name{};
+        RenderPassKind            kind{RenderPassKind::Custom};
+        bool                      enabled{true};
+        bool                      vulkan_only{false};
+        aru::graphics::ClearColor clear_color{0.08f, 0.10f, 0.14f, 1.0f};
     };
 
     struct RenderPassInfo {
-        RenderPassId                id{invalidRenderPassId};
-        std::string                 name{};
-        RenderPassKind              kind{RenderPassKind::Custom};
-        bool                        enabled{true};
-        bool                        vulkanOnly{false};
-        aru::graphics::ClearColor   clearColor{0.08f, 0.10f, 0.14f, 1.0f};
-        uint32_t                    drawCalls{0u};
-        uint32_t                    primitives{0u};
+        RenderPassId              id{invalid_render_pass_id};
+        std::string               name{};
+        RenderPassKind            kind{RenderPassKind::Custom};
+        bool                      enabled{true};
+        bool                      vulkan_only{false};
+        aru::graphics::ClearColor clear_color{0.08f, 0.10f, 0.14f, 1.0f};
+        uint32_t                  draw_calls{0u};
+        uint32_t                  primitives{0u};
     };
 
     class RenderGraph {
-        std::vector<RenderPassInfo> passList{};
-        RenderPassId                nextPassId{1u};
+        std::vector<RenderPassInfo> pass_list{};
+        RenderPassId                next_pass_id{1u};
 
         public:
-        void                                       clear() noexcept;
-        RenderPassId                               addPass(RenderPassDesc desc);
-        [[nodiscard]] size_t                       passCount() const noexcept;
+        void                                          clear() noexcept;
+        RenderPassId                                  addPass(RenderPassDesc desc);
+        [[nodiscard]] size_t                          passCount() const noexcept;
         [[nodiscard]] std::span<const RenderPassInfo> passes() const noexcept;
-        [[nodiscard]] const RenderPassInfo*        findPass(RenderPassId id) const noexcept;
-        [[nodiscard]] const RenderPassInfo*        findPassByName(std::string_view name) const noexcept;
-        bool                                       setPassEnabled(RenderPassId id, bool enabled) noexcept;
-        bool                                       setPassClearColor(RenderPassId id, const aru::graphics::ClearColor& clearColor) noexcept;
-        void                                       beginFrameStats() noexcept;
-        bool                                       recordPassStats(RenderPassId id, uint32_t drawCalls, uint32_t primitives) noexcept;
-        [[nodiscard]] uint32_t                     totalDrawCalls() const noexcept;
-        [[nodiscard]] uint32_t                     totalPrimitives() const noexcept;
-        [[nodiscard]] size_t                       enabledPassCount() const noexcept;
+        [[nodiscard]] const RenderPassInfo*           findPass(RenderPassId id) const noexcept;
+        [[nodiscard]] const RenderPassInfo*           findPassByName(std::string_view name) const noexcept;
+        bool                                          setPassEnabled(RenderPassId id, bool enabled) noexcept;
+        bool                                          setPassClearColor(RenderPassId id, const aru::graphics::ClearColor& clear_color) noexcept;
+        void                                          beginFrameStats() noexcept;
+        bool                                          recordPassStats(RenderPassId id, uint32_t draw_calls, uint32_t primitives) noexcept;
+        [[nodiscard]] uint32_t                        totalDrawCalls() const noexcept;
+        [[nodiscard]] uint32_t                        totalPrimitives() const noexcept;
+        [[nodiscard]] size_t                          enabledPassCount() const noexcept;
     };
 }

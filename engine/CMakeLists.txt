@@ -35,7 +35,6 @@ target_sources(aru_core
             "modules/core/lib.cppm"
             "modules/core/base/types.cppm"
             "modules/core/base/handle.cppm"
-            "modules/core/base/owner.cppm"
             "modules/core/base/error.cppm"
             "modules/core/base/flags.cppm"
             "modules/core/base/log.cppm"

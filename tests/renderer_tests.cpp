@@ -104,9 +104,8 @@ static_assert(!std::is_polymorphic_v<render2d::Camera2D>);
 static_assert(!std::is_polymorphic_v<render2d::SpriteDesc>);
 static_assert(!std::is_polymorphic_v<render2d::Texture2D>);
 static_assert(!std::is_polymorphic_v<render2d::SpriteBatch>);
-static_assert(!std::is_polymorphic_v<render2d::handle::SpriteBatch>);
 
-static_assert(base::PinnedDataClass<render2d::SpriteBatch>);
+static_assert(base::PinnedObject<render2d::SpriteBatch>);
 static_assert(std::is_trivially_copyable_v<render2d::Camera2D>);
 
 static_assert(!std::is_polymorphic_v<render3d::Camera3D>);
@@ -114,80 +113,79 @@ static_assert(!std::is_polymorphic_v<render3d::Vertex3D>);
 static_assert(!std::is_polymorphic_v<render3d::MeshData>);
 static_assert(!std::is_polymorphic_v<render3d::GpuMesh>);
 static_assert(!std::is_polymorphic_v<render3d::Renderer3D>);
-static_assert(!std::is_polymorphic_v<render3d::handle::Renderer3D>);
 
 static_assert(std::is_trivially_copyable_v<render3d::Ray3D>);
 static_assert(std::is_trivially_copyable_v<render3d::Camera3D>);
 static_assert(sizeof(render3d::Vertex3D) == 48u);
 static_assert(std::is_trivially_copyable_v<render3d::Vertex3D>);
-static_assert(base::PinnedDataClass<render3d::Renderer3D>);
+static_assert(base::PinnedObject<render3d::Renderer3D>);
 
 ARU_TEST("renderer.RenderGraph lifecycle and pass stats") {
-    renderer::RenderGraph graph{};
+    auto graph = renderer::RenderGraph{};
     ARU_EXPECT_EQ(graph.passCount(), static_cast<size_t>(0u));
     ARU_EXPECT_EQ(graph.enabledPassCount(), static_cast<size_t>(0u));
     ARU_EXPECT_EQ(graph.totalDrawCalls(), uint32_t{0u});
     ARU_EXPECT_EQ(graph.totalPrimitives(), uint32_t{0u});
-    ARU_EXPECT(graph.findPass(renderer::invalidRenderPassId) == nullptr);
+    ARU_EXPECT(graph.findPass(renderer::invalid_render_pass_id) == nullptr);
     ARU_EXPECT(graph.findPass(999u) == nullptr);
     ARU_EXPECT(graph.findPassByName("Missing") == nullptr);
-    ARU_EXPECT(!graph.setPassEnabled(renderer::invalidRenderPassId, false));
-    ARU_EXPECT(!graph.setPassClearColor(renderer::invalidRenderPassId, gfx::ClearColor{0.0f, 0.0f, 0.0f, 1.0f}));
-    ARU_EXPECT(!graph.recordPassStats(renderer::invalidRenderPassId, 1u, 1u));
+    ARU_EXPECT(!graph.setPassEnabled(renderer::invalid_render_pass_id, false));
+    ARU_EXPECT(!graph.setPassClearColor(renderer::invalid_render_pass_id, gfx::ClearColor{0.0f, 0.0f, 0.0f, 1.0f}));
+    ARU_EXPECT(!graph.recordPassStats(renderer::invalid_render_pass_id, 1u, 1u));
 
-    const renderer::RenderPassId p2d = graph.addPass(renderer::RenderPassDesc{
-        .name       = "Sprite2DPass",
-        .kind       = renderer::RenderPassKind::Scene2D,
-        .enabled    = true,
-        .vulkanOnly = false,
-        .clearColor = {0.1f, 0.2f, 0.3f, 1.0f}
+    const auto p2d = graph.addPass(renderer::RenderPassDesc{
+        .name        = "Sprite2DPass",
+        .kind        = renderer::RenderPassKind::Scene2D,
+        .enabled     = true,
+        .vulkan_only = false,
+        .clear_color = {0.1f, 0.2f, 0.3f, 1.0f}
     });
-    const renderer::RenderPassId pTri = graph.addPass(renderer::RenderPassDesc{
-        .name       = "TrianglePass",
-        .kind       = renderer::RenderPassKind::Custom,
-        .enabled    = true,
-        .vulkanOnly = true,
-        .clearColor = {0.0f, 0.0f, 0.0f, 1.0f}
+    const auto p_tri = graph.addPass(renderer::RenderPassDesc{
+        .name        = "TrianglePass",
+        .kind        = renderer::RenderPassKind::Custom,
+        .enabled     = true,
+        .vulkan_only = true,
+        .clear_color = {0.0f, 0.0f, 0.0f, 1.0f}
     });
-    const renderer::RenderPassId pUi = graph.addPass(renderer::RenderPassDesc{
-        .name       = "UiComposite",
-        .kind       = renderer::RenderPassKind::UiOverlay,
-        .enabled    = true,
-        .vulkanOnly = false,
-        .clearColor = {0.0f, 0.0f, 0.0f, 1.0f}
+    const auto p_ui = graph.addPass(renderer::RenderPassDesc{
+        .name        = "UiComposite",
+        .kind        = renderer::RenderPassKind::UiOverlay,
+        .enabled     = true,
+        .vulkan_only = false,
+        .clear_color = {0.0f, 0.0f, 0.0f, 1.0f}
     });
 
-    ARU_EXPECT(p2d != renderer::invalidRenderPassId);
-    ARU_EXPECT(pTri != renderer::invalidRenderPassId);
-    ARU_EXPECT(pUi != renderer::invalidRenderPassId);
-    ARU_EXPECT(p2d != pTri && pTri != pUi);
+    ARU_EXPECT(p2d != renderer::invalid_render_pass_id);
+    ARU_EXPECT(p_tri != renderer::invalid_render_pass_id);
+    ARU_EXPECT(p_ui != renderer::invalid_render_pass_id);
+    ARU_EXPECT(p2d != p_tri && p_tri != p_ui);
     ARU_EXPECT_EQ(graph.passCount(), static_cast<size_t>(3u));
     ARU_EXPECT_EQ(graph.enabledPassCount(), static_cast<size_t>(3u));
 
-    const renderer::RenderPassInfo* foundById   = graph.findPass(pTri);
-    const renderer::RenderPassInfo* foundByName = graph.findPassByName("Sprite2DPass");
-    ARU_EXPECT(foundById != nullptr && foundById->name == "TrianglePass" && foundById->vulkanOnly);
-    ARU_EXPECT(foundByName != nullptr && foundByName->id == p2d && foundByName->kind == renderer::RenderPassKind::Scene2D);
+    const auto* found_by_id   = graph.findPass(p_tri);
+    const auto* found_by_name = graph.findPassByName("Sprite2DPass");
+    ARU_EXPECT(found_by_id != nullptr && found_by_id->name == "TrianglePass" && found_by_id->vulkan_only);
+    ARU_EXPECT(found_by_name != nullptr && found_by_name->id == p2d && found_by_name->kind == renderer::RenderPassKind::Scene2D);
 
     ARU_EXPECT(graph.setPassClearColor(p2d, gfx::ClearColor{0.4f, 0.5f, 0.6f, 0.9f}));
-    foundById = graph.findPass(p2d);
-    ARU_EXPECT(foundById != nullptr);
-    if (foundById != nullptr) {
-        ARU_EXPECT(approxEq(foundById->clearColor.r, 0.4f));
-        ARU_EXPECT(approxEq(foundById->clearColor.g, 0.5f));
-        ARU_EXPECT(approxEq(foundById->clearColor.b, 0.6f));
-        ARU_EXPECT(approxEq(foundById->clearColor.a, 0.9f));
+    found_by_id = graph.findPass(p2d);
+    ARU_EXPECT(found_by_id != nullptr);
+    if (found_by_id != nullptr) {
+        ARU_EXPECT(approxEq(found_by_id->clear_color.r, 0.4f));
+        ARU_EXPECT(approxEq(found_by_id->clear_color.g, 0.5f));
+        ARU_EXPECT(approxEq(found_by_id->clear_color.b, 0.6f));
+        ARU_EXPECT(approxEq(found_by_id->clear_color.a, 0.9f));
     }
 
     ARU_EXPECT(graph.recordPassStats(p2d, 1u, 1024u));
-    ARU_EXPECT(graph.recordPassStats(pTri, 3u, 9u));
-    ARU_EXPECT(graph.recordPassStats(pUi, 2u, 250u));
+    ARU_EXPECT(graph.recordPassStats(p_tri, 3u, 9u));
+    ARU_EXPECT(graph.recordPassStats(p_ui, 2u, 250u));
     ARU_EXPECT(!graph.recordPassStats(999u, 5u, 5u));
     ARU_EXPECT_EQ(graph.totalDrawCalls(), uint32_t{6u});
     ARU_EXPECT_EQ(graph.totalPrimitives(), uint32_t{1283u});
 
     // Disabled passes must be excluded from enabledPassCount, totalDrawCalls, and totalPrimitives.
-    ARU_EXPECT(graph.setPassEnabled(pTri, false));
+    ARU_EXPECT(graph.setPassEnabled(p_tri, false));
     ARU_EXPECT(!graph.setPassEnabled(999u, false));
     ARU_EXPECT_EQ(graph.enabledPassCount(), static_cast<size_t>(2u));
     ARU_EXPECT_EQ(graph.totalDrawCalls(), uint32_t{3u});
@@ -196,9 +194,9 @@ ARU_TEST("renderer.RenderGraph lifecycle and pass stats") {
     graph.beginFrameStats();
     ARU_EXPECT_EQ(graph.totalDrawCalls(), uint32_t{0u});
     ARU_EXPECT_EQ(graph.totalPrimitives(), uint32_t{0u});
-    const renderer::RenderPassInfo* pTriAfterReset = graph.findPass(pTri);
-    ARU_EXPECT(pTriAfterReset != nullptr && !pTriAfterReset->enabled);
-    ARU_EXPECT(pTriAfterReset != nullptr && pTriAfterReset->drawCalls == 0u && pTriAfterReset->primitives == 0u);
+    const auto* p_tri_after_reset = graph.findPass(p_tri);
+    ARU_EXPECT(p_tri_after_reset != nullptr && !p_tri_after_reset->enabled);
+    ARU_EXPECT(p_tri_after_reset != nullptr && p_tri_after_reset->draw_calls == 0u && p_tri_after_reset->primitives == 0u);
 
     graph.clear();
     ARU_EXPECT_EQ(graph.passCount(), static_cast<size_t>(0u));
@@ -209,137 +207,137 @@ ARU_TEST("renderer.RenderGraph lifecycle and pass stats") {
 }
 
 ARU_TEST("renderer.Camera2D ortho, screenToWorld, worldToScreen, pan, and zoomAt") {
-    render2d::Camera2D cam{
-        .position        = {125.5f, -64.25f},
-        .rotationRadians = 0.63f,
-        .zoom            = 2.25f,
-        .viewportSize    = {1280.0f, 720.0f}
+    auto cam = render2d::Camera2D{
+        .position         = {125.5f, -64.25f},
+        .rotation_radians = 0.63f,
+        .zoom             = 2.25f,
+        .viewport_size    = {1280.0f, 720.0f}
     };
 
     // Exact round-trip: screenToWorld(worldToScreen(p)) and worldToScreen(screenToWorld(s)).
-    const math::Vec2 worldSample{310.75f, 92.5f};
-    const math::Vec2 toScreen  = cam.worldToScreen(worldSample);
-    const math::Vec2 backWorld = cam.screenToWorld(toScreen);
-    ARU_EXPECT(approxEq(backWorld.x, worldSample.x));
-    ARU_EXPECT(approxEq(backWorld.y, worldSample.y));
+    const auto world_sample = math::Vec2{310.75f, 92.5f};
+    const auto to_screen    = cam.worldToScreen(world_sample);
+    const auto back_world   = cam.screenToWorld(to_screen);
+    ARU_EXPECT(approxEq(back_world.x, world_sample.x));
+    ARU_EXPECT(approxEq(back_world.y, world_sample.y));
 
-    const math::Vec2 screenSample{213.0f, 541.0f};
-    const math::Vec2 toWorld    = cam.screenToWorld(screenSample);
-    const math::Vec2 backScreen = cam.worldToScreen(toWorld);
-    ARU_EXPECT(approxEq(backScreen.x, screenSample.x));
-    ARU_EXPECT(approxEq(backScreen.y, screenSample.y));
+    const auto screen_sample = math::Vec2{213.0f, 541.0f};
+    const auto to_world      = cam.screenToWorld(screen_sample);
+    const auto back_screen   = cam.worldToScreen(to_world);
+    ARU_EXPECT(approxEq(back_screen.x, screen_sample.x));
+    ARU_EXPECT(approxEq(back_screen.y, screen_sample.y));
 
     // Vulkan NDC Y-down check for projectionMatrix(): +halfH -> -1.0 (top), -halfH -> +1.0 (bottom).
-    const float      halfH     = cam.viewportSize.y * 0.5f;
-    const math::Mat4 proj      = cam.projectionMatrix();
-    const math::Vec4 topNdc    = proj * math::Vec4{0.0f, halfH, 0.0f, 1.0f};
-    const math::Vec4 bottomNdc = proj * math::Vec4{0.0f, -halfH, 0.0f, 1.0f};
-    ARU_EXPECT(approxEq(topNdc.y, -1.0f));
-    ARU_EXPECT(approxEq(bottomNdc.y, 1.0f));
+    const auto half_h     = cam.viewport_size.y * 0.5f;
+    const auto proj       = cam.projectionMatrix();
+    const auto top_ndc    = proj * math::Vec4{0.0f, half_h, 0.0f, 1.0f};
+    const auto bottom_ndc = proj * math::Vec4{0.0f, -half_h, 0.0f, 1.0f};
+    ARU_EXPECT(approxEq(top_ndc.y, -1.0f));
+    ARU_EXPECT(approxEq(bottom_ndc.y, 1.0f));
 
     // pan() adds directly in world space.
-    const math::Vec2 posBeforePan = cam.position;
-    const math::Vec2 worldDelta{15.0f, -22.5f};
-    cam.pan(worldDelta);
-    ARU_EXPECT(approxEq(cam.position.x, posBeforePan.x + worldDelta.x));
-    ARU_EXPECT(approxEq(cam.position.y, posBeforePan.y + worldDelta.y));
+    const auto pos_before_pan = cam.position;
+    const auto world_delta    = math::Vec2{15.0f, -22.5f};
+    cam.pan(world_delta);
+    ARU_EXPECT(approxEq(cam.position.x, pos_before_pan.x + world_delta.x));
+    ARU_EXPECT(approxEq(cam.position.y, pos_before_pan.y + world_delta.y));
 
     // panByScreenDelta() under rotation + zoom keeps the grabbed world point under the moved cursor.
-    const math::Vec2 dragStartScreen{400.0f, 300.0f};
-    const math::Vec2 screenDragDelta{120.0f, -75.0f};
-    const math::Vec2 grabbedWorld = cam.screenToWorld(dragStartScreen);
-    cam.panByScreenDelta(screenDragDelta);
-    const math::Vec2 worldUnderCursor = cam.screenToWorld(dragStartScreen + screenDragDelta);
-    ARU_EXPECT(approxEq(worldUnderCursor.x, grabbedWorld.x));
-    ARU_EXPECT(approxEq(worldUnderCursor.y, grabbedWorld.y));
+    const auto drag_start_screen = math::Vec2{400.0f, 300.0f};
+    const auto screen_drag_delta = math::Vec2{120.0f, -75.0f};
+    const auto grabbed_world     = cam.screenToWorld(drag_start_screen);
+    cam.panByScreenDelta(screen_drag_delta);
+    const auto world_under_cursor = cam.screenToWorld(drag_start_screen + screen_drag_delta);
+    ARU_EXPECT(approxEq(world_under_cursor.x, grabbed_world.x));
+    ARU_EXPECT(approxEq(world_under_cursor.y, grabbed_world.y));
 
     // zoomAt() preserves the world coordinate at the anchor point.
-    const math::Vec2 anchorScreen{920.0f, 180.0f};
-    const math::Vec2 anchorWorldBefore = cam.screenToWorld(anchorScreen);
-    cam.zoomAt(1.8f, anchorScreen);
-    const math::Vec2 anchorWorldAfter = cam.screenToWorld(anchorScreen);
+    const auto anchor_screen       = math::Vec2{920.0f, 180.0f};
+    const auto anchor_world_before = cam.screenToWorld(anchor_screen);
+    cam.zoomAt(1.8f, anchor_screen);
+    const auto anchor_world_after = cam.screenToWorld(anchor_screen);
     ARU_EXPECT(approxEq(cam.zoom, 2.25f * 1.8f));
-    ARU_EXPECT(approxEq(anchorWorldAfter.x, anchorWorldBefore.x));
-    ARU_EXPECT(approxEq(anchorWorldAfter.y, anchorWorldBefore.y));
+    ARU_EXPECT(approxEq(anchor_world_after.x, anchor_world_before.x));
+    ARU_EXPECT(approxEq(anchor_world_after.y, anchor_world_before.y));
 
     // Negative, zero, NaN, and Inf factors are ignored safely.
-    const float      savedZoom = cam.zoom;
-    const math::Vec2 savedPos  = cam.position;
-    cam.zoomAt(-3.0f, anchorScreen);
-    cam.zoomAt(0.0f, anchorScreen);
-    cam.zoomAt(std::numeric_limits<float>::quiet_NaN(), anchorScreen);
-    cam.zoomAt(std::numeric_limits<float>::infinity(), anchorScreen);
-    ARU_EXPECT(approxEq(cam.zoom, savedZoom));
-    ARU_EXPECT(approxEq(cam.position.x, savedPos.x));
-    ARU_EXPECT(approxEq(cam.position.y, savedPos.y));
+    const auto saved_zoom = cam.zoom;
+    const auto saved_pos  = cam.position;
+    cam.zoomAt(-3.0f, anchor_screen);
+    cam.zoomAt(0.0f, anchor_screen);
+    cam.zoomAt(std::numeric_limits<float>::quiet_NaN(), anchor_screen);
+    cam.zoomAt(std::numeric_limits<float>::infinity(), anchor_screen);
+    ARU_EXPECT(approxEq(cam.zoom, saved_zoom));
+    ARU_EXPECT(approxEq(cam.position.x, saved_pos.x));
+    ARU_EXPECT(approxEq(cam.position.y, saved_pos.y));
 
     // zoomAt() clamps safely at 0.05f while preserving anchor point.
-    const math::Vec2 clampAnchorBefore = cam.screenToWorld(anchorScreen);
-    cam.zoomAt(0.001f, anchorScreen);
-    const math::Vec2 clampAnchorAfter = cam.screenToWorld(anchorScreen);
+    const auto clamp_anchor_before = cam.screenToWorld(anchor_screen);
+    cam.zoomAt(0.001f, anchor_screen);
+    const auto clamp_anchor_after = cam.screenToWorld(anchor_screen);
     ARU_EXPECT(approxEq(cam.zoom, 0.05f));
     ARU_EXPECT(approxEq(cam.safeZoom(), 0.05f));
-    ARU_EXPECT(approxEq(clampAnchorAfter.x, clampAnchorBefore.x));
-    ARU_EXPECT(approxEq(clampAnchorAfter.y, clampAnchorBefore.y));
+    ARU_EXPECT(approxEq(clamp_anchor_after.x, clamp_anchor_before.x));
+    ARU_EXPECT(approxEq(clamp_anchor_after.y, clamp_anchor_before.y));
 }
 
 ARU_TEST("renderer.Texture2D stb_image decode and procedural fallback") {
-    const std::string iconPath = iconAssetPath();
-    const auto        decoded  = render2d::decodeImageFile(iconPath);
+    const auto icon_path = iconAssetPath();
+    const auto decoded   = render2d::decodeImageFile(icon_path);
     ARU_EXPECT(decoded.has_value());
     if (decoded.has_value()) {
         ARU_EXPECT(decoded->width > 0u);
         ARU_EXPECT(decoded->height > 0u);
-        const size_t expectedBytes = static_cast<size_t>(decoded->width) * static_cast<size_t>(decoded->height) * 4u;
-        ARU_EXPECT_EQ(decoded->rgba8Pixels.size(), expectedBytes);
+        const auto expected_bytes = static_cast<size_t>(decoded->width) * static_cast<size_t>(decoded->height) * 4u;
+        ARU_EXPECT_EQ(decoded->rgba8_pixels.size(), expected_bytes);
     }
 
-    const std::vector<std::byte> iconBytes = readBinaryFile(iconPath);
-    ARU_EXPECT(!iconBytes.empty());
-    if (!iconBytes.empty()) {
-        const auto decodedMem = render2d::decodeImageMemory(iconBytes);
-        ARU_EXPECT(decodedMem.has_value());
-        if (decodedMem.has_value() && decoded.has_value()) {
-            ARU_EXPECT_EQ(decodedMem->width, decoded->width);
-            ARU_EXPECT_EQ(decodedMem->height, decoded->height);
-            ARU_EXPECT_EQ(decodedMem->rgba8Pixels.size(), decoded->rgba8Pixels.size());
+    const auto icon_bytes = readBinaryFile(icon_path);
+    ARU_EXPECT(!icon_bytes.empty());
+    if (!icon_bytes.empty()) {
+        const auto decoded_mem = render2d::decodeImageMemory(icon_bytes);
+        ARU_EXPECT(decoded_mem.has_value());
+        if (decoded_mem.has_value() && decoded.has_value()) {
+            ARU_EXPECT_EQ(decoded_mem->width, decoded->width);
+            ARU_EXPECT_EQ(decoded_mem->height, decoded->height);
+            ARU_EXPECT_EQ(decoded_mem->rgba8_pixels.size(), decoded->rgba8_pixels.size());
         }
     }
 
-    const auto emptyPath = render2d::decodeImageFile("");
-    ARU_EXPECT(!emptyPath.has_value());
-    if (!emptyPath.has_value()) {
-        ARU_EXPECT_EQ(emptyPath.error().code, base::ErrorCode::InvalidArgument);
+    const auto empty_path = render2d::decodeImageFile("");
+    ARU_EXPECT(!empty_path.has_value());
+    if (!empty_path.has_value()) {
+        ARU_EXPECT_EQ(empty_path.error().code, base::ErrorCode::InvalidArgument);
     }
 
-    const auto emptyMem = render2d::decodeImageMemory(std::span<const std::byte>{});
-    ARU_EXPECT(!emptyMem.has_value());
-    if (!emptyMem.has_value()) {
-        ARU_EXPECT_EQ(emptyMem.error().code, base::ErrorCode::InvalidArgument);
+    const auto empty_mem = render2d::decodeImageMemory(std::span<const std::byte>{});
+    ARU_EXPECT(!empty_mem.has_value());
+    if (!empty_mem.has_value()) {
+        ARU_EXPECT_EQ(empty_mem.error().code, base::ErrorCode::InvalidArgument);
     }
 
-    const auto missingPath = render2d::decodeImageFile(iconPath + ".nonexistent_qa_file.png");
-    ARU_EXPECT(!missingPath.has_value());
-    if (!missingPath.has_value()) {
-        ARU_EXPECT_EQ(missingPath.error().code, base::ErrorCode::IoFailure);
+    const auto missing_path = render2d::decodeImageFile(icon_path + ".nonexistent_qa_file.png");
+    ARU_EXPECT(!missing_path.has_value());
+    if (!missing_path.has_value()) {
+        ARU_EXPECT_EQ(missing_path.error().code, base::ErrorCode::IoFailure);
     }
 
-    const std::array<std::byte, 12> corruptBytes{
+    const std::array<std::byte, 12> corrupt_bytes{
         std::byte{0xDE}, std::byte{0xAD}, std::byte{0xBE}, std::byte{0xEF},
         std::byte{0x01}, std::byte{0x02}, std::byte{0x03}, std::byte{0x04},
         std::byte{0xFF}, std::byte{0xAA}, std::byte{0x55}, std::byte{0x11}
     };
-    const auto corruptMem = render2d::decodeImageMemory(corruptBytes);
-    ARU_EXPECT(!corruptMem.has_value());
-    if (!corruptMem.has_value()) {
-        ARU_EXPECT_EQ(corruptMem.error().code, base::ErrorCode::IoFailure);
+    const auto corrupt_mem = render2d::decodeImageMemory(corrupt_bytes);
+    ARU_EXPECT(!corrupt_mem.has_value());
+    if (!corrupt_mem.has_value()) {
+        ARU_EXPECT_EQ(corrupt_mem.error().code, base::ErrorCode::IoFailure);
     }
 
-    const render2d::DecodedImage checker = render2d::makeCheckerboardImage(64u, 64u, 8u);
+    const auto checker = render2d::makeCheckerboardImage(64u, 64u, 8u);
     ARU_EXPECT_EQ(checker.width, 64u);
     ARU_EXPECT_EQ(checker.height, 64u);
-    ARU_EXPECT_EQ(checker.rgba8Pixels.size(), static_cast<size_t>(64u * 64u * 4u));
-    ARU_EXPECT(checker.rgba8Pixels[0] != checker.rgba8Pixels[8u * 4u]);
+    ARU_EXPECT_EQ(checker.rgba8_pixels.size(), static_cast<size_t>(64u * 64u * 4u));
+    ARU_EXPECT(checker.rgba8_pixels[0] != checker.rgba8_pixels[8u * 4u]);
 }
 
 ARU_TEST("renderer.SpriteBatch 1024 sprites in 1 GPU draw call") {
@@ -432,164 +430,164 @@ ARU_TEST("renderer.SpriteBatch 1024 sprites in 1 GPU draw call") {
         gfx::SamplerHandle sampler = samplerResult.value();
 
         // Error path: mismatched pixel byte size -> InvalidArgument.
-        render2d::DecodedImage badSizeImg{};
-        badSizeImg.width  = 4u;
-        badSizeImg.height = 4u;
-        badSizeImg.rgba8Pixels.resize(12u);
-        const auto badSizeRes = render2d::createTexture2D(device, sampler, badSizeImg);
-        ARU_EXPECT(!badSizeRes.has_value());
-        if (!badSizeRes.has_value()) {
-            ARU_EXPECT_EQ(badSizeRes.error().code, base::ErrorCode::InvalidArgument);
+        auto bad_size_img = render2d::DecodedImage{};
+        bad_size_img.width  = 4u;
+        bad_size_img.height = 4u;
+        bad_size_img.rgba8_pixels.resize(12u);
+        const auto bad_size_res = render2d::createTexture2D(device, sampler, bad_size_img);
+        ARU_EXPECT(!bad_size_res.has_value());
+        if (!bad_size_res.has_value()) {
+            ARU_EXPECT_EQ(bad_size_res.error().code, base::ErrorCode::InvalidArgument);
         }
 
         // Error path: invalid sampler handle -> InvalidHandle.
-        const render2d::DecodedImage validImg    = render2d::makeCheckerboardImage(8u, 8u, 2u);
-        const auto                   badSampRes  = render2d::createTexture2D(device, gfx::SamplerHandle{}, validImg);
-        ARU_EXPECT(!badSampRes.has_value());
-        if (!badSampRes.has_value()) {
-            ARU_EXPECT_EQ(badSampRes.error().code, base::ErrorCode::InvalidHandle);
+        const auto valid_img   = render2d::makeCheckerboardImage(8u, 8u, 2u);
+        const auto bad_samp_res = render2d::createTexture2D(device, gfx::SamplerHandle{}, valid_img);
+        ARU_EXPECT(!bad_samp_res.has_value());
+        if (!bad_samp_res.has_value()) {
+            ARU_EXPECT_EQ(bad_samp_res.error().code, base::ErrorCode::InvalidHandle);
         }
 
-        auto iconResult = render2d::loadTexture2D(device, sampler, iconAssetPath());
-        ARU_EXPECT(iconResult.has_value());
-        if (!iconResult.has_value()) {
+        auto icon_result = render2d::loadTexture2D(device, sampler, iconAssetPath());
+        ARU_EXPECT(icon_result.has_value());
+        if (!icon_result.has_value()) {
             static_cast<void>(device.destroySampler(sampler));
             return;
         }
-        render2d::Texture2D iconTexture = iconResult.value();
-        ARU_EXPECT(iconTexture.isValid());
-        ARU_EXPECT(iconTexture.bindlessIndex != gfx::invalid_bindless_index);
+        auto icon_texture = icon_result.value();
+        ARU_EXPECT(icon_texture.isValid());
+        ARU_EXPECT(icon_texture.bindless_index != gfx::invalid_bindless_index);
 
         // Start with capacity 256 so submitting 1024 sprites forces dynamic buffer growth.
-        auto batchResult = render2d::createSpriteBatch(device, render2d::SpriteBatchDesc{
-            .colorFormat           = gfx::Format::R8G8B8A8Unorm,
-            .shaderSpirvWords      = std::span{spirvWords},
-            .maxFramesInFlight     = 1u,
-            .initialSpriteCapacity = 256u
+        auto batch_result = render2d::createSpriteBatch(device, render2d::SpriteBatchDesc{
+            .color_format            = gfx::Format::R8G8B8A8Unorm,
+            .shader_spirv_words      = std::span{spirvWords},
+            .max_frames_in_flight    = 1u,
+            .initial_sprite_capacity = 256u
         });
-        ARU_EXPECT(batchResult.has_value());
-        if (!batchResult.has_value()) {
-            render2d::destroyTexture2D(device, iconTexture);
+        ARU_EXPECT(batch_result.has_value());
+        if (!batch_result.has_value()) {
+            render2d::destroyTexture2D(device, icon_texture);
             static_cast<void>(device.destroySampler(sampler));
             return;
         }
-        render2d::SpriteBatchOwner    batchOwner = std::move(batchResult.value());
-        render2d::handle::SpriteBatch spriteBatch{*batchOwner};
+        auto  batch_owner  = std::move(batch_result.value());
+        auto& sprite_batch = *batch_owner;
 
-        constexpr gfx::Extent2D                targetExtent{256u, 256u};
-        const base::Flags<gfx::ImageUsageFlag> targetUsage = base::Flags<gfx::ImageUsageFlag>{gfx::ImageUsageFlag::ColorAttachment} | gfx::ImageUsageFlag::Sampled;
-        const auto                             targetRes   = device.createImage(gfx::ImageDesc{
-            .extent = targetExtent,
+        constexpr auto target_extent = gfx::Extent2D{256u, 256u};
+        const auto     target_usage  = base::Flags<gfx::ImageUsageFlag>{gfx::ImageUsageFlag::ColorAttachment} | gfx::ImageUsageFlag::Sampled;
+        const auto     target_res    = device.createImage(gfx::ImageDesc{
+            .extent = target_extent,
             .format = gfx::Format::R8G8B8A8Unorm,
-            .usage  = targetUsage
+            .usage  = target_usage
         });
-        ARU_EXPECT(targetRes.has_value());
-        if (!targetRes.has_value()) {
-            spriteBatch.destroy(device);
-            render2d::destroyTexture2D(device, iconTexture);
+        ARU_EXPECT(target_res.has_value());
+        if (!target_res.has_value()) {
+            sprite_batch.destroy(device);
+            render2d::destroyTexture2D(device, icon_texture);
             static_cast<void>(device.destroySampler(sampler));
             return;
         }
-        gfx::ImageHandle offscreenTarget = targetRes.value();
+        auto offscreen_target = target_res.value();
 
-        auto poolRes = device.createCommandPool();
-        auto semRes  = device.createTimelineSemaphore(0u);
-        ARU_EXPECT(poolRes.has_value() && semRes.has_value());
-        if (!poolRes.has_value() || !semRes.has_value()) {
-            if (semRes.has_value()) {
-                semRes->reset();
+        auto pool_res = device.createCommandPool();
+        auto sem_res  = device.createTimelineSemaphore(0u);
+        ARU_EXPECT(pool_res.has_value() && sem_res.has_value());
+        if (!pool_res.has_value() || !sem_res.has_value()) {
+            if (sem_res.has_value()) {
+                sem_res->reset();
             }
-            if (poolRes.has_value()) {
-                poolRes->reset();
+            if (pool_res.has_value()) {
+                pool_res->reset();
             }
-            static_cast<void>(device.destroyImage(offscreenTarget));
-            spriteBatch.destroy(device);
-            render2d::destroyTexture2D(device, iconTexture);
+            static_cast<void>(device.destroyImage(offscreen_target));
+            sprite_batch.destroy(device);
+            render2d::destroyTexture2D(device, icon_texture);
             static_cast<void>(device.destroySampler(sampler));
             return;
         }
 
-        auto  pool_owner = std::move(poolRes.value());
-        auto& cmdPool    = *pool_owner;
-        auto  sem_owner  = std::move(semRes.value());
+        auto  pool_owner = std::move(pool_res.value());
+        auto& cmd_pool   = *pool_owner;
+        auto  sem_owner  = std::move(sem_res.value());
         auto& timeline   = *sem_owner;
-        auto  cmdRes     = cmdPool.allocateCommandBuffer();
-        ARU_EXPECT(cmdRes.has_value());
-        if (!cmdRes.has_value()) {
+        auto  cmd_res    = cmd_pool.allocateCommandBuffer();
+        ARU_EXPECT(cmd_res.has_value());
+        if (!cmd_res.has_value()) {
             sem_owner.reset();
             pool_owner.reset();
-            static_cast<void>(device.destroyImage(offscreenTarget));
-            spriteBatch.destroy(device);
-            render2d::destroyTexture2D(device, iconTexture);
+            static_cast<void>(device.destroyImage(offscreen_target));
+            sprite_batch.destroy(device);
+            render2d::destroyTexture2D(device, icon_texture);
             static_cast<void>(device.destroySampler(sampler));
             return;
         }
-        auto  cmd_owner = std::move(cmdRes.value());
+        auto  cmd_owner = std::move(cmd_res.value());
         auto& cmd       = *cmd_owner;
 
         ARU_EXPECT(cmd.begin(gfx::CommandBufferUsageFlag::OneTimeSubmit).has_value());
-        ARU_EXPECT(cmd.transitionImage(offscreenTarget, gfx::ImageLayout::Undefined, gfx::ImageLayout::ColorAttachment).has_value());
-        ARU_EXPECT(cmd.beginRendering(offscreenTarget, gfx::ColorAttachmentDesc{
+        ARU_EXPECT(cmd.transitionImage(offscreen_target, gfx::ImageLayout::Undefined, gfx::ImageLayout::ColorAttachment).has_value());
+        ARU_EXPECT(cmd.beginRendering(offscreen_target, gfx::ColorAttachmentDesc{
             .load_op     = gfx::LoadOp::Clear,
             .store_op    = gfx::StoreOp::Store,
             .clear_color = {0.05f, 0.06f, 0.09f, 1.0f}
         }).has_value());
 
-        render2d::Camera2D cam{};
-        cam.viewportSize = {static_cast<float>(targetExtent.width), static_cast<float>(targetExtent.height)};
+        auto cam = render2d::Camera2D{};
+        cam.viewport_size = {static_cast<float>(target_extent.width), static_cast<float>(target_extent.height)};
 
         // Flush with 0 sprites returns 0 draw calls.
-        spriteBatch.begin(cam);
-        spriteBatch.end();
-        const auto zeroSpriteFlush = spriteBatch.flush(device, cmd, 0u, targetExtent);
-        ARU_EXPECT(zeroSpriteFlush.has_value());
-        if (zeroSpriteFlush.has_value()) {
-            ARU_EXPECT_EQ(zeroSpriteFlush.value(), uint32_t{0u});
+        sprite_batch.begin(cam);
+        sprite_batch.end();
+        const auto zero_sprite_flush = sprite_batch.flush(device, cmd, 0u, target_extent);
+        ARU_EXPECT(zero_sprite_flush.has_value());
+        if (zero_sprite_flush.has_value()) {
+            ARU_EXPECT_EQ(zero_sprite_flush.value(), uint32_t{0u});
         }
 
-        // Submit 1,024 sprites with mixed sortLayer and mixed textured/untextured indices.
-        constexpr uint32_t spriteTotal = 1024u;
-        spriteBatch.begin(cam);
-        for (uint32_t i = 0u; i < spriteTotal; ++i) {
-            const float x          = -120.0f + static_cast<float>(i % 32u) * 7.5f;
-            const float y          = -120.0f + static_cast<float>(i / 32u) * 7.5f;
-            const bool  isTextured = (i & 1u) == 0u;
-            spriteBatch.drawSprite(render2d::SpriteDesc{
-                .position             = {x, y},
-                .size                 = {6.0f, 6.0f},
-                .origin               = {0.5f, 0.5f},
-                .rotationRadians      = static_cast<float>(i % 16u) * 0.1f,
-                .uvMin                = {0.0f, 0.0f},
-                .uvMax                = {1.0f, 1.0f},
-                .color                = {1.0f, isTextured ? 1.0f : 0.6f, isTextured ? 1.0f : 0.3f, 1.0f},
-                .bindlessTextureIndex = isTextured ? iconTexture.bindlessIndex : 0u,
-                .sortLayer            = static_cast<float>((spriteTotal - i) % 8u)
+        // Submit 1,024 sprites with mixed sort_layer and mixed textured/untextured indices.
+        constexpr auto sprite_total = uint32_t{1024u};
+        sprite_batch.begin(cam);
+        for (auto i = uint32_t{0u}; i < sprite_total; ++i) {
+            const auto x           = -120.0f + static_cast<float>(i % 32u) * 7.5f;
+            const auto y           = -120.0f + static_cast<float>(i / 32u) * 7.5f;
+            const auto is_textured = (i & 1u) == 0u;
+            sprite_batch.drawSprite(render2d::SpriteDesc{
+                .position               = {x, y},
+                .size                   = {6.0f, 6.0f},
+                .origin                 = {0.5f, 0.5f},
+                .rotation_radians       = static_cast<float>(i % 16u) * 0.1f,
+                .uv_min                 = {0.0f, 0.0f},
+                .uv_max                 = {1.0f, 1.0f},
+                .color                  = {1.0f, is_textured ? 1.0f : 0.6f, is_textured ? 1.0f : 0.3f, 1.0f},
+                .bindless_texture_index = is_textured ? icon_texture.bindless_index : 0u,
+                .sort_layer             = static_cast<float>((sprite_total - i) % 8u)
             });
         }
-        spriteBatch.end();
+        sprite_batch.end();
 
         // Flush with Extent2D{0, 0} returns 0 draw calls without failing.
-        const auto zeroExtentFlush = spriteBatch.flush(device, cmd, 0u, gfx::Extent2D{0u, 0u});
-        ARU_EXPECT(zeroExtentFlush.has_value());
-        if (zeroExtentFlush.has_value()) {
-            ARU_EXPECT_EQ(zeroExtentFlush.value(), uint32_t{0u});
+        const auto zero_extent_flush = sprite_batch.flush(device, cmd, 0u, gfx::Extent2D{0u, 0u});
+        ARU_EXPECT(zero_extent_flush.has_value());
+        if (zero_extent_flush.has_value()) {
+            ARU_EXPECT_EQ(zero_extent_flush.value(), uint32_t{0u});
         }
 
         // Actual flush: all 1,024 sprites must be emitted in 1 GPU draw call.
-        const auto flushRes = spriteBatch.flush(device, cmd, 0u, targetExtent);
+        const auto flush_res = sprite_batch.flush(device, cmd, 0u, target_extent);
         cmd.endRendering();
-        ARU_EXPECT(flushRes.has_value());
-        if (flushRes.has_value()) {
-            ARU_EXPECT_EQ(flushRes.value(), uint32_t{1u});
+        ARU_EXPECT(flush_res.has_value());
+        if (flush_res.has_value()) {
+            ARU_EXPECT_EQ(flush_res.value(), uint32_t{1u});
         }
-        ARU_EXPECT_EQ(spriteBatch.spriteCount(), spriteTotal);
-        ARU_EXPECT_EQ(spriteBatch.lastDrawCallCount(), uint32_t{1u});
+        ARU_EXPECT_EQ(sprite_batch.spriteCount(), sprite_total);
+        ARU_EXPECT_EQ(sprite_batch.lastDrawCallCount(), uint32_t{1u});
 
-        ARU_EXPECT(cmd.transitionImage(offscreenTarget, gfx::ImageLayout::ColorAttachment, gfx::ImageLayout::ShaderReadOnly).has_value());
+        ARU_EXPECT(cmd.transitionImage(offscreen_target, gfx::ImageLayout::ColorAttachment, gfx::ImageLayout::ShaderReadOnly).has_value());
         ARU_EXPECT(cmd.end().has_value());
 
-        const std::array<const gfx::CommandBuffer*, 1> cmdBuffers{&cmd};
-        const std::array<gfx::TimelineSemaphoreOp, 1>  signalOps{
+        const std::array<const gfx::CommandBuffer*, 1> cmd_buffers{&cmd};
+        const std::array<gfx::TimelineSemaphoreOp, 1>  signal_ops{
             gfx::TimelineSemaphoreOp{
                 .semaphore = &timeline,
                 .value     = 1u,
@@ -597,16 +595,16 @@ ARU_TEST("renderer.SpriteBatch 1024 sprites in 1 GPU draw call") {
             }
         };
         ARU_EXPECT(graphicsQueue.submit(gfx::QueueSubmitDesc{
-            .command_buffers            = std::span{cmdBuffers},
-            .signal_timeline_semaphores = std::span{signalOps}
+            .command_buffers            = std::span{cmd_buffers},
+            .signal_timeline_semaphores = std::span{signal_ops}
         }).has_value());
         ARU_EXPECT(timeline.wait(1u).has_value());
         ARU_EXPECT(device.waitIdle().has_value());
 
-        spriteBatch.destroy(device);
-        render2d::destroyTexture2D(device, iconTexture);
+        sprite_batch.destroy(device);
+        render2d::destroyTexture2D(device, icon_texture);
         static_cast<void>(device.destroySampler(sampler));
-        static_cast<void>(device.destroyImage(offscreenTarget));
+        static_cast<void>(device.destroyImage(offscreen_target));
         cmd_owner.reset();
         pool_owner.reset();
         sem_owner.reset();
@@ -625,13 +623,13 @@ ARU_TEST("renderer.SpriteBatch 1024 sprites in 1 GPU draw call") {
 }
 
 ARU_TEST("renderer.Camera3D orbit, pan, zoom, and Vulkan NDC projection") {
-    render3d::Camera3D cam{};
-    cam.viewportSize = {1600.0f, 900.0f};
+    auto cam = render3d::Camera3D{};
+    cam.viewport_size = {1600.0f, 900.0f};
 
     // Basis vectors: unit length and mutually orthogonal
-    const math::Vec3 fwd   = cam.forward();
-    const math::Vec3 right = cam.right();
-    const math::Vec3 up    = cam.up();
+    const auto fwd   = cam.forward();
+    const auto right = cam.right();
+    const auto up    = cam.up();
     ARU_EXPECT(approxEq(math::length(fwd), 1.0f));
     ARU_EXPECT(approxEq(math::length(right), 1.0f));
     ARU_EXPECT(approxEq(math::length(up), 1.0f));
@@ -643,140 +641,140 @@ ARU_TEST("renderer.Camera3D orbit, pan, zoom, and Vulkan NDC projection") {
     ARU_EXPECT(approxEq(math::length(cam.position() - cam.target), cam.safeDistance()));
 
     // Vulkan NDC projection check: [0, 1] depth and Y-flip (+Y view -> -Y NDC)
-    const math::Mat4 proj     = cam.projectionMatrix();
-    const math::Vec4 nearClip = proj * math::Vec4{0.0f, 0.0f, -cam.nearPlane, 1.0f};
-    const math::Vec4 farClip  = proj * math::Vec4{0.0f, 0.0f, -cam.farPlane, 1.0f};
-    const math::Vec4 upClip   = proj * math::Vec4{0.0f, 1.0f, -5.0f, 1.0f};
-    ARU_EXPECT(nearClip.w > 0.0f && farClip.w > 0.0f && upClip.w > 0.0f);
-    ARU_EXPECT(approxEq(nearClip.z / nearClip.w, 0.0f));
-    ARU_EXPECT(approxEq(farClip.z / farClip.w, 1.0f));
-    ARU_EXPECT((upClip.y / upClip.w) < 0.0f);
+    const auto proj      = cam.projectionMatrix();
+    const auto near_clip = proj * math::Vec4{0.0f, 0.0f, -cam.near_plane, 1.0f};
+    const auto far_clip  = proj * math::Vec4{0.0f, 0.0f, -cam.far_plane, 1.0f};
+    const auto up_clip   = proj * math::Vec4{0.0f, 1.0f, -5.0f, 1.0f};
+    ARU_EXPECT(near_clip.w > 0.0f && far_clip.w > 0.0f && up_clip.w > 0.0f);
+    ARU_EXPECT(approxEq(near_clip.z / near_clip.w, 0.0f));
+    ARU_EXPECT(approxEq(far_clip.z / far_clip.w, 1.0f));
+    ARU_EXPECT((up_clip.y / up_clip.w) < 0.0f);
 
-    // orbit() clamps pitchRadians within [-1.48f, 1.48f]
-    const float yawBefore = cam.yawRadians;
+    // orbit() clamps pitch_radians within [-1.48f, 1.48f]
+    const auto yaw_before = cam.yaw_radians;
     cam.orbit(0.25f, 10.0f);
-    ARU_EXPECT(approxEq(cam.yawRadians, yawBefore + 0.25f));
-    ARU_EXPECT(approxEq(cam.pitchRadians, 1.48f));
+    ARU_EXPECT(approxEq(cam.yaw_radians, yaw_before + 0.25f));
+    ARU_EXPECT(approxEq(cam.pitch_radians, 1.48f));
     cam.orbit(-0.50f, -20.0f);
-    ARU_EXPECT(approxEq(cam.yawRadians, yawBefore - 0.25f));
-    ARU_EXPECT(approxEq(cam.pitchRadians, -1.48f));
+    ARU_EXPECT(approxEq(cam.yaw_radians, yaw_before - 0.25f));
+    ARU_EXPECT(approxEq(cam.pitch_radians, -1.48f));
 
     // pan() shifts target along right and up
-    const math::Vec3 targetBefore = cam.target;
-    const math::Vec3 rightBefore  = cam.right();
-    const math::Vec3 upBefore     = cam.up();
+    const auto target_before   = cam.target;
+    const auto right_before    = cam.right();
+    const auto up_before       = cam.up();
     cam.pan(2.5f, -1.5f);
-    const math::Vec3 expectedTarget = targetBefore + rightBefore * 2.5f + upBefore * (-1.5f);
-    ARU_EXPECT(approxEq(cam.target.x, expectedTarget.x));
-    ARU_EXPECT(approxEq(cam.target.y, expectedTarget.y));
-    ARU_EXPECT(approxEq(cam.target.z, expectedTarget.z));
+    const auto expected_target = target_before + right_before * 2.5f + up_before * (-1.5f);
+    ARU_EXPECT(approxEq(cam.target.x, expected_target.x));
+    ARU_EXPECT(approxEq(cam.target.y, expected_target.y));
+    ARU_EXPECT(approxEq(cam.target.z, expected_target.z));
 
     // zoom() ignores non-positive/NaN/Inf and clamps within [0.8f, 80.0f]
-    const float savedDist = cam.distance;
+    const auto saved_dist = cam.distance;
     cam.zoom(0.0f);
     cam.zoom(-2.0f);
     cam.zoom(std::numeric_limits<float>::quiet_NaN());
     cam.zoom(std::numeric_limits<float>::infinity());
-    ARU_EXPECT(approxEq(cam.distance, savedDist));
+    ARU_EXPECT(approxEq(cam.distance, saved_dist));
 
     cam.zoom(0.001f);
     ARU_EXPECT(approxEq(cam.distance, 0.8f));
     cam.zoom(1000.0f);
     ARU_EXPECT(approxEq(cam.distance, 80.0f));
 
-    // reset() restores default orbit parameters while preserving viewportSize
+    // reset() restores default orbit parameters while preserving viewport_size
     cam.reset();
     ARU_EXPECT(approxEq(cam.distance, 5.8f));
-    ARU_EXPECT(approxEq(cam.yawRadians, 0.62f));
-    ARU_EXPECT(approxEq(cam.pitchRadians, 0.40f));
+    ARU_EXPECT(approxEq(cam.yaw_radians, 0.62f));
+    ARU_EXPECT(approxEq(cam.pitch_radians, 0.40f));
     ARU_EXPECT(approxEq(cam.target.x, 0.0f));
     ARU_EXPECT(approxEq(cam.target.y, 0.5f));
     ARU_EXPECT(approxEq(cam.target.z, 0.0f));
-    ARU_EXPECT(approxEq(cam.viewportSize.x, 1600.0f));
-    ARU_EXPECT(approxEq(cam.viewportSize.y, 900.0f));
+    ARU_EXPECT(approxEq(cam.viewport_size.x, 1600.0f));
+    ARU_EXPECT(approxEq(cam.viewport_size.y, 900.0f));
 }
 
 ARU_TEST("renderer.Camera3D screenPointToRay") {
-    render3d::Camera3D cam{};
-    cam.viewportSize = {1280.0f, 720.0f};
+    auto cam = render3d::Camera3D{};
+    cam.viewport_size = {1280.0f, 720.0f};
 
-    const math::Vec3 expectedOrigin = cam.position();
-    const math::Vec3 fwd            = cam.forward();
-    const math::Vec3 right          = cam.right();
-    const math::Vec3 up             = cam.up();
+    const auto expected_origin = cam.position();
+    const auto fwd             = cam.forward();
+    const auto right           = cam.right();
+    const auto up              = cam.up();
 
     // Center pixel ray matches camera position and forward direction.
-    const render3d::Ray3D centerRay = cam.screenPointToRay({640.0f, 360.0f});
-    ARU_EXPECT(approxEq(centerRay.origin.x, expectedOrigin.x));
-    ARU_EXPECT(approxEq(centerRay.origin.y, expectedOrigin.y));
-    ARU_EXPECT(approxEq(centerRay.origin.z, expectedOrigin.z));
-    ARU_EXPECT(approxEq(math::length(centerRay.direction), 1.0f));
-    ARU_EXPECT(approxEq(centerRay.direction.x, fwd.x));
-    ARU_EXPECT(approxEq(centerRay.direction.y, fwd.y));
-    ARU_EXPECT(approxEq(centerRay.direction.z, fwd.z));
+    const auto center_ray = cam.screenPointToRay({640.0f, 360.0f});
+    ARU_EXPECT(approxEq(center_ray.origin.x, expected_origin.x));
+    ARU_EXPECT(approxEq(center_ray.origin.y, expected_origin.y));
+    ARU_EXPECT(approxEq(center_ray.origin.z, expected_origin.z));
+    ARU_EXPECT(approxEq(math::length(center_ray.direction), 1.0f));
+    ARU_EXPECT(approxEq(center_ray.direction.x, fwd.x));
+    ARU_EXPECT(approxEq(center_ray.direction.y, fwd.y));
+    ARU_EXPECT(approxEq(center_ray.direction.z, fwd.z));
 
     // Corner rays are unit length and match expected NDC quadrants (Y-up relative to forward).
-    const render3d::Ray3D topLeft     = cam.screenPointToRay({0.0f, 0.0f});
-    const render3d::Ray3D bottomRight = cam.screenPointToRay({1280.0f, 720.0f});
-    ARU_EXPECT(approxEq(math::length(topLeft.direction), 1.0f));
-    ARU_EXPECT(approxEq(math::length(bottomRight.direction), 1.0f));
-    ARU_EXPECT(math::dot(topLeft.direction, right) < 0.0f);
-    ARU_EXPECT(math::dot(topLeft.direction, up) > 0.0f);
-    ARU_EXPECT(math::dot(topLeft.direction, fwd) > 0.0f);
-    ARU_EXPECT(math::dot(bottomRight.direction, right) > 0.0f);
-    ARU_EXPECT(math::dot(bottomRight.direction, up) < 0.0f);
-    ARU_EXPECT(math::dot(bottomRight.direction, fwd) > 0.0f);
+    const auto top_left     = cam.screenPointToRay({0.0f, 0.0f});
+    const auto bottom_right = cam.screenPointToRay({1280.0f, 720.0f});
+    ARU_EXPECT(approxEq(math::length(top_left.direction), 1.0f));
+    ARU_EXPECT(approxEq(math::length(bottom_right.direction), 1.0f));
+    ARU_EXPECT(math::dot(top_left.direction, right) < 0.0f);
+    ARU_EXPECT(math::dot(top_left.direction, up) > 0.0f);
+    ARU_EXPECT(math::dot(top_left.direction, fwd) > 0.0f);
+    ARU_EXPECT(math::dot(bottom_right.direction, right) > 0.0f);
+    ARU_EXPECT(math::dot(bottom_right.direction, up) < 0.0f);
+    ARU_EXPECT(math::dot(bottom_right.direction, fwd) > 0.0f);
 
-    // Zero viewportSize does not produce NaN or Inf.
-    cam.viewportSize = {0.0f, 0.0f};
-    const render3d::Ray3D zeroVpRay = cam.screenPointToRay({0.0f, 0.0f});
-    ARU_EXPECT(std::isfinite(zeroVpRay.origin.x) && std::isfinite(zeroVpRay.origin.y) && std::isfinite(zeroVpRay.origin.z));
-    ARU_EXPECT(std::isfinite(zeroVpRay.direction.x) && std::isfinite(zeroVpRay.direction.y) && std::isfinite(zeroVpRay.direction.z));
-    ARU_EXPECT(approxEq(math::length(zeroVpRay.direction), 1.0f));
+    // Zero viewport_size does not produce NaN or Inf.
+    cam.viewport_size = {0.0f, 0.0f};
+    const auto zero_vp_ray = cam.screenPointToRay({0.0f, 0.0f});
+    ARU_EXPECT(std::isfinite(zero_vp_ray.origin.x) && std::isfinite(zero_vp_ray.origin.y) && std::isfinite(zero_vp_ray.origin.z));
+    ARU_EXPECT(std::isfinite(zero_vp_ray.direction.x) && std::isfinite(zero_vp_ray.direction.y) && std::isfinite(zero_vp_ray.direction.z));
+    ARU_EXPECT(approxEq(math::length(zero_vp_ray.direction), 1.0f));
 }
 
 ARU_TEST("renderer.Procedural 3D meshes winding, indices, and normals") {
-    constexpr float pyramidHeight = 1.6f;
-    const auto      validateMesh  = [&aruTestCtx](const render3d::MeshData& mesh) {
+    constexpr auto pyramid_height = 1.6f;
+    const auto     validate_mesh  = [&aruTestCtx](const render3d::MeshData& mesh) {
         ARU_EXPECT(!mesh.vertices.empty());
         ARU_EXPECT(!mesh.indices.empty());
         ARU_EXPECT_EQ(mesh.indices.size() % static_cast<size_t>(3u), static_cast<size_t>(0u));
-        for (const uint32_t idx : mesh.indices) {
+        for (const auto idx : mesh.indices) {
             ARU_EXPECT(idx < static_cast<uint32_t>(mesh.vertices.size()));
         }
-        for (const render3d::Vertex3D& v : mesh.vertices) {
-            const float nLen = math::length(math::Vec3{v.normalV.x, v.normalV.y, v.normalV.z});
-            ARU_EXPECT(approxEq(nLen, 1.0f, 1e-3f));
+        for (const auto& v : mesh.vertices) {
+            const auto n_len = math::length(math::Vec3{v.normal_v.x, v.normal_v.y, v.normal_v.z});
+            ARU_EXPECT(approxEq(n_len, 1.0f, 1e-3f));
         }
     };
 
-    const render3d::MeshData pyramid = render3d::makePyramidMesh(1.4f, pyramidHeight);
-    const render3d::MeshData cube    = render3d::makeCubeMesh(1.0f);
-    const render3d::MeshData plane   = render3d::makePlaneMesh();
-    const render3d::MeshData sphere  = render3d::makeUvSphereMesh();
+    const auto pyramid = render3d::makePyramidMesh(1.4f, pyramid_height);
+    const auto cube    = render3d::makeCubeMesh(1.0f);
+    const auto plane   = render3d::makePlaneMesh();
+    const auto sphere  = render3d::makeUvSphereMesh();
 
-    validateMesh(pyramid);
-    validateMesh(cube);
-    validateMesh(plane);
-    validateMesh(sphere);
+    validate_mesh(pyramid);
+    validate_mesh(cube);
+    validate_mesh(plane);
+    validate_mesh(sphere);
 
-    float pyrMinY = std::numeric_limits<float>::infinity();
-    float pyrMaxY = -std::numeric_limits<float>::infinity();
-    for (const render3d::Vertex3D& v : pyramid.vertices) {
-        pyrMinY = std::min(pyrMinY, v.posU.y);
-        pyrMaxY = std::max(pyrMaxY, v.posU.y);
+    auto pyr_min_y = std::numeric_limits<float>::infinity();
+    auto pyr_max_y = -std::numeric_limits<float>::infinity();
+    for (const auto& v : pyramid.vertices) {
+        pyr_min_y = std::min(pyr_min_y, v.pos_u.y);
+        pyr_max_y = std::max(pyr_max_y, v.pos_u.y);
     }
-    ARU_EXPECT(approxEq(pyrMinY, 0.0f));
-    ARU_EXPECT(approxEq(pyrMaxY, pyramidHeight));
+    ARU_EXPECT(approxEq(pyr_min_y, 0.0f));
+    ARU_EXPECT(approxEq(pyr_max_y, pyramid_height));
 
-    float cubeMinY = std::numeric_limits<float>::infinity();
-    float cubeMaxY = -std::numeric_limits<float>::infinity();
-    for (const render3d::Vertex3D& v : cube.vertices) {
-        cubeMinY = std::min(cubeMinY, v.posU.y);
-        cubeMaxY = std::max(cubeMaxY, v.posU.y);
+    auto cube_min_y = std::numeric_limits<float>::infinity();
+    auto cube_max_y = -std::numeric_limits<float>::infinity();
+    for (const auto& v : cube.vertices) {
+        cube_min_y = std::min(cube_min_y, v.pos_u.y);
+        cube_max_y = std::max(cube_max_y, v.pos_u.y);
     }
-    ARU_EXPECT(approxEq(cubeMinY, -0.5f));
-    ARU_EXPECT(approxEq(cubeMaxY, 0.5f));
+    ARU_EXPECT(approxEq(cube_min_y, -0.5f));
+    ARU_EXPECT(approxEq(cube_max_y, 0.5f));
 }
 
 ARU_TEST("renderer.Renderer3D meshes, grid, gizmo with D32Sfloat depth buffer") {
@@ -884,62 +882,62 @@ ARU_TEST("renderer.Renderer3D meshes, grid, gizmo with D32Sfloat depth buffer") 
         const gfx::ImageHandle colorTarget = colorRes.value();
         const gfx::ImageHandle depthTarget = depthRes.value();
 
-        auto rendererRes = render3d::createRenderer3D(device, render3d::Renderer3DDesc{
-            .colorFormat         = gfx::Format::R8G8B8A8Unorm,
-            .depthFormat         = gfx::Format::D32Sfloat,
-            .meshSpirvWords      = std::span{meshSpirv},
-            .gridSpirvWords      = std::span{gridSpirv},
-            .gizmoSpirvWords     = std::span{gizmoSpirv},
-            .maxFramesInFlight   = 1u,
-            .initialDrawCapacity = 2u
+        auto renderer_res = render3d::createRenderer3D(device, render3d::Renderer3DDesc{
+            .color_format          = gfx::Format::R8G8B8A8Unorm,
+            .depth_format          = gfx::Format::D32Sfloat,
+            .mesh_spirv_words      = std::span{meshSpirv},
+            .grid_spirv_words      = std::span{gridSpirv},
+            .gizmo_spirv_words     = std::span{gizmoSpirv},
+            .max_frames_in_flight  = 1u,
+            .initial_draw_capacity = 2u
         });
-        ARU_EXPECT(rendererRes.has_value());
-        if (!rendererRes.has_value()) {
+        ARU_EXPECT(renderer_res.has_value());
+        if (!renderer_res.has_value()) {
             static_cast<void>(device.destroyImage(depthTarget));
             static_cast<void>(device.destroyImage(colorTarget));
             return;
         }
-        render3d::Renderer3DOwner    rendererOwner = std::move(rendererRes.value());
-        render3d::handle::Renderer3D renderer3d{*rendererOwner};
+        auto  renderer_owner = std::move(renderer_res.value());
+        auto& renderer3d     = *renderer_owner;
 
-        auto pyramidRes = render3d::uploadMesh(device, render3d::makePyramidMesh());
-        auto cubeRes    = render3d::uploadMesh(device, render3d::makeCubeMesh());
-        auto sphereRes  = render3d::uploadMesh(device, render3d::makeUvSphereMesh());
-        ARU_EXPECT(pyramidRes.has_value() && cubeRes.has_value() && sphereRes.has_value());
-        if (!pyramidRes.has_value() || !cubeRes.has_value() || !sphereRes.has_value()) {
-            if (pyramidRes.has_value()) {
-                render3d::destroyMesh(device, pyramidRes.value());
+        auto pyramid_res = render3d::uploadMesh(device, render3d::makePyramidMesh());
+        auto cube_res    = render3d::uploadMesh(device, render3d::makeCubeMesh());
+        auto sphere_res  = render3d::uploadMesh(device, render3d::makeUvSphereMesh());
+        ARU_EXPECT(pyramid_res.has_value() && cube_res.has_value() && sphere_res.has_value());
+        if (!pyramid_res.has_value() || !cube_res.has_value() || !sphere_res.has_value()) {
+            if (pyramid_res.has_value()) {
+                render3d::destroyMesh(device, pyramid_res.value());
             }
-            if (cubeRes.has_value()) {
-                render3d::destroyMesh(device, cubeRes.value());
+            if (cube_res.has_value()) {
+                render3d::destroyMesh(device, cube_res.value());
             }
-            if (sphereRes.has_value()) {
-                render3d::destroyMesh(device, sphereRes.value());
+            if (sphere_res.has_value()) {
+                render3d::destroyMesh(device, sphere_res.value());
             }
             renderer3d.destroy(device);
             static_cast<void>(device.destroyImage(depthTarget));
             static_cast<void>(device.destroyImage(colorTarget));
             return;
         }
-        render3d::GpuMesh pyramidMesh = pyramidRes.value();
-        render3d::GpuMesh cubeMesh    = cubeRes.value();
-        render3d::GpuMesh sphereMesh  = sphereRes.value();
+        auto pyramid_mesh = pyramid_res.value();
+        auto cube_mesh    = cube_res.value();
+        auto sphere_mesh  = sphere_res.value();
 
-        auto poolRes = device.createCommandPool();
-        auto semRes  = device.createTimelineSemaphore(0u);
-        ARU_EXPECT(poolRes.has_value() && semRes.has_value());
-        if (poolRes.has_value() && semRes.has_value()) {
-            auto  pool_owner = std::move(poolRes.value());
-            auto& cmdPool    = *pool_owner;
-            auto  sem_owner  = std::move(semRes.value());
+        auto pool_res = device.createCommandPool();
+        auto sem_res  = device.createTimelineSemaphore(0u);
+        ARU_EXPECT(pool_res.has_value() && sem_res.has_value());
+        if (pool_res.has_value() && sem_res.has_value()) {
+            auto  pool_owner = std::move(pool_res.value());
+            auto& cmd_pool   = *pool_owner;
+            auto  sem_owner  = std::move(sem_res.value());
             auto& timeline   = *sem_owner;
-            auto  cmdRes     = cmdPool.allocateCommandBuffer();
-            ARU_EXPECT(cmdRes.has_value());
-            if (cmdRes.has_value()) {
-                auto               cmd_owner = std::move(cmdRes.value());
-                auto&              cmd       = *cmd_owner;
-                render3d::Camera3D cam{};
-                cam.viewportSize = {static_cast<float>(targetExtent.width), static_cast<float>(targetExtent.height)};
+            auto  cmd_res    = cmd_pool.allocateCommandBuffer();
+            ARU_EXPECT(cmd_res.has_value());
+            if (cmd_res.has_value()) {
+                auto  cmd_owner = std::move(cmd_res.value());
+                auto& cmd       = *cmd_owner;
+                auto  cam       = render3d::Camera3D{};
+                cam.viewport_size = {static_cast<float>(targetExtent.width), static_cast<float>(targetExtent.height)};
 
                 ARU_EXPECT(cmd.begin(gfx::CommandBufferUsageFlag::OneTimeSubmit).has_value());
                 ARU_EXPECT(cmd.transitionImage(colorTarget, gfx::ImageLayout::Undefined, gfx::ImageLayout::ColorAttachment).has_value());
@@ -953,45 +951,45 @@ ARU_TEST("renderer.Renderer3D meshes, grid, gizmo with D32Sfloat depth buffer") 
 
                 // Pass A: 3 meshes (forces draw buffer growth from capacity 2 -> >= 3), solid + optional wireframe, plus grid & gizmo.
                 renderer3d.begin(cam);
-                renderer3d.drawMesh(pyramidMesh, render3d::MeshDrawDesc{.modelMatrix = math::Mat4::translate({0.0f, 0.0f, 0.0f})});
-                renderer3d.drawMesh(cubeMesh, render3d::MeshDrawDesc{.modelMatrix = math::Mat4::translate({0.0f, -0.5f, 0.0f})});
-                renderer3d.drawMesh(sphereMesh, render3d::MeshDrawDesc{.modelMatrix = math::Mat4::translate({2.0f, 0.5f, 0.0f})});
+                renderer3d.drawMesh(pyramid_mesh, render3d::MeshDrawDesc{.model_matrix = math::Mat4::translate({0.0f, 0.0f, 0.0f})});
+                renderer3d.drawMesh(cube_mesh, render3d::MeshDrawDesc{.model_matrix = math::Mat4::translate({0.0f, -0.5f, 0.0f})});
+                renderer3d.drawMesh(sphere_mesh, render3d::MeshDrawDesc{.model_matrix = math::Mat4::translate({2.0f, 0.5f, 0.0f})});
                 renderer3d.end();
                 ARU_EXPECT_EQ(renderer3d.queuedMeshCount(), uint32_t{3u});
                 ARU_EXPECT(renderer3d.uploadFrameData(device, 0u).has_value());
 
-                const auto zeroExtentMeshes = renderer3d.flushMeshes(device, cmd, 0u, gfx::Extent2D{0u, 0u}, false);
-                const auto zeroExtentGrid   = renderer3d.flushGrid(cmd, 0u, gfx::Extent2D{0u, 0u});
-                const auto zeroExtentGizmo  = renderer3d.flushGizmo(cmd, 0u, gfx::Extent2D{0u, 0u});
-                ARU_EXPECT(zeroExtentMeshes.has_value() && zeroExtentMeshes.value() == 0u);
-                ARU_EXPECT(zeroExtentGrid.has_value() && zeroExtentGrid.value() == 0u);
-                ARU_EXPECT(zeroExtentGizmo.has_value() && zeroExtentGizmo.value() == 0u);
+                const auto zero_extent_meshes = renderer3d.flushMeshes(device, cmd, 0u, gfx::Extent2D{0u, 0u}, false);
+                const auto zero_extent_grid   = renderer3d.flushGrid(cmd, 0u, gfx::Extent2D{0u, 0u});
+                const auto zero_extent_gizmo  = renderer3d.flushGizmo(cmd, 0u, gfx::Extent2D{0u, 0u});
+                ARU_EXPECT(zero_extent_meshes.has_value() && zero_extent_meshes.value() == 0u);
+                ARU_EXPECT(zero_extent_grid.has_value() && zero_extent_grid.value() == 0u);
+                ARU_EXPECT(zero_extent_gizmo.has_value() && zero_extent_gizmo.value() == 0u);
 
-                const auto solidDraws = renderer3d.flushMeshes(device, cmd, 0u, targetExtent, false);
-                ARU_EXPECT(solidDraws.has_value());
-                if (solidDraws.has_value()) {
-                    ARU_EXPECT_EQ(solidDraws.value(), uint32_t{3u});
+                const auto solid_draws = renderer3d.flushMeshes(device, cmd, 0u, targetExtent, false);
+                ARU_EXPECT(solid_draws.has_value());
+                if (solid_draws.has_value()) {
+                    ARU_EXPECT_EQ(solid_draws.value(), uint32_t{3u});
                 }
                 ARU_EXPECT_EQ(renderer3d.lastMeshDrawCalls(), uint32_t{3u});
 
                 if (renderer3d.isWireframeSupported()) {
-                    const auto wireDraws = renderer3d.flushMeshes(device, cmd, 0u, targetExtent, true);
-                    ARU_EXPECT(wireDraws.has_value());
-                    if (wireDraws.has_value()) {
-                        ARU_EXPECT_EQ(wireDraws.value(), uint32_t{3u});
+                    const auto wire_draws = renderer3d.flushMeshes(device, cmd, 0u, targetExtent, true);
+                    ARU_EXPECT(wire_draws.has_value());
+                    if (wire_draws.has_value()) {
+                        ARU_EXPECT_EQ(wire_draws.value(), uint32_t{3u});
                     }
                 }
 
-                const auto gridDraws = renderer3d.flushGrid(cmd, 0u, targetExtent);
-                ARU_EXPECT(gridDraws.has_value());
-                if (gridDraws.has_value()) {
-                    ARU_EXPECT(gridDraws.value() > 0u);
+                const auto grid_draws = renderer3d.flushGrid(cmd, 0u, targetExtent);
+                ARU_EXPECT(grid_draws.has_value());
+                if (grid_draws.has_value()) {
+                    ARU_EXPECT(grid_draws.value() > 0u);
                 }
 
-                const auto gizmoDraws = renderer3d.flushGizmo(cmd, 0u, targetExtent);
-                ARU_EXPECT(gizmoDraws.has_value());
-                if (gizmoDraws.has_value()) {
-                    ARU_EXPECT(gizmoDraws.value() > 0u);
+                const auto gizmo_draws = renderer3d.flushGizmo(cmd, 0u, targetExtent);
+                ARU_EXPECT(gizmo_draws.has_value());
+                if (gizmo_draws.has_value()) {
+                    ARU_EXPECT(gizmo_draws.value() > 0u);
                 }
 
                 // Pass B: Empty mesh queue (Scene3DPass disabled / empty) while Grid + Gizmo still flush cleanly.
@@ -1000,19 +998,19 @@ ARU_TEST("renderer.Renderer3D meshes, grid, gizmo with D32Sfloat depth buffer") 
                 ARU_EXPECT_EQ(renderer3d.queuedMeshCount(), uint32_t{0u});
                 ARU_EXPECT(renderer3d.uploadFrameData(device, 0u).has_value());
 
-                const auto emptyMeshDraws = renderer3d.flushMeshes(device, cmd, 0u, targetExtent, false);
-                ARU_EXPECT(emptyMeshDraws.has_value() && emptyMeshDraws.value() == 0u);
-                const auto gridDraws2 = renderer3d.flushGrid(cmd, 0u, targetExtent);
-                const auto gizmoDraws2 = renderer3d.flushGizmo(cmd, 0u, targetExtent);
-                ARU_EXPECT(gridDraws2.has_value() && gridDraws2.value() > 0u);
-                ARU_EXPECT(gizmoDraws2.has_value() && gizmoDraws2.value() > 0u);
+                const auto empty_mesh_draws = renderer3d.flushMeshes(device, cmd, 0u, targetExtent, false);
+                ARU_EXPECT(empty_mesh_draws.has_value() && empty_mesh_draws.value() == 0u);
+                const auto grid_draws_2  = renderer3d.flushGrid(cmd, 0u, targetExtent);
+                const auto gizmo_draws_2 = renderer3d.flushGizmo(cmd, 0u, targetExtent);
+                ARU_EXPECT(grid_draws_2.has_value() && grid_draws_2.value() > 0u);
+                ARU_EXPECT(gizmo_draws_2.has_value() && gizmo_draws_2.value() > 0u);
 
                 cmd.endRendering();
                 ARU_EXPECT(cmd.transitionImage(colorTarget, gfx::ImageLayout::ColorAttachment, gfx::ImageLayout::ShaderReadOnly).has_value());
                 ARU_EXPECT(cmd.end().has_value());
 
-                const std::array<const gfx::CommandBuffer*, 1> cmdBuffers{&cmd};
-                const std::array<gfx::TimelineSemaphoreOp, 1>  signalOps{
+                const std::array<const gfx::CommandBuffer*, 1> cmd_buffers{&cmd};
+                const std::array<gfx::TimelineSemaphoreOp, 1>  signal_ops{
                     gfx::TimelineSemaphoreOp{
                         .semaphore = &timeline,
                         .value     = 1u,
@@ -1020,8 +1018,8 @@ ARU_TEST("renderer.Renderer3D meshes, grid, gizmo with D32Sfloat depth buffer") 
                     }
                 };
                 ARU_EXPECT(graphicsQueue.submit(gfx::QueueSubmitDesc{
-                    .command_buffers            = std::span{cmdBuffers},
-                    .signal_timeline_semaphores = std::span{signalOps}
+                    .command_buffers            = std::span{cmd_buffers},
+                    .signal_timeline_semaphores = std::span{signal_ops}
                 }).has_value());
                 ARU_EXPECT(timeline.wait(1u).has_value());
                 ARU_EXPECT(device.waitIdle().has_value());
@@ -1032,9 +1030,9 @@ ARU_TEST("renderer.Renderer3D meshes, grid, gizmo with D32Sfloat depth buffer") 
             sem_owner.reset();
         }
 
-        render3d::destroyMesh(device, sphereMesh);
-        render3d::destroyMesh(device, cubeMesh);
-        render3d::destroyMesh(device, pyramidMesh);
+        render3d::destroyMesh(device, sphere_mesh);
+        render3d::destroyMesh(device, cube_mesh);
+        render3d::destroyMesh(device, pyramid_mesh);
         renderer3d.destroy(device);
         static_cast<void>(device.destroyImage(depthTarget));
         static_cast<void>(device.destroyImage(colorTarget));
@@ -1204,20 +1202,20 @@ ARU_TEST("renderer.Pipeline hot-reload and deferred destruction") {
 
         // 1. SpriteBatch::reloadPipeline()
         {
-            auto batchRes = render2d::createSpriteBatch(device, render2d::SpriteBatchDesc{
-                .colorFormat           = gfx::Format::R8G8B8A8Unorm,
-                .shaderSpirvWords      = std::span{spriteSpirv},
-                .maxFramesInFlight     = 1u,
-                .initialSpriteCapacity = 16u
+            auto batch_res = render2d::createSpriteBatch(device, render2d::SpriteBatchDesc{
+                .color_format            = gfx::Format::R8G8B8A8Unorm,
+                .shader_spirv_words      = std::span{spriteSpirv},
+                .max_frames_in_flight    = 1u,
+                .initial_sprite_capacity = 16u
             });
-            ARU_EXPECT(batchRes.has_value());
-            if (batchRes.has_value()) {
-                render2d::SpriteBatchOwner    batchOwner = std::move(batchRes.value());
-                render2d::handle::SpriteBatch spriteBatch{*batchOwner};
-                const size_t                  baselinePipelines = device.pipelineCount();
-                ARU_EXPECT_EQ(baselinePipelines, static_cast<size_t>(1u));
+            ARU_EXPECT(batch_res.has_value());
+            if (batch_res.has_value()) {
+                auto       batch_owner        = std::move(batch_res.value());
+                auto&      sprite_batch       = *batch_owner;
+                const auto baseline_pipelines = device.pipelineCount();
+                ARU_EXPECT_EQ(baseline_pipelines, static_cast<size_t>(1u));
 
-                const auto renderSpriteFrame = [&](uint64_t signalValue) -> bool {
+                const auto render_sprite_frame = [&](uint64_t signal_value) -> bool {
                     if (!cmdPool.reset().has_value() || !cmd.begin(gfx::CommandBufferUsageFlag::OneTimeSubmit).has_value()) {
                         return false;
                     }
@@ -1232,19 +1230,19 @@ ARU_TEST("renderer.Pipeline hot-reload and deferred destruction") {
                         return false;
                     }
 
-                    render2d::Camera2D cam{};
-                    cam.viewportSize = {static_cast<float>(targetExtent.width), static_cast<float>(targetExtent.height)};
-                    spriteBatch.begin(cam);
-                    spriteBatch.drawSprite(render2d::SpriteDesc{
-                        .position             = {0.0f, 0.0f},
-                        .size                 = {16.0f, 16.0f},
-                        .color                = {1.0f, 0.6f, 0.2f, 1.0f},
-                        .bindlessTextureIndex = 0u
+                    auto cam = render2d::Camera2D{};
+                    cam.viewport_size = {static_cast<float>(targetExtent.width), static_cast<float>(targetExtent.height)};
+                    sprite_batch.begin(cam);
+                    sprite_batch.drawSprite(render2d::SpriteDesc{
+                        .position               = {0.0f, 0.0f},
+                        .size                   = {16.0f, 16.0f},
+                        .color                  = {1.0f, 0.6f, 0.2f, 1.0f},
+                        .bindless_texture_index = 0u
                     });
-                    spriteBatch.end();
-                    const auto flushRes = spriteBatch.flush(device, cmd, 0u, targetExtent);
+                    sprite_batch.end();
+                    const auto flush_res = sprite_batch.flush(device, cmd, 0u, targetExtent);
                     cmd.endRendering();
-                    if (!flushRes.has_value() || flushRes.value() != 1u) {
+                    if (!flush_res.has_value() || flush_res.value() != 1u) {
                         return false;
                     }
                     if (!cmd.transitionImage(colorTarget, gfx::ImageLayout::ColorAttachment, gfx::ImageLayout::ShaderReadOnly).has_value()) {
@@ -1253,38 +1251,38 @@ ARU_TEST("renderer.Pipeline hot-reload and deferred destruction") {
                     if (!cmd.end().has_value()) {
                         return false;
                     }
-                    return submitAndWait(signalValue);
+                    return submitAndWait(signal_value);
                 };
 
                 // Empty & corrupt SPIR-V must fail cleanly without touching the live pipeline.
-                const auto emptyRes = spriteBatch.reloadPipeline(device, std::span<const uint32_t>{}, timeline, 1u);
-                ARU_EXPECT(!emptyRes.has_value());
-                if (!emptyRes.has_value()) {
-                    ARU_EXPECT_EQ(emptyRes.error().code, base::ErrorCode::InvalidArgument);
+                const auto empty_res = sprite_batch.reloadPipeline(device, std::span<const uint32_t>{}, timeline, 1u);
+                ARU_EXPECT(!empty_res.has_value());
+                if (!empty_res.has_value()) {
+                    ARU_EXPECT_EQ(empty_res.error().code, base::ErrorCode::InvalidArgument);
                 }
-                const auto corruptRes = spriteBatch.reloadPipeline(device, std::span{corruptSpirv}, timeline, 1u);
-                ARU_EXPECT(!corruptRes.has_value());
-                ARU_EXPECT_EQ(device.pipelineCount(), baselinePipelines);
+                const auto corrupt_res = sprite_batch.reloadPipeline(device, std::span{corruptSpirv}, timeline, 1u);
+                ARU_EXPECT(!corrupt_res.has_value());
+                ARU_EXPECT_EQ(device.pipelineCount(), baseline_pipelines);
                 ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(0u));
 
                 // Old pipeline stays alive and still renders cleanly.
-                ARU_EXPECT(renderSpriteFrame(1u));
+                ARU_EXPECT(render_sprite_frame(1u));
 
                 // Valid reload defers old pipeline onto timeline value 2.
-                const auto reloadOk = spriteBatch.reloadPipeline(device, std::span{spriteSpirv}, timeline, 2u);
-                ARU_EXPECT(reloadOk.has_value());
+                const auto reload_ok = sprite_batch.reloadPipeline(device, std::span{spriteSpirv}, timeline, 2u);
+                ARU_EXPECT(reload_ok.has_value());
                 ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(1u));
                 ARU_EXPECT_EQ(device.collectDeferredDestructions(), static_cast<size_t>(0u));
                 ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(1u));
 
                 // Render 1 frame using reloaded pipeline, signal timeline value 2, wait, and drain.
-                ARU_EXPECT(renderSpriteFrame(2u));
+                ARU_EXPECT(render_sprite_frame(2u));
                 ARU_EXPECT_EQ(device.collectDeferredDestructions(), static_cast<size_t>(1u));
                 ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(0u));
-                ARU_EXPECT_EQ(device.pipelineCount(), baselinePipelines);
+                ARU_EXPECT_EQ(device.pipelineCount(), baseline_pipelines);
 
                 ARU_EXPECT(device.waitIdle().has_value());
-                spriteBatch.destroy(device);
+                sprite_batch.destroy(device);
                 ARU_EXPECT_EQ(device.pipelineCount(), static_cast<size_t>(0u));
                 ARU_EXPECT_EQ(device.shaderCount(), static_cast<size_t>(0u));
                 ARU_EXPECT_EQ(device.bufferCount(), static_cast<size_t>(0u));
@@ -1293,29 +1291,29 @@ ARU_TEST("renderer.Pipeline hot-reload and deferred destruction") {
 
         // 2. Renderer3D::reloadPipelines()
         {
-            auto rendererRes = render3d::createRenderer3D(device, render3d::Renderer3DDesc{
-                .colorFormat         = gfx::Format::R8G8B8A8Unorm,
-                .depthFormat         = gfx::Format::D32Sfloat,
-                .meshSpirvWords      = std::span{meshSpirv},
-                .gridSpirvWords      = std::span{gridSpirv},
-                .gizmoSpirvWords     = std::span{gizmoSpirv},
-                .maxFramesInFlight   = 1u,
-                .initialDrawCapacity = 4u
+            auto renderer_res = render3d::createRenderer3D(device, render3d::Renderer3DDesc{
+                .color_format          = gfx::Format::R8G8B8A8Unorm,
+                .depth_format          = gfx::Format::D32Sfloat,
+                .mesh_spirv_words      = std::span{meshSpirv},
+                .grid_spirv_words      = std::span{gridSpirv},
+                .gizmo_spirv_words     = std::span{gizmoSpirv},
+                .max_frames_in_flight  = 1u,
+                .initial_draw_capacity = 4u
             });
-            auto pyramidRes = render3d::uploadMesh(device, render3d::makePyramidMesh());
-            ARU_EXPECT(rendererRes.has_value() && pyramidRes.has_value());
-            if (rendererRes.has_value() && pyramidRes.has_value()) {
-                render3d::Renderer3DOwner    rendererOwner = std::move(rendererRes.value());
-                render3d::handle::Renderer3D renderer3d{*rendererOwner};
-                render3d::GpuMesh            pyramidMesh = pyramidRes.value();
+            auto pyramid_res = render3d::uploadMesh(device, render3d::makePyramidMesh());
+            ARU_EXPECT(renderer_res.has_value() && pyramid_res.has_value());
+            if (renderer_res.has_value() && pyramid_res.has_value()) {
+                auto  renderer_owner = std::move(renderer_res.value());
+                auto& renderer3d     = *renderer_owner;
+                auto  pyramid_mesh   = pyramid_res.value();
 
-                const bool   initialWireframe = renderer3d.isWireframeSupported();
-                const size_t meshPipeCount    = initialWireframe ? static_cast<size_t>(2u) : static_cast<size_t>(1u);
-                const size_t fullPipeCount    = meshPipeCount + static_cast<size_t>(2u);
-                const size_t basePipelines    = device.pipelineCount();
-                ARU_EXPECT_EQ(basePipelines, fullPipeCount);
+                const auto initial_wireframe = renderer3d.isWireframeSupported();
+                const auto mesh_pipe_count   = initial_wireframe ? static_cast<size_t>(2u) : static_cast<size_t>(1u);
+                const auto full_pipe_count   = mesh_pipe_count + static_cast<size_t>(2u);
+                const auto base_pipelines    = device.pipelineCount();
+                ARU_EXPECT_EQ(base_pipelines, full_pipe_count);
 
-                const auto render3dFrame = [&](uint64_t signalValue) -> bool {
+                const auto render_3d_frame = [&](uint64_t signal_value) -> bool {
                     if (!cmdPool.reset().has_value() || !cmd.begin(gfx::CommandBufferUsageFlag::OneTimeSubmit).has_value()) {
                         return false;
                     }
@@ -1334,25 +1332,25 @@ ARU_TEST("renderer.Pipeline hot-reload and deferred destruction") {
                         return false;
                     }
 
-                    render3d::Camera3D cam{};
-                    cam.viewportSize = {static_cast<float>(targetExtent.width), static_cast<float>(targetExtent.height)};
+                    auto cam = render3d::Camera3D{};
+                    cam.viewport_size = {static_cast<float>(targetExtent.width), static_cast<float>(targetExtent.height)};
                     renderer3d.begin(cam);
-                    renderer3d.drawMesh(pyramidMesh, render3d::MeshDrawDesc{});
+                    renderer3d.drawMesh(pyramid_mesh, render3d::MeshDrawDesc{});
                     renderer3d.end();
                     if (!renderer3d.uploadFrameData(device, 0u).has_value()) {
                         cmd.endRendering();
                         return false;
                     }
 
-                    const auto solidRes = renderer3d.flushMeshes(device, cmd, 0u, targetExtent, false);
-                    bool       ok       = solidRes.has_value() && solidRes.value() == 1u;
+                    const auto solid_res = renderer3d.flushMeshes(device, cmd, 0u, targetExtent, false);
+                    auto       ok        = solid_res.has_value() && solid_res.value() == 1u;
                     if (ok && renderer3d.isWireframeSupported()) {
-                        const auto wireRes = renderer3d.flushMeshes(device, cmd, 0u, targetExtent, true);
-                        ok                 = wireRes.has_value() && wireRes.value() == 1u;
+                        const auto wire_res = renderer3d.flushMeshes(device, cmd, 0u, targetExtent, true);
+                        ok                  = wire_res.has_value() && wire_res.value() == 1u;
                     }
-                    const auto gridRes  = renderer3d.flushGrid(cmd, 0u, targetExtent);
-                    const auto gizmoRes = renderer3d.flushGizmo(cmd, 0u, targetExtent);
-                    ok                  = ok && gridRes.has_value() && gridRes.value() > 0u && gizmoRes.has_value() && gizmoRes.value() > 0u;
+                    const auto grid_res  = renderer3d.flushGrid(cmd, 0u, targetExtent);
+                    const auto gizmo_res = renderer3d.flushGizmo(cmd, 0u, targetExtent);
+                    ok                   = ok && grid_res.has_value() && grid_res.value() > 0u && gizmo_res.has_value() && gizmo_res.value() > 0u;
 
                     cmd.endRendering();
                     if (!ok) {
@@ -1364,78 +1362,78 @@ ARU_TEST("renderer.Pipeline hot-reload and deferred destruction") {
                     if (!cmd.end().has_value()) {
                         return false;
                     }
-                    return submitAndWait(signalValue);
+                    return submitAndWait(signal_value);
                 };
 
                 // Empty reload descriptor is a no-op returning success.
-                const auto noopRes = renderer3d.reloadPipelines(device, render3d::Renderer3DReloadDesc{}, timeline, 3u);
-                ARU_EXPECT(noopRes.has_value());
-                ARU_EXPECT_EQ(device.pipelineCount(), basePipelines);
+                const auto noop_res = renderer3d.reloadPipelines(device, render3d::Renderer3DReloadDesc{}, timeline, 3u);
+                ARU_EXPECT(noop_res.has_value());
+                ARU_EXPECT_EQ(device.pipelineCount(), base_pipelines);
                 ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(0u));
 
                 // Valid mesh + corrupt grid fails cleanly and destroys uncommitted new mesh pipelines.
-                const auto partialFailRes = renderer3d.reloadPipelines(
+                const auto partial_fail_res = renderer3d.reloadPipelines(
                     device,
                     render3d::Renderer3DReloadDesc{
-                        .meshSpirvWords = std::span{meshSpirv},
-                        .gridSpirvWords = std::span{corruptSpirv}
+                        .mesh_spirv_words = std::span{meshSpirv},
+                        .grid_spirv_words = std::span{corruptSpirv}
                     },
                     timeline,
                     3u
                 );
-                ARU_EXPECT(!partialFailRes.has_value());
-                ARU_EXPECT_EQ(device.pipelineCount(), basePipelines);
+                ARU_EXPECT(!partial_fail_res.has_value());
+                ARU_EXPECT_EQ(device.pipelineCount(), base_pipelines);
                 ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(0u));
-                ARU_EXPECT_EQ(renderer3d.isWireframeSupported(), initialWireframe);
+                ARU_EXPECT_EQ(renderer3d.isWireframeSupported(), initial_wireframe);
 
                 // All old pipelines remain alive and still render cleanly.
-                ARU_EXPECT(render3dFrame(3u));
+                ARU_EXPECT(render_3d_frame(3u));
 
                 // Partial reload (mesh only).
-                const auto partialOk = renderer3d.reloadPipelines(
+                const auto partial_ok = renderer3d.reloadPipelines(
                     device,
-                    render3d::Renderer3DReloadDesc{.meshSpirvWords = std::span{meshSpirv}},
+                    render3d::Renderer3DReloadDesc{.mesh_spirv_words = std::span{meshSpirv}},
                     timeline,
                     4u
                 );
-                ARU_EXPECT(partialOk.has_value());
-                ARU_EXPECT_EQ(renderer3d.isWireframeSupported(), initialWireframe);
-                ARU_EXPECT_EQ(device.pendingDestructionCount(), meshPipeCount);
+                ARU_EXPECT(partial_ok.has_value());
+                ARU_EXPECT_EQ(renderer3d.isWireframeSupported(), initial_wireframe);
+                ARU_EXPECT_EQ(device.pendingDestructionCount(), mesh_pipe_count);
                 ARU_EXPECT_EQ(device.collectDeferredDestructions(), static_cast<size_t>(0u));
-                ARU_EXPECT(render3dFrame(4u));
-                ARU_EXPECT_EQ(device.collectDeferredDestructions(), meshPipeCount);
+                ARU_EXPECT(render_3d_frame(4u));
+                ARU_EXPECT_EQ(device.collectDeferredDestructions(), mesh_pipe_count);
                 ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(0u));
-                ARU_EXPECT_EQ(device.pipelineCount(), basePipelines);
+                ARU_EXPECT_EQ(device.pipelineCount(), base_pipelines);
 
                 // Full reload (mesh + grid + gizmo).
-                const auto fullOk = renderer3d.reloadPipelines(
+                const auto full_ok = renderer3d.reloadPipelines(
                     device,
                     render3d::Renderer3DReloadDesc{
-                        .meshSpirvWords  = std::span{meshSpirv},
-                        .gridSpirvWords  = std::span{gridSpirv},
-                        .gizmoSpirvWords = std::span{gizmoSpirv}
+                        .mesh_spirv_words  = std::span{meshSpirv},
+                        .grid_spirv_words  = std::span{gridSpirv},
+                        .gizmo_spirv_words = std::span{gizmoSpirv}
                     },
                     timeline,
                     5u
                 );
-                ARU_EXPECT(fullOk.has_value());
-                ARU_EXPECT_EQ(renderer3d.isWireframeSupported(), initialWireframe);
-                ARU_EXPECT_EQ(device.pendingDestructionCount(), fullPipeCount);
-                ARU_EXPECT(render3dFrame(5u));
-                ARU_EXPECT_EQ(device.collectDeferredDestructions(), fullPipeCount);
+                ARU_EXPECT(full_ok.has_value());
+                ARU_EXPECT_EQ(renderer3d.isWireframeSupported(), initial_wireframe);
+                ARU_EXPECT_EQ(device.pendingDestructionCount(), full_pipe_count);
+                ARU_EXPECT(render_3d_frame(5u));
+                ARU_EXPECT_EQ(device.collectDeferredDestructions(), full_pipe_count);
                 ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(0u));
-                ARU_EXPECT_EQ(device.pipelineCount(), basePipelines);
+                ARU_EXPECT_EQ(device.pipelineCount(), base_pipelines);
 
                 ARU_EXPECT(device.waitIdle().has_value());
-                render3d::destroyMesh(device, pyramidMesh);
+                render3d::destroyMesh(device, pyramid_mesh);
                 renderer3d.destroy(device);
             }
             else {
-                if (pyramidRes.has_value()) {
-                    render3d::destroyMesh(device, pyramidRes.value());
+                if (pyramid_res.has_value()) {
+                    render3d::destroyMesh(device, pyramid_res.value());
                 }
-                if (rendererRes.has_value()) {
-                    render3d::handle::Renderer3D{*rendererRes.value()}.destroy(device);
+                if (renderer_res.has_value()) {
+                    renderer_res.value()->destroy(device);
                 }
             }
         }

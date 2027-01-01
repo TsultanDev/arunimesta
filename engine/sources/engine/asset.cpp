@@ -25,7 +25,7 @@ namespace {
             return;
         }
 
-        std::ifstream file{record.uri, std::ios::binary | std::ios::ate};
+        auto file = std::ifstream{record.uri, std::ios::binary | std::ios::ate};
         if (!file.is_open()) {
             record.status = aru::engine::AssetStatus::Failed;
             record.bytes.clear();
@@ -33,15 +33,15 @@ namespace {
             return;
         }
 
-        const std::streampos endPos = file.tellg();
-        if (endPos < 0) {
+        const auto end_pos = file.tellg();
+        if (end_pos < 0) {
             record.status = aru::engine::AssetStatus::Failed;
             record.bytes.clear();
             record.error = aru::base::Error::make(aru::base::ErrorCode::IoFailure, "Failed to determine asset file size.");
             return;
         }
 
-        const auto fileSize = static_cast<size_t>(endPos);
+        const auto file_size = static_cast<size_t>(end_pos);
         file.seekg(0, std::ios::beg);
         if (!file.good()) {
             record.status = aru::engine::AssetStatus::Failed;
@@ -50,10 +50,10 @@ namespace {
             return;
         }
 
-        std::vector<std::byte> loaded(fileSize);
-        if (fileSize > 0u) {
-            file.read(reinterpret_cast<char*>(loaded.data()), static_cast<std::streamsize>(fileSize));
-            if (file.bad() || static_cast<size_t>(file.gcount()) != fileSize) {
+        auto loaded = std::vector<std::byte>(file_size);
+        if (file_size > 0u) {
+            file.read(reinterpret_cast<char*>(loaded.data()), static_cast<std::streamsize>(file_size));
+            if (file.bad() || static_cast<size_t>(file.gcount()) != file_size) {
                 record.status = aru::engine::AssetStatus::Failed;
                 record.bytes.clear();
                 record.error = aru::base::Error::make(aru::base::ErrorCode::IoFailure, "Failed to read complete asset file.");
@@ -79,8 +79,8 @@ namespace {
 }
 
 namespace aru::engine {
-    AssetId AssetRegistry::requestLoad(AssetKind kind, std::string_view uri, bool forceReload) {
-        AssetId existing{};
+    AssetId AssetRegistry::requestLoad(AssetKind kind, std::string_view uri, bool force_reload) {
+        auto existing = AssetId{};
         pool.forEachAlive([&](AssetId id, AssetRecord& record) {
             if (!existing.isValid() && record.kind == kind && record.uri == uri) {
                 existing = id;
@@ -88,38 +88,38 @@ namespace aru::engine {
         });
 
         if (existing.isValid()) {
-            if (!forceReload) {
+            if (!force_reload) {
                 return existing;
             }
 
-            if (AssetRecord* record = pool.get(existing)) {
+            if (auto* record = pool.get(existing)) {
                 record->status = AssetStatus::Pending;
                 record->bytes.clear();
                 record->error = aru::base::Error{};
             }
-            if (std::find(pendingQueue.begin(), pendingQueue.end(), existing) == pendingQueue.end()) {
-                pendingQueue.push_back(existing);
+            if (std::find(pending_queue.begin(), pending_queue.end(), existing) == pending_queue.end()) {
+                pending_queue.push_back(existing);
             }
             return existing;
         }
 
-        const AssetId id = pool.emplace(AssetRecord{
+        const auto id = pool.emplace(AssetRecord{
             .kind   = kind,
             .status = AssetStatus::Pending,
             .uri    = std::string{uri},
             .bytes  = {},
             .error  = {}
         });
-        pendingQueue.push_back(id);
+        pending_queue.push_back(id);
         return id;
     }
 
-    uint32_t AssetRegistry::pollPending(uint32_t maxRequests) {
-        uint32_t processed = 0u;
-        size_t   consumed  = 0u;
-        while (consumed < pendingQueue.size() && processed < maxRequests) {
-            const AssetId id     = pendingQueue[consumed++];
-            AssetRecord*  record = pool.get(id);
+    uint32_t AssetRegistry::pollPending(uint32_t max_requests) {
+        auto processed = uint32_t{0u};
+        auto consumed  = size_t{0u};
+        while (consumed < pending_queue.size() && processed < max_requests) {
+            const auto id     = pending_queue[consumed++];
+            auto*      record = pool.get(id);
             if (record == nullptr || record->status != AssetStatus::Pending) {
                 continue;
             }
@@ -128,17 +128,17 @@ namespace aru::engine {
         }
 
         if (consumed > 0u) {
-            pendingQueue.erase(pendingQueue.begin(), pendingQueue.begin() + static_cast<std::ptrdiff_t>(consumed));
+            pending_queue.erase(pending_queue.begin(), pending_queue.begin() + static_cast<std::ptrdiff_t>(consumed));
         }
         return processed;
     }
 
-    AssetId AssetRegistry::loadSync(AssetKind kind, std::string_view uri, bool forceReload) {
-        const AssetId id     = requestLoad(kind, uri, forceReload);
-        AssetRecord*  record = pool.get(id);
+    AssetId AssetRegistry::loadSync(AssetKind kind, std::string_view uri, bool force_reload) {
+        const auto id     = requestLoad(kind, uri, force_reload);
+        auto*      record = pool.get(id);
         if (record != nullptr && record->status == AssetStatus::Pending) {
             resolveAssetRecord(*record);
-            removeFromQueue(pendingQueue, id);
+            removeFromQueue(pending_queue, id);
         }
         return id;
     }
@@ -148,7 +148,7 @@ namespace aru::engine {
     }
 
     AssetStatus AssetRegistry::status(AssetId id) const noexcept {
-        const AssetRecord* record = pool.get(id);
+        const auto* record = pool.get(id);
         if (record == nullptr) {
             return AssetStatus::Failed;
         }
@@ -156,7 +156,7 @@ namespace aru::engine {
     }
 
     std::span<const std::byte> AssetRegistry::bytes(AssetId id) const noexcept {
-        const AssetRecord* record = pool.get(id);
+        const auto* record = pool.get(id);
         if (record == nullptr || record->status != AssetStatus::Ready) {
             return {};
         }
@@ -164,7 +164,7 @@ namespace aru::engine {
     }
 
     std::string_view AssetRegistry::text(AssetId id) const noexcept {
-        const std::span<const std::byte> data = bytes(id);
+        const auto data = bytes(id);
         if (data.empty()) {
             return {};
         }
@@ -172,7 +172,7 @@ namespace aru::engine {
     }
 
     const aru::base::Error* AssetRegistry::error(AssetId id) const noexcept {
-        const AssetRecord* record = pool.get(id);
+        const auto* record = pool.get(id);
         if (record == nullptr || record->status != AssetStatus::Failed) {
             return nullptr;
         }
@@ -183,13 +183,13 @@ namespace aru::engine {
         if (!pool.destroy(id)) {
             return false;
         }
-        removeFromQueue(pendingQueue, id);
+        removeFromQueue(pending_queue, id);
         return true;
     }
 
     void AssetRegistry::clear() noexcept {
         pool.clear();
-        pendingQueue.clear();
+        pending_queue.clear();
     }
 
     size_t AssetRegistry::assetCount() const noexcept {
@@ -197,6 +197,6 @@ namespace aru::engine {
     }
 
     size_t AssetRegistry::pendingCount() const noexcept {
-        return pendingQueue.size();
+        return pending_queue.size();
     }
 }
