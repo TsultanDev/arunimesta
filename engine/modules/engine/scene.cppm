@@ -266,5 +266,8 @@ export namespace aru::engine {
         bool                      just_entered_play
     ) noexcept;
 
+    [[nodiscard]] size_t countDanglingBehaviorTargets(const Scene& scene) noexcept;
+    size_t               clearDanglingBehaviorTargets(Scene& scene) noexcept;
+
     void seedDefaultShowcaseScene(Scene& scene);
 }

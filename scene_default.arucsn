@@ -6,7 +6,7 @@ name = Default Showcase
 name = Pyramid3D
 parent = 0
 transform.pos = 0, 0.4, 0
-transform.rot = 0, 111.54115, 0
+transform.rot = 0, 0, 0
 transform.scale = 1, 1, 1
 mesh.kind = Pyramid
 mesh.color = 1, 1, 1, 1
@@ -31,9 +31,9 @@ mesh.spinSpeed = 0
 [entity 3]
 name = OrbitSphere
 parent = 0
-transform.pos = -0.56943446, 0.8172556, 1.4416116
+transform.pos = 1.55, 1.05, 0
 transform.rot = 0, 0, 0
-transform.scale = 2.0943782, 2.0943782, 2.0943782
+transform.scale = 1, 1, 1
 mesh.kind = Sphere
 mesh.color = 1, 0.86, 0.55, 1
 mesh.rimColor = 1, 0.72, 0.3, 0.55
@@ -44,10 +44,10 @@ mesh.spinSpeed = 0.9
 [entity 4]
 name = MainCamera
 parent = 0
-transform.pos = -0.37483025, 2.7138326, 0.8846246
-transform.rot = 0, -0.5803733, 0
-transform.scale = 1.4287156, 1.4287156, 1.4287156
-camera.fovY = 0.7853982
+transform.pos = 0, 2.5, 5.5
+transform.rot = 0, 0, 0
+transform.scale = 1, 1, 1
+camera.fovY = 0.78539816
 camera.near = 0.1
 camera.far = 200
 camera.primary = true
@@ -55,8 +55,8 @@ camera.primary = true
 [entity 5]
 name = SunLight
 parent = 0
-transform.pos = 0, 1.1646614, -3.6546159
-transform.rot = 0, -1.8210279, 0
+transform.pos = 0, 5, 0
+transform.rot = 0, 0, 0
 transform.scale = 1, 1, 1
 light.dir = -0.45, -0.82, -0.35
 light.intensity = 1.15
@@ -76,3 +76,96 @@ sprite.color = 1, 1, 1, 1
 sprite.sortLayer = 2
 sprite.useIcon = true
 sprite.visible = true
+
+[behavior_node 1]
+kind = OnTick
+target = 0
+key = Space
+vec = 0, 1, 0
+color = 1, 0.55, 0.2, 1
+scalarA = 1
+scalarB = 0.25
+pos = 20, 12
+enabled = true
+
+[behavior_node 2]
+kind = RotateEntity
+target = 1
+key = Space
+vec = 0, 1, 0
+color = 1, 0.55, 0.2, 1
+scalarA = 0.85
+scalarB = 0.25
+pos = 220, 12
+enabled = true
+
+[behavior_node 3]
+kind = OrbitAround
+target = 3
+key = Space
+vec = 0, 1.05, 0
+color = 1, 0.55, 0.2, 1
+scalarA = 1.55
+scalarB = 0.9
+pos = 220, 94
+enabled = true
+
+[behavior_node 4]
+kind = OnKeyHeld
+target = 0
+key = W
+vec = 0, 1, 0
+color = 1, 0.55, 0.2, 1
+scalarA = 1
+scalarB = 0.25
+pos = 440, 12
+enabled = true
+
+[behavior_node 5]
+kind = MoveEntity
+target = 1
+key = Space
+vec = 0, 0, -1
+color = 1, 0.55, 0.2, 1
+scalarA = 2
+scalarB = 0.25
+pos = 640, 12
+enabled = true
+
+[behavior_node 6]
+kind = OnKeyPressed
+target = 0
+key = Space
+vec = 0, 1, 0
+color = 1, 0.55, 0.2, 1
+scalarA = 1
+scalarB = 0.25
+pos = 440, 94
+enabled = true
+
+[behavior_node 7]
+kind = ToggleVisible
+target = 3
+key = Space
+vec = 0, 1, 0
+color = 1, 0.55, 0.2, 1
+scalarA = 1
+scalarB = 0.25
+pos = 640, 94
+enabled = true
+
+[behavior_edge]
+from = 1
+to = 2
+
+[behavior_edge]
+from = 1
+to = 3
+
+[behavior_edge]
+from = 4
+to = 5
+
+[behavior_edge]
+from = 6
+to = 7

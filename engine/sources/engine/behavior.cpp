@@ -47,6 +47,43 @@ namespace {
         return false;
     }
 
+    [[nodiscard]] bool evaluateOnTimerTrigger(
+        const aru::engine::BehaviorNode& trigger,
+        float                            safe_dt,
+        float                            safe_elapsed
+    ) noexcept {
+        if (safe_dt <= 0.0f || !std::isfinite(trigger.scalar_a) || trigger.scalar_a <= 0.0f) {
+            return false;
+        }
+        const auto interval = static_cast<double>(trigger.scalar_a);
+        const auto delay    = (std::isfinite(trigger.scalar_b) && trigger.scalar_b > 0.0f)
+                                  ? static_cast<double>(trigger.scalar_b)
+                                  : 0.0;
+        const auto curr     = static_cast<double>(safe_elapsed);
+        const auto prev     = curr - static_cast<double>(safe_dt);
+        const auto eps      = std::min(1e-5 * std::max(1.0, interval), static_cast<double>(safe_dt) * 0.125);
+
+        if (curr + eps < delay) {
+            return false;
+        }
+        if (delay > 0.0) {
+            if (prev + eps < delay) {
+                return true;
+            }
+            const auto curr_bucket = std::floor(((curr - delay) + eps) / interval);
+            const auto prev_bucket = std::floor(((prev - delay) + eps) / interval);
+            return curr_bucket > prev_bucket;
+        }
+
+        const auto clamped_prev = std::max(0.0, prev);
+        if (curr <= 0.0) {
+            return false;
+        }
+        const auto curr_bucket = std::floor((curr + eps) / interval);
+        const auto prev_bucket = std::floor((clamped_prev + eps) / interval);
+        return curr_bucket > prev_bucket;
+    }
+
     [[nodiscard]] bool executeBehaviorAction(
         aru::engine::Scene&              scene,
         const aru::engine::BehaviorNode& action,
@@ -122,10 +159,60 @@ namespace {
                 }
                 return applied;
             }
+            case aru::engine::BehaviorNodeKind::SetPosition: {
+                auto* tr = scene.transforms().get(target);
+                if (tr == nullptr) {
+                    return false;
+                }
+                tr->position = action.vec_param;
+                return true;
+            }
+            case aru::engine::BehaviorNodeKind::SetRotation: {
+                auto* tr = scene.transforms().get(target);
+                if (tr == nullptr) {
+                    return false;
+                }
+                tr->rotation_euler = action.vec_param;
+                return true;
+            }
+            case aru::engine::BehaviorNodeKind::SetScale: {
+                auto* tr = scene.transforms().get(target);
+                if (tr == nullptr) {
+                    return false;
+                }
+                tr->scale = {
+                    std::max(0.001f, action.vec_param.x),
+                    std::max(0.001f, action.vec_param.y),
+                    std::max(0.001f, action.vec_param.z)
+                };
+                return true;
+            }
+            case aru::engine::BehaviorNodeKind::SetVisible: {
+                const auto next_visible = action.scalar_a >= 0.5f;
+                auto       applied      = false;
+                if (auto* mesh = scene.meshRenderers().get(target)) {
+                    mesh->visible = next_visible;
+                    applied       = true;
+                }
+                if (auto* sprite = scene.spriteRenderers().get(target)) {
+                    sprite->visible = next_visible;
+                    applied         = true;
+                }
+                return applied;
+            }
+            case aru::engine::BehaviorNodeKind::SetLightIntensity: {
+                auto* light = scene.lights().get(target);
+                if (light == nullptr) {
+                    return false;
+                }
+                light->intensity = std::max(0.0f, action.scalar_a);
+                return true;
+            }
             case aru::engine::BehaviorNodeKind::OnPlay:
             case aru::engine::BehaviorNodeKind::OnTick:
             case aru::engine::BehaviorNodeKind::OnKeyHeld:
             case aru::engine::BehaviorNodeKind::OnKeyPressed:
+            case aru::engine::BehaviorNodeKind::OnTimer:
             default:
                 return false;
         }
@@ -211,6 +298,12 @@ namespace aru::engine {
 
         node.id = assigned_id;
         node_list.push_back(node);
+        if (eval_queue.capacity() < node_list.size()) {
+            eval_queue.reserve(node_list.size());
+        }
+        if (eval_visited.capacity() < node_list.size()) {
+            eval_visited.reserve(node_list.size());
+        }
         return assigned_id;
     }
 
@@ -295,12 +388,16 @@ namespace aru::engine {
     void BehaviorGraph::clear() noexcept {
         node_list.clear();
         edge_list.clear();
+        eval_queue.clear();
+        eval_visited.clear();
         next_node_id = 1u;
     }
 
     void BehaviorGraph::swap(BehaviorGraph& other) noexcept {
         node_list.swap(other.node_list);
         edge_list.swap(other.edge_list);
+        eval_queue.swap(other.eval_queue);
+        eval_visited.swap(other.eval_visited);
         std::swap(next_node_id, other.next_node_id);
     }
 
@@ -314,7 +411,7 @@ namespace aru::engine {
         const auto safe_dt      = std::isfinite(fixed_delta_seconds) ? fixed_delta_seconds : 0.0f;
         const auto safe_elapsed = std::isfinite(elapsed_seconds) ? elapsed_seconds : 0.0f;
 
-        const auto& graph = scene.behaviorGraph();
+        auto&       graph = scene.behaviorGraph();
         const auto  nodes = graph.nodes();
         const auto  edges = graph.edges();
 
@@ -322,9 +419,10 @@ namespace aru::engine {
             return 0u;
         }
 
-        auto executed_count = uint32_t{0u};
-        auto queue          = std::vector<uint32_t>{};
-        auto visited        = std::vector<uint32_t>{};
+        auto  executed_count = uint32_t{0u};
+        auto& queue          = graph.eval_queue;
+        auto& visited        = graph.eval_visited;
+        visited.clear();
 
         for (const auto& trigger : nodes) {
             if (!trigger.enabled || !isBehaviorTrigger(trigger.kind)) {
@@ -345,6 +443,9 @@ namespace aru::engine {
                 case BehaviorNodeKind::OnKeyPressed:
                     fired = input.isKeyPressed(trigger.key);
                     break;
+                case BehaviorNodeKind::OnTimer:
+                    fired = evaluateOnTimerTrigger(trigger, safe_dt, safe_elapsed);
+                    break;
                 default:
                     fired = false;
                     break;
@@ -355,9 +456,7 @@ namespace aru::engine {
             }
 
             queue.clear();
-            visited.clear();
             queue.push_back(trigger.id);
-            visited.push_back(trigger.id);
 
             for (auto head = size_t{0u}; head < queue.size(); ++head) {
                 const auto current_id = queue[head];
@@ -375,14 +474,35 @@ namespace aru::engine {
                     }
 
                     visited.push_back(next_node->id);
-                    queue.push_back(next_node->id);
                     if (executeBehaviorAction(scene, *next_node, safe_dt, safe_elapsed)) {
                         ++executed_count;
+                        queue.push_back(next_node->id);
                     }
                 }
             }
         }
 
         return executed_count;
+    }
+
+    size_t countDanglingBehaviorTargets(const Scene& scene) noexcept {
+        auto count = size_t{0u};
+        for (const auto& node : scene.behaviorGraph().nodes()) {
+            if (!isBehaviorTrigger(node.kind) && node.target_entity_uid != 0u && !scene.findEntityByUid(node.target_entity_uid).isValid()) {
+                ++count;
+            }
+        }
+        return count;
+    }
+
+    size_t clearDanglingBehaviorTargets(Scene& scene) noexcept {
+        auto cleared = size_t{0u};
+        for (auto& node : scene.behaviorGraph().node_list) {
+            if (!isBehaviorTrigger(node.kind) && node.target_entity_uid != 0u && !scene.findEntityByUid(node.target_entity_uid).isValid()) {
+                node.target_entity_uid = 0u;
+                ++cleared;
+            }
+        }
+        return cleared;
     }
 }

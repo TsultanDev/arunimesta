@@ -163,12 +163,19 @@ ARU_TEST("engine.FixedStepClock and StepApp lifecycle") {
     ARU_EXPECT(clock.alpha() >= 0.0f && clock.alpha() <= 1.0f);
     ARU_EXPECT(std::isfinite(clock.alpha()));
     ARU_EXPECT(approxEq(static_cast<float>(clock.elapsed_seconds), clock.max_frame_delta_seconds));
+    ARU_EXPECT(approxEq(static_cast<float>(clock.fixed_elapsed_seconds), static_cast<float>(steps) * clock.fixed_delta_seconds));
     ARU_EXPECT_EQ(clock.total_fixed_steps, uint64_t{4u});
+    for (auto s = uint32_t{0u}; s < steps; ++s) {
+        const auto expected_substep = static_cast<double>(s + 1u) * static_cast<double>(clock.fixed_delta_seconds);
+        ARU_EXPECT(approxEq(static_cast<float>(clock.substepElapsedSeconds(s, steps)), static_cast<float>(expected_substep)));
+    }
+    ARU_EXPECT(approxEq(static_cast<float>(clock.substepElapsedSeconds(0u, 0u)), static_cast<float>(clock.fixed_elapsed_seconds)));
 
     // Even with a larger max_frame_delta_seconds, steps stay capped at 4 and alpha stays in [0, 1].
     clock.reset();
     ARU_EXPECT_EQ(clock.frame_index, uint64_t{0u});
     ARU_EXPECT_EQ(clock.total_fixed_steps, uint64_t{0u});
+    ARU_EXPECT(approxEq(static_cast<float>(clock.fixed_elapsed_seconds), 0.0f));
     clock.max_frame_delta_seconds = 1.0f;
     ARU_EXPECT_EQ(clock.beginFrame(0.5f), uint32_t{4u});
     ARU_EXPECT(clock.alpha() >= 0.0f && clock.alpha() <= 1.0f);
@@ -390,6 +397,21 @@ ARU_TEST("engine.Scene Sparse-Set ECS, hierarchy, and stale handles") {
     ARU_EXPECT(scene.isAlive(child));
     ARU_EXPECT(!scene.transforms().get(child)->parent.isValid());
     ARU_EXPECT(vec3ApproxEq(scene.worldPosition(child), math::Vec3{1.0f, 3.0f, 0.5f}));
+
+    // Deep parent chain (40 levels) must not truncate at depth 32.
+    auto prev_node = scene.createEntity("Chain0");
+    if (auto* tr = scene.transforms().get(prev_node)) {
+        tr->position = {1.0f, 0.0f, 0.0f};
+    }
+    for (auto level = uint32_t{1u}; level < 40u; ++level) {
+        const auto next_node = scene.createEntity("ChainNode");
+        if (auto* tr = scene.transforms().get(next_node)) {
+            tr->position = {1.0f, 0.0f, 0.0f};
+        }
+        ARU_EXPECT(scene.setParent(next_node, prev_node));
+        prev_node = next_node;
+    }
+    ARU_EXPECT(vec3ApproxEq(scene.worldPosition(prev_node), math::Vec3{40.0f, 0.0f, 0.0f}));
 
     // Scene::clear() invalidates previously issued EntityId handles.
     scene.clear();
@@ -871,6 +893,35 @@ ARU_TEST("engine.BehaviorGraph DAG invariants and evaluateBehaviorStep") {
     ARU_EXPECT(!inp.isKeyDown(aru::windowing::KeyCode::W));
     ARU_EXPECT(!inp.isKeyPressed(aru::windowing::KeyCode::Space));
 
+    // Verify full KeyCode round-trip (all 64 valid keys: Escape=1 .. Delete=64).
+    const auto first_key = static_cast<uint32_t>(aru::windowing::KeyCode::Escape);
+    const auto last_key  = static_cast<uint32_t>(aru::windowing::KeyCode::Delete);
+    for (auto raw = first_key; raw <= last_key; ++raw) {
+        const auto key      = static_cast<aru::windowing::KeyCode>(raw);
+        const auto key_name = engine::behaviorKeyName(key);
+        auto       parsed   = aru::windowing::KeyCode::Unknown;
+        ARU_EXPECT(engine::tryParseBehaviorKey(key_name, parsed));
+        ARU_EXPECT_EQ(parsed, key);
+    }
+    auto bad_key = aru::windowing::KeyCode::Space;
+    ARU_EXPECT(!engine::tryParseBehaviorKey("NotAKey", bad_key));
+
+    // Repeated evaluation reuses internal scratch buffers cleanly without corrupting state.
+    auto       repeat_scene = engine::Scene{};
+    const auto repeat_ent   = repeat_scene.createEntityWithUid(600u, "Repeat");
+    const auto r_tick       = repeat_scene.behaviorGraph().addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::OnTick});
+    const auto r_rot        = repeat_scene.behaviorGraph().addNode(engine::BehaviorNode{
+        .kind              = engine::BehaviorNodeKind::RotateEntity,
+        .target_entity_uid = 600u,
+        .vec_param         = {0.0f, 1.0f, 0.0f},
+        .scalar_a          = 1.0f
+    });
+    ARU_EXPECT(repeat_scene.behaviorGraph().connect(r_tick, r_rot));
+    for (auto tick = uint32_t{0u}; tick < 5u; ++tick) {
+        ARU_EXPECT_EQ(engine::evaluateBehaviorStep(repeat_scene, engine::BehaviorInputState{}, 0.2f, static_cast<float>(tick) * 0.2f, false), uint32_t{1u});
+    }
+    ARU_EXPECT(vec3ApproxEq(repeat_scene.transforms().get(repeat_ent)->rotation_euler, {0.0f, 1.0f, 0.0f}));
+
     // seedDefaultShowcaseScene() seeds 7 behavior nodes and 4 edges.
     engine::Scene showcase{};
     engine::seedDefaultShowcaseScene(showcase);
@@ -1102,6 +1153,277 @@ ARU_TEST("engine.BehaviorInputState latchFromInputState and clearPressed") {
     });
     latch.latchFromInputState(input);
     ARU_EXPECT(!latch.isKeyDown(aru::windowing::KeyCode::Space));
+}
+
+ARU_TEST("engine.BehaviorGraph Paket C nodes, chaining, and dangling targets") {
+    // 1. Exhaustive round-trip of all 16 BehaviorNodeKind values (0..15).
+    for (auto raw = uint32_t{0u}; raw <= 15u; ++raw) {
+        const auto kind      = static_cast<engine::BehaviorNodeKind>(raw);
+        const auto kind_name = engine::behaviorNodeKindName(kind);
+        auto       parsed    = engine::BehaviorNodeKind::OnTick;
+        ARU_EXPECT(engine::tryParseBehaviorNodeKind(kind_name, parsed));
+        ARU_EXPECT_EQ(parsed, kind);
+
+        const auto expect_trigger = (kind == engine::BehaviorNodeKind::OnPlay ||
+                                     kind == engine::BehaviorNodeKind::OnTick ||
+                                     kind == engine::BehaviorNodeKind::OnKeyHeld ||
+                                     kind == engine::BehaviorNodeKind::OnKeyPressed ||
+                                     kind == engine::BehaviorNodeKind::OnTimer);
+        ARU_EXPECT_EQ(engine::isBehaviorTrigger(kind), expect_trigger);
+    }
+    auto bad_kind = engine::BehaviorNodeKind::OnPlay;
+    ARU_EXPECT(!engine::tryParseBehaviorNodeKind("UnknownNodeKind", bad_kind));
+
+    // 2. OnTimer trigger behavior (no delay, with delay, 60 Hz accumulation, edge guards).
+    {
+        auto       scene = engine::Scene{};
+        const auto ent   = scene.createEntityWithUid(100u, "TimerActor");
+        auto&      graph = scene.behaviorGraph();
+        const auto trig  = graph.addNode(engine::BehaviorNode{
+            .kind     = engine::BehaviorNodeKind::OnTimer,
+            .scalar_a = 0.5f,
+            .scalar_b = 0.0f
+        });
+        const auto act = graph.addNode(engine::BehaviorNode{
+            .kind              = engine::BehaviorNodeKind::MoveEntity,
+            .target_entity_uid = 100u,
+            .vec_param         = {1.0f, 0.0f, 0.0f},
+            .scalar_a          = 4.0f
+        });
+        ARU_EXPECT(graph.connect(trig, act));
+
+        const auto inp      = engine::BehaviorInputState{};
+        const auto fired_25 = engine::evaluateBehaviorStep(scene, inp, 0.25f, 0.25f, false);
+        const auto fired_50 = engine::evaluateBehaviorStep(scene, inp, 0.25f, 0.50f, false);
+        const auto fired_75 = engine::evaluateBehaviorStep(scene, inp, 0.25f, 0.75f, false);
+        const auto fired_10 = engine::evaluateBehaviorStep(scene, inp, 0.25f, 1.00f, false);
+        const auto fired_12 = engine::evaluateBehaviorStep(scene, inp, 0.25f, 1.25f, false);
+        ARU_EXPECT_EQ(fired_25, uint32_t{0u});
+        ARU_EXPECT_EQ(fired_50, uint32_t{1u});
+        ARU_EXPECT_EQ(fired_75, uint32_t{0u});
+        ARU_EXPECT_EQ(fired_10, uint32_t{1u});
+        ARU_EXPECT_EQ(fired_12, uint32_t{0u});
+        ARU_EXPECT(vec3ApproxEq(scene.transforms().get(ent)->position, {2.0f, 0.0f, 0.0f}));
+
+        // Delay = 0.5s, interval = 0.5s -> fires at 0.50 and 1.00 only.
+        auto* trig_node    = graph.findNode(trig);
+        trig_node->scalar_b = 0.5f;
+        ARU_EXPECT_EQ(engine::evaluateBehaviorStep(scene, inp, 0.25f, 0.25f, false), uint32_t{0u});
+        ARU_EXPECT_EQ(engine::evaluateBehaviorStep(scene, inp, 0.25f, 0.50f, false), uint32_t{1u});
+        ARU_EXPECT_EQ(engine::evaluateBehaviorStep(scene, inp, 0.25f, 0.75f, false), uint32_t{0u});
+        ARU_EXPECT_EQ(engine::evaluateBehaviorStep(scene, inp, 0.25f, 1.00f, false), uint32_t{1u});
+
+        // Edge guards: dt == 0, interval <= 0, NaN interval.
+        trig_node->scalar_b = 0.0f;
+        ARU_EXPECT_EQ(engine::evaluateBehaviorStep(scene, inp, 0.0f, 0.50f, false), uint32_t{0u});
+        trig_node->scalar_a = 0.0f;
+        ARU_EXPECT_EQ(engine::evaluateBehaviorStep(scene, inp, 0.25f, 0.50f, false), uint32_t{0u});
+        trig_node->scalar_a = -1.0f;
+        ARU_EXPECT_EQ(engine::evaluateBehaviorStep(scene, inp, 0.25f, 0.50f, false), uint32_t{0u});
+        trig_node->scalar_a = std::numeric_limits<float>::quiet_NaN();
+        ARU_EXPECT_EQ(engine::evaluateBehaviorStep(scene, inp, 0.25f, 0.50f, false), uint32_t{0u});
+    }
+
+    // 60 Hz float accumulation test: interval = 1.0s over 120 steps fires exactly 2 times.
+    {
+        auto       scene = engine::Scene{};
+        static_cast<void>(scene.createEntityWithUid(101u, "Timer60Hz"));
+        auto&      graph = scene.behaviorGraph();
+        const auto trig  = graph.addNode(engine::BehaviorNode{
+            .kind     = engine::BehaviorNodeKind::OnTimer,
+            .scalar_a = 1.0f,
+            .scalar_b = 0.0f
+        });
+        const auto act = graph.addNode(engine::BehaviorNode{
+            .kind              = engine::BehaviorNodeKind::MoveEntity,
+            .target_entity_uid = 101u,
+            .vec_param         = {1.0f, 0.0f, 0.0f},
+            .scalar_a          = 1.0f
+        });
+        ARU_EXPECT(graph.connect(trig, act));
+
+        constexpr auto dt       = 1.0f / 60.0f;
+        auto           elapsed  = 0.0f;
+        auto           fires    = uint32_t{0u};
+        const auto     inp      = engine::BehaviorInputState{};
+        for (auto step = uint32_t{0u}; step < 120u; ++step) {
+            elapsed += dt;
+            fires += engine::evaluateBehaviorStep(scene, inp, dt, elapsed, false);
+        }
+        ARU_EXPECT_EQ(fires, uint32_t{2u});
+    }
+
+    // 3. New actions: SetPosition, SetRotation, SetScale, SetVisible, SetLightIntensity.
+    {
+        auto       scene     = engine::Scene{};
+        const auto actor     = scene.createEntityWithUid(200u, "ActionActor");
+        const auto light_ent = scene.createEntityWithUid(201u, "ActionLight");
+        ARU_EXPECT(scene.addMeshRenderer(actor, engine::MeshRendererComponent{.visible = true}));
+        ARU_EXPECT(scene.addSpriteRenderer(actor, engine::SpriteRendererComponent{.visible = true}));
+        ARU_EXPECT(scene.addLight(light_ent, engine::LightComponent{.intensity = 1.0f}));
+
+        auto&      graph    = scene.behaviorGraph();
+        const auto trig     = graph.addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::OnTick});
+        const auto a_pos    = graph.addNode(engine::BehaviorNode{
+            .kind              = engine::BehaviorNodeKind::SetPosition,
+            .target_entity_uid = 200u,
+            .vec_param         = {3.0f, -2.0f, 5.5f}
+        });
+        const auto a_rot = graph.addNode(engine::BehaviorNode{
+            .kind              = engine::BehaviorNodeKind::SetRotation,
+            .target_entity_uid = 200u,
+            .vec_param         = {0.25f, 1.5f, -0.5f}
+        });
+        const auto a_scale = graph.addNode(engine::BehaviorNode{
+            .kind              = engine::BehaviorNodeKind::SetScale,
+            .target_entity_uid = 200u,
+            .vec_param         = {0.0f, -3.0f, 2.5f}
+        });
+        const auto a_vis = graph.addNode(engine::BehaviorNode{
+            .kind              = engine::BehaviorNodeKind::SetVisible,
+            .target_entity_uid = 200u,
+            .scalar_a          = 0.0f
+        });
+        const auto a_light = graph.addNode(engine::BehaviorNode{
+            .kind              = engine::BehaviorNodeKind::SetLightIntensity,
+            .target_entity_uid = 201u,
+            .scalar_a          = 2.75f
+        });
+        ARU_EXPECT(graph.connect(trig, a_pos));
+        ARU_EXPECT(graph.connect(trig, a_rot));
+        ARU_EXPECT(graph.connect(trig, a_scale));
+        ARU_EXPECT(graph.connect(trig, a_vis));
+        ARU_EXPECT(graph.connect(trig, a_light));
+
+        const auto inp = engine::BehaviorInputState{};
+        ARU_EXPECT_EQ(engine::evaluateBehaviorStep(scene, inp, 1.0f / 60.0f, 0.1f, false), uint32_t{5u});
+        ARU_EXPECT(vec3ApproxEq(scene.transforms().get(actor)->position, {3.0f, -2.0f, 5.5f}));
+        ARU_EXPECT(vec3ApproxEq(scene.transforms().get(actor)->rotation_euler, {0.25f, 1.5f, -0.5f}));
+        ARU_EXPECT(vec3ApproxEq(scene.transforms().get(actor)->scale, {0.001f, 0.001f, 2.5f}));
+        ARU_EXPECT(!scene.meshRenderers().get(actor)->visible);
+        ARU_EXPECT(!scene.spriteRenderers().get(actor)->visible);
+        ARU_EXPECT(approxEq(scene.lights().get(light_ent)->intensity, 2.75f));
+
+        // Flip SetVisible back on and verify negative light intensity clamps to 0.0f.
+        graph.findNode(a_vis)->scalar_a   = 1.0f;
+        graph.findNode(a_light)->scalar_a = -4.0f;
+        ARU_EXPECT_EQ(engine::evaluateBehaviorStep(scene, inp, 1.0f / 60.0f, 0.2f, false), uint32_t{5u});
+        ARU_EXPECT(scene.meshRenderers().get(actor)->visible);
+        ARU_EXPECT(scene.spriteRenderers().get(actor)->visible);
+        ARU_EXPECT(approxEq(scene.lights().get(light_ent)->intensity, 0.0f));
+
+        // SetLightIntensity returns false when target has no LightComponent.
+        auto       no_light_scene = engine::Scene{};
+        static_cast<void>(no_light_scene.createEntityWithUid(202u, "NoLight"));
+        const auto nl_trig = no_light_scene.behaviorGraph().addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::OnTick});
+        const auto nl_act  = no_light_scene.behaviorGraph().addNode(engine::BehaviorNode{
+            .kind              = engine::BehaviorNodeKind::SetLightIntensity,
+            .target_entity_uid = 202u,
+            .scalar_a          = 1.5f
+        });
+        ARU_EXPECT(no_light_scene.behaviorGraph().connect(nl_trig, nl_act));
+        ARU_EXPECT_EQ(engine::evaluateBehaviorStep(no_light_scene, inp, 1.0f / 60.0f, 0.1f, false), uint32_t{0u});
+    }
+
+    // 4. Short-circuit failed action chain.
+    {
+        auto       scene = engine::Scene{};
+        const auto actor = scene.createEntityWithUid(300u, "ChainActor");
+        ARU_EXPECT(scene.addMeshRenderer(actor, engine::MeshRendererComponent{.visible = true}));
+        auto&      graph  = scene.behaviorGraph();
+        const auto trig   = graph.addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::OnTick});
+        const auto a_fail = graph.addNode(engine::BehaviorNode{
+            .kind              = engine::BehaviorNodeKind::SetLightIntensity,
+            .target_entity_uid = 300u, // no LightComponent -> returns false
+            .scalar_a          = 2.0f
+        });
+        const auto a_down = graph.addNode(engine::BehaviorNode{
+            .kind              = engine::BehaviorNodeKind::ToggleVisible,
+            .target_entity_uid = 300u
+        });
+        ARU_EXPECT(graph.connect(trig, a_fail));
+        ARU_EXPECT(graph.connect(a_fail, a_down));
+
+        ARU_EXPECT_EQ(engine::evaluateBehaviorStep(scene, engine::BehaviorInputState{}, 1.0f / 60.0f, 0.1f, false), uint32_t{0u});
+        ARU_EXPECT(scene.meshRenderers().get(actor)->visible);
+    }
+
+    // 5. Multi-trigger deduplication per tick.
+    {
+        auto       scene = engine::Scene{};
+        const auto actor = scene.createEntityWithUid(400u, "DedupActor");
+        ARU_EXPECT(scene.addMeshRenderer(actor, engine::MeshRendererComponent{.visible = true}));
+        auto&      graph    = scene.behaviorGraph();
+        const auto t_play   = graph.addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::OnPlay});
+        const auto t_tick   = graph.addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::OnTick});
+        const auto a_toggle = graph.addNode(engine::BehaviorNode{
+            .kind              = engine::BehaviorNodeKind::ToggleVisible,
+            .target_entity_uid = 400u
+        });
+        ARU_EXPECT(graph.connect(t_play, a_toggle));
+        ARU_EXPECT(graph.connect(t_tick, a_toggle));
+
+        ARU_EXPECT_EQ(engine::evaluateBehaviorStep(scene, engine::BehaviorInputState{}, 1.0f / 60.0f, 0.1f, true), uint32_t{1u});
+        ARU_EXPECT(!scene.meshRenderers().get(actor)->visible);
+    }
+
+    // 6. ARUCSN round-trip for all 6 new BehaviorNodeKind values.
+    {
+        auto       src   = engine::Scene{};
+        static_cast<void>(src.createEntityWithUid(500u, "RtActor"));
+        auto&      graph = src.behaviorGraph();
+        const auto n10   = graph.addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::OnTimer, .scalar_a = 0.75f, .scalar_b = 0.25f});
+        const auto n11   = graph.addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::SetPosition, .target_entity_uid = 500u, .vec_param = {1.0f, 2.0f, 3.0f}});
+        const auto n12   = graph.addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::SetRotation, .target_entity_uid = 500u, .vec_param = {0.1f, 0.2f, 0.3f}});
+        const auto n13   = graph.addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::SetScale, .target_entity_uid = 500u, .vec_param = {2.0f, 3.0f, 4.0f}});
+        const auto n14   = graph.addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::SetVisible, .target_entity_uid = 500u, .scalar_a = 0.0f});
+        const auto n15   = graph.addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::SetLightIntensity, .target_entity_uid = 500u, .scalar_a = 3.5f});
+        ARU_EXPECT(graph.connect(n10, n11));
+        ARU_EXPECT(graph.connect(n11, n12));
+        ARU_EXPECT(graph.connect(n12, n13));
+        ARU_EXPECT(graph.connect(n13, n14));
+        ARU_EXPECT(graph.connect(n14, n15));
+
+        const auto text = engine::serializeSceneToArucsn(src, "PaketCRT");
+        auto       dst  = engine::Scene{};
+        const auto res  = engine::deserializeSceneFromArucsn(text, dst, nullptr);
+        ARU_EXPECT(res.has_value());
+        if (res.has_value()) {
+            ARU_EXPECT_EQ(dst.behaviorGraph().nodeCount(), static_cast<size_t>(6u));
+            ARU_EXPECT_EQ(dst.behaviorGraph().edgeCount(), static_cast<size_t>(5u));
+            ARU_EXPECT_EQ(dst.behaviorGraph().findNode(n10)->kind, engine::BehaviorNodeKind::OnTimer);
+            ARU_EXPECT_EQ(dst.behaviorGraph().findNode(n11)->kind, engine::BehaviorNodeKind::SetPosition);
+            ARU_EXPECT_EQ(dst.behaviorGraph().findNode(n12)->kind, engine::BehaviorNodeKind::SetRotation);
+            ARU_EXPECT_EQ(dst.behaviorGraph().findNode(n13)->kind, engine::BehaviorNodeKind::SetScale);
+            ARU_EXPECT_EQ(dst.behaviorGraph().findNode(n14)->kind, engine::BehaviorNodeKind::SetVisible);
+            ARU_EXPECT_EQ(dst.behaviorGraph().findNode(n15)->kind, engine::BehaviorNodeKind::SetLightIntensity);
+            ARU_EXPECT(approxEq(dst.behaviorGraph().findNode(n10)->scalar_a, 0.75f));
+            ARU_EXPECT(approxEq(dst.behaviorGraph().findNode(n10)->scalar_b, 0.25f));
+            ARU_EXPECT(approxEq(dst.behaviorGraph().findNode(n15)->scalar_a, 3.5f));
+        }
+    }
+
+    // 7. Dangling target helpers (non-destructive destroyEntity + explicit clear).
+    {
+        auto       scene    = engine::Scene{};
+        const auto entity_a = scene.createEntityWithUid(10u, "A");
+        static_cast<void>(scene.createEntityWithUid(20u, "B"));
+        auto&      graph      = scene.behaviorGraph();
+        static_cast<void>(graph.addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::OnTick, .target_entity_uid = 999u})); // trigger ignored
+        const auto act_a      = graph.addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::SetPosition, .target_entity_uid = 10u});
+        const auto act_b      = graph.addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::SetPosition, .target_entity_uid = 20u});
+        static_cast<void>(graph.addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::SetPosition, .target_entity_uid = 0u})); // unassigned ignored
+
+        ARU_EXPECT_EQ(engine::countDanglingBehaviorTargets(scene), static_cast<size_t>(0u));
+        ARU_EXPECT(scene.destroyEntity(entity_a));
+        ARU_EXPECT_EQ(engine::countDanglingBehaviorTargets(scene), static_cast<size_t>(1u));
+        ARU_EXPECT_EQ(graph.findNode(act_a)->target_entity_uid, uint64_t{10u});
+
+        ARU_EXPECT_EQ(engine::clearDanglingBehaviorTargets(scene), static_cast<size_t>(1u));
+        ARU_EXPECT_EQ(graph.findNode(act_a)->target_entity_uid, uint64_t{0u});
+        ARU_EXPECT_EQ(graph.findNode(act_b)->target_entity_uid, uint64_t{20u});
+        ARU_EXPECT_EQ(engine::countDanglingBehaviorTargets(scene), static_cast<size_t>(0u));
+    }
 }
 
 int main() {

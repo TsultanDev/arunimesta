@@ -53,11 +53,13 @@ struct FixedStepClock {
     uint32_t max_sub_steps_per_frame{4u};
     float    accumulator{0.0f};
     double   elapsed_seconds{0.0};
+    double   fixed_elapsed_seconds{0.0};
     uint64_t frame_index{0u};
     uint64_t total_fixed_steps{0u};
 
     [[nodiscard]] uint32_t     beginFrame(float raw_delta_seconds) noexcept;
     [[nodiscard]] float        alpha() const noexcept;
+    [[nodiscard]] double       substepElapsedSeconds(uint32_t substep_index, uint32_t substep_count) const noexcept;
     [[nodiscard]] FrameContext currentContext(float clamped_delta_seconds) const noexcept;
     void                       reset() noexcept;
 };
@@ -84,7 +86,8 @@ class StepApp {
 };
 ```
 
-- `beginFrame()` melakukan sanitasi `NaN`/`±Inf`/negatif dan membatasi sub-step maksimal `max_sub_steps_per_frame` (`4u`).
+- `beginFrame()` melakukan sanitasi `NaN`/`±Inf`/negatif, membatasi sub-step maksimal `max_sub_steps_per_frame` (`4u`), dan memajukan `fixed_elapsed_seconds` sebesar `steps * fixed_delta_seconds`.
+- `substepElapsedSeconds(substep_index, substep_count)` mengembalikan timestamp deterministik per sub-step agar aksi berbasis waktu (`OrbitAround`, `PulseScale`) konsisten antara `Preview` dan standalone runtime.
 - `StepApp::init()` mengembalikan `InvalidState` bila sudah aktif; `step()` mengembalikan `InvalidState` bila belum `init()`; `shutdown()` idempoten & `noexcept`.
 
 ---
@@ -95,9 +98,11 @@ Sumber: [behavior.cppm](../../engine/modules/engine/behavior.cppm) · Implementa
 
 ```cpp
 enum class BehaviorNodeKind : uint32_t {
-    OnPlay        = 0, OnTick        = 1, OnKeyHeld     = 2, OnKeyPressed  = 3,
-    RotateEntity  = 4, MoveEntity    = 5, OrbitAround   = 6, PulseScale    = 7,
-    SetColor      = 8, ToggleVisible = 9
+    OnPlay            = 0,  OnTick        = 1,  OnKeyHeld   = 2,  OnKeyPressed = 3,
+    RotateEntity      = 4,  MoveEntity    = 5,  OrbitAround = 6,  PulseScale   = 7,
+    SetColor          = 8,  ToggleVisible = 9,  OnTimer     = 10, SetPosition  = 11,
+    SetRotation       = 12, SetScale      = 13, SetVisible  = 14,
+    SetLightIntensity = 15
 };
 
 [[nodiscard]] constexpr bool             isBehaviorTrigger(BehaviorNodeKind kind) noexcept;
@@ -165,6 +170,16 @@ class BehaviorGraph {
 ```
 
 - **Invarian DAG:** `connect()` menolak ID nol, *self-loop*, node tidak ditemukan, duplikat, dan siklus (BFS). `removeNode()` menghapus seluruh *incident edge*.
+- **Zero-Allocation Evaluation:** `BehaviorGraph` menyimpan scratch buffer privat (`eval_queue`, `eval_visited`) yang di-*reserve* saat `addNodeWithId()` dan dipakai ulang oleh `evaluateBehaviorStep()` tanpa alokasi heap per *fixed tick*.
+- **Semantik Node & Evaluasi (Paket C):**
+  - `OnTimer`: *trigger* periodik deterministik berdasarkan `(elapsed_seconds - fixed_delta_seconds, elapsed_seconds]` dengan interval `scalar_a > 0.0f` dan delay awal opsional `scalar_b >= 0.0f` (tanpa runtime state tersembunyi di `BehaviorNode`).
+  - `SetPosition` / `SetRotation`: mengisi `TransformComponent::position` / `rotation_euler` dari `vec_param`.
+  - `SetScale`: mengisi `TransformComponent::scale` dari `vec_param` dengan *clamp* minimum `0.001f` per komponen.
+  - `SetVisible`: menetapkan `visible = (scalar_a >= 0.5f)` pada `MeshRendererComponent` dan/atau `SpriteRendererComponent`.
+  - `SetLightIntensity`: menetapkan `LightComponent::intensity = max(0.0f, scalar_a)` (mengembalikan `false` jika entitas tidak memiliki `LightComponent`).
+  - **Short-Circuit Chaining:** jika sebuah aksi mengembalikan `false` (mis. target atau komponen tidak ditemukan), node anak di bawahnya tidak ikut dieksekusi.
+  - **Deduplikasi Lintas Trigger:** `eval_visited` dibagi lintas seluruh trigger dalam satu panggilan `evaluateBehaviorStep()` sehingga setiap node aksi dieksekusi maksimal 1× per *fixed tick*.
+- **Pemetaan `KeyCode` Penuh:** `behaviorKeyName()` dan `tryParseBehaviorKey()` mendukung seluruh **64 tombol valid** (`Escape`..`Delete`, termasuk `A..Z`, `Num0..9`, `F1..F12`, `Tab`, `Backspace`, modifier kiri/kanan, dan `Delete`).
 - **Input-Latching `BehaviorInputState`:** `latchFromInputState()` mempertahankan *edge* `keys_pressed` melewati frame `0` sub-step (>60 Hz), dan `clearPressed()` membersihkannya tepat setelah sub-step pertama agar `OnKeyPressed` dieksekusi *exactly-once*.
 
 ---
@@ -252,10 +267,14 @@ uint32_t evaluateBehaviorStep(
     bool                      just_entered_play
 ) noexcept;
 
+[[nodiscard]] size_t countDanglingBehaviorTargets(const Scene& scene) noexcept;
+size_t               clearDanglingBehaviorTargets(Scene& scene) noexcept;
+
 void seedDefaultShowcaseScene(Scene& scene);
 ```
 
-- **Hierarki Transform ([scene.cpp](../../engine/sources/engine/scene.cpp)):** `max_parent_cycle_check_depth = 64u` dan `max_world_matrix_depth = 32u` (rantai parent di atas 32 leluhur tetap diizinkan `setParent()`, namun komposisi `worldMatrix()` berhenti pada 32 leluhur).
+- **Hierarki Transform ([scene.cpp](../../engine/sources/engine/scene.cpp)):** `max_parent_cycle_check_depth = 64u` dan `max_world_matrix_depth = 64u` (selaras sehingga tidak ada pemotongan diam-diam pada kedalaman 33–64).
+- **Target Behavior Usang (*Dangling Targets*):** `Scene::destroyEntity()` bersifat non-destruktif terhadap `BehaviorNode::target_entity_uid` agar aman bagi Undo/Redo. Gunakan `countDanglingBehaviorTargets(scene)` untuk inspeksi dan `clearDanglingBehaviorTargets(scene)` untuk me-reset UID aksi usang ke `0u` secara eksplisit.
 - **`seedDefaultShowcaseScene()`:** mengisi **6 entitas default** (`Pyramid3D`, `PedestalCube`, `OrbitSphere`, `MainCamera`, `SunLight`, `HeroSprite`), **7 behavior nodes**, dan **4 behavior edges**.
 
 ---
