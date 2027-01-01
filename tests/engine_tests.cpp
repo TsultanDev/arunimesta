@@ -163,12 +163,19 @@ ARU_TEST("engine.FixedStepClock and StepApp lifecycle") {
     ARU_EXPECT(clock.alpha() >= 0.0f && clock.alpha() <= 1.0f);
     ARU_EXPECT(std::isfinite(clock.alpha()));
     ARU_EXPECT(approxEq(static_cast<float>(clock.elapsed_seconds), clock.max_frame_delta_seconds));
+    ARU_EXPECT(approxEq(static_cast<float>(clock.fixed_elapsed_seconds), static_cast<float>(steps) * clock.fixed_delta_seconds));
     ARU_EXPECT_EQ(clock.total_fixed_steps, uint64_t{4u});
+    for (auto s = uint32_t{0u}; s < steps; ++s) {
+        const auto expected_substep = static_cast<double>(s + 1u) * static_cast<double>(clock.fixed_delta_seconds);
+        ARU_EXPECT(approxEq(static_cast<float>(clock.substepElapsedSeconds(s, steps)), static_cast<float>(expected_substep)));
+    }
+    ARU_EXPECT(approxEq(static_cast<float>(clock.substepElapsedSeconds(0u, 0u)), static_cast<float>(clock.fixed_elapsed_seconds)));
 
     // Even with a larger max_frame_delta_seconds, steps stay capped at 4 and alpha stays in [0, 1].
     clock.reset();
     ARU_EXPECT_EQ(clock.frame_index, uint64_t{0u});
     ARU_EXPECT_EQ(clock.total_fixed_steps, uint64_t{0u});
+    ARU_EXPECT(approxEq(static_cast<float>(clock.fixed_elapsed_seconds), 0.0f));
     clock.max_frame_delta_seconds = 1.0f;
     ARU_EXPECT_EQ(clock.beginFrame(0.5f), uint32_t{4u});
     ARU_EXPECT(clock.alpha() >= 0.0f && clock.alpha() <= 1.0f);
@@ -390,6 +397,21 @@ ARU_TEST("engine.Scene Sparse-Set ECS, hierarchy, and stale handles") {
     ARU_EXPECT(scene.isAlive(child));
     ARU_EXPECT(!scene.transforms().get(child)->parent.isValid());
     ARU_EXPECT(vec3ApproxEq(scene.worldPosition(child), math::Vec3{1.0f, 3.0f, 0.5f}));
+
+    // Deep parent chain (40 levels) must not truncate at depth 32.
+    auto prev_node = scene.createEntity("Chain0");
+    if (auto* tr = scene.transforms().get(prev_node)) {
+        tr->position = {1.0f, 0.0f, 0.0f};
+    }
+    for (auto level = uint32_t{1u}; level < 40u; ++level) {
+        const auto next_node = scene.createEntity("ChainNode");
+        if (auto* tr = scene.transforms().get(next_node)) {
+            tr->position = {1.0f, 0.0f, 0.0f};
+        }
+        ARU_EXPECT(scene.setParent(next_node, prev_node));
+        prev_node = next_node;
+    }
+    ARU_EXPECT(vec3ApproxEq(scene.worldPosition(prev_node), math::Vec3{40.0f, 0.0f, 0.0f}));
 
     // Scene::clear() invalidates previously issued EntityId handles.
     scene.clear();
@@ -870,6 +892,35 @@ ARU_TEST("engine.BehaviorGraph DAG invariants and evaluateBehaviorStep") {
     inp.clear();
     ARU_EXPECT(!inp.isKeyDown(aru::windowing::KeyCode::W));
     ARU_EXPECT(!inp.isKeyPressed(aru::windowing::KeyCode::Space));
+
+    // Verify full KeyCode round-trip (all 64 valid keys: Escape=1 .. Delete=64).
+    const auto first_key = static_cast<uint32_t>(aru::windowing::KeyCode::Escape);
+    const auto last_key  = static_cast<uint32_t>(aru::windowing::KeyCode::Delete);
+    for (auto raw = first_key; raw <= last_key; ++raw) {
+        const auto key      = static_cast<aru::windowing::KeyCode>(raw);
+        const auto key_name = engine::behaviorKeyName(key);
+        auto       parsed   = aru::windowing::KeyCode::Unknown;
+        ARU_EXPECT(engine::tryParseBehaviorKey(key_name, parsed));
+        ARU_EXPECT_EQ(parsed, key);
+    }
+    auto bad_key = aru::windowing::KeyCode::Space;
+    ARU_EXPECT(!engine::tryParseBehaviorKey("NotAKey", bad_key));
+
+    // Repeated evaluation reuses internal scratch buffers cleanly without corrupting state.
+    auto       repeat_scene = engine::Scene{};
+    const auto repeat_ent   = repeat_scene.createEntityWithUid(600u, "Repeat");
+    const auto r_tick       = repeat_scene.behaviorGraph().addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::OnTick});
+    const auto r_rot        = repeat_scene.behaviorGraph().addNode(engine::BehaviorNode{
+        .kind              = engine::BehaviorNodeKind::RotateEntity,
+        .target_entity_uid = 600u,
+        .vec_param         = {0.0f, 1.0f, 0.0f},
+        .scalar_a          = 1.0f
+    });
+    ARU_EXPECT(repeat_scene.behaviorGraph().connect(r_tick, r_rot));
+    for (auto tick = uint32_t{0u}; tick < 5u; ++tick) {
+        ARU_EXPECT_EQ(engine::evaluateBehaviorStep(repeat_scene, engine::BehaviorInputState{}, 0.2f, static_cast<float>(tick) * 0.2f, false), uint32_t{1u});
+    }
+    ARU_EXPECT(vec3ApproxEq(repeat_scene.transforms().get(repeat_ent)->rotation_euler, {0.0f, 1.0f, 0.0f}));
 
     // seedDefaultShowcaseScene() seeds 7 behavior nodes and 4 edges.
     engine::Scene showcase{};

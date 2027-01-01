@@ -17,7 +17,7 @@ import :Scene;
 
 namespace {
     inline constexpr auto max_parent_cycle_check_depth = uint32_t{64u};
-    inline constexpr auto max_world_matrix_depth       = uint32_t{32u};
+    inline constexpr auto max_world_matrix_depth       = uint32_t{64u};
 
     [[nodiscard]] constexpr uint32_t advanceGeneration(uint32_t current) noexcept {
         ++current;

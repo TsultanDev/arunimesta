@@ -121,32 +121,78 @@ export namespace aru::engine {
 
     [[nodiscard]] constexpr std::string_view behaviorKeyName(aru::windowing::KeyCode key) noexcept {
         switch (key) {
+            case aru::windowing::KeyCode::Escape:
+                return "Escape";
+            case aru::windowing::KeyCode::Enter:
+                return "Enter";
             case aru::windowing::KeyCode::Space:
                 return "Space";
-            case aru::windowing::KeyCode::W:
-                return "W";
-            case aru::windowing::KeyCode::A:
-                return "A";
-            case aru::windowing::KeyCode::S:
-                return "S";
-            case aru::windowing::KeyCode::D:
-                return "D";
-            case aru::windowing::KeyCode::Q:
-                return "Q";
-            case aru::windowing::KeyCode::E:
-                return "E";
-            case aru::windowing::KeyCode::Up:
-                return "Up";
-            case aru::windowing::KeyCode::Down:
-                return "Down";
+            case aru::windowing::KeyCode::Tab:
+                return "Tab";
+            case aru::windowing::KeyCode::Backspace:
+                return "Backspace";
             case aru::windowing::KeyCode::Left:
                 return "Left";
             case aru::windowing::KeyCode::Right:
                 return "Right";
-            case aru::windowing::KeyCode::Enter:
-                return "Enter";
-            case aru::windowing::KeyCode::Escape:
-                return "Escape";
+            case aru::windowing::KeyCode::Up:
+                return "Up";
+            case aru::windowing::KeyCode::Down:
+                return "Down";
+            case aru::windowing::KeyCode::A:
+                return "A";
+            case aru::windowing::KeyCode::B:
+                return "B";
+            case aru::windowing::KeyCode::C:
+                return "C";
+            case aru::windowing::KeyCode::D:
+                return "D";
+            case aru::windowing::KeyCode::E:
+                return "E";
+            case aru::windowing::KeyCode::F:
+                return "F";
+            case aru::windowing::KeyCode::G:
+                return "G";
+            case aru::windowing::KeyCode::H:
+                return "H";
+            case aru::windowing::KeyCode::I:
+                return "I";
+            case aru::windowing::KeyCode::J:
+                return "J";
+            case aru::windowing::KeyCode::K:
+                return "K";
+            case aru::windowing::KeyCode::L:
+                return "L";
+            case aru::windowing::KeyCode::M:
+                return "M";
+            case aru::windowing::KeyCode::N:
+                return "N";
+            case aru::windowing::KeyCode::O:
+                return "O";
+            case aru::windowing::KeyCode::P:
+                return "P";
+            case aru::windowing::KeyCode::Q:
+                return "Q";
+            case aru::windowing::KeyCode::R:
+                return "R";
+            case aru::windowing::KeyCode::S:
+                return "S";
+            case aru::windowing::KeyCode::T:
+                return "T";
+            case aru::windowing::KeyCode::U:
+                return "U";
+            case aru::windowing::KeyCode::V:
+                return "V";
+            case aru::windowing::KeyCode::W:
+                return "W";
+            case aru::windowing::KeyCode::X:
+                return "X";
+            case aru::windowing::KeyCode::Y:
+                return "Y";
+            case aru::windowing::KeyCode::Z:
+                return "Z";
+            case aru::windowing::KeyCode::Num0:
+                return "Num0";
             case aru::windowing::KeyCode::Num1:
                 return "Num1";
             case aru::windowing::KeyCode::Num2:
@@ -155,46 +201,78 @@ export namespace aru::engine {
                 return "Num3";
             case aru::windowing::KeyCode::Num4:
                 return "Num4";
+            case aru::windowing::KeyCode::Num5:
+                return "Num5";
+            case aru::windowing::KeyCode::Num6:
+                return "Num6";
+            case aru::windowing::KeyCode::Num7:
+                return "Num7";
+            case aru::windowing::KeyCode::Num8:
+                return "Num8";
+            case aru::windowing::KeyCode::Num9:
+                return "Num9";
+            case aru::windowing::KeyCode::F1:
+                return "F1";
+            case aru::windowing::KeyCode::F2:
+                return "F2";
+            case aru::windowing::KeyCode::F3:
+                return "F3";
+            case aru::windowing::KeyCode::F4:
+                return "F4";
+            case aru::windowing::KeyCode::F5:
+                return "F5";
+            case aru::windowing::KeyCode::F6:
+                return "F6";
+            case aru::windowing::KeyCode::F7:
+                return "F7";
+            case aru::windowing::KeyCode::F8:
+                return "F8";
+            case aru::windowing::KeyCode::F9:
+                return "F9";
+            case aru::windowing::KeyCode::F10:
+                return "F10";
+            case aru::windowing::KeyCode::F11:
+                return "F11";
+            case aru::windowing::KeyCode::F12:
+                return "F12";
+            case aru::windowing::KeyCode::LeftShift:
+                return "LeftShift";
+            case aru::windowing::KeyCode::RightShift:
+                return "RightShift";
+            case aru::windowing::KeyCode::LeftControl:
+                return "LeftControl";
+            case aru::windowing::KeyCode::RightControl:
+                return "RightControl";
+            case aru::windowing::KeyCode::LeftAlt:
+                return "LeftAlt";
+            case aru::windowing::KeyCode::RightAlt:
+                return "RightAlt";
+            case aru::windowing::KeyCode::Delete:
+                return "Delete";
             default:
                 return "Space";
         }
     }
 
     [[nodiscard]] constexpr bool tryParseBehaviorKey(std::string_view name, aru::windowing::KeyCode& out_key) noexcept {
+        if (name == "Escape") {
+            out_key = aru::windowing::KeyCode::Escape;
+            return true;
+        }
+        if (name == "Enter") {
+            out_key = aru::windowing::KeyCode::Enter;
+            return true;
+        }
         if (name == "Space") {
             out_key = aru::windowing::KeyCode::Space;
             return true;
         }
-        if (name == "W") {
-            out_key = aru::windowing::KeyCode::W;
+        if (name == "Tab") {
+            out_key = aru::windowing::KeyCode::Tab;
             return true;
         }
-        if (name == "A") {
-            out_key = aru::windowing::KeyCode::A;
-            return true;
-        }
-        if (name == "S") {
-            out_key = aru::windowing::KeyCode::S;
-            return true;
-        }
-        if (name == "D") {
-            out_key = aru::windowing::KeyCode::D;
-            return true;
-        }
-        if (name == "Q") {
-            out_key = aru::windowing::KeyCode::Q;
-            return true;
-        }
-        if (name == "E") {
-            out_key = aru::windowing::KeyCode::E;
-            return true;
-        }
-        if (name == "Up") {
-            out_key = aru::windowing::KeyCode::Up;
-            return true;
-        }
-        if (name == "Down") {
-            out_key = aru::windowing::KeyCode::Down;
+        if (name == "Backspace") {
+            out_key = aru::windowing::KeyCode::Backspace;
             return true;
         }
         if (name == "Left") {
@@ -205,12 +283,120 @@ export namespace aru::engine {
             out_key = aru::windowing::KeyCode::Right;
             return true;
         }
-        if (name == "Enter") {
-            out_key = aru::windowing::KeyCode::Enter;
+        if (name == "Up") {
+            out_key = aru::windowing::KeyCode::Up;
             return true;
         }
-        if (name == "Escape") {
-            out_key = aru::windowing::KeyCode::Escape;
+        if (name == "Down") {
+            out_key = aru::windowing::KeyCode::Down;
+            return true;
+        }
+        if (name == "A") {
+            out_key = aru::windowing::KeyCode::A;
+            return true;
+        }
+        if (name == "B") {
+            out_key = aru::windowing::KeyCode::B;
+            return true;
+        }
+        if (name == "C") {
+            out_key = aru::windowing::KeyCode::C;
+            return true;
+        }
+        if (name == "D") {
+            out_key = aru::windowing::KeyCode::D;
+            return true;
+        }
+        if (name == "E") {
+            out_key = aru::windowing::KeyCode::E;
+            return true;
+        }
+        if (name == "F") {
+            out_key = aru::windowing::KeyCode::F;
+            return true;
+        }
+        if (name == "G") {
+            out_key = aru::windowing::KeyCode::G;
+            return true;
+        }
+        if (name == "H") {
+            out_key = aru::windowing::KeyCode::H;
+            return true;
+        }
+        if (name == "I") {
+            out_key = aru::windowing::KeyCode::I;
+            return true;
+        }
+        if (name == "J") {
+            out_key = aru::windowing::KeyCode::J;
+            return true;
+        }
+        if (name == "K") {
+            out_key = aru::windowing::KeyCode::K;
+            return true;
+        }
+        if (name == "L") {
+            out_key = aru::windowing::KeyCode::L;
+            return true;
+        }
+        if (name == "M") {
+            out_key = aru::windowing::KeyCode::M;
+            return true;
+        }
+        if (name == "N") {
+            out_key = aru::windowing::KeyCode::N;
+            return true;
+        }
+        if (name == "O") {
+            out_key = aru::windowing::KeyCode::O;
+            return true;
+        }
+        if (name == "P") {
+            out_key = aru::windowing::KeyCode::P;
+            return true;
+        }
+        if (name == "Q") {
+            out_key = aru::windowing::KeyCode::Q;
+            return true;
+        }
+        if (name == "R") {
+            out_key = aru::windowing::KeyCode::R;
+            return true;
+        }
+        if (name == "S") {
+            out_key = aru::windowing::KeyCode::S;
+            return true;
+        }
+        if (name == "T") {
+            out_key = aru::windowing::KeyCode::T;
+            return true;
+        }
+        if (name == "U") {
+            out_key = aru::windowing::KeyCode::U;
+            return true;
+        }
+        if (name == "V") {
+            out_key = aru::windowing::KeyCode::V;
+            return true;
+        }
+        if (name == "W") {
+            out_key = aru::windowing::KeyCode::W;
+            return true;
+        }
+        if (name == "X") {
+            out_key = aru::windowing::KeyCode::X;
+            return true;
+        }
+        if (name == "Y") {
+            out_key = aru::windowing::KeyCode::Y;
+            return true;
+        }
+        if (name == "Z") {
+            out_key = aru::windowing::KeyCode::Z;
+            return true;
+        }
+        if (name == "Num0") {
+            out_key = aru::windowing::KeyCode::Num0;
             return true;
         }
         if (name == "Num1") {
@@ -227,6 +413,102 @@ export namespace aru::engine {
         }
         if (name == "Num4") {
             out_key = aru::windowing::KeyCode::Num4;
+            return true;
+        }
+        if (name == "Num5") {
+            out_key = aru::windowing::KeyCode::Num5;
+            return true;
+        }
+        if (name == "Num6") {
+            out_key = aru::windowing::KeyCode::Num6;
+            return true;
+        }
+        if (name == "Num7") {
+            out_key = aru::windowing::KeyCode::Num7;
+            return true;
+        }
+        if (name == "Num8") {
+            out_key = aru::windowing::KeyCode::Num8;
+            return true;
+        }
+        if (name == "Num9") {
+            out_key = aru::windowing::KeyCode::Num9;
+            return true;
+        }
+        if (name == "F1") {
+            out_key = aru::windowing::KeyCode::F1;
+            return true;
+        }
+        if (name == "F2") {
+            out_key = aru::windowing::KeyCode::F2;
+            return true;
+        }
+        if (name == "F3") {
+            out_key = aru::windowing::KeyCode::F3;
+            return true;
+        }
+        if (name == "F4") {
+            out_key = aru::windowing::KeyCode::F4;
+            return true;
+        }
+        if (name == "F5") {
+            out_key = aru::windowing::KeyCode::F5;
+            return true;
+        }
+        if (name == "F6") {
+            out_key = aru::windowing::KeyCode::F6;
+            return true;
+        }
+        if (name == "F7") {
+            out_key = aru::windowing::KeyCode::F7;
+            return true;
+        }
+        if (name == "F8") {
+            out_key = aru::windowing::KeyCode::F8;
+            return true;
+        }
+        if (name == "F9") {
+            out_key = aru::windowing::KeyCode::F9;
+            return true;
+        }
+        if (name == "F10") {
+            out_key = aru::windowing::KeyCode::F10;
+            return true;
+        }
+        if (name == "F11") {
+            out_key = aru::windowing::KeyCode::F11;
+            return true;
+        }
+        if (name == "F12") {
+            out_key = aru::windowing::KeyCode::F12;
+            return true;
+        }
+        if (name == "LeftShift") {
+            out_key = aru::windowing::KeyCode::LeftShift;
+            return true;
+        }
+        if (name == "RightShift") {
+            out_key = aru::windowing::KeyCode::RightShift;
+            return true;
+        }
+        if (name == "LeftControl") {
+            out_key = aru::windowing::KeyCode::LeftControl;
+            return true;
+        }
+        if (name == "RightControl") {
+            out_key = aru::windowing::KeyCode::RightControl;
+            return true;
+        }
+        if (name == "LeftAlt") {
+            out_key = aru::windowing::KeyCode::LeftAlt;
+            return true;
+        }
+        if (name == "RightAlt") {
+            out_key = aru::windowing::KeyCode::RightAlt;
+            return true;
+        }
+        if (name == "Delete") {
+            out_key = aru::windowing::KeyCode::Delete;
             return true;
         }
         return false;
@@ -266,10 +548,22 @@ export namespace aru::engine {
         [[nodiscard]] static BehaviorInputState fromInputState(const aru::windowing::InputState& input) noexcept;
     };
 
+    class Scene;
+
     class BehaviorGraph {
         std::vector<BehaviorNode> node_list{};
         std::vector<BehaviorEdge> edge_list{};
+        std::vector<uint32_t>     eval_queue{};
+        std::vector<uint32_t>     eval_visited{};
         uint32_t                  next_node_id{1u};
+
+        friend uint32_t evaluateBehaviorStep(
+            Scene&                    scene,
+            const BehaviorInputState& input,
+            float                     fixed_delta_seconds,
+            float                     elapsed_seconds,
+            bool                      just_entered_play
+        ) noexcept;
 
         public:
         BehaviorGraph() = default;

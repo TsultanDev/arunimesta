@@ -63,6 +63,7 @@ namespace aru::engine {
         }
 
         elapsed_seconds += static_cast<double>(safe_dt);
+        fixed_elapsed_seconds += static_cast<double>(steps) * static_cast<double>(safe_fixed);
         total_fixed_steps += static_cast<uint64_t>(steps);
         ++frame_index;
         return steps;
@@ -74,6 +75,16 @@ namespace aru::engine {
             return 0.0f;
         }
         return std::clamp(accumulator / safe_fixed, 0.0f, 1.0f);
+    }
+
+    double FixedStepClock::substepElapsedSeconds(uint32_t substep_index, uint32_t substep_count) const noexcept {
+        if (substep_count == 0u) {
+            return fixed_elapsed_seconds;
+        }
+        const auto clamped_idx = std::min(substep_index, substep_count - 1u);
+        const auto remaining   = static_cast<double>(substep_count - 1u - clamped_idx);
+        const auto safe_fixed  = static_cast<double>(sanitizeFixedDelta(fixed_delta_seconds));
+        return std::max(0.0, fixed_elapsed_seconds - remaining * safe_fixed);
     }
 
     FrameContext FixedStepClock::currentContext(float clamped_delta_seconds) const noexcept {
@@ -88,10 +99,11 @@ namespace aru::engine {
     }
 
     void FixedStepClock::reset() noexcept {
-        accumulator       = 0.0f;
-        elapsed_seconds   = 0.0;
-        frame_index       = 0u;
-        total_fixed_steps = 0u;
+        accumulator           = 0.0f;
+        elapsed_seconds       = 0.0;
+        fixed_elapsed_seconds = 0.0;
+        frame_index           = 0u;
+        total_fixed_steps     = 0u;
     }
 
     StepApp::StepApp(AppCallbacks app_callbacks, float fixed_delta_seconds) noexcept

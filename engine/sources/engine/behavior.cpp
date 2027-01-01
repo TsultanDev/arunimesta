@@ -211,6 +211,12 @@ namespace aru::engine {
 
         node.id = assigned_id;
         node_list.push_back(node);
+        if (eval_queue.capacity() < node_list.size()) {
+            eval_queue.reserve(node_list.size());
+        }
+        if (eval_visited.capacity() < node_list.size()) {
+            eval_visited.reserve(node_list.size());
+        }
         return assigned_id;
     }
 
@@ -295,12 +301,16 @@ namespace aru::engine {
     void BehaviorGraph::clear() noexcept {
         node_list.clear();
         edge_list.clear();
+        eval_queue.clear();
+        eval_visited.clear();
         next_node_id = 1u;
     }
 
     void BehaviorGraph::swap(BehaviorGraph& other) noexcept {
         node_list.swap(other.node_list);
         edge_list.swap(other.edge_list);
+        eval_queue.swap(other.eval_queue);
+        eval_visited.swap(other.eval_visited);
         std::swap(next_node_id, other.next_node_id);
     }
 
@@ -314,7 +324,7 @@ namespace aru::engine {
         const auto safe_dt      = std::isfinite(fixed_delta_seconds) ? fixed_delta_seconds : 0.0f;
         const auto safe_elapsed = std::isfinite(elapsed_seconds) ? elapsed_seconds : 0.0f;
 
-        const auto& graph = scene.behaviorGraph();
+        auto&       graph = scene.behaviorGraph();
         const auto  nodes = graph.nodes();
         const auto  edges = graph.edges();
 
@@ -322,9 +332,9 @@ namespace aru::engine {
             return 0u;
         }
 
-        auto executed_count = uint32_t{0u};
-        auto queue          = std::vector<uint32_t>{};
-        auto visited        = std::vector<uint32_t>{};
+        auto  executed_count = uint32_t{0u};
+        auto& queue          = graph.eval_queue;
+        auto& visited        = graph.eval_visited;
 
         for (const auto& trigger : nodes) {
             if (!trigger.enabled || !isBehaviorTrigger(trigger.kind)) {

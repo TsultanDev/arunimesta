@@ -25,11 +25,13 @@ export namespace aru::engine {
         uint32_t max_sub_steps_per_frame{4u};
         float    accumulator{0.0f};
         double   elapsed_seconds{0.0};
+        double   fixed_elapsed_seconds{0.0};
         uint64_t frame_index{0u};
         uint64_t total_fixed_steps{0u};
 
         [[nodiscard]] uint32_t     beginFrame(float raw_delta_seconds) noexcept;
         [[nodiscard]] float        alpha() const noexcept;
+        [[nodiscard]] double       substepElapsedSeconds(uint32_t substep_index, uint32_t substep_count) const noexcept;
         [[nodiscard]] FrameContext currentContext(float clamped_delta_seconds) const noexcept;
         void                       reset() noexcept;
     };
