@@ -55,7 +55,7 @@ namespace aru::ui {
 
     struct ActiveGraphCanvas {
         WidgetId        id{};
-        uint32_t        layoutNodeIndex{aru::base::invalidIndex};
+        uint32_t        layoutNodeIndex{aru::base::invalid_index};
         aru::math::Vec2 origin{};
         bool            leftPressedInCanvas{false};
         bool            nodeClaimedLeftPress{false};
@@ -67,14 +67,14 @@ namespace aru::ui {
         float           cursorY{0.0f};
         uint32_t        itemIndex{0u};
         float           itemWidth{220.0f};
-        uint32_t        bgOverlayIndex{aru::base::invalidIndex};
-        uint32_t        borderOverlayIndex{aru::base::invalidIndex};
+        uint32_t        bgOverlayIndex{aru::base::invalid_index};
+        uint32_t        borderOverlayIndex{aru::base::invalid_index};
     };
 
     struct DeferredDrawItem {
         DrawPrimitiveKind     kind{DrawPrimitiveKind::Rect};
-        uint32_t              layoutNodeIndex{aru::base::invalidIndex};
-        uint32_t              clipNodeIndex{aru::base::invalidIndex};
+        uint32_t              layoutNodeIndex{aru::base::invalid_index};
+        uint32_t              clipNodeIndex{aru::base::invalid_index};
         bool                  useExplicitBounds{false};
         aru::math::Rect       explicitBounds{};
         aru::math::EdgeInsets boundsInset{};
@@ -108,7 +108,7 @@ export namespace aru::ui {
     }
 
     class UiContext;
-    using UiContextOwner = aru::base::Owner<UiContext>;
+    using UiContextOwner = aru::base::Handle<UiContext>;
 
     [[nodiscard]] aru::base::Result<UiContextOwner> createUiContext(const ThemeTokens& theme = wireframeNeutralTheme());
 

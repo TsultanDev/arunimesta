@@ -265,11 +265,11 @@ export namespace aru::editor {
         aru::renderer::RenderGraph              renderGraph{};
         aru::render3d::Camera3D                 camera3D{};
         aru::render2d::Camera2D                 camera2D{};
-        aru::renderer::RenderPassId             scene3dPassId{aru::renderer::invalidRenderPassId};
-        aru::renderer::RenderPassId             grid3dPassId{aru::renderer::invalidRenderPassId};
-        aru::renderer::RenderPassId             gizmo3dPassId{aru::renderer::invalidRenderPassId};
-        aru::renderer::RenderPassId             sprite2dPassId{aru::renderer::invalidRenderPassId};
-        aru::renderer::RenderPassId             uiPassId{aru::renderer::invalidRenderPassId};
+        aru::renderer::RenderPassId             scene3dPassId{aru::renderer::invalid_render_pass_id};
+        aru::renderer::RenderPassId             grid3dPassId{aru::renderer::invalid_render_pass_id};
+        aru::renderer::RenderPassId             gizmo3dPassId{aru::renderer::invalid_render_pass_id};
+        aru::renderer::RenderPassId             sprite2dPassId{aru::renderer::invalid_render_pass_id};
+        aru::renderer::RenderPassId             uiPassId{aru::renderer::invalid_render_pass_id};
         std::vector<EditorGraphNode>            renderGraphNodes{};
         aru::ui::CommandHistory                 commandHistory{128u};
         std::vector<std::string>                consoleLogs{};

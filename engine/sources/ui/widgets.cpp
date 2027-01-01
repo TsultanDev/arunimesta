@@ -613,7 +613,7 @@ namespace aru::ui {
         const WidgetId     thumbId    = combineWidgetId(id, 0x5C80u);
         constexpr float    scrollbarW = 6.0f;
 
-        uint32_t       scrollNodeIdx = aru::base::invalidIndex;
+        uint32_t       scrollNodeIdx = aru::base::invalid_index;
         const uint32_t totalNodes    = UiContextAccess::layout(ctx).nodeCount();
         for (uint32_t i = totalNodes; i > 0u; --i) {
             const LayoutNode* candidate = UiContextAccess::layout(ctx).node(i - 1u);
@@ -1310,9 +1310,9 @@ namespace aru::ui {
 
         UiContextAccess::registerFocusable(ui, id);
 
-        uint32_t nodeIdx = aru::base::invalidIndex;
-        uint32_t iconIdx = aru::base::invalidIndex;
-        uint32_t textIdx = aru::base::invalidIndex;
+        uint32_t nodeIdx = aru::base::invalid_index;
+        uint32_t iconIdx = aru::base::invalid_index;
+        uint32_t textIdx = aru::base::invalid_index;
 
         if (desc.iconOnly) {
             const float btnH = maxFloat(iconSize + theme.space2, 24.0f);
@@ -2121,7 +2121,7 @@ namespace aru::ui {
             itemDesc.clipsChildren = true;
 
             const uint32_t itemIdx = UiContextAccess::layout(ctx).beginNode(itemDesc, {0.0f, segH});
-            uint32_t       iconIdx = aru::base::invalidIndex;
+            uint32_t       iconIdx = aru::base::invalid_index;
             if (itemIcon != UiIconId::None) {
                 LayoutNodeDesc iconDesc{};
                 iconDesc.width         = SizeSpec::fixed(iconSize);
@@ -2208,7 +2208,7 @@ namespace aru::ui {
             }
 
             const Color contentColor = isActive ? theme.textOnAccent : (hovered ? theme.textPrimary : theme.textSecondary);
-            if (iconIdx != aru::base::invalidIndex) {
+            if (iconIdx != aru::base::invalid_index) {
                 DeferredDrawItem iconDraw{};
                 iconDraw.kind            = DrawPrimitiveKind::Icon;
                 iconDraw.layoutNodeIndex = iconIdx;

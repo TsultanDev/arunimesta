@@ -67,10 +67,10 @@ export namespace aru::ui {
 
     struct LayoutNode {
         LayoutNodeDesc  desc{};
-        uint32_t        parent{aru::base::invalidIndex};
-        uint32_t        firstChild{aru::base::invalidIndex};
-        uint32_t        lastChild{aru::base::invalidIndex};
-        uint32_t        nextSibling{aru::base::invalidIndex};
+        uint32_t        parent{aru::base::invalid_index};
+        uint32_t        firstChild{aru::base::invalid_index};
+        uint32_t        lastChild{aru::base::invalid_index};
+        uint32_t        nextSibling{aru::base::invalid_index};
         aru::math::Vec2 intrinsicSize{};
         aru::math::Vec2 measuredSize{};
         float           contentMainSize{0.0f};

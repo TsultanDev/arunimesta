@@ -72,8 +72,8 @@ namespace {
         const float      invW = (std::fabs(clip.w) > 1e-6f) ? (1.0f / clip.w) : 0.0f;
         const float      ndcX = clip.x * invW;
         const float      ndcY = clip.y * invW;
-        const float      w    = std::max(camera.viewportSize.x, 1.0f);
-        const float      h    = std::max(camera.viewportSize.y, 1.0f);
+        const float      w    = std::max(camera.viewport_size.x, 1.0f);
+        const float      h    = std::max(camera.viewport_size.y, 1.0f);
         // projectionMatrix() uses Vulkan Y-flip (+Y view -> -Y NDC), matching top-down pixel Y directly.
         return {(ndcX + 1.0f) * 0.5f * w, (ndcY + 1.0f) * 0.5f * h};
     }
@@ -239,7 +239,7 @@ ARU_TEST("editor.initEditorWorkspace and CommandHistory Undo/Redo") {
     ARU_EXPECT(rExtra.has_value() && !rExtra.value());
 
     // RenderGraph pass enable/disable via CommandHistory Undo/Redo
-    const auto invalidPassRes = ed::setPassEnabled(state, aru::renderer::invalidRenderPassId, false);
+    const auto invalidPassRes = ed::setPassEnabled(state, aru::renderer::invalid_render_pass_id, false);
     ARU_EXPECT(!invalidPassRes.has_value());
     if (!invalidPassRes.has_value()) {
         ARU_EXPECT_EQ(invalidPassRes.error().code, aru::base::ErrorCode::InvalidHandle);
@@ -319,7 +319,7 @@ ARU_TEST("editor.ECS entity mutations Undo/Redo and scene persistence") {
     const engine::TransformComponent initialTr = *initialTrPtr;
     engine::TransformComponent       movedTr   = initialTr;
     movedTr.position                           = {2.5f, 1.5f, -1.0f};
-    movedTr.rotationEuler                      = {0.0f, 0.75f, 0.0f};
+    movedTr.rotation_euler                      = {0.0f, 0.75f, 0.0f};
 
     // 2. Transform entity
     ARU_EXPECT(ed::setEntityTransform(state, added, initialTr, movedTr).has_value());
@@ -352,7 +352,7 @@ ARU_TEST("editor.ECS entity mutations Undo/Redo and scene persistence") {
     const engine::EntityId restored = state.scene.findEntityByUid(addedUid);
     ARU_EXPECT(restored.isValid() && state.selectedEntity == restored);
     ARU_EXPECT(approxEq(state.scene.transforms().get(restored)->position.x, 2.5f));
-    ARU_EXPECT(approxEq(state.scene.transforms().get(restored)->rotationEuler.y, 0.75f));
+    ARU_EXPECT(approxEq(state.scene.transforms().get(restored)->rotation_euler.y, 0.75f));
     ARU_EXPECT(!state.scene.meshRenderers().get(restored)->visible);
 
     // Undo Visible -> visible restored to true
@@ -413,8 +413,8 @@ ARU_TEST("editor.ECS entity mutations Undo/Redo and scene persistence") {
 ARU_TEST("editor.ViewportInteraction 3D/2D picking and gizmo math") {
     ed::EditorWorkspaceState state{};
     ARU_EXPECT(ed::initEditorWorkspace(state).has_value());
-    state.camera3D.viewportSize = {1280.0f, 720.0f};
-    state.camera2D.viewportSize = {1280.0f, 720.0f};
+    state.camera3D.viewport_size = {1280.0f, 720.0f};
+    state.camera2D.viewport_size = {1280.0f, 720.0f};
 
     const engine::EntityId pyramid  = state.scene.findEntityByName("Pyramid3D");
     const engine::EntityId pedestal = state.scene.findEntityByName("PedestalCube");
@@ -657,8 +657,8 @@ ARU_TEST("editor.sceneSearchFilter and File Exit menu flow") {
     // Frame 2: click "File" menu trigger -> popup opens with "Exit" item.
     const math::Vec2 fileCenter = fileRect->center();
     const std::array<aru::windowing::Event, 2> openFileEv{{
-        {.type = aru::windowing::EventType::MouseMoved, .mouseX = static_cast<int32_t>(fileCenter.x), .mouseY = static_cast<int32_t>(fileCenter.y)},
-        {.type = aru::windowing::EventType::MouseButtonDown, .mouseButton = aru::windowing::MouseButton::Left}
+        {.type = aru::windowing::EventType::MouseMoved, .mouse_x = static_cast<int32_t>(fileCenter.x), .mouse_y = static_cast<int32_t>(fileCenter.y)},
+        {.type = aru::windowing::EventType::MouseButtonDown, .mouse_button = aru::windowing::MouseButton::Left}
     }};
     ARU_EXPECT(!runFrame(openFileEv).requestExit);
 
@@ -678,14 +678,14 @@ ARU_TEST("editor.sceneSearchFilter and File Exit menu flow") {
 
     // Release mouse from File trigger, then click "Exit" item -> requestExit == true without click-through.
     const std::array<aru::windowing::Event, 1> releaseEv{{
-        {.type = aru::windowing::EventType::MouseButtonUp, .mouseButton = aru::windowing::MouseButton::Left}
+        {.type = aru::windowing::EventType::MouseButtonUp, .mouse_button = aru::windowing::MouseButton::Left}
     }};
     ARU_EXPECT(!runFrame(releaseEv).requestExit);
 
     const math::Vec2 exitCenter = exitRect.center();
     const std::array<aru::windowing::Event, 2> clickExitEv{{
-        {.type = aru::windowing::EventType::MouseMoved, .mouseX = static_cast<int32_t>(exitCenter.x), .mouseY = static_cast<int32_t>(exitCenter.y)},
-        {.type = aru::windowing::EventType::MouseButtonDown, .mouseButton = aru::windowing::MouseButton::Left}
+        {.type = aru::windowing::EventType::MouseMoved, .mouse_x = static_cast<int32_t>(exitCenter.x), .mouse_y = static_cast<int32_t>(exitCenter.y)},
+        {.type = aru::windowing::EventType::MouseButtonDown, .mouse_button = aru::windowing::MouseButton::Left}
     }};
     const ed::EditorBuildResult exitBuild = runFrame(clickExitEv);
     ARU_EXPECT(exitBuild.requestExit);
@@ -707,7 +707,7 @@ ARU_TEST("editor.OpsiC preview lifecycle, behavior Undo/Redo, dirty flag, and To
     if (!pyramid.isValid()) {
         return;
     }
-    ARU_EXPECT(approxEq(state.scene.transforms().get(pyramid)->rotationEuler.y, 0.0f));
+    ARU_EXPECT(approxEq(state.scene.transforms().get(pyramid)->rotation_euler.y, 0.0f));
 
     // Preview lifecycle: startPreview -> evaluateBehaviorStep mutates Pyramid3D -> pausePreview freezes -> stopPreview restores exact 0.0f.
     ARU_EXPECT(ed::startPreview(state).has_value());
@@ -715,19 +715,19 @@ ARU_TEST("editor.OpsiC preview lifecycle, behavior Undo/Redo, dirty flag, and To
     ARU_EXPECT(state.justEnteredPreview);
     static_cast<void>(engine::evaluateBehaviorStep(state.scene, engine::BehaviorInputState{}, 0.5f, 0.5f, state.justEnteredPreview));
     state.justEnteredPreview = false;
-    const float mutatedRotY  = state.scene.transforms().get(pyramid)->rotationEuler.y;
+    const float mutatedRotY  = state.scene.transforms().get(pyramid)->rotation_euler.y;
     ARU_EXPECT(std::fabs(mutatedRotY) > 0.1f);
 
     ed::pausePreview(state);
     ARU_EXPECT_EQ(state.previewState, ed::PreviewState::Paused);
-    ARU_EXPECT(approxEq(state.scene.transforms().get(pyramid)->rotationEuler.y, mutatedRotY));
+    ARU_EXPECT(approxEq(state.scene.transforms().get(pyramid)->rotation_euler.y, mutatedRotY));
 
     ARU_EXPECT(ed::stopPreview(state).has_value());
     ARU_EXPECT_EQ(state.previewState, ed::PreviewState::Editing);
     const engine::EntityId pyramidAfterStop = state.scene.findEntityByName("Pyramid3D");
     ARU_EXPECT(pyramidAfterStop.isValid());
     if (pyramidAfterStop.isValid()) {
-        ARU_EXPECT(approxEq(state.scene.transforms().get(pyramidAfterStop)->rotationEuler.y, 0.0f));
+        ARU_EXPECT(approxEq(state.scene.transforms().get(pyramidAfterStop)->rotation_euler.y, 0.0f));
     }
     ARU_EXPECT(!state.sceneDirty);
 
@@ -774,16 +774,16 @@ ARU_TEST("editor.OpsiC preview lifecycle, behavior Undo/Redo, dirty flag, and To
     }
     const engine::BehaviorNode oldNode = *oldPtr;
     engine::BehaviorNode       newNode = oldNode;
-    newNode.scalarA                    = 3.25f;
+    newNode.scalar_a                    = 3.25f;
     newNode.enabled                    = false;
     ARU_EXPECT(ed::updateBehaviorNode(state, oldNode, newNode).has_value());
-    ARU_EXPECT(approxEq(state.scene.behaviorGraph().findNode(midId)->scalarA, 3.25f));
+    ARU_EXPECT(approxEq(state.scene.behaviorGraph().findNode(midId)->scalar_a, 3.25f));
     ARU_EXPECT(!state.scene.behaviorGraph().findNode(midId)->enabled);
     ARU_EXPECT(state.commandHistory.undo().value_or(false));
-    ARU_EXPECT(approxEq(state.scene.behaviorGraph().findNode(midId)->scalarA, oldNode.scalarA));
+    ARU_EXPECT(approxEq(state.scene.behaviorGraph().findNode(midId)->scalar_a, oldNode.scalar_a));
     ARU_EXPECT(state.scene.behaviorGraph().findNode(midId)->enabled);
     ARU_EXPECT(state.commandHistory.redo().value_or(false));
-    ARU_EXPECT(approxEq(state.scene.behaviorGraph().findNode(midId)->scalarA, 3.25f));
+    ARU_EXPECT(approxEq(state.scene.behaviorGraph().findNode(midId)->scalar_a, 3.25f));
     ARU_EXPECT(!state.scene.behaviorGraph().findNode(midId)->enabled);
 
     // DisconnectBehaviorNodes Undo/Redo.
@@ -861,12 +861,12 @@ ARU_TEST("editor.OpsiC preview lifecycle, behavior Undo/Redo, dirty flag, and To
     const auto clickRectCenter = [&](const math::Rect& rect) -> ed::EditorBuildResult {
         const math::Vec2 c = rect.center();
         const std::array<aru::windowing::Event, 2> pressEv{{
-            {.type = aru::windowing::EventType::MouseMoved, .mouseX = static_cast<int32_t>(c.x), .mouseY = static_cast<int32_t>(c.y)},
-            {.type = aru::windowing::EventType::MouseButtonDown, .mouseButton = aru::windowing::MouseButton::Left}
+            {.type = aru::windowing::EventType::MouseMoved, .mouse_x = static_cast<int32_t>(c.x), .mouse_y = static_cast<int32_t>(c.y)},
+            {.type = aru::windowing::EventType::MouseButtonDown, .mouse_button = aru::windowing::MouseButton::Left}
         }};
         static_cast<void>(runFrame(pressEv));
         const std::array<aru::windowing::Event, 1> relEv{{
-            {.type = aru::windowing::EventType::MouseButtonUp, .mouseButton = aru::windowing::MouseButton::Left}
+            {.type = aru::windowing::EventType::MouseButtonUp, .mouse_button = aru::windowing::MouseButton::Left}
         }};
         return runFrame(relEv);
     };
@@ -880,8 +880,8 @@ ARU_TEST("editor.OpsiC preview lifecycle, behavior Undo/Redo, dirty flag, and To
     if (fileRect.has_value()) {
         const math::Vec2 fileCenter = fileRect->center();
         const std::array<aru::windowing::Event, 2> openFileEv{{
-            {.type = aru::windowing::EventType::MouseMoved, .mouseX = static_cast<int32_t>(fileCenter.x), .mouseY = static_cast<int32_t>(fileCenter.y)},
-            {.type = aru::windowing::EventType::MouseButtonDown, .mouseButton = aru::windowing::MouseButton::Left}
+            {.type = aru::windowing::EventType::MouseMoved, .mouse_x = static_cast<int32_t>(fileCenter.x), .mouse_y = static_cast<int32_t>(fileCenter.y)},
+            {.type = aru::windowing::EventType::MouseButtonDown, .mouse_button = aru::windowing::MouseButton::Left}
         }};
         static_cast<void>(runFrame(openFileEv));
         math::Rect newSceneRect{};
@@ -896,13 +896,13 @@ ARU_TEST("editor.OpsiC preview lifecycle, behavior Undo/Redo, dirty flag, and To
         ARU_EXPECT(foundNewScene);
         if (foundNewScene) {
             const std::array<aru::windowing::Event, 1> relEv{{
-                {.type = aru::windowing::EventType::MouseButtonUp, .mouseButton = aru::windowing::MouseButton::Left}
+                {.type = aru::windowing::EventType::MouseButtonUp, .mouse_button = aru::windowing::MouseButton::Left}
             }};
             static_cast<void>(runFrame(relEv));
             const math::Vec2 nsCenter = newSceneRect.center();
             const std::array<aru::windowing::Event, 2> clickNewScene{{
-                {.type = aru::windowing::EventType::MouseMoved, .mouseX = static_cast<int32_t>(nsCenter.x), .mouseY = static_cast<int32_t>(nsCenter.y)},
-                {.type = aru::windowing::EventType::MouseButtonDown, .mouseButton = aru::windowing::MouseButton::Left}
+                {.type = aru::windowing::EventType::MouseMoved, .mouse_x = static_cast<int32_t>(nsCenter.x), .mouse_y = static_cast<int32_t>(nsCenter.y)},
+                {.type = aru::windowing::EventType::MouseButtonDown, .mouse_button = aru::windowing::MouseButton::Left}
             }};
             static_cast<void>(runFrame(clickNewScene));
             static_cast<void>(runFrame(relEv));
@@ -980,8 +980,8 @@ ARU_TEST("editor.OpsiC preview lifecycle, behavior Undo/Redo, dirty flag, and To
             if (scrollRect.has_value() && !modeHoldCmd->clipRect.contains(modeHoldCmd->bounds.center())) {
                 const math::Vec2 sc = scrollRect->center();
                 const std::array<aru::windowing::Event, 2> scrollDownEv{{
-                    {.type = aru::windowing::EventType::MouseMoved, .mouseX = static_cast<int32_t>(sc.x), .mouseY = static_cast<int32_t>(sc.y)},
-                    {.type = aru::windowing::EventType::MouseScrolled, .scrollDeltaY = -20.0f}
+                    {.type = aru::windowing::EventType::MouseMoved, .mouse_x = static_cast<int32_t>(sc.x), .mouse_y = static_cast<int32_t>(sc.y)},
+                    {.type = aru::windowing::EventType::MouseScrolled, .scroll_delta_y = -20.0f}
                 }};
                 static_cast<void>(runFrame(scrollDownEv));
                 modeHoldCmd = findModeHoldCmd();
@@ -1127,8 +1127,8 @@ ARU_TEST("editor.SpriteMicroEditor, material Undo/Redo, and shader hot-reload UI
         ARU_EXPECT(meshPtr != nullptr);
         if (pyramid.isValid() && meshPtr != nullptr) {
             const math::Vec4 oldColor    = meshPtr->color;
-            const math::Vec4 oldRimColor = meshPtr->rimColor;
-            const float      oldRimPower = meshPtr->rimPower;
+            const math::Vec4 oldRimColor = meshPtr->rim_color;
+            const float      oldRimPower = meshPtr->rim_power;
 
             const auto badEnt = ed::setEntityMaterial(
                 state,
@@ -1176,20 +1176,20 @@ ARU_TEST("editor.SpriteMicroEditor, material Undo/Redo, and shader hot-reload UI
             ARU_EXPECT_EQ(state.commandHistory.undoCount(), undoBeforeMatNoop + 1u);
             const auto* afterEdit = state.scene.meshRenderers().get(pyramid);
             ARU_EXPECT(approxEq(afterEdit->color.x, newColor.x));
-            ARU_EXPECT(approxEq(afterEdit->rimColor.y, newRimColor.y));
-            ARU_EXPECT(approxEq(afterEdit->rimPower, newRimPower));
+            ARU_EXPECT(approxEq(afterEdit->rim_color.y, newRimColor.y));
+            ARU_EXPECT(approxEq(afterEdit->rim_power, newRimPower));
 
             ARU_EXPECT(state.commandHistory.undo().value_or(false));
             const auto* afterUndo = state.scene.meshRenderers().get(pyramid);
             ARU_EXPECT(approxEq(afterUndo->color.x, oldColor.x));
-            ARU_EXPECT(approxEq(afterUndo->rimColor.y, oldRimColor.y));
-            ARU_EXPECT(approxEq(afterUndo->rimPower, oldRimPower));
+            ARU_EXPECT(approxEq(afterUndo->rim_color.y, oldRimColor.y));
+            ARU_EXPECT(approxEq(afterUndo->rim_power, oldRimPower));
 
             ARU_EXPECT(state.commandHistory.redo().value_or(false));
             const auto* afterRedo = state.scene.meshRenderers().get(pyramid);
             ARU_EXPECT(approxEq(afterRedo->color.x, newColor.x));
-            ARU_EXPECT(approxEq(afterRedo->rimColor.y, newRimColor.y));
-            ARU_EXPECT(approxEq(afterRedo->rimPower, newRimPower));
+            ARU_EXPECT(approxEq(afterRedo->rim_color.y, newRimColor.y));
+            ARU_EXPECT(approxEq(afterRedo->rim_power, newRimPower));
         }
     }
 
@@ -1260,12 +1260,12 @@ ARU_TEST("editor.SpriteMicroEditor, material Undo/Redo, and shader hot-reload UI
         if (!exportRect.empty()) {
             const math::Vec2 c = exportRect.center();
             const std::array<aru::windowing::Event, 2> pressExport{{
-                {.type = aru::windowing::EventType::MouseMoved, .mouseX = static_cast<int32_t>(c.x), .mouseY = static_cast<int32_t>(c.y)},
-                {.type = aru::windowing::EventType::MouseButtonDown, .mouseButton = aru::windowing::MouseButton::Left}
+                {.type = aru::windowing::EventType::MouseMoved, .mouse_x = static_cast<int32_t>(c.x), .mouse_y = static_cast<int32_t>(c.y)},
+                {.type = aru::windowing::EventType::MouseButtonDown, .mouse_button = aru::windowing::MouseButton::Left}
             }};
             static_cast<void>(runFrame(pressExport));
             const std::array<aru::windowing::Event, 1> relExport{{
-                {.type = aru::windowing::EventType::MouseButtonUp, .mouseButton = aru::windowing::MouseButton::Left}
+                {.type = aru::windowing::EventType::MouseButtonUp, .mouse_button = aru::windowing::MouseButton::Left}
             }};
             const ed::EditorBuildResult exportRes = runFrame(relExport);
             ARU_EXPECT(exportRes.requestExportSpritePng);
@@ -1277,8 +1277,8 @@ ARU_TEST("editor.SpriteMicroEditor, material Undo/Redo, and shader hot-reload UI
         if (assetsRect.has_value()) {
             const math::Vec2 ac = assetsRect->center();
             const std::array<aru::windowing::Event, 2> openAssets{{
-                {.type = aru::windowing::EventType::MouseMoved, .mouseX = static_cast<int32_t>(ac.x), .mouseY = static_cast<int32_t>(ac.y)},
-                {.type = aru::windowing::EventType::MouseButtonDown, .mouseButton = aru::windowing::MouseButton::Left}
+                {.type = aru::windowing::EventType::MouseMoved, .mouse_x = static_cast<int32_t>(ac.x), .mouse_y = static_cast<int32_t>(ac.y)},
+                {.type = aru::windowing::EventType::MouseButtonDown, .mouse_button = aru::windowing::MouseButton::Left}
             }};
             static_cast<void>(runFrame(openAssets));
             math::Rect reloadItemRect{};
@@ -1286,13 +1286,13 @@ ARU_TEST("editor.SpriteMicroEditor, material Undo/Redo, and shader hot-reload UI
             ARU_EXPECT(foundReloadItem);
             if (foundReloadItem) {
                 const std::array<aru::windowing::Event, 1> relMouse{{
-                    {.type = aru::windowing::EventType::MouseButtonUp, .mouseButton = aru::windowing::MouseButton::Left}
+                    {.type = aru::windowing::EventType::MouseButtonUp, .mouse_button = aru::windowing::MouseButton::Left}
                 }};
                 static_cast<void>(runFrame(relMouse));
                 const math::Vec2 rc = reloadItemRect.center();
                 const std::array<aru::windowing::Event, 2> clickReload{{
-                    {.type = aru::windowing::EventType::MouseMoved, .mouseX = static_cast<int32_t>(rc.x), .mouseY = static_cast<int32_t>(rc.y)},
-                    {.type = aru::windowing::EventType::MouseButtonDown, .mouseButton = aru::windowing::MouseButton::Left}
+                    {.type = aru::windowing::EventType::MouseMoved, .mouse_x = static_cast<int32_t>(rc.x), .mouse_y = static_cast<int32_t>(rc.y)},
+                    {.type = aru::windowing::EventType::MouseButtonDown, .mouse_button = aru::windowing::MouseButton::Left}
                 }};
                 const ed::EditorBuildResult reloadMenuRes = runFrame(clickReload);
                 ARU_EXPECT(reloadMenuRes.requestReloadShaders);
@@ -1389,11 +1389,11 @@ ARU_TEST("editor.LayoutConfig, SettingsPopover, and polish draw primitives") {
     // Click Settings button -> SettingsPopover opens with refresh & theme controls.
     const math::Vec2 sc = settingsRt->center();
     const std::array<aru::windowing::Event, 2> pressSettings{{
-        {.type = aru::windowing::EventType::MouseMoved, .mouseX = static_cast<int32_t>(sc.x), .mouseY = static_cast<int32_t>(sc.y)},
-        {.type = aru::windowing::EventType::MouseButtonDown, .mouseButton = aru::windowing::MouseButton::Left}
+        {.type = aru::windowing::EventType::MouseMoved, .mouse_x = static_cast<int32_t>(sc.x), .mouse_y = static_cast<int32_t>(sc.y)},
+        {.type = aru::windowing::EventType::MouseButtonDown, .mouse_button = aru::windowing::MouseButton::Left}
     }};
     const std::array<aru::windowing::Event, 1> mouseUp{{
-        {.type = aru::windowing::EventType::MouseButtonUp, .mouseButton = aru::windowing::MouseButton::Left}
+        {.type = aru::windowing::EventType::MouseButtonUp, .mouse_button = aru::windowing::MouseButton::Left}
     }};
     static_cast<void>(runFrame(pressSettings));
     static_cast<void>(runFrame(mouseUp));
@@ -1417,8 +1417,8 @@ ARU_TEST("editor.LayoutConfig, SettingsPopover, and polish draw primitives") {
     if (!hzRect.empty()) {
         const math::Vec2 hc = hzRect.center();
         const std::array<aru::windowing::Event, 2> press60{{
-            {.type = aru::windowing::EventType::MouseMoved, .mouseX = static_cast<int32_t>(hc.x), .mouseY = static_cast<int32_t>(hc.y)},
-            {.type = aru::windowing::EventType::MouseButtonDown, .mouseButton = aru::windowing::MouseButton::Left}
+            {.type = aru::windowing::EventType::MouseMoved, .mouse_x = static_cast<int32_t>(hc.x), .mouse_y = static_cast<int32_t>(hc.y)},
+            {.type = aru::windowing::EventType::MouseButtonDown, .mouse_button = aru::windowing::MouseButton::Left}
         }};
         static_cast<void>(runFrame(press60));
         static_cast<void>(runFrame(mouseUp));

@@ -135,15 +135,15 @@ namespace aru::editor {
                     break;
             }
 
-            const aru::engine::EntityId target     = scene.findEntityByUid(node.targetEntityUid);
+            const aru::engine::EntityId target     = scene.findEntityByUid(node.target_entity_uid);
             const std::string_view      targetName = target.isValid() ? entityDisplayName(scene, target) : std::string_view{"No target"};
             switch (node.kind) {
                 case aru::engine::BehaviorNodeKind::RotateEntity:
                 case aru::engine::BehaviorNodeKind::MoveEntity:
                 case aru::engine::BehaviorNodeKind::PulseScale:
-                    return std::format("{} | {:.2f}", targetName, node.scalarA);
+                    return std::format("{} | {:.2f}", targetName, node.scalar_a);
                 case aru::engine::BehaviorNodeKind::OrbitAround:
-                    return std::format("{} | R={:.2f}", targetName, node.scalarA);
+                    return std::format("{} | R={:.2f}", targetName, node.scalar_a);
                 case aru::engine::BehaviorNodeKind::SetColor:
                     return std::format("{} | Color", targetName);
                 case aru::engine::BehaviorNodeKind::ToggleVisible:
@@ -203,7 +203,7 @@ namespace aru::editor {
             aru::engine::EntityId     entity
         ) noexcept {
             if (const aru::engine::MeshRendererComponent* mesh = scene.meshRenderers().get(entity)) {
-                switch (mesh->meshKind) {
+                switch (mesh->mesh_kind) {
                     case aru::engine::PrimitiveMeshKind::Pyramid:
                         return aru::ui::UiIconId::Pyramid;
                     case aru::engine::PrimitiveMeshKind::Sphere:
@@ -345,12 +345,12 @@ namespace aru::editor {
                 if (state.selectedBehaviorNodeId != 0u) {
                     std::vector<aru::engine::BehaviorEdge> outgoing{};
                     for (const aru::engine::BehaviorEdge& edge : state.scene.behaviorGraph().edges()) {
-                        if (edge.fromNodeId == state.selectedBehaviorNodeId) {
+                        if (edge.from_node_id == state.selectedBehaviorNodeId) {
                             outgoing.push_back(edge);
                         }
                     }
                     for (const aru::engine::BehaviorEdge& edge : outgoing) {
-                        static_cast<void>(disconnectBehaviorNodes(state, edge.fromNodeId, edge.toNodeId));
+                        static_cast<void>(disconnectBehaviorNodes(state, edge.from_node_id, edge.to_node_id));
                     }
                 }
             }
@@ -371,7 +371,7 @@ namespace aru::editor {
             auto findSnapshotPos = [&](uint32_t nodeId, aru::math::Vec2& outPos) noexcept -> bool {
                 for (const aru::engine::BehaviorNode& n : nodesSnapshot) {
                     if (n.id == nodeId) {
-                        outPos = n.editorPosition;
+                        outPos = n.editor_position;
                         return true;
                     }
                 }
@@ -382,7 +382,7 @@ namespace aru::editor {
             for (const aru::engine::BehaviorEdge& edge : edgesSnapshot) {
                 aru::math::Vec2 fromOrigin{};
                 aru::math::Vec2 toOrigin{};
-                if (findSnapshotPos(edge.fromNodeId, fromOrigin) && findSnapshotPos(edge.toNodeId, toOrigin)) {
+                if (findSnapshotPos(edge.from_node_id, fromOrigin) && findSnapshotPos(edge.to_node_id, toOrigin)) {
                     const aru::math::Vec2 fromPos{fromOrigin.x + nodeSize.x, fromOrigin.y + nodeSize.y * 0.5f};
                     const aru::math::Vec2 toPos{toOrigin.x, toOrigin.y + nodeSize.y * 0.5f};
                     aru::ui::graphEdge(ui, fromPos, toPos);
@@ -393,7 +393,7 @@ namespace aru::editor {
                 const bool        isTrigger = aru::engine::isBehaviorTrigger(node.kind);
                 const std::string nodeIdStr = std::format("bnode_{}", node.id);
                 const std::string subtitle  = formatBehaviorNodeSubtitle(state.scene, node);
-                aru::math::Vec2   pos       = node.editorPosition;
+                aru::math::Vec2   pos       = node.editor_position;
 
                 aru::ui::GraphNodeDesc nodeDesc{};
                 nodeDesc.subtitle             = subtitle;
@@ -453,7 +453,7 @@ namespace aru::editor {
                 );
                 if (nodeRes.dragged) {
                     if (aru::engine::BehaviorNode* mutableNode = state.scene.behaviorGraph().findNode(node.id); mutableNode != nullptr) {
-                        mutableNode->editorPosition = pos;
+                        mutableNode->editor_position = pos;
                         markSceneDirtyIfEditing(state);
                     }
                 }
@@ -635,7 +635,7 @@ namespace aru::editor {
                 else {
                     state.camera2D.position        = {0.0f, 0.0f};
                     state.camera2D.zoom            = 1.0f;
-                    state.camera2D.rotationRadians = 0.0f;
+                    state.camera2D.rotation_radians = 0.0f;
                     appendConsoleLog(state, "[Scene] Camera2D reset");
                 }
             }
@@ -1356,7 +1356,7 @@ namespace aru::editor {
                         if (aru::ui::sliderFloatRow(ui, "Pos Z", edited.position.z, -10.0f, 10.0f, std::format("{:.2f}", edited.position.z))) {
                             changed = true;
                         }
-                        if (aru::ui::sliderFloatRow(ui, "Rot Y", edited.rotationEuler.y, -3.14159f, 3.14159f, std::format("{:.2f}", edited.rotationEuler.y))) {
+                        if (aru::ui::sliderFloatRow(ui, "Rot Y", edited.rotation_euler.y, -3.14159f, 3.14159f, std::format("{:.2f}", edited.rotation_euler.y))) {
                             changed = true;
                         }
                         float uniformScale = std::clamp((edited.scale.x + edited.scale.y + edited.scale.z) / 3.0f, 0.1f, 4.0f);
@@ -1371,12 +1371,12 @@ namespace aru::editor {
                 }
 
                 if (const aru::engine::MeshRendererComponent* mesh = state.scene.meshRenderers().get(state.selectedEntity)) {
-                    aru::ui::label(ui, std::format("Mesh: {}", aru::engine::primitiveMeshKindName(mesh->meshKind)));
+                    aru::ui::label(ui, std::format("Mesh: {}", aru::engine::primitiveMeshKindName(mesh->mesh_kind)));
                     if (aru::ui::collapsingHeader(ui, "Material", state.secMaterialOpen)) {
                         ui.pushId("MaterialSection");
                         const aru::math::Vec4 oldColor    = mesh->color;
-                        const aru::math::Vec4 oldRimColor = mesh->rimColor;
-                        const float           oldRimPower = mesh->rimPower;
+                        const aru::math::Vec4 oldRimColor = mesh->rim_color;
+                        const float           oldRimPower = mesh->rim_power;
 
                         struct MaterialSwatch {
                             std::string_view name{};
@@ -1479,16 +1479,16 @@ namespace aru::editor {
                     }
 
                     if (!aru::engine::isBehaviorTrigger(oldNode.kind)) {
-                        const aru::engine::EntityId target     = state.scene.findEntityByUid(oldNode.targetEntityUid);
+                        const aru::engine::EntityId target     = state.scene.findEntityByUid(oldNode.target_entity_uid);
                         const std::string_view      targetName = target.isValid() ? entityDisplayName(state.scene, target) : std::string_view{"<none>"};
                         aru::ui::label(ui, std::format("Target: {}", targetName));
                         if (aru::ui::button(ui, "Bind Selected").clicked) {
                             if (state.scene.isAlive(state.selectedEntity)) {
-                                edited.targetEntityUid = state.scene.entityUid(state.selectedEntity);
+                                edited.target_entity_uid = state.scene.entityUid(state.selectedEntity);
                                 changed                = true;
                             }
                         }
-                        if (aru::ui::sliderFloatRow(ui, "Param A", edited.scalarA, -4.0f, 4.0f, std::format("{:.2f}", edited.scalarA))) {
+                        if (aru::ui::sliderFloatRow(ui, "Param A", edited.scalar_a, -4.0f, 4.0f, std::format("{:.2f}", edited.scalar_a))) {
                             changed = true;
                         }
                     }
@@ -1527,7 +1527,7 @@ namespace aru::editor {
                         const aru::renderer::RenderPassInfo& pass    = passes[safeIdx];
                         aru::ui::label(ui, std::format("Pass: {}", pass.name));
                         aru::ui::label(ui, std::format("Kind: {}", aru::renderer::renderPassKindName(pass.kind)));
-                        aru::ui::labelStyled(ui, std::format("Draws: {}  Prims: {}", pass.drawCalls, pass.primitives), aru::ui::UiFontStyle::MonoSmall, theme.textSecondary);
+                        aru::ui::labelStyled(ui, std::format("Draws: {}  Prims: {}", pass.draw_calls, pass.primitives), aru::ui::UiFontStyle::MonoSmall, theme.textSecondary);
                         bool passEnabledToggle = pass.enabled;
                         if (aru::ui::toggle(ui, "Pass Enabled", passEnabledToggle)) {
                             static_cast<void>(setPassEnabled(state, pass.id, passEnabledToggle));

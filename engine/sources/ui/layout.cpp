@@ -36,7 +36,7 @@ namespace aru::ui {
             const uint32_t parentIndex = openStack.back();
             newNode.parent             = parentIndex;
             LayoutNode& parentNode     = nodes[parentIndex];
-            if (parentNode.firstChild == aru::base::invalidIndex) {
+            if (parentNode.firstChild == aru::base::invalid_index) {
                 parentNode.firstChild = index;
                 parentNode.lastChild  = index;
             }
@@ -66,7 +66,7 @@ namespace aru::ui {
         float                mainSum   = 0.0f;
         float                crossMax  = 0.0f;
 
-        while (childIdx != aru::base::invalidIndex) {
+        while (childIdx != aru::base::invalid_index) {
             measureNode(childIdx);
             if (!nodes[childIdx].desc.isFloating) {
                 const aru::math::Vec2 childSize = nodes[childIdx].measuredSize;
@@ -120,7 +120,7 @@ namespace aru::ui {
         nodes[index].clipRect      = clip;
 
         const uint32_t firstChild = nodes[index].firstChild;
-        if (firstChild == aru::base::invalidIndex) {
+        if (firstChild == aru::base::invalid_index) {
             return;
         }
 
@@ -131,7 +131,7 @@ namespace aru::ui {
         const float          crossAvail = isRow ? inner.height : inner.width;
 
         uint32_t childCount = 0u;
-        for (uint32_t c = firstChild; c != aru::base::invalidIndex; c = nodes[c].nextSibling) {
+        for (uint32_t c = firstChild; c != aru::base::invalid_index; c = nodes[c].nextSibling) {
             if (!nodes[c].desc.isFloating) {
                 ++childCount;
             }
@@ -144,7 +144,7 @@ namespace aru::ui {
 
         // Pass 2a: Assign Fixed, Fit, and Fraction children; store tentative main size in
         // child.computedRect.width and lock flag (1.0f = locked, 0.0f = fill) in computedRect.height.
-        for (uint32_t c = firstChild; c != aru::base::invalidIndex; c = nodes[c].nextSibling) {
+        for (uint32_t c = firstChild; c != aru::base::invalid_index; c = nodes[c].nextSibling) {
             LayoutNode& child = nodes[c];
             if (child.desc.isFloating) {
                 continue;
@@ -188,7 +188,7 @@ namespace aru::ui {
         // Pass 2b: Water-fill remaining space across unlocked Fill children respecting min/max constraints.
         while (unlocked > 0u) {
             float totalWeight = 0.0f;
-            for (uint32_t c = firstChild; c != aru::base::invalidIndex; c = nodes[c].nextSibling) {
+            for (uint32_t c = firstChild; c != aru::base::invalid_index; c = nodes[c].nextSibling) {
                 const LayoutNode& child = nodes[c];
                 if (!child.desc.isFloating && child.computedRect.height == 0.0f) {
                     const SizeSpec& mainSpec = isRow ? child.desc.width : child.desc.height;
@@ -199,7 +199,7 @@ namespace aru::ui {
             const float availForFill = maxFloat(0.0f, remaining);
             bool        anyLocked    = false;
 
-            for (uint32_t c = firstChild; c != aru::base::invalidIndex; c = nodes[c].nextSibling) {
+            for (uint32_t c = firstChild; c != aru::base::invalid_index; c = nodes[c].nextSibling) {
                 LayoutNode& child = nodes[c];
                 if (child.desc.isFloating || child.computedRect.height != 0.0f) {
                     continue;
@@ -228,7 +228,7 @@ namespace aru::ui {
 
         // Pass 2c: Place each non-floating child and recurse.
         float cursor = isRow ? inner.x : (desc.scrollableY ? (inner.y - desc.scrollOffsetY) : inner.y);
-        for (uint32_t c = firstChild; c != aru::base::invalidIndex; c = nodes[c].nextSibling) {
+        for (uint32_t c = firstChild; c != aru::base::invalid_index; c = nodes[c].nextSibling) {
             if (nodes[c].desc.isFloating) {
                 continue;
             }
@@ -283,7 +283,7 @@ namespace aru::ui {
         }
 
         // Pass 2d: Arrange floating overlay children independently against root clip bounds.
-        for (uint32_t c = firstChild; c != aru::base::invalidIndex; c = nodes[c].nextSibling) {
+        for (uint32_t c = firstChild; c != aru::base::invalid_index; c = nodes[c].nextSibling) {
             if (nodes[c].desc.isFloating) {
                 const aru::math::Rect floatingRect = nodes[c].desc.floatingRect;
                 arrangeNode(c, floatingRect, rootClipBounds);

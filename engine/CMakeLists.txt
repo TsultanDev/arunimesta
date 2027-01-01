@@ -163,49 +163,9 @@ target_sources(aru
 )
 
 if(ARU_BUILD_UI)
-    add_library(aru_ui STATIC)
-    target_link_libraries(aru_ui PUBLIC aru_core)
-
-    target_sources(aru_ui
-        PUBLIC
-            FILE_SET CXX_MODULES
-            BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/modules"
-            FILES
-                "modules/ui/lib.cppm"
-                "modules/ui/types.cppm"
-                "modules/ui/theme.cppm"
-                "modules/ui/layout.cppm"
-                "modules/ui/command.cppm"
-                "modules/ui/context.cppm"
-                "modules/ui/widgets.cppm"
-        PRIVATE
-            "sources/ui/layout.cpp"
-            "sources/ui/command.cpp"
-            "sources/ui/context.cpp"
-            "sources/ui/widgets.cpp"
-    )
+    include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/ui.cmake")
 endif()
 
 if(ARU_BUILD_EDITOR)
-    add_library(aru_editor_lib STATIC)
-    target_link_libraries(aru_editor_lib PUBLIC aru_core aru_renderer aru_engine aru_ui)
-
-    target_sources(aru_editor_lib
-        PUBLIC
-            FILE_SET CXX_MODULES
-            BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/modules"
-            FILES
-                "modules/editor/lib.cppm"
-                "modules/editor/types.cppm"
-                "modules/editor/sprite_micro_editor.cppm"
-                "modules/editor/viewport_interaction.cppm"
-                "modules/editor/workspace.cppm"
-                "modules/editor/panels.cppm"
-        PRIVATE
-            "sources/editor/sprite_micro_editor.cpp"
-            "sources/editor/viewport_interaction.cpp"
-            "sources/editor/workspace.cpp"
-            "sources/editor/workspace_commands.cpp"
-            "sources/editor/panels.cpp"
-    )
+    include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/editor.cmake")
 endif()

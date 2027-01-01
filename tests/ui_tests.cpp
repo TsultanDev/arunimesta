@@ -60,7 +60,7 @@ namespace {
     }
 }
 
-static_assert(PinnedDataClass<UiContext>);
+static_assert(PinnedObject<UiContext>);
 static_assert(!std::is_polymorphic_v<WidgetId>);
 static_assert(!std::is_polymorphic_v<Color>);
 static_assert(!std::is_polymorphic_v<UiDrawCommand>);
@@ -442,41 +442,41 @@ ARU_TEST("ui.Widgets headless interaction") {
     // Button click.
     const Vec2 btnCenter = btnRect->center();
     const std::array<Event, 2> btnPress{{
-        {.type = EventType::MouseMoved, .mouseX = static_cast<int32_t>(btnCenter.x), .mouseY = static_cast<int32_t>(btnCenter.y)},
-        {.type = EventType::MouseButtonDown, .mouseButton = MouseButton::Left}
+        {.type = EventType::MouseMoved, .mouse_x = static_cast<int32_t>(btnCenter.x), .mouse_y = static_cast<int32_t>(btnCenter.y)},
+        {.type = EventType::MouseButtonDown, .mouse_button = MouseButton::Left}
     }};
     buildFrame(btnPress);
     ARU_EXPECT(!btnClicked);
 
-    const std::array<Event, 1> btnRelease{{{.type = EventType::MouseButtonUp, .mouseButton = MouseButton::Left}}};
+    const std::array<Event, 1> btnRelease{{{.type = EventType::MouseButtonUp, .mouse_button = MouseButton::Left}}};
     buildFrame(btnRelease);
     ARU_EXPECT(btnClicked);
 
     // Toggle flip.
     const Vec2 tglCenter = tglRect->center();
     const std::array<Event, 2> tglPress{{
-        {.type = EventType::MouseMoved, .mouseX = static_cast<int32_t>(tglCenter.x), .mouseY = static_cast<int32_t>(tglCenter.y)},
-        {.type = EventType::MouseButtonDown, .mouseButton = MouseButton::Left}
+        {.type = EventType::MouseMoved, .mouse_x = static_cast<int32_t>(tglCenter.x), .mouse_y = static_cast<int32_t>(tglCenter.y)},
+        {.type = EventType::MouseButtonDown, .mouse_button = MouseButton::Left}
     }};
     buildFrame(tglPress);
-    const std::array<Event, 1> tglRelease{{{.type = EventType::MouseButtonUp, .mouseButton = MouseButton::Left}}};
+    const std::array<Event, 1> tglRelease{{{.type = EventType::MouseButtonUp, .mouse_button = MouseButton::Left}}};
     buildFrame(tglRelease);
     ARU_EXPECT(toggleVal);
 
     // Slider drag & clamp.
     const Vec2 sldCenter = sldRect->center();
     const std::array<Event, 2> sldPress{{
-        {.type = EventType::MouseMoved, .mouseX = static_cast<int32_t>(sldCenter.x), .mouseY = static_cast<int32_t>(sldCenter.y)},
-        {.type = EventType::MouseButtonDown, .mouseButton = MouseButton::Left}
+        {.type = EventType::MouseMoved, .mouse_x = static_cast<int32_t>(sldCenter.x), .mouse_y = static_cast<int32_t>(sldCenter.y)},
+        {.type = EventType::MouseButtonDown, .mouse_button = MouseButton::Left}
     }};
     buildFrame(sldPress);
-    const std::array<Event, 1> sldDragMax{{{.type = EventType::MouseMoved, .mouseX = static_cast<int32_t>(sldRect->right() + 200.0f), .mouseY = static_cast<int32_t>(sldCenter.y)}}};
+    const std::array<Event, 1> sldDragMax{{{.type = EventType::MouseMoved, .mouse_x = static_cast<int32_t>(sldRect->right() + 200.0f), .mouse_y = static_cast<int32_t>(sldCenter.y)}}};
     buildFrame(sldDragMax);
     ARU_EXPECT(approxEqual(sliderVal, 10.0f));
-    const std::array<Event, 1> sldDragMin{{{.type = EventType::MouseMoved, .mouseX = static_cast<int32_t>(sldRect->x - 200.0f), .mouseY = static_cast<int32_t>(sldCenter.y)}}};
+    const std::array<Event, 1> sldDragMin{{{.type = EventType::MouseMoved, .mouse_x = static_cast<int32_t>(sldRect->x - 200.0f), .mouse_y = static_cast<int32_t>(sldCenter.y)}}};
     buildFrame(sldDragMin);
     ARU_EXPECT(approxEqual(sliderVal, 0.0f));
-    const std::array<Event, 1> sldRelease{{{.type = EventType::MouseButtonUp, .mouseButton = MouseButton::Left}}};
+    const std::array<Event, 1> sldRelease{{{.type = EventType::MouseButtonUp, .mouse_button = MouseButton::Left}}};
     buildFrame(sldRelease);
 
     // Splitter drag & retained state.
@@ -484,14 +484,14 @@ ARU_TEST("ui.Widgets headless interaction") {
     const auto splitRowRect = ui.findWidgetRect(splitScope);
     ARU_EXPECT(splitRowRect.has_value());
     const std::array<Event, 2> splPress{{
-        {.type = EventType::MouseMoved, .mouseX = static_cast<int32_t>(splCenter.x), .mouseY = static_cast<int32_t>(splCenter.y)},
-        {.type = EventType::MouseButtonDown, .mouseButton = MouseButton::Left}
+        {.type = EventType::MouseMoved, .mouse_x = static_cast<int32_t>(splCenter.x), .mouse_y = static_cast<int32_t>(splCenter.y)},
+        {.type = EventType::MouseButtonDown, .mouse_button = MouseButton::Left}
     }};
     buildFrame(splPress);
     const int32_t targetX = static_cast<int32_t>(splitRowRect->x + splitRowRect->width * 0.75f);
-    const std::array<Event, 1> splDrag{{{.type = EventType::MouseMoved, .mouseX = targetX, .mouseY = static_cast<int32_t>(splCenter.y)}}};
+    const std::array<Event, 1> splDrag{{{.type = EventType::MouseMoved, .mouse_x = targetX, .mouse_y = static_cast<int32_t>(splCenter.y)}}};
     buildFrame(splDrag);
-    const std::array<Event, 1> splRelease{{{.type = EventType::MouseButtonUp, .mouseButton = MouseButton::Left}}};
+    const std::array<Event, 1> splRelease{{{.type = EventType::MouseButtonUp, .mouse_button = MouseButton::Left}}};
     buildFrame(splRelease);
     const float expectedSplit = (static_cast<float>(targetX) - splitRowRect->x) / splitRowRect->width;
     ARU_EXPECT(approxEqual(splitRatio, expectedSplit, 1.0e-3f));
@@ -502,11 +502,11 @@ ARU_TEST("ui.Widgets headless interaction") {
     // TabBar switch & retained state.
     const Vec2 tab1Center = tab1Rect->center();
     const std::array<Event, 2> tabPress{{
-        {.type = EventType::MouseMoved, .mouseX = static_cast<int32_t>(tab1Center.x), .mouseY = static_cast<int32_t>(tab1Center.y)},
-        {.type = EventType::MouseButtonDown, .mouseButton = MouseButton::Left}
+        {.type = EventType::MouseMoved, .mouse_x = static_cast<int32_t>(tab1Center.x), .mouse_y = static_cast<int32_t>(tab1Center.y)},
+        {.type = EventType::MouseButtonDown, .mouse_button = MouseButton::Left}
     }};
     buildFrame(tabPress);
-    const std::array<Event, 1> tabRelease{{{.type = EventType::MouseButtonUp, .mouseButton = MouseButton::Left}}};
+    const std::array<Event, 1> tabRelease{{{.type = EventType::MouseButtonUp, .mouse_button = MouseButton::Left}}};
     buildFrame(tabRelease);
     ARU_EXPECT_EQ(activeTab, 1u);
     activeTab = 0u;
@@ -516,7 +516,7 @@ ARU_TEST("ui.Widgets headless interaction") {
     // ViewportSlot emits ViewportTexture with handle ID and accurate localMousePos.
     const int32_t vpMouseX = static_cast<int32_t>(vpRect->x + 37.0f);
     const int32_t vpMouseY = static_cast<int32_t>(vpRect->y + 53.0f);
-    const std::array<Event, 1> vpHover{{{.type = EventType::MouseMoved, .mouseX = vpMouseX, .mouseY = vpMouseY}}};
+    const std::array<Event, 1> vpHover{{{.type = EventType::MouseMoved, .mouse_x = vpMouseX, .mouse_y = vpMouseY}}};
     buildFrame(vpHover);
     ARU_EXPECT(vpResult.hovered);
     ARU_EXPECT(approxVec2(vpResult.localMousePos, Vec2{static_cast<float>(vpMouseX) - vpRect->x, static_cast<float>(vpMouseY) - vpRect->y}));
@@ -624,28 +624,28 @@ ARU_TEST("ui.GraphCanvas pan, node drag, and bezier edge") {
     // Drag nodeA by (+40, +25).
     const Vec2 nodeCenter = nodeRes.screenRect.center();
     const std::array<Event, 2> pressNode{{
-        {.type = EventType::MouseMoved, .mouseX = static_cast<int32_t>(nodeCenter.x), .mouseY = static_cast<int32_t>(nodeCenter.y)},
-        {.type = EventType::MouseButtonDown, .mouseButton = MouseButton::Left}
+        {.type = EventType::MouseMoved, .mouse_x = static_cast<int32_t>(nodeCenter.x), .mouse_y = static_cast<int32_t>(nodeCenter.y)},
+        {.type = EventType::MouseButtonDown, .mouse_button = MouseButton::Left}
     }};
     buildFrame(pressNode);
-    const std::array<Event, 1> dragNode{{{.type = EventType::MouseMoved, .mouseX = static_cast<int32_t>(nodeCenter.x + 40.0f), .mouseY = static_cast<int32_t>(nodeCenter.y + 25.0f)}}};
+    const std::array<Event, 1> dragNode{{{.type = EventType::MouseMoved, .mouse_x = static_cast<int32_t>(nodeCenter.x + 40.0f), .mouse_y = static_cast<int32_t>(nodeCenter.y + 25.0f)}}};
     buildFrame(dragNode);
     ARU_EXPECT(nodeRes.dragged);
     ARU_EXPECT(approxVec2(nodePos, Vec2{140.0f, 105.0f}));
-    const std::array<Event, 1> releaseNode{{{.type = EventType::MouseButtonUp, .mouseButton = MouseButton::Left}}};
+    const std::array<Event, 1> releaseNode{{{.type = EventType::MouseButtonUp, .mouse_button = MouseButton::Left}}};
     buildFrame(releaseNode);
 
     const Vec2 prePanScreenPos = nodeRes.screenRect.position();
 
     // Middle-mouse pan canvas by (+50, -30).
     const std::array<Event, 2> panStart{{
-        {.type = EventType::MouseMoved, .mouseX = 400, .mouseY = 300},
-        {.type = EventType::MouseButtonDown, .mouseButton = MouseButton::Middle}
+        {.type = EventType::MouseMoved, .mouse_x = 400, .mouse_y = 300},
+        {.type = EventType::MouseButtonDown, .mouse_button = MouseButton::Middle}
     }};
     buildFrame(panStart);
-    const std::array<Event, 1> panMove{{{.type = EventType::MouseMoved, .mouseX = 450, .mouseY = 270}}};
+    const std::array<Event, 1> panMove{{{.type = EventType::MouseMoved, .mouse_x = 450, .mouse_y = 270}}};
     buildFrame(panMove);
-    const std::array<Event, 1> panEnd{{{.type = EventType::MouseButtonUp, .mouseButton = MouseButton::Middle}}};
+    const std::array<Event, 1> panEnd{{{.type = EventType::MouseButtonUp, .mouse_button = MouseButton::Middle}}};
     buildFrame(panEnd);
 
     ARU_EXPECT(approxVec2(nodeRes.screenRect.position(), prePanScreenPos + Vec2{50.0f, -30.0f}));
@@ -692,17 +692,17 @@ ARU_TEST("ui.FrameRefreshHint policy") {
         return;
     }
     const Vec2 center = btnRect->center();
-    const std::array<Event, 1> moveEv{{{.type = EventType::MouseMoved, .mouseX = static_cast<int32_t>(center.x), .mouseY = static_cast<int32_t>(center.y)}}};
+    const std::array<Event, 1> moveEv{{{.type = EventType::MouseMoved, .mouse_x = static_cast<int32_t>(center.x), .mouse_y = static_cast<int32_t>(center.y)}}};
     buildFrame(moveEv);
     ARU_EXPECT_EQ(ui.refreshHint(), FrameRefreshHint::RedrawOnce);
 
     // Active drag -> Continuous.
-    const std::array<Event, 1> pressEv{{{.type = EventType::MouseButtonDown, .mouseButton = MouseButton::Left}}};
+    const std::array<Event, 1> pressEv{{{.type = EventType::MouseButtonDown, .mouse_button = MouseButton::Left}}};
     buildFrame(pressEv);
     ARU_EXPECT_EQ(ui.refreshHint(), FrameRefreshHint::Continuous);
 
     // Release -> RedrawOnce, next quiet frame -> Idle.
-    const std::array<Event, 1> releaseEv{{{.type = EventType::MouseButtonUp, .mouseButton = MouseButton::Left}}};
+    const std::array<Event, 1> releaseEv{{{.type = EventType::MouseButtonUp, .mouse_button = MouseButton::Left}}};
     buildFrame(releaseEv);
     ARU_EXPECT_EQ(ui.refreshHint(), FrameRefreshHint::RedrawOnce);
     buildFrame({});
@@ -782,8 +782,8 @@ ARU_TEST("ui.MenuBar popup overlay, Z-order, click-through guard, and dismissal"
     // Frame 2: click File trigger -> popup opens and overlay items appear after deferred draws.
     const Vec2 fileCenter = fileRect->center();
     const std::array<Event, 2> openFileEv{{
-        {.type = EventType::MouseMoved, .mouseX = static_cast<int32_t>(fileCenter.x), .mouseY = static_cast<int32_t>(fileCenter.y)},
-        {.type = EventType::MouseButtonDown, .mouseButton = MouseButton::Left}
+        {.type = EventType::MouseMoved, .mouse_x = static_cast<int32_t>(fileCenter.x), .mouse_y = static_cast<int32_t>(fileCenter.y)},
+        {.type = EventType::MouseButtonDown, .mouse_button = MouseButton::Left}
     }};
     buildFrame(openFileEv);
     ARU_EXPECT(menuOpen);
@@ -807,14 +807,14 @@ ARU_TEST("ui.MenuBar popup overlay, Z-order, click-through guard, and dismissal"
     ARU_EXPECT(behindRect->contains(exitCenter));
 
     // Frame 3: release mouse from File trigger; popup remains open.
-    const std::array<Event, 1> releaseEv{{{.type = EventType::MouseButtonUp, .mouseButton = MouseButton::Left}}};
+    const std::array<Event, 1> releaseEv{{{.type = EventType::MouseButtonUp, .mouse_button = MouseButton::Left}}};
     buildFrame(releaseEv);
     ARU_EXPECT(menuOpen);
 
     // Frame 4: press Left on "Exit" inside openMenuRect -> menuItem returns true, popup closes, no click-through!
     const std::array<Event, 2> clickExitDown{{
-        {.type = EventType::MouseMoved, .mouseX = static_cast<int32_t>(exitCenter.x), .mouseY = static_cast<int32_t>(exitCenter.y)},
-        {.type = EventType::MouseButtonDown, .mouseButton = MouseButton::Left}
+        {.type = EventType::MouseMoved, .mouse_x = static_cast<int32_t>(exitCenter.x), .mouse_y = static_cast<int32_t>(exitCenter.y)},
+        {.type = EventType::MouseButtonDown, .mouse_button = MouseButton::Left}
     }};
     buildFrame(clickExitDown);
     ARU_EXPECT(exitClicked);
@@ -832,8 +832,8 @@ ARU_TEST("ui.MenuBar popup overlay, Z-order, click-through guard, and dismissal"
     buildFrame(releaseEv);
     ARU_EXPECT(menuOpen);
     const std::array<Event, 2> clickOutside{{
-        {.type = EventType::MouseMoved, .mouseX = 500, .mouseY = 400},
-        {.type = EventType::MouseButtonDown, .mouseButton = MouseButton::Left}
+        {.type = EventType::MouseMoved, .mouse_x = 500, .mouse_y = 400},
+        {.type = EventType::MouseButtonDown, .mouse_button = MouseButton::Left}
     }};
     buildFrame(clickOutside);
     buildFrame(releaseEv);
@@ -930,10 +930,10 @@ ARU_TEST("ui.CollapsingHeader, SearchBox, SliderFloatRow, DotGrid, and colored G
     // CollapsingHeader toggles closed -> open on click.
     const Vec2 headerCenter = headerRect->center();
     const std::array<Event, 2> headerDown{{
-        {.type = EventType::MouseMoved, .mouseX = static_cast<int32_t>(headerCenter.x), .mouseY = static_cast<int32_t>(headerCenter.y)},
-        {.type = EventType::MouseButtonDown, .mouseButton = MouseButton::Left}
+        {.type = EventType::MouseMoved, .mouse_x = static_cast<int32_t>(headerCenter.x), .mouse_y = static_cast<int32_t>(headerCenter.y)},
+        {.type = EventType::MouseButtonDown, .mouse_button = MouseButton::Left}
     }};
-    const std::array<Event, 1> mouseUp{{{.type = EventType::MouseButtonUp, .mouseButton = MouseButton::Left}}};
+    const std::array<Event, 1> mouseUp{{{.type = EventType::MouseButtonUp, .mouse_button = MouseButton::Left}}};
     buildFrame(headerDown);
     buildFrame(mouseUp);
     ARU_EXPECT(!headerOpen);
@@ -944,8 +944,8 @@ ARU_TEST("ui.CollapsingHeader, SearchBox, SliderFloatRow, DotGrid, and colored G
     // SearchBox focus, TextInput ('a', 'b'), ignore control chars outside 0x20..0x7E, Backspace, Escape.
     const Vec2 searchCenter = searchRect->center();
     const std::array<Event, 2> searchDown{{
-        {.type = EventType::MouseMoved, .mouseX = static_cast<int32_t>(searchCenter.x), .mouseY = static_cast<int32_t>(searchCenter.y)},
-        {.type = EventType::MouseButtonDown, .mouseButton = MouseButton::Left}
+        {.type = EventType::MouseMoved, .mouse_x = static_cast<int32_t>(searchCenter.x), .mouse_y = static_cast<int32_t>(searchCenter.y)},
+        {.type = EventType::MouseButtonDown, .mouse_button = MouseButton::Left}
     }};
     buildFrame(searchDown);
     buildFrame(mouseUp);
@@ -980,15 +980,15 @@ ARU_TEST("ui.CollapsingHeader, SearchBox, SliderFloatRow, DotGrid, and colored G
     // SliderFloatRow click/drag updates value accurately.
     const Vec2 trackCenter = trackRect->center();
     const std::array<Event, 2> sliderDown{{
-        {.type = EventType::MouseMoved, .mouseX = static_cast<int32_t>(trackCenter.x), .mouseY = static_cast<int32_t>(trackCenter.y)},
-        {.type = EventType::MouseButtonDown, .mouseButton = MouseButton::Left}
+        {.type = EventType::MouseMoved, .mouse_x = static_cast<int32_t>(trackCenter.x), .mouse_y = static_cast<int32_t>(trackCenter.y)},
+        {.type = EventType::MouseButtonDown, .mouse_button = MouseButton::Left}
     }};
     buildFrame(sliderDown);
     ARU_EXPECT(sliderChanged);
     ARU_EXPECT(approxEqual(gainValue, 5.0f, 0.25f));
 
     const std::array<Event, 1> sliderDragMax{{
-        {.type = EventType::MouseMoved, .mouseX = static_cast<int32_t>(trackRect->right() + 100.0f), .mouseY = static_cast<int32_t>(trackCenter.y)}
+        {.type = EventType::MouseMoved, .mouse_x = static_cast<int32_t>(trackRect->right() + 100.0f), .mouse_y = static_cast<int32_t>(trackCenter.y)}
     }};
     buildFrame(sliderDragMax);
     ARU_EXPECT(approxEqual(gainValue, 10.0f));
@@ -1040,30 +1040,30 @@ ARU_TEST("ui.graphNode subtitle and clicked edge") {
     // Click inside node bounds: clicked == true on press frame only.
     const Vec2 inside = nodeRes.screenRect.center();
     const std::array<Event, 2> pressInside{{
-        {.type = EventType::MouseMoved, .mouseX = static_cast<int32_t>(inside.x), .mouseY = static_cast<int32_t>(inside.y)},
-        {.type = EventType::MouseButtonDown, .mouseButton = MouseButton::Left}
+        {.type = EventType::MouseMoved, .mouse_x = static_cast<int32_t>(inside.x), .mouse_y = static_cast<int32_t>(inside.y)},
+        {.type = EventType::MouseButtonDown, .mouse_button = MouseButton::Left}
     }};
     buildFrame(pressInside);
     ARU_EXPECT(nodeRes.clicked);
 
     // Held frame (no press edge): clicked == false.
     const std::array<Event, 1> holdInside{{
-        {.type = EventType::MouseMoved, .mouseX = static_cast<int32_t>(inside.x + 1.0f), .mouseY = static_cast<int32_t>(inside.y)}
+        {.type = EventType::MouseMoved, .mouse_x = static_cast<int32_t>(inside.x + 1.0f), .mouse_y = static_cast<int32_t>(inside.y)}
     }};
     buildFrame(holdInside);
     ARU_EXPECT(!nodeRes.clicked);
 
     // Release frame: clicked == false.
     const std::array<Event, 1> releaseLeft{{
-        {.type = EventType::MouseButtonUp, .mouseButton = MouseButton::Left}
+        {.type = EventType::MouseButtonUp, .mouse_button = MouseButton::Left}
     }};
     buildFrame(releaseLeft);
     ARU_EXPECT(!nodeRes.clicked);
 
     // Click outside node bounds (inside canvas): clicked == false.
     const std::array<Event, 2> pressOutside{{
-        {.type = EventType::MouseMoved, .mouseX = 650, .mouseY = 480},
-        {.type = EventType::MouseButtonDown, .mouseButton = MouseButton::Left}
+        {.type = EventType::MouseMoved, .mouse_x = 650, .mouse_y = 480},
+        {.type = EventType::MouseButtonDown, .mouse_button = MouseButton::Left}
     }};
     buildFrame(pressOutside);
     ARU_EXPECT(!nodeRes.clicked);
@@ -1112,7 +1112,7 @@ ARU_TEST("ui.pixelCanvas coordinate mapping, drag, and hover border") {
 
     // Hover inside cell (3, 5): cell size = 10x10 => center at (35, 55).
     const std::array<Event, 1> hoverCell{{
-        {.type = EventType::MouseMoved, .mouseX = 35, .mouseY = 55}
+        {.type = EventType::MouseMoved, .mouse_x = 35, .mouse_y = 55}
     }};
     buildFrame(hoverCell);
     ARU_EXPECT(canvasRes.hovered);
@@ -1137,7 +1137,7 @@ ARU_TEST("ui.pixelCanvas coordinate mapping, drag, and hover border") {
 
     // Left-press inside cell (3, 5).
     const std::array<Event, 1> pressLeft{{
-        {.type = EventType::MouseButtonDown, .mouseButton = MouseButton::Left}
+        {.type = EventType::MouseButtonDown, .mouse_button = MouseButton::Left}
     }};
     buildFrame(pressLeft);
     ARU_EXPECT(canvasRes.pressed);
@@ -1148,7 +1148,7 @@ ARU_TEST("ui.pixelCanvas coordinate mapping, drag, and hover border") {
 
     // Drag outside right/bottom edge while held -> clamped to (15, 15).
     const std::array<Event, 1> dragOutside{{
-        {.type = EventType::MouseMoved, .mouseX = 240, .mouseY = 260}
+        {.type = EventType::MouseMoved, .mouse_x = 240, .mouse_y = 260}
     }};
     buildFrame(dragOutside);
     ARU_EXPECT(!canvasRes.hovered);
@@ -1161,7 +1161,7 @@ ARU_TEST("ui.pixelCanvas coordinate mapping, drag, and hover border") {
 
     // Release outside -> released == true, remains valid at clamped (15, 15).
     const std::array<Event, 1> releaseLeft{{
-        {.type = EventType::MouseButtonUp, .mouseButton = MouseButton::Left}
+        {.type = EventType::MouseButtonUp, .mouse_button = MouseButton::Left}
     }};
     buildFrame(releaseLeft);
     ARU_EXPECT(canvasRes.released);
@@ -1276,11 +1276,11 @@ ARU_TEST("ui.polish primitives, segmentedControl, dropdown, scrollRegion, overla
         if (betaRect.has_value()) {
             const Vec2 c = betaRect->center();
             const std::array<Event, 2> pressBeta{{
-                {.type = EventType::MouseMoved, .mouseX = static_cast<int32_t>(c.x), .mouseY = static_cast<int32_t>(c.y)},
-                {.type = EventType::MouseButtonDown, .mouseButton = MouseButton::Left}
+                {.type = EventType::MouseMoved, .mouse_x = static_cast<int32_t>(c.x), .mouse_y = static_cast<int32_t>(c.y)},
+                {.type = EventType::MouseButtonDown, .mouse_button = MouseButton::Left}
             }};
             buildSegFrame(pressBeta);
-            const std::array<Event, 1> releaseBeta{{{.type = EventType::MouseButtonUp, .mouseButton = MouseButton::Left}}};
+            const std::array<Event, 1> releaseBeta{{{.type = EventType::MouseButtonUp, .mouse_button = MouseButton::Left}}};
             buildSegFrame(releaseBeta);
             ARU_EXPECT(segChanged);
             ARU_EXPECT_EQ(activeSeg, 1u);
@@ -1329,10 +1329,10 @@ ARU_TEST("ui.polish primitives, segmentedControl, dropdown, scrollRegion, overla
 
         const Vec2 ddCenter = ddRect->center();
         const std::array<Event, 2> openDd{{
-            {.type = EventType::MouseMoved, .mouseX = static_cast<int32_t>(ddCenter.x), .mouseY = static_cast<int32_t>(ddCenter.y)},
-            {.type = EventType::MouseButtonDown, .mouseButton = MouseButton::Left}
+            {.type = EventType::MouseMoved, .mouse_x = static_cast<int32_t>(ddCenter.x), .mouse_y = static_cast<int32_t>(ddCenter.y)},
+            {.type = EventType::MouseButtonDown, .mouse_button = MouseButton::Left}
         }};
-        const std::array<Event, 1> mouseUp{{{.type = EventType::MouseButtonUp, .mouseButton = MouseButton::Left}}};
+        const std::array<Event, 1> mouseUp{{{.type = EventType::MouseButtonUp, .mouse_button = MouseButton::Left}}};
         buildDdFrame(openDd);
         const auto belowIdx = findDdText("BelowDD");
         const auto highIdx  = findDdText("High");
@@ -1349,8 +1349,8 @@ ARU_TEST("ui.polish primitives, segmentedControl, dropdown, scrollRegion, overla
         // Select "High" -> selectedIndex becomes 2 and popup closes.
         const Vec2 highCenter = highRect.center();
         const std::array<Event, 2> pickHigh{{
-            {.type = EventType::MouseMoved, .mouseX = static_cast<int32_t>(highCenter.x), .mouseY = static_cast<int32_t>(highCenter.y)},
-            {.type = EventType::MouseButtonDown, .mouseButton = MouseButton::Left}
+            {.type = EventType::MouseMoved, .mouse_x = static_cast<int32_t>(highCenter.x), .mouse_y = static_cast<int32_t>(highCenter.y)},
+            {.type = EventType::MouseButtonDown, .mouse_button = MouseButton::Left}
         }};
         buildDdFrame(pickHigh);
         ARU_EXPECT(ddChanged);
@@ -1412,8 +1412,8 @@ ARU_TEST("ui.polish primitives, segmentedControl, dropdown, scrollRegion, overla
 
         // Wheel down by 1 notch (-1.0f) -> scrollY = 28.0f -> child shifts by -28.0f.
         const std::array<Event, 2> wheelDown1{{
-            {.type = EventType::MouseMoved, .mouseX = 40, .mouseY = 40},
-            {.type = EventType::MouseScrolled, .scrollDeltaY = -1.0f}
+            {.type = EventType::MouseMoved, .mouse_x = 40, .mouse_y = 40},
+            {.type = EventType::MouseScrolled, .scroll_delta_y = -1.0f}
         }};
         buildScrollFrame(wheelDown1);
         const auto item0After1 = scUi.findWidgetRect(item0Id);
@@ -1423,7 +1423,7 @@ ARU_TEST("ui.polish primitives, segmentedControl, dropdown, scrollRegion, overla
         }
 
         // Huge wheel down -> clamped to maxScroll.
-        const std::array<Event, 1> wheelDownMax{{{.type = EventType::MouseScrolled, .scrollDeltaY = -100.0f}}};
+        const std::array<Event, 1> wheelDownMax{{{.type = EventType::MouseScrolled, .scroll_delta_y = -100.0f}}};
         buildScrollFrame(wheelDownMax);
         const auto item0Max = scUi.findWidgetRect(item0Id);
         ARU_EXPECT(item0Max.has_value());
@@ -1432,7 +1432,7 @@ ARU_TEST("ui.polish primitives, segmentedControl, dropdown, scrollRegion, overla
         }
 
         // Huge wheel up -> clamped to 0.
-        const std::array<Event, 1> wheelUpMin{{{.type = EventType::MouseScrolled, .scrollDeltaY = 100.0f}}};
+        const std::array<Event, 1> wheelUpMin{{{.type = EventType::MouseScrolled, .scroll_delta_y = 100.0f}}};
         buildScrollFrame(wheelUpMin);
         const auto item0Min = scUi.findWidgetRect(item0Id);
         ARU_EXPECT(item0Min.has_value());
@@ -1473,10 +1473,10 @@ ARU_TEST("ui.polish primitives, segmentedControl, dropdown, scrollRegion, overla
 
         // Pointer inside overlayRect -> base-layer hitTestWidget blocked and shouldCloseOverlay == false.
         const std::array<Event, 2> clickInsideOv{{
-            {.type = EventType::MouseMoved, .mouseX = 20, .mouseY = 12},
-            {.type = EventType::MouseButtonDown, .mouseButton = MouseButton::Left}
+            {.type = EventType::MouseMoved, .mouse_x = 20, .mouse_y = 12},
+            {.type = EventType::MouseButtonDown, .mouse_button = MouseButton::Left}
         }};
-        const std::array<Event, 1> mouseUp{{{.type = EventType::MouseButtonUp, .mouseButton = MouseButton::Left}}};
+        const std::array<Event, 1> mouseUp{{{.type = EventType::MouseButtonUp, .mouse_button = MouseButton::Left}}};
         buildOvFrame(clickInsideOv);
         ARU_EXPECT(!baseRes.hovered);
         ARU_EXPECT(!baseRes.held);
@@ -1486,8 +1486,8 @@ ARU_TEST("ui.polish primitives, segmentedControl, dropdown, scrollRegion, overla
 
         // Click inside anchorRect -> shouldCloseOverlay == false.
         const std::array<Event, 2> clickAnchor{{
-            {.type = EventType::MouseMoved, .mouseX = 225, .mouseY = 15},
-            {.type = EventType::MouseButtonDown, .mouseButton = MouseButton::Left}
+            {.type = EventType::MouseMoved, .mouse_x = 225, .mouse_y = 15},
+            {.type = EventType::MouseButtonDown, .mouse_button = MouseButton::Left}
         }};
         buildOvFrame(clickAnchor);
         ARU_EXPECT(!closeOverlay);
@@ -1495,8 +1495,8 @@ ARU_TEST("ui.polish primitives, segmentedControl, dropdown, scrollRegion, overla
 
         // Click outside both overlayRect and anchorRect -> shouldCloseOverlay == true.
         const std::array<Event, 2> clickOutside{{
-            {.type = EventType::MouseMoved, .mouseX = 500, .mouseY = 400},
-            {.type = EventType::MouseButtonDown, .mouseButton = MouseButton::Left}
+            {.type = EventType::MouseMoved, .mouse_x = 500, .mouse_y = 400},
+            {.type = EventType::MouseButtonDown, .mouse_button = MouseButton::Left}
         }};
         buildOvFrame(clickOutside);
         ARU_EXPECT(closeOverlay);
@@ -1511,7 +1511,7 @@ ARU_TEST("ui.polish primitives, segmentedControl, dropdown, scrollRegion, overla
     // 5. Tooltip: appears in overlayDraws (after base commands) with MonoSmall and clamped inside viewport.
     {
         const Rect smallVp{0.0f, 0.0f, 240.0f, 120.0f};
-        const std::array<Event, 1> nearCorner{{{.type = EventType::MouseMoved, .mouseX = 235, .mouseY = 115}}};
+        const std::array<Event, 1> nearCorner{{{.type = EventType::MouseMoved, .mouse_x = 235, .mouse_y = 115}}};
         ui.feedEvents(nearCorner);
         ui.beginFrame(smallVp, 0.016f);
         label(ui, "BaseLabel");

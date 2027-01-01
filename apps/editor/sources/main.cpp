@@ -59,39 +59,39 @@ namespace {
     static_assert(sizeof(UiPushConstants) == 16u);
 
     struct FrameSyncState {
-        std::vector<aru::graphics::handle::CommandPool>     commandPools{};
-        std::vector<aru::graphics::handle::CommandBuffer>   commandBuffers{};
-        std::vector<aru::graphics::handle::BinarySemaphore> acquireSemaphores{};
-        std::array<uint64_t, maxFramesInFlight>             slotTimelineValues{0u, 0u};
-        uint64_t                                            nextTimelineValue{1u};
-        uint32_t                                            slot{0u};
+        std::vector<aru::graphics::CommandPoolHandle>     commandPools{};
+        std::vector<aru::graphics::CommandBufferHandle>   commandBuffers{};
+        std::vector<aru::graphics::BinarySemaphoreHandle> acquireSemaphores{};
+        std::array<uint64_t, maxFramesInFlight>           slotTimelineValues{0u, 0u};
+        uint64_t                                          nextTimelineValue{1u};
+        uint32_t                                          slot{0u};
     };
 
     struct EditorGpuResources {
         std::array<aru::graphics::ImageHandle, 3>              fontAtlases{};
         aru::graphics::SamplerHandle                           fontSampler{};
         std::array<uint32_t, 3>                                fontBindlessIndices{
-            aru::graphics::invalidBindlessIndex,
-            aru::graphics::invalidBindlessIndex,
-            aru::graphics::invalidBindlessIndex
+            aru::graphics::invalid_bindless_index,
+            aru::graphics::invalid_bindless_index,
+            aru::graphics::invalid_bindless_index
         };
 
         aru::graphics::ImageHandle                             viewportImage{};
         aru::graphics::ImageHandle                             viewportDepthImage{};
         aru::graphics::Extent2D                                viewportExtent{};
         aru::graphics::SamplerHandle                           viewportSampler{};
-        uint32_t                                               viewportBindlessIndex{aru::graphics::invalidBindlessIndex};
+        uint32_t                                               viewportBindlessIndex{aru::graphics::invalid_bindless_index};
 
         aru::graphics::PipelineHandle                          uiPipeline{};
         aru::graphics::Format                                  uiPipelineFormat{aru::graphics::Format::Unknown};
 
-        aru::render3d::Renderer3DOwner                         renderer3dOwner{};
+        aru::render3d::Renderer3DHandle                        renderer3dOwner{};
         aru::render3d::GpuMesh                                 pyramidMesh{};
         aru::render3d::GpuMesh                                 cubeMesh{};
         aru::render3d::GpuMesh                                 sphereMesh{};
         aru::render3d::GpuMesh                                 planeMesh{};
 
-        aru::render2d::SpriteBatchOwner                        spriteBatchOwner{};
+        aru::render2d::SpriteBatchHandle                       spriteBatchOwner{};
         aru::render2d::Texture2D                               iconTexture{};
         aru::graphics::SamplerHandle                           customSpriteSampler{};
         aru::render2d::Texture2D                               customSpriteTexture{};
@@ -137,7 +137,7 @@ namespace {
     }
 
     [[nodiscard]] bool syncCustomSpriteTexture(
-        aru::graphics::handle::Device&  device,
+        aru::graphics::Device&          device,
         aru::editor::SpritePixelCanvas& canvas,
         EditorGpuResources&             resources
     ) {
@@ -167,7 +167,7 @@ namespace {
             render2d::DecodedImage decoded{};
             decoded.width  = canvas.width;
             decoded.height = canvas.height;
-            decoded.rgba8Pixels.assign(bytes.begin(), bytes.end());
+            decoded.rgba8_pixels.assign(bytes.begin(), bytes.end());
 
             auto texRes = render2d::createTexture2D(device, resources.customSpriteSampler, decoded);
             if (!texRes.has_value()) {
@@ -229,7 +229,7 @@ namespace {
         return readSpirvFile(std::string{"shaders/"} + std::string{fileName});
     }
 
-    [[nodiscard]] bool initFrameSyncState(aru::graphics::handle::Device& device, FrameSyncState& frameState) {
+    [[nodiscard]] bool initFrameSyncState(aru::graphics::Device& device, FrameSyncState& frameState) {
         frameState.commandPools.reserve(maxFramesInFlight);
         frameState.commandBuffers.reserve(maxFramesInFlight);
         frameState.acquireSemaphores.reserve(maxFramesInFlight);
@@ -240,30 +240,30 @@ namespace {
                 aru::base::logError("Editor", "Failed to create command pool {}: {}", i, poolResult.error().format());
                 return false;
             }
-            frameState.commandPools.push_back(poolResult.value());
+            frameState.commandPools.push_back(std::move(poolResult.value()));
 
-            auto cmdResult = frameState.commandPools.back().allocateCommandBuffer();
+            auto cmdResult = frameState.commandPools.back()->allocateCommandBuffer();
             if (!cmdResult.has_value()) {
                 aru::base::logError("Editor", "Failed to allocate command buffer {}: {}", i, cmdResult.error().format());
                 return false;
             }
-            frameState.commandBuffers.push_back(cmdResult.value());
+            frameState.commandBuffers.push_back(std::move(cmdResult.value()));
 
             auto semResult = device.createBinarySemaphore();
             if (!semResult.has_value()) {
                 aru::base::logError("Editor", "Failed to create acquire semaphore {}: {}", i, semResult.error().format());
                 return false;
             }
-            frameState.acquireSemaphores.push_back(semResult.value());
+            frameState.acquireSemaphores.push_back(std::move(semResult.value()));
         }
 
         return true;
     }
 
     [[nodiscard]] aru::base::Result<aru::graphics::PipelineHandle> createUiPipeline(
-        aru::graphics::handle::Device& device,
-        aru::graphics::ShaderHandle    shader,
-        aru::graphics::Format          colorFormat
+        aru::graphics::Device&      device,
+        aru::graphics::ShaderHandle shader,
+        aru::graphics::Format       colorFormat
     ) {
         namespace gfx = aru::graphics;
 
@@ -277,26 +277,26 @@ namespace {
         };
 
         const gfx::GraphicsPipelineDesc desc{
-            .vertexStage            = gfx::ShaderStageDesc{.shader = shader, .stage = gfx::ShaderStageFlag::Vertex, .entryPoint = "vsMain"},
-            .fragmentStage          = gfx::ShaderStageDesc{.shader = shader, .stage = gfx::ShaderStageFlag::Fragment, .entryPoint = "fsMain"},
-            .colorAttachmentFormats = std::span{colorFormats},
-            .depthAttachmentFormat  = gfx::Format::Unknown,
-            .pushConstantRanges     = std::span{pushConstants},
-            .topology               = gfx::PrimitiveTopology::TriangleList,
-            .polygonMode            = gfx::PolygonMode::Fill,
-            .cullMode               = gfx::CullMode::None,
-            .frontFace              = gfx::FrontFace::CounterClockwise,
-            .blendMode              = gfx::BlendMode::AlphaBlend,
-            .useBindlessTextures    = true
+            .vertex_stage             = gfx::ShaderStageDesc{.shader = shader, .stage = gfx::ShaderStageFlag::Vertex, .entry_point = "vsMain"},
+            .fragment_stage           = gfx::ShaderStageDesc{.shader = shader, .stage = gfx::ShaderStageFlag::Fragment, .entry_point = "fsMain"},
+            .color_attachment_formats = std::span{colorFormats},
+            .depth_attachment_format  = gfx::Format::Unknown,
+            .push_constant_ranges     = std::span{pushConstants},
+            .topology                 = gfx::PrimitiveTopology::TriangleList,
+            .polygon_mode             = gfx::PolygonMode::Fill,
+            .cull_mode                = gfx::CullMode::None,
+            .front_face               = gfx::FrontFace::CounterClockwise,
+            .blend_mode               = gfx::BlendMode::AlphaBlend,
+            .use_bindless_textures    = true
         };
 
         return device.createGraphicsPipeline(desc);
     }
 
     [[nodiscard]] bool createViewportTarget(
-        aru::graphics::handle::Device& device,
-        aru::graphics::Extent2D        extent,
-        EditorGpuResources&            resources
+        aru::graphics::Device&  device,
+        aru::graphics::Extent2D extent,
+        EditorGpuResources&     resources
     ) {
         namespace base = aru::base;
         namespace gfx  = aru::graphics;
@@ -338,10 +338,10 @@ namespace {
         return true;
     }
 
-    void destroyViewportTarget(aru::graphics::handle::Device& device, EditorGpuResources& resources) noexcept {
-        if (resources.viewportBindlessIndex != aru::graphics::invalidBindlessIndex) {
+    void destroyViewportTarget(aru::graphics::Device& device, EditorGpuResources& resources) noexcept {
+        if (resources.viewportBindlessIndex != aru::graphics::invalid_bindless_index) {
             static_cast<void>(device.unregisterBindlessTexture(resources.viewportBindlessIndex));
-            resources.viewportBindlessIndex = aru::graphics::invalidBindlessIndex;
+            resources.viewportBindlessIndex = aru::graphics::invalid_bindless_index;
         }
         if (resources.viewportDepthImage.isValid()) {
             static_cast<void>(device.destroyImage(resources.viewportDepthImage));
@@ -355,11 +355,11 @@ namespace {
     }
 
     [[nodiscard]] bool ensureViewportSize(
-        aru::graphics::handle::Device& device,
-        uint32_t                       desiredWidth,
-        uint32_t                       desiredHeight,
-        aru::graphics::Extent2D        swapchainExtent,
-        EditorGpuResources&            resources
+        aru::graphics::Device&  device,
+        uint32_t                desiredWidth,
+        uint32_t                desiredHeight,
+        aru::graphics::Extent2D swapchainExtent,
+        EditorGpuResources&     resources
     ) {
         const uint32_t maxW     = std::max(minViewportExtent, swapchainExtent.width);
         const uint32_t maxH     = std::max(minViewportExtent, swapchainExtent.height);
@@ -382,10 +382,10 @@ namespace {
     }
 
     [[nodiscard]] bool ensureUiPrimitiveCapacity(
-        aru::graphics::handle::Device& device,
-        uint32_t                       slot,
-        size_t                         requiredCount,
-        EditorGpuResources&            resources
+        aru::graphics::Device& device,
+        uint32_t               slot,
+        size_t                 requiredCount,
+        EditorGpuResources&    resources
     ) {
         namespace base = aru::base;
         namespace gfx  = aru::graphics;
@@ -401,10 +401,10 @@ namespace {
 
         const base::Flags<gfx::BufferUsageFlag> usage = base::Flags<gfx::BufferUsageFlag>{gfx::BufferUsageFlag::Storage} | gfx::BufferUsageFlag::DeviceAddress;
         const auto bufResult = device.createBuffer(gfx::BufferDesc{
-            .size               = static_cast<uint64_t>(newCapacity * sizeof(GpuUiPrimitive)),
-            .usage              = usage,
-            .memoryUsage        = gfx::MemoryUsage::CpuToGpu,
-            .persistentlyMapped = true
+            .size                = static_cast<uint64_t>(newCapacity * sizeof(GpuUiPrimitive)),
+            .usage               = usage,
+            .memory_usage        = gfx::MemoryUsage::CpuToGpu,
+            .persistently_mapped = true
         });
         if (!bufResult.has_value()) {
             base::logError("Editor", "Failed to create UI primitive buffer (cap={}): {}", newCapacity, bufResult.error().format());
@@ -412,7 +412,7 @@ namespace {
         }
 
         const auto infoResult = device.bufferInfo(bufResult.value());
-        if (!infoResult.has_value() || infoResult.value().deviceAddress == 0u) {
+        if (!infoResult.has_value() || infoResult.value().device_address == 0u) {
             base::logError("Editor", "Failed to query device address for UI primitive buffer");
             static_cast<void>(device.destroyBuffer(bufResult.value()));
             return false;
@@ -423,12 +423,12 @@ namespace {
         }
 
         resources.uiPrimitiveBuffers[slot]    = bufResult.value();
-        resources.uiPrimitiveAddresses[slot]  = infoResult.value().deviceAddress;
+        resources.uiPrimitiveAddresses[slot]  = infoResult.value().device_address;
         resources.uiPrimitiveCapacities[slot] = newCapacity;
         return true;
     }
 
-    void destroyEditorResources(aru::graphics::handle::Device& device, EditorGpuResources& resources) noexcept {
+    void destroyEditorResources(aru::graphics::Device& device, EditorGpuResources& resources) noexcept {
         for (uint32_t i = 0u; i < maxFramesInFlight; ++i) {
             if (resources.uiPrimitiveBuffers[i].isValid()) {
                 static_cast<void>(device.destroyBuffer(resources.uiPrimitiveBuffers[i]));
@@ -449,12 +449,12 @@ namespace {
         aru::render3d::destroyMesh(device, resources.cubeMesh);
         aru::render3d::destroyMesh(device, resources.pyramidMesh);
         if (resources.renderer3dOwner) {
-            aru::render3d::handle::Renderer3D{*resources.renderer3dOwner}.destroy(device);
+            resources.renderer3dOwner->destroy(device);
             resources.renderer3dOwner.reset();
         }
 
         if (resources.spriteBatchOwner) {
-            aru::render2d::handle::SpriteBatch{*resources.spriteBatchOwner}.destroy(device);
+            resources.spriteBatchOwner->destroy(device);
             resources.spriteBatchOwner.reset();
         }
         aru::render2d::destroyTexture2D(device, resources.customSpriteTexture);
@@ -472,9 +472,9 @@ namespace {
         }
 
         for (size_t i = 0u; i < resources.fontAtlases.size(); ++i) {
-            if (resources.fontBindlessIndices[i] != aru::graphics::invalidBindlessIndex) {
+            if (resources.fontBindlessIndices[i] != aru::graphics::invalid_bindless_index) {
                 static_cast<void>(device.unregisterBindlessTexture(resources.fontBindlessIndices[i]));
-                resources.fontBindlessIndices[i] = aru::graphics::invalidBindlessIndex;
+                resources.fontBindlessIndices[i] = aru::graphics::invalid_bindless_index;
             }
             if (resources.fontAtlases[i].isValid()) {
                 static_cast<void>(device.destroyImage(resources.fontAtlases[i]));
@@ -532,7 +532,7 @@ namespace {
         ui.setTheme(theme);
     }
 
-    void applyEditorWindowIcon(aru::windowing::handle::Window& window) {
+    void applyEditorWindowIcon(aru::windowing::Window& window) {
         namespace base     = aru::base;
         namespace render2d = aru::render2d;
 
@@ -554,7 +554,7 @@ namespace {
             base::logWarn("Editor", "Failed to load window icon '{}': {}", usedPath, decodedRes.error().format());
             return;
         }
-        if (const auto setRes = window.setIconRgba8(decodedRes->width, decodedRes->height, decodedRes->rgba8Pixels); !setRes.has_value()) {
+        if (const auto setRes = window.setIconRgba8(decodedRes->width, decodedRes->height, decodedRes->rgba8_pixels); !setRes.has_value()) {
             base::logWarn("Editor", "Failed to apply window icon from '{}': {}", usedPath, setRes.error().format());
             return;
         }
@@ -562,9 +562,9 @@ namespace {
     }
 
     [[nodiscard]] aru::base::Result<aru::render2d::Texture2D> loadEditorIconTexture(
-        aru::graphics::handle::Device& device,
-        aru::graphics::SamplerHandle   sampler,
-        bool&                          outHasIconTexture
+        aru::graphics::Device&       device,
+        aru::graphics::SamplerHandle sampler,
+        bool&                        outHasIconTexture
     ) {
         namespace base     = aru::base;
         namespace render2d = aru::render2d;
@@ -574,7 +574,7 @@ namespace {
         auto              iconRes        = render2d::loadTexture2D(device, sampler, configuredPath);
         if (iconRes.has_value()) {
             outHasIconTexture = true;
-            base::logInfo("Editor", "Icon texture loaded from '{}' ({}x{}, bindless={})", configuredPath, iconRes->extent.width, iconRes->extent.height, iconRes->bindlessIndex);
+            base::logInfo("Editor", "Icon texture loaded from '{}' ({}x{}, bindless={})", configuredPath, iconRes->extent.width, iconRes->extent.height, iconRes->bindless_index);
             return iconRes;
         }
 #endif
@@ -582,7 +582,7 @@ namespace {
         auto              relRes       = render2d::loadTexture2D(device, sampler, fallbackPath);
         if (relRes.has_value()) {
             outHasIconTexture = true;
-            base::logInfo("Editor", "Icon texture loaded from '{}' ({}x{}, bindless={})", fallbackPath, relRes->extent.width, relRes->extent.height, relRes->bindlessIndex);
+            base::logInfo("Editor", "Icon texture loaded from '{}' ({}x{}, bindless={})", fallbackPath, relRes->extent.width, relRes->extent.height, relRes->bindless_index);
             return relRes;
         }
 
@@ -592,7 +592,7 @@ namespace {
     }
 
     [[nodiscard]] bool initEditorResources(
-        aru::graphics::handle::Device&        device,
+        aru::graphics::Device&                device,
         aru::graphics::Format                 swapchainFormat,
         aru::graphics::Extent2D               swapchainExtent,
         const aru::editor_app::EditorFontSet& fontSet,
@@ -606,10 +606,10 @@ namespace {
         const bool anyTtf = fontSet.body.isTtf || fontSet.heading.isTtf || fontSet.monoSmall.isTtf;
         const gfx::FilterMode fontFilter = anyTtf ? gfx::FilterMode::Linear : gfx::FilterMode::Nearest;
         const auto fontSamplerResult = device.createSampler(gfx::SamplerDesc{
-            .minFilter = fontFilter,
-            .magFilter = fontFilter,
-            .addressU  = gfx::AddressMode::ClampToEdge,
-            .addressV  = gfx::AddressMode::ClampToEdge
+            .min_filter = fontFilter,
+            .mag_filter = fontFilter,
+            .address_u  = gfx::AddressMode::ClampToEdge,
+            .address_v  = gfx::AddressMode::ClampToEdge
         });
         if (!fontSamplerResult.has_value()) {
             base::logError("Editor", "Failed to create font sampler: {}", fontSamplerResult.error().format());
@@ -667,10 +667,10 @@ namespace {
         }
 
         const auto viewportSamplerResult = device.createSampler(gfx::SamplerDesc{
-            .minFilter = gfx::FilterMode::Linear,
-            .magFilter = gfx::FilterMode::Linear,
-            .addressU  = gfx::AddressMode::ClampToEdge,
-            .addressV  = gfx::AddressMode::ClampToEdge
+            .min_filter = gfx::FilterMode::Linear,
+            .mag_filter = gfx::FilterMode::Linear,
+            .address_u  = gfx::AddressMode::ClampToEdge,
+            .address_v  = gfx::AddressMode::ClampToEdge
         });
         if (!viewportSamplerResult.has_value()) {
             base::logError("Editor", "Failed to create viewport sampler: {}", viewportSamplerResult.error().format());
@@ -704,7 +704,7 @@ namespace {
             destroyEditorResources(device, resources);
             return false;
         }
-        const auto uiShaderResult = device.createShader(gfx::ShaderDesc{.spirvWords = std::span{uiSpirv}});
+        const auto uiShaderResult = device.createShader(gfx::ShaderDesc{.spirv_words = std::span{uiSpirv}});
         if (!uiShaderResult.has_value()) {
             base::logError("Editor", "Failed to create UI shader module: {}", uiShaderResult.error().format());
             destroyEditorResources(device, resources);
@@ -732,12 +732,12 @@ namespace {
             return false;
         }
         auto renderer3dRes = aru::render3d::createRenderer3D(device, aru::render3d::Renderer3DDesc{
-            .colorFormat       = gfx::Format::R8G8B8A8Unorm,
-            .depthFormat       = gfx::Format::D32Sfloat,
-            .meshSpirvWords    = std::span{meshSpirv},
-            .gridSpirvWords    = std::span{gridSpirv},
-            .gizmoSpirvWords   = std::span{gizmoSpirv},
-            .maxFramesInFlight = maxFramesInFlight
+            .color_format         = gfx::Format::R8G8B8A8Unorm,
+            .depth_format         = gfx::Format::D32Sfloat,
+            .mesh_spirv_words     = std::span{meshSpirv},
+            .grid_spirv_words     = std::span{gridSpirv},
+            .gizmo_spirv_words    = std::span{gizmoSpirv},
+            .max_frames_in_flight = maxFramesInFlight
         });
         if (!renderer3dRes.has_value()) {
             base::logError("Editor", "Failed to create Renderer3D: {}", renderer3dRes.error().format());
@@ -788,10 +788,10 @@ namespace {
         resources.iconTexture = iconRes.value();
 
         const auto customSpriteSamplerResult = device.createSampler(gfx::SamplerDesc{
-            .minFilter = gfx::FilterMode::Nearest,
-            .magFilter = gfx::FilterMode::Nearest,
-            .addressU  = gfx::AddressMode::ClampToEdge,
-            .addressV  = gfx::AddressMode::ClampToEdge
+            .min_filter = gfx::FilterMode::Nearest,
+            .mag_filter = gfx::FilterMode::Nearest,
+            .address_u  = gfx::AddressMode::ClampToEdge,
+            .address_v  = gfx::AddressMode::ClampToEdge
         });
         if (!customSpriteSamplerResult.has_value()) {
             base::logError("Editor", "Failed to create custom sprite sampler: {}", customSpriteSamplerResult.error().format());
@@ -812,10 +812,10 @@ namespace {
             return false;
         }
         auto batchRes = aru::render2d::createSpriteBatch(device, aru::render2d::SpriteBatchDesc{
-            .colorFormat           = gfx::Format::R8G8B8A8Unorm,
-            .shaderSpirvWords      = std::span{spriteSpirv},
-            .maxFramesInFlight     = maxFramesInFlight,
-            .initialSpriteCapacity = 1024u
+            .color_format            = gfx::Format::R8G8B8A8Unorm,
+            .shader_spirv_words      = std::span{spriteSpirv},
+            .max_frames_in_flight    = maxFramesInFlight,
+            .initial_sprite_capacity = 1024u
         });
         if (!batchRes.has_value()) {
             base::logError("Editor", "Failed to create SpriteBatch: {}", batchRes.error().format());
@@ -828,9 +828,9 @@ namespace {
     }
 
     [[nodiscard]] bool ensureUiPipelineFormat(
-        aru::graphics::handle::Device& device,
-        aru::graphics::Format          newFormat,
-        EditorGpuResources&            resources
+        aru::graphics::Device& device,
+        aru::graphics::Format  newFormat,
+        EditorGpuResources&    resources
     ) {
         if (resources.uiPipelineFormat == newFormat && resources.uiPipeline.isValid()) {
             return true;
@@ -851,7 +851,7 @@ namespace {
             aru::base::logError("Editor", "Failed to reload ui.spv during swapchain format change");
             return false;
         }
-        const auto uiShaderResult = device.createShader(aru::graphics::ShaderDesc{.spirvWords = std::span{uiSpirv}});
+        const auto uiShaderResult = device.createShader(aru::graphics::ShaderDesc{.spirv_words = std::span{uiSpirv}});
         if (!uiShaderResult.has_value()) {
             aru::base::logError("Editor", "Failed to recreate UI shader module: {}", uiShaderResult.error().format());
             return false;
@@ -869,19 +869,19 @@ namespace {
     }
 
     [[nodiscard]] aru::base::Result<void> reloadUiPipeline(
-        aru::graphics::handle::Device&                  device,
-        std::span<const uint32_t>                       uiSpirvWords,
-        aru::graphics::Format                           colorFormat,
-        const aru::graphics::handle::TimelineSemaphore& retireTimeline,
-        uint64_t                                        retireValue,
-        EditorGpuResources&                             resources
+        aru::graphics::Device&                  device,
+        std::span<const uint32_t>               uiSpirvWords,
+        aru::graphics::Format                   colorFormat,
+        const aru::graphics::TimelineSemaphore& retireTimeline,
+        uint64_t                                retireValue,
+        EditorGpuResources&                     resources
     ) {
         namespace gfx = aru::graphics;
         if (uiSpirvWords.empty()) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "UI SPIR-V words must not be empty.");
         }
 
-        const auto shaderRes = device.createShader(gfx::ShaderDesc{.spirvWords = uiSpirvWords});
+        const auto shaderRes = device.createShader(gfx::ShaderDesc{.spirv_words = uiSpirvWords});
         if (!shaderRes.has_value()) {
             return std::unexpected(shaderRes.error());
         }
@@ -904,13 +904,13 @@ namespace {
     }
 
     [[nodiscard]] bool reloadEditorShaders(
-        aru::graphics::handle::Device&                  device,
-        const aru::graphics::handle::TimelineSemaphore& frameTimeline,
-        uint64_t                                        retireValue,
-        EditorGpuResources&                             resources,
-        aru::editor::EditorWorkspaceState&              workspace,
-        aru::engine::AssetRegistry&                     assetRegistry,
-        int                                             shaderFilterIndex
+        aru::graphics::Device&                  device,
+        const aru::graphics::TimelineSemaphore& frameTimeline,
+        uint64_t                                retireValue,
+        EditorGpuResources&                     resources,
+        aru::editor::EditorWorkspaceState&      workspace,
+        aru::engine::AssetRegistry&             assetRegistry,
+        int                                     shaderFilterIndex
     ) {
         namespace base = aru::base;
 
@@ -954,11 +954,11 @@ namespace {
             }
             else {
                 const aru::render3d::Renderer3DReloadDesc reloadDesc{
-                    .meshSpirvWords  = compiled3d[0].ok ? std::span<const uint32_t>{compiled3d[0].spirvWords} : std::span<const uint32_t>{},
-                    .gridSpirvWords  = compiled3d[1].ok ? std::span<const uint32_t>{compiled3d[1].spirvWords} : std::span<const uint32_t>{},
-                    .gizmoSpirvWords = compiled3d[2].ok ? std::span<const uint32_t>{compiled3d[2].spirvWords} : std::span<const uint32_t>{}
+                    .mesh_spirv_words  = compiled3d[0].ok ? std::span<const uint32_t>{compiled3d[0].spirvWords} : std::span<const uint32_t>{},
+                    .grid_spirv_words  = compiled3d[1].ok ? std::span<const uint32_t>{compiled3d[1].spirvWords} : std::span<const uint32_t>{},
+                    .gizmo_spirv_words = compiled3d[2].ok ? std::span<const uint32_t>{compiled3d[2].spirvWords} : std::span<const uint32_t>{}
                 };
-                const auto reloadRes = aru::render3d::handle::Renderer3D{*resources.renderer3dOwner}.reloadPipelines(device, reloadDesc, frameTimeline, retireValue);
+                const auto reloadRes = resources.renderer3dOwner->reloadPipelines(device, reloadDesc, frameTimeline, retireValue);
                 if (!reloadRes.has_value()) {
                     allOk = false;
                     const std::string errText = reloadRes.error().format();
@@ -993,7 +993,7 @@ namespace {
                 aru::editor::recordShaderReloadResult(workspace, spec.name, false, "SpriteBatch is not initialized.");
             }
             else {
-                const auto reloadRes = aru::render2d::handle::SpriteBatch{*resources.spriteBatchOwner}.reloadPipeline(device, out.spirvWords, frameTimeline, retireValue);
+                const auto reloadRes = resources.spriteBatchOwner->reloadPipeline(device, out.spirvWords, frameTimeline, retireValue);
                 if (!reloadRes.has_value()) {
                     allOk = false;
                     aru::editor::recordShaderReloadResult(workspace, spec.name, false, reloadRes.error().format());
@@ -1239,8 +1239,8 @@ namespace {
             static_cast<void>(aru::engine::evaluateBehaviorStep(
                 workspace.scene,
                 inputLatch,
-                workspace.stepClock.fixedDeltaSeconds,
-                static_cast<float>(workspace.stepClock.elapsedSeconds),
+                workspace.stepClock.fixed_delta_seconds,
+                static_cast<float>(workspace.stepClock.elapsed_seconds),
                 workspace.justEnteredPreview
             ));
             workspace.justEnteredPreview = false;
@@ -1268,18 +1268,18 @@ namespace {
     }
 
     [[nodiscard]] FrameOutcome renderEditorFrame(
-        aru::graphics::handle::Device&                  device,
-        aru::graphics::handle::Swapchain&               swapchain,
-        const aru::graphics::handle::Queue&             graphicsQueue,
-        const aru::graphics::handle::Queue&             presentQueue,
-        const aru::graphics::handle::TimelineSemaphore& frameTimeline,
-        FrameSyncState&                                 frameState,
-        EditorGpuResources&                             resources,
-        aru::editor::EditorWorkspaceState&              workspaceState,
-        float                                           sceneTime,
-        std::span<const GpuUiPrimitive>                 uiPrimitives,
-        uint32_t                                        uiDrawCommandCount,
-        bool&                                           needsRecreate
+        aru::graphics::Device&                  device,
+        aru::graphics::Swapchain&               swapchain,
+        const aru::graphics::Queue&             graphicsQueue,
+        const aru::graphics::Queue&             presentQueue,
+        const aru::graphics::TimelineSemaphore& frameTimeline,
+        FrameSyncState&                         frameState,
+        EditorGpuResources&                     resources,
+        aru::editor::EditorWorkspaceState&      workspaceState,
+        float                                   sceneTime,
+        std::span<const GpuUiPrimitive>         uiPrimitives,
+        uint32_t                                uiDrawCommandCount,
+        bool&                                   needsRecreate
     ) {
         namespace base = aru::base;
         namespace gfx  = aru::graphics;
@@ -1294,7 +1294,7 @@ namespace {
         }
         static_cast<void>(device.collectDeferredDestructions());
 
-        auto acquireResult = swapchain.acquireNextImage(frameState.acquireSemaphores[slot]);
+        auto acquireResult = swapchain.acquireNextImage(*frameState.acquireSemaphores[slot]);
         if (!acquireResult.has_value()) {
             base::logError("Editor", "acquireNextImage failed: {}", acquireResult.error().format());
             return FrameOutcome::Failed;
@@ -1307,12 +1307,12 @@ namespace {
         }
         const bool suboptimalAcquire = (acquired.status == gfx::SwapchainStatus::Suboptimal);
 
-        auto renderFinishedResult = swapchain.renderFinishedSemaphore(acquired.imageIndex);
+        auto renderFinishedResult = swapchain.renderFinishedSemaphore(acquired.image_index);
         if (!renderFinishedResult.has_value()) {
             base::logError("Editor", "renderFinishedSemaphore failed: {}", renderFinishedResult.error().format());
             return FrameOutcome::Failed;
         }
-        const gfx::handle::BinarySemaphore renderFinished = renderFinishedResult.value();
+        const gfx::BinarySemaphore& renderFinished = renderFinishedResult.value().get();
 
         // Upload UI primitive array into this frame's CpuToGpu buffer (grow if needed).
         const uint32_t primCount = static_cast<uint32_t>(uiPrimitives.size());
@@ -1326,12 +1326,12 @@ namespace {
             }
         }
 
-        if (const auto resetResult = frameState.commandPools[slot].reset(); !resetResult.has_value()) {
+        if (const auto resetResult = frameState.commandPools[slot]->reset(); !resetResult.has_value()) {
             base::logError("Editor", "CommandPool reset failed: {}", resetResult.error().format());
             return FrameOutcome::Failed;
         }
 
-        const gfx::handle::CommandBuffer& cmd = frameState.commandBuffers[slot];
+        const gfx::CommandBuffer& cmd = *frameState.commandBuffers[slot];
         if (const auto beginResult = cmd.begin(gfx::CommandBufferUsageFlag::OneTimeSubmit); !beginResult.has_value()) {
             base::logError("Editor", "CommandBuffer begin failed: {}", beginResult.error().format());
             return FrameOutcome::Failed;
@@ -1357,13 +1357,13 @@ namespace {
             }
 
             const gfx::ClearColor vpClear = (scene3dPass != nullptr)
-                ? scene3dPass->clearColor
+                ? scene3dPass->clear_color
                 : gfx::ClearColor{0.09f, 0.09f, 0.13f, 1.0f};
             if (const auto r1 = cmd.beginRendering(
                     resources.viewportImage,
-                    gfx::ColorAttachmentDesc{.loadOp = gfx::LoadOp::Clear, .storeOp = gfx::StoreOp::Store, .clearColor = vpClear},
+                    gfx::ColorAttachmentDesc{.load_op = gfx::LoadOp::Clear, .store_op = gfx::StoreOp::Store, .clear_color = vpClear},
                     resources.viewportDepthImage,
-                    gfx::DepthAttachmentDesc{.loadOp = gfx::LoadOp::Clear, .storeOp = gfx::StoreOp::DontCare, .clearValue = gfx::ClearDepthStencil{.depth = 1.0f, .stencil = 0u}}
+                    gfx::DepthAttachmentDesc{.load_op = gfx::LoadOp::Clear, .store_op = gfx::StoreOp::DontCare, .clear_value = gfx::ClearDepthStencil{.depth = 1.0f, .stencil = 0u}}
                 ); !r1.has_value()) {
                 base::logError("Editor", "Offscreen 3D beginRendering failed: {}", r1.error().format());
                 return FrameOutcome::Failed;
@@ -1372,38 +1372,38 @@ namespace {
             if (resources.renderer3dOwner) {
                 aru::render3d::Camera3D vpCamera = workspaceState.camera3D;
                 if (vpExt.width > 0u && vpExt.height > 0u) {
-                    vpCamera.viewportSize = {static_cast<float>(vpExt.width), static_cast<float>(vpExt.height)};
+                    vpCamera.viewport_size = {static_cast<float>(vpExt.width), static_cast<float>(vpExt.height)};
                 }
 
                 aru::render3d::SceneLighting3D lighting{};
                 for (const aru::engine::LightComponent& light : workspaceState.scene.lights().data()) {
                     if (light.enabled) {
-                        lighting.lightDirection = light.direction;
-                        lighting.lightIntensity = light.intensity;
-                        lighting.skyColor       = light.skyColor;
-                        lighting.groundColor    = light.groundColor;
+                        lighting.light_direction = light.direction;
+                        lighting.light_intensity = light.intensity;
+                        lighting.sky_color       = light.sky_color;
+                        lighting.ground_color    = light.ground_color;
                         break;
                     }
                 }
 
-                aru::render3d::handle::Renderer3D renderer3d{*resources.renderer3dOwner};
+                aru::render3d::Renderer3D& renderer3d = *resources.renderer3dOwner;
                 renderer3d.begin(vpCamera, lighting);
 
                 if (scene3dPass != nullptr && scene3dPass->enabled) {
                     for (const aru::engine::EntityId entity : workspaceState.scene.entities()) {
                         const aru::engine::MeshRendererComponent* mesh = workspaceState.scene.meshRenderers().get(entity);
-                        if (mesh == nullptr || !mesh->visible || mesh->meshKind == aru::engine::PrimitiveMeshKind::None) {
+                        if (mesh == nullptr || !mesh->visible || mesh->mesh_kind == aru::engine::PrimitiveMeshKind::None) {
                             continue;
                         }
-                        const aru::render3d::GpuMesh* gpuMesh = resolvePrimitiveMesh(resources, mesh->meshKind);
+                        const aru::render3d::GpuMesh* gpuMesh = resolvePrimitiveMesh(resources, mesh->mesh_kind);
                         if (gpuMesh == nullptr || !gpuMesh->isValid()) {
                             continue;
                         }
                         renderer3d.drawMesh(*gpuMesh, aru::render3d::MeshDrawDesc{
-                            .modelMatrix = workspaceState.scene.worldMatrix(entity),
-                            .baseColor   = mesh->color,
-                            .rimColor    = mesh->rimColor,
-                            .rimPower    = mesh->rimPower
+                            .model_matrix = workspaceState.scene.worldMatrix(entity),
+                            .base_color   = mesh->color,
+                            .rim_color    = mesh->rim_color,
+                            .rim_power    = mesh->rim_power
                         });
                     }
                 }
@@ -1440,10 +1440,10 @@ namespace {
                     const bool hasSelection = workspaceState.scene.isAlive(workspaceState.selectedEntity) &&
                         workspaceState.scene.transforms().has(workspaceState.selectedEntity);
                     const aru::render3d::Gizmo3DDesc gizmoDesc{
-                        .origin          = hasSelection ? workspaceState.scene.worldPosition(workspaceState.selectedEntity) : aru::math::Vec3{0.0f, 0.0f, 0.0f},
-                        .drawWorldGizmo  = hasSelection,
-                        .drawCornerTriad = true,
-                        .highlightedAxis = (workspaceState.draggingGizmoAxis != 0u) ? workspaceState.draggingGizmoAxis : workspaceState.hoveredGizmoAxis
+                        .origin            = hasSelection ? workspaceState.scene.worldPosition(workspaceState.selectedEntity) : aru::math::Vec3{0.0f, 0.0f, 0.0f},
+                        .draw_world_gizmo  = hasSelection,
+                        .draw_corner_triad = true,
+                        .highlighted_axis  = (workspaceState.draggingGizmoAxis != 0u) ? workspaceState.draggingGizmoAxis : workspaceState.hoveredGizmoAxis
                     };
                     const auto gizmoDrawsRes = renderer3d.flushGizmo(cmd, slot, vpExt, gizmoDesc);
                     if (!gizmoDrawsRes.has_value()) {
@@ -1460,9 +1460,9 @@ namespace {
         else {
             const aru::renderer::RenderPassInfo* spritePass  = workspaceState.renderGraph.findPass(workspaceState.sprite2dPassId);
             const gfx::ClearColor                spriteClear = (spritePass != nullptr)
-                ? spritePass->clearColor
+                ? spritePass->clear_color
                 : gfx::ClearColor{0.06f, 0.08f, 0.12f, 1.0f};
-            if (const auto r1 = cmd.beginRendering(resources.viewportImage, gfx::ColorAttachmentDesc{.loadOp = gfx::LoadOp::Clear, .storeOp = gfx::StoreOp::Store, .clearColor = spriteClear}); !r1.has_value()) {
+            if (const auto r1 = cmd.beginRendering(resources.viewportImage, gfx::ColorAttachmentDesc{.load_op = gfx::LoadOp::Clear, .store_op = gfx::StoreOp::Store, .clear_color = spriteClear}); !r1.has_value()) {
                 base::logError("Editor", "Offscreen 2D beginRendering failed: {}", r1.error().format());
                 return FrameOutcome::Failed;
             }
@@ -1470,15 +1470,15 @@ namespace {
             if (spritePass != nullptr && spritePass->enabled && resources.spriteBatchOwner) {
                 aru::render2d::Camera2D vpCamera = workspaceState.camera2D;
                 if (vpExt.width > 0u && vpExt.height > 0u) {
-                    vpCamera.viewportSize = {static_cast<float>(vpExt.width), static_cast<float>(vpExt.height)};
+                    vpCamera.viewport_size = {static_cast<float>(vpExt.width), static_cast<float>(vpExt.height)};
                 }
 
-                aru::render2d::handle::SpriteBatch spriteBatch{*resources.spriteBatchOwner};
+                aru::render2d::SpriteBatch& spriteBatch = *resources.spriteBatchOwner;
                 spriteBatch.begin(vpCamera);
 
                 const uint32_t activeIconBindless = (workspaceState.spriteCanvas.useInViewport && resources.customSpriteTexture.isValid())
-                    ? resources.customSpriteTexture.bindlessIndex
-                    : resources.iconTexture.bindlessIndex;
+                    ? resources.customSpriteTexture.bindless_index
+                    : resources.iconTexture.bindless_index;
                 const uint32_t targetCount        = std::max(1u, workspaceState.spriteCountTarget);
                 uint32_t       emittedSprites     = 0u;
                 for (const aru::engine::EntityId entity : workspaceState.scene.entities()) {
@@ -1488,15 +1488,15 @@ namespace {
                     }
                     const aru::math::Vec3 worldP3 = workspaceState.scene.worldPosition(entity);
                     spriteBatch.drawSprite(aru::render2d::SpriteDesc{
-                        .position             = {worldP3.x, worldP3.y},
-                        .size                 = sp->size,
-                        .origin               = sp->origin,
-                        .rotationRadians      = sp->useIconTexture ? (sceneTime * 0.65f) : 0.0f,
-                        .uvMin                = {0.0f, 0.0f},
-                        .uvMax                = {1.0f, 1.0f},
-                        .color                = sp->color,
-                        .bindlessTextureIndex = sp->useIconTexture ? activeIconBindless : 0u,
-                        .sortLayer            = sp->sortLayer
+                        .position               = {worldP3.x, worldP3.y},
+                        .size                   = sp->size,
+                        .origin                 = sp->origin,
+                        .rotation_radians       = sp->use_icon_texture ? (sceneTime * 0.65f) : 0.0f,
+                        .uv_min                 = {0.0f, 0.0f},
+                        .uv_max                 = {1.0f, 1.0f},
+                        .color                  = sp->color,
+                        .bindless_texture_index = sp->use_icon_texture ? activeIconBindless : 0u,
+                        .sort_layer             = sp->sort_layer
                     });
                     ++emittedSprites;
                 }
@@ -1520,15 +1520,15 @@ namespace {
                         };
 
                     spriteBatch.drawSprite(aru::render2d::SpriteDesc{
-                        .position             = {std::cos(angle) * radius, std::sin(angle) * radius},
-                        .size                 = {sSize, sSize},
-                        .origin               = {0.5f, 0.5f},
-                        .rotationRadians      = -angle,
-                        .uvMin                = {0.0f, 0.0f},
-                        .uvMax                = {1.0f, 1.0f},
-                        .color                = tint,
-                        .bindlessTextureIndex = useIcon ? activeIconBindless : 0u,
-                        .sortLayer            = useIcon ? 1.0f : t * 0.9f
+                        .position               = {std::cos(angle) * radius, std::sin(angle) * radius},
+                        .size                   = {sSize, sSize},
+                        .origin                 = {0.5f, 0.5f},
+                        .rotation_radians       = -angle,
+                        .uv_min                 = {0.0f, 0.0f},
+                        .uv_max                 = {1.0f, 1.0f},
+                        .color                  = tint,
+                        .bindless_texture_index = useIcon ? activeIconBindless : 0u,
+                        .sort_layer             = useIcon ? 1.0f : t * 0.9f
                     });
                 }
 
@@ -1551,13 +1551,13 @@ namespace {
         }
 
         // Pass 2: Composite UI workspace onto the swapchain image.
-        if (const auto b3 = cmd.transitionSwapchainImage(swapchain, acquired.imageIndex, gfx::ImageLayout::Undefined, gfx::ImageLayout::ColorAttachment); !b3.has_value()) {
+        if (const auto b3 = cmd.transitionSwapchainImage(swapchain, acquired.image_index, gfx::ImageLayout::Undefined, gfx::ImageLayout::ColorAttachment); !b3.has_value()) {
             base::logError("Editor", "Swapchain transition Undefined -> ColorAttachment failed: {}", b3.error().format());
             return FrameOutcome::Failed;
         }
 
         const gfx::ClearColor swapClear{.r = 0.06f, .g = 0.06f, .b = 0.07f, .a = 1.0f};
-        if (const auto r2 = cmd.beginSwapchainRendering(swapchain, acquired.imageIndex, gfx::ColorAttachmentDesc{.loadOp = gfx::LoadOp::Clear, .storeOp = gfx::StoreOp::Store, .clearColor = swapClear}); !r2.has_value()) {
+        if (const auto r2 = cmd.beginSwapchainRendering(swapchain, acquired.image_index, gfx::ColorAttachmentDesc{.load_op = gfx::LoadOp::Clear, .store_op = gfx::StoreOp::Store, .clear_color = swapClear}); !r2.has_value()) {
             base::logError("Editor", "beginSwapchainRendering failed: {}", r2.error().format());
             return FrameOutcome::Failed;
         }
@@ -1590,7 +1590,7 @@ namespace {
         cmd.endRendering();
         workspaceState.renderGraph.recordPassStats(workspaceState.uiPassId, 1u, uiDrawCommandCount);
 
-        if (const auto b4 = cmd.transitionSwapchainImage(swapchain, acquired.imageIndex, gfx::ImageLayout::ColorAttachment, gfx::ImageLayout::PresentSrc); !b4.has_value()) {
+        if (const auto b4 = cmd.transitionSwapchainImage(swapchain, acquired.image_index, gfx::ImageLayout::ColorAttachment, gfx::ImageLayout::PresentSrc); !b4.has_value()) {
             base::logError("Editor", "Swapchain transition ColorAttachment -> PresentSrc failed: {}", b4.error().format());
             return FrameOutcome::Failed;
         }
@@ -1601,32 +1601,32 @@ namespace {
         }
 
         const uint64_t signalValue = frameState.nextTimelineValue;
-        const std::array<gfx::handle::CommandBuffer, 1> cmdBuffers{cmd};
-        const std::array<gfx::BinarySemaphoreOp, 1>     waitBinary{
-            gfx::BinarySemaphoreOp{.semaphore = frameState.acquireSemaphores[slot], .stage = gfx::PipelineStageFlag::ColorAttachmentOutput}
+        const std::array<const gfx::CommandBuffer*, 1> cmdBuffers{&cmd};
+        const std::array<gfx::BinarySemaphoreOp, 1>    waitBinary{
+            gfx::BinarySemaphoreOp{.semaphore = frameState.acquireSemaphores[slot].get(), .stage = gfx::PipelineStageFlag::ColorAttachmentOutput}
         };
         const std::array<gfx::BinarySemaphoreOp, 1> signalBinary{
-            gfx::BinarySemaphoreOp{.semaphore = renderFinished, .stage = gfx::PipelineStageFlag::AllCommands}
+            gfx::BinarySemaphoreOp{.semaphore = &renderFinished, .stage = gfx::PipelineStageFlag::AllCommands}
         };
         const std::array<gfx::TimelineSemaphoreOp, 1> signalTimeline{
-            gfx::TimelineSemaphoreOp{.semaphore = frameTimeline, .value = signalValue, .stage = gfx::PipelineStageFlag::AllCommands}
+            gfx::TimelineSemaphoreOp{.semaphore = &frameTimeline, .value = signalValue, .stage = gfx::PipelineStageFlag::AllCommands}
         };
 
         if (const auto submitResult = graphicsQueue.submit(gfx::QueueSubmitDesc{
-                .commandBuffers           = std::span{cmdBuffers},
-                .waitBinarySemaphores     = std::span{waitBinary},
-                .signalBinarySemaphores   = std::span{signalBinary},
-                .signalTimelineSemaphores = std::span{signalTimeline}
+                .command_buffers            = std::span{cmdBuffers},
+                .wait_binary_semaphores     = std::span{waitBinary},
+                .signal_binary_semaphores   = std::span{signalBinary},
+                .signal_timeline_semaphores = std::span{signalTimeline}
             }); !submitResult.has_value()) {
             base::logError("Editor", "graphicsQueue.submit failed: {}", submitResult.error().format());
             return FrameOutcome::Failed;
         }
 
-        const std::array<gfx::handle::BinarySemaphore, 1> presentWaits{renderFinished};
+        const std::array<const gfx::BinarySemaphore*, 1> presentWaits{&renderFinished};
         const auto presentResult = presentQueue.present(gfx::QueuePresentDesc{
-            .swapchain      = &swapchain,
-            .imageIndex     = acquired.imageIndex,
-            .waitSemaphores = std::span{presentWaits}
+            .swapchain       = &swapchain,
+            .image_index     = acquired.image_index,
+            .wait_semaphores = std::span{presentWaits}
         });
         if (!presentResult.has_value()) {
             base::logError("Editor", "presentQueue.present failed: {}", presentResult.error().format());
@@ -1647,8 +1647,8 @@ namespace {
     }
 
     [[nodiscard]] bool verifyCleanShutdown(
-        const aru::graphics::handle::Device&   device,
-        const aru::graphics::handle::Instance& instance
+        const aru::graphics::Device&   device,
+        const aru::graphics::Instance& instance
     ) {
         namespace base = aru::base;
         namespace gfx  = aru::graphics;
@@ -1680,8 +1680,8 @@ namespace {
         }
 
         const gfx::MemoryStats memStats = device.memoryStats();
-        if (memStats.allocationCount != 0u) {
-            base::logError("Editor", "Memory allocation leak detected: allocationCount={}", memStats.allocationCount);
+        if (memStats.allocation_count != 0u) {
+            base::logError("Editor", "Memory allocation leak detected: allocationCount={}", memStats.allocation_count);
             ok = false;
         }
 
@@ -1707,7 +1707,8 @@ namespace {
             base::logError("Editor", "Failed to create windowing context: {}", contextResult.error().format());
             return 1;
         }
-        win::handle::Context context{*contextResult.value()};
+        auto  context_owner = std::move(contextResult.value());
+        auto& context       = *context_owner;
 
         const win::WindowDesc winDesc{
             .title  = "Arunimesta Editor Smoke",
@@ -1719,7 +1720,8 @@ namespace {
             base::logError("Editor", "Failed to create hidden smoke window: {}", windowResult.error().format());
             return 1;
         }
-        win::handle::Window window = windowResult.value();
+        auto  window_owner = std::move(windowResult.value());
+        auto& window       = *window_owner;
 
         const aru::editor_app::EditorFontSet fontSet = aru::editor_app::loadEditorFontSet();
 
@@ -1739,33 +1741,36 @@ namespace {
 
         int exitCode = 0;
         {
-            auto instanceResult = gfx::createInstance(gfx::InstanceDesc{.applicationName = "Arunimesta Editor Smoke"});
+            auto instanceResult = gfx::createInstance(gfx::InstanceDesc{.application_name = "Arunimesta Editor Smoke"});
             if (!instanceResult.has_value()) {
                 base::logError("Editor", "Failed to create graphics instance: {}", instanceResult.error().format());
                 return 1;
             }
-            gfx::handle::Instance instance{*instanceResult.value()};
+            auto  instance_owner = std::move(instanceResult.value());
+            auto& instance       = *instance_owner;
 
             auto surfaceResult = instance.createSurface(window.nativeSurfaceHandle());
             if (!surfaceResult.has_value()) {
                 base::logError("Editor", "Failed to create surface: {}", surfaceResult.error().format());
                 return 1;
             }
-            gfx::handle::Surface surface = surfaceResult.value();
+            auto  surface_owner = std::move(surfaceResult.value());
+            auto& surface       = *surface_owner;
 
             auto adapterResult = instance.selectBestAdapter(gfx::AdapterPreference::HighPerformance, &surface);
             if (!adapterResult.has_value()) {
                 base::logError("Editor", "Failed to select GPU adapter: {}", adapterResult.error().format());
                 return 1;
             }
-            const gfx::AdapterInfo& adapterInfo = adapterResult.value().info();
+            const gfx::AdapterInfo& adapterInfo = adapterResult.value().get().info();
 
-            auto deviceResult = instance.createDevice(gfx::DeviceDesc{.adapterIndex = adapterInfo.adapterIndex}, &surface);
+            auto deviceResult = instance.createDevice(gfx::DeviceDesc{.adapter_index = adapterInfo.adapter_index}, &surface);
             if (!deviceResult.has_value()) {
                 base::logError("Editor", "Failed to create device: {}", deviceResult.error().format());
                 return 1;
             }
-            gfx::handle::Device device = deviceResult.value();
+            auto  device_owner = std::move(deviceResult.value());
+            auto& device       = *device_owner;
 
             auto gfxQueueRes = device.graphicsQueue();
             auto prsQueueRes = device.presentQueue();
@@ -1773,25 +1778,27 @@ namespace {
                 base::logError("Editor", "Failed to acquire graphics/present queues");
                 return 1;
             }
-            gfx::handle::Queue graphicsQueue = gfxQueueRes.value();
-            gfx::handle::Queue presentQueue  = prsQueueRes.value();
+            const gfx::Queue& graphicsQueue = gfxQueueRes.value().get();
+            const gfx::Queue& presentQueue  = prsQueueRes.value().get();
 
             gfx::SwapchainDesc swapDesc{
-                .desiredExtent = gfx::Extent2D{.width = window.extent().width, .height = window.extent().height}
+                .desired_extent = gfx::Extent2D{.width = window.extent().width, .height = window.extent().height}
             };
             auto swapResult = device.createSwapchain(surface, swapDesc);
             if (!swapResult.has_value()) {
                 base::logError("Editor", "Failed to create swapchain: {}", swapResult.error().format());
                 return 1;
             }
-            gfx::handle::Swapchain swapchain = swapResult.value();
+            auto  swapchain_owner = std::move(swapResult.value());
+            auto& swapchain       = *swapchain_owner;
 
             auto timelineResult = device.createTimelineSemaphore(0u);
             if (!timelineResult.has_value()) {
                 base::logError("Editor", "Failed to create frame timeline semaphore: {}", timelineResult.error().format());
                 return 1;
             }
-            gfx::handle::TimelineSemaphore frameTimeline = timelineResult.value();
+            auto  timeline_owner = std::move(timelineResult.value());
+            auto& frameTimeline  = *timeline_owner;
 
             FrameSyncState frameState{};
             if (!initFrameSyncState(device, frameState)) {
@@ -1822,7 +1829,7 @@ namespace {
                             base::logError("Editor", "Exceeded swapchain recreate retries in smoke mode");
                             return false;
                         }
-                        swapDesc.desiredExtent = gfx::Extent2D{.width = window.extent().width, .height = window.extent().height};
+                        swapDesc.desired_extent = gfx::Extent2D{.width = window.extent().width, .height = window.extent().height};
                         if (const auto recRes = swapchain.recreate(swapDesc); !recRes.has_value()) {
                             base::logError("Editor", "Swapchain recreate failed: {}", recRes.error().format());
                             return false;
@@ -1843,26 +1850,26 @@ namespace {
                     constexpr float dt = 1.0f / 60.0f;
                     ui.feedEvents(context.events());
                     stepBehaviorSimulation(workspace, ui.input(), previewInputLatch, dt);
-                    const float sceneTime = static_cast<float>(workspace.stepClock.elapsedSeconds);
+                    const float sceneTime = static_cast<float>(workspace.stepClock.elapsed_seconds);
 
                     if (resources.viewportExtent.width > 0u && resources.viewportExtent.height > 0u) {
                         const aru::math::Vec2 vpSize{static_cast<float>(resources.viewportExtent.width), static_cast<float>(resources.viewportExtent.height)};
-                        workspace.camera2D.viewportSize = vpSize;
-                        workspace.camera3D.viewportSize = vpSize;
+                        workspace.camera2D.viewport_size = vpSize;
+                        workspace.camera3D.viewport_size = vpSize;
                     }
 
                     const gfx::Extent2D swapExt = swapchain.extent();
                     stats.fps                = 60.0f;
                     stats.gpuDrawCalls       = workspace.renderGraph.totalDrawCalls();
-                    stats.vramAllocatedBytes = device.memoryStats().allocatedBytes;
-                    stats.allocationCount    = device.memoryStats().allocationCount;
+                    stats.vramAllocatedBytes = device.memoryStats().allocated_bytes;
+                    stats.allocationCount    = device.memoryStats().allocation_count;
                     stats.validationErrors   = instance.validationErrorCount();
                     stats.validationWarnings = instance.validationWarningCount();
                     stats.lastHint           = ui.refreshHint();
 
                     ui.beginFrame(aru::math::Rect{0.0f, 0.0f, static_cast<float>(swapExt.width), static_cast<float>(swapExt.height)}, dt);
                     const uint64_t customSpriteId = resources.customSpriteTexture.isValid()
-                        ? static_cast<uint64_t>(resources.customSpriteTexture.bindlessIndex)
+                        ? static_cast<uint64_t>(resources.customSpriteTexture.bindless_index)
                         : 0ull;
                     const editor::EditorBuildResult built = editor::buildEditorWorkspace(ui, workspace, static_cast<uint64_t>(resources.viewportBindlessIndex), stats, customSpriteId);
                     if (built.themeChanged) {
@@ -1897,7 +1904,7 @@ namespace {
             };
 
             bool ok = true;
-            const bool wireframeSupported = resources.renderer3dOwner && aru::render3d::handle::Renderer3D{*resources.renderer3dOwner}.isWireframeSupported();
+            const bool wireframeSupported = resources.renderer3dOwner && resources.renderer3dOwner->isWireframeSupported();
 
             if (workspace.viewportDimension != editor::ViewportDimension::Mode3D) {
                 base::logError("Editor", "Expected default viewport dimension to be Mode3D");
@@ -1913,7 +1920,7 @@ namespace {
             if (ok) {
                 const aru::engine::EntityId            pyramid = workspace.scene.findEntityByName("Pyramid3D");
                 const aru::engine::TransformComponent* pyrTr   = workspace.scene.transforms().get(pyramid);
-                if (pyrTr == nullptr || pyrTr->rotationEuler.y != 0.0f) {
+                if (pyrTr == nullptr || pyrTr->rotation_euler.y != 0.0f) {
                     base::logError("Editor", "Expected Pyramid3D rotationEuler.y to remain 0.0f while Editing");
                     ok = false;
                 }
@@ -1932,12 +1939,12 @@ namespace {
             if (ok) {
                 const aru::engine::EntityId            pyramid = workspace.scene.findEntityByName("Pyramid3D");
                 const aru::engine::TransformComponent* pyrTr   = workspace.scene.transforms().get(pyramid);
-                if (pyrTr == nullptr || pyrTr->rotationEuler.y <= 0.0f) {
+                if (pyrTr == nullptr || pyrTr->rotation_euler.y <= 0.0f) {
                     base::logError("Editor", "Expected Pyramid3D to rotate during Preview");
                     ok = false;
                 }
                 else {
-                    const float pausedRotY = pyrTr->rotationEuler.y;
+                    const float pausedRotY = pyrTr->rotation_euler.y;
                     editor::pausePreview(workspace);
                     if (workspace.previewState != editor::PreviewState::Paused) {
                         base::logError("Editor", "pausePreview did not transition to Paused");
@@ -1949,7 +1956,7 @@ namespace {
                     if (ok) {
                         const aru::engine::EntityId            pyrAfterPause = workspace.scene.findEntityByName("Pyramid3D");
                         const aru::engine::TransformComponent* trAfterPause  = workspace.scene.transforms().get(pyrAfterPause);
-                        if (trAfterPause == nullptr || trAfterPause->rotationEuler.y != pausedRotY) {
+                        if (trAfterPause == nullptr || trAfterPause->rotation_euler.y != pausedRotY) {
                             base::logError("Editor", "Expected Pyramid3D rotationEuler.y to remain frozen while Paused");
                             ok = false;
                         }
@@ -1964,7 +1971,7 @@ namespace {
                 else {
                     const aru::engine::EntityId            pyrRestored = workspace.scene.findEntityByName("Pyramid3D");
                     const aru::engine::TransformComponent* trRestored  = workspace.scene.transforms().get(pyrRestored);
-                    if (trRestored == nullptr || trRestored->rotationEuler.y != 0.0f) {
+                    if (trRestored == nullptr || trRestored->rotation_euler.y != 0.0f) {
                         base::logError("Editor", "Expected stopPreview to restore Pyramid3D rotationEuler.y to 0.0f");
                         ok = false;
                     }
@@ -2111,11 +2118,11 @@ namespace {
             }
 
             if (ok) {
-                workspace.camera3D.viewportSize = {
+                workspace.camera3D.viewport_size = {
                     static_cast<float>(std::max(1u, resources.viewportExtent.width)),
                     static_cast<float>(std::max(1u, resources.viewportExtent.height))
                 };
-                const aru::math::Vec2       centerPx{workspace.camera3D.viewportSize.x * 0.5f, workspace.camera3D.viewportSize.y * 0.5f};
+                const aru::math::Vec2       centerPx{workspace.camera3D.viewport_size.x * 0.5f, workspace.camera3D.viewport_size.y * 0.5f};
                 const aru::engine::EntityId picked = editor::pickEntity3D(workspace.scene, workspace.camera3D, centerPx);
                 if (!picked.isValid()) {
                     base::logError("Editor", "pickEntity3D failed to hit an entity at viewport center");
@@ -2182,7 +2189,7 @@ namespace {
                 }
             }
             if (ok) {
-                swapDesc.desiredExtent = gfx::Extent2D{.width = window.extent().width, .height = window.extent().height};
+                swapDesc.desired_extent = gfx::Extent2D{.width = window.extent().width, .height = window.extent().height};
                 if (const auto recRes = swapchain.recreate(swapDesc); !recRes.has_value()) {
                     base::logError("Editor", "Explicit smoke swapchain recreate failed: {}", recRes.error().format());
                     ok = false;
@@ -2256,19 +2263,19 @@ namespace {
                 }
                 else {
                     const aru::math::Vec4 oldColor    = mesh->color;
-                    const aru::math::Vec4 oldRimColor = mesh->rimColor;
-                    const float           oldRimPower = mesh->rimPower;
+                    const aru::math::Vec4 oldRimColor = mesh->rim_color;
+                    const float           oldRimPower = mesh->rim_power;
                     const aru::math::Vec4 newColor{0.96f, 0.74f, 0.22f, 1.0f};
                     constexpr float       newRimPower = 5.5f;
 
                     const auto matRes     = editor::setEntityMaterial(workspace, pyramid, oldColor, oldRimColor, oldRimPower, newColor, oldRimColor, newRimPower);
-                    const bool appliedOk  = (mesh->color.x == newColor.x && mesh->rimPower == newRimPower);
+                    const bool appliedOk  = (mesh->color.x == newColor.x && mesh->rim_power == newRimPower);
                     const auto undoMat    = workspace.commandHistory.undo();
-                    const bool undoMatOk  = (mesh->color.x == oldColor.x && mesh->rimPower == oldRimPower);
+                    const bool undoMatOk  = (mesh->color.x == oldColor.x && mesh->rim_power == oldRimPower);
                     const auto redoMat    = workspace.commandHistory.redo();
-                    const bool redoMatOk  = (mesh->color.x == newColor.x && mesh->rimPower == newRimPower);
+                    const bool redoMatOk  = (mesh->color.x == newColor.x && mesh->rim_power == newRimPower);
                     const auto restoreMat = workspace.commandHistory.undo();
-                    const bool restMatOk  = (mesh->color.x == oldColor.x && mesh->rimPower == oldRimPower);
+                    const bool restMatOk  = (mesh->color.x == oldColor.x && mesh->rim_power == oldRimPower);
                     if (!matRes.has_value() || !appliedOk ||
                         !undoMat.has_value() || !undoMat.value() || !undoMatOk ||
                         !redoMat.has_value() || !redoMat.value() || !redoMatOk ||
@@ -2333,7 +2340,7 @@ namespace {
                     device.shaderCount(),
                     device.bufferCount(),
                     device.bindlessTextureCount(),
-                    finalStats.allocationCount,
+                    finalStats.allocation_count,
                     device.pendingDestructionCount(),
                     instance.validationErrorCount(),
                     instance.validationWarningCount()
@@ -2345,7 +2352,7 @@ namespace {
         }
 
         window.requestClose();
-        static_cast<void>(context.destroyWindow(window.id()));
+        window_owner.reset();
         return exitCode;
     }
 
@@ -2361,7 +2368,8 @@ namespace {
             base::logError("Editor", "Failed to create windowing context: {}", contextResult.error().format());
             return 1;
         }
-        win::handle::Context context{*contextResult.value()};
+        auto  context_owner = std::move(contextResult.value());
+        auto& context       = *context_owner;
 
         const base::Flags<win::WindowFlag> windowFlags = win::WindowFlag::Resizable | (win::WindowFlag::Visible | (win::WindowFlag::Centered | base::Flags<win::WindowFlag>{win::WindowFlag::HighDpi}));
         const win::WindowDesc              winDesc{
@@ -2374,7 +2382,8 @@ namespace {
             base::logError("Editor", "Failed to create editor window: {}", windowResult.error().format());
             return 1;
         }
-        win::handle::Window window = windowResult.value();
+        auto  window_owner = std::move(windowResult.value());
+        auto& window       = *window_owner;
         applyEditorWindowIcon(window);
 
         const aru::editor_app::EditorFontSet fontSet = aru::editor_app::loadEditorFontSet();
@@ -2406,33 +2415,36 @@ namespace {
 
         int exitCode = 0;
         {
-            auto instanceResult = gfx::createInstance(gfx::InstanceDesc{.applicationName = "Arunimesta Editor"});
+            auto instanceResult = gfx::createInstance(gfx::InstanceDesc{.application_name = "Arunimesta Editor"});
             if (!instanceResult.has_value()) {
                 base::logError("Editor", "Failed to create graphics instance: {}", instanceResult.error().format());
                 return 1;
             }
-            gfx::handle::Instance instance{*instanceResult.value()};
+            auto  instance_owner = std::move(instanceResult.value());
+            auto& instance       = *instance_owner;
 
             auto surfaceResult = instance.createSurface(window.nativeSurfaceHandle());
             if (!surfaceResult.has_value()) {
                 base::logError("Editor", "Failed to create surface: {}", surfaceResult.error().format());
                 return 1;
             }
-            gfx::handle::Surface surface = surfaceResult.value();
+            auto  surface_owner = std::move(surfaceResult.value());
+            auto& surface       = *surface_owner;
 
             auto adapterResult = instance.selectBestAdapter(gfx::AdapterPreference::HighPerformance, &surface);
             if (!adapterResult.has_value()) {
                 base::logError("Editor", "Failed to select GPU adapter: {}", adapterResult.error().format());
                 return 1;
             }
-            const gfx::AdapterInfo& adapterInfo = adapterResult.value().info();
+            const gfx::AdapterInfo& adapterInfo = adapterResult.value().get().info();
 
-            auto deviceResult = instance.createDevice(gfx::DeviceDesc{.adapterIndex = adapterInfo.adapterIndex}, &surface);
+            auto deviceResult = instance.createDevice(gfx::DeviceDesc{.adapter_index = adapterInfo.adapter_index}, &surface);
             if (!deviceResult.has_value()) {
                 base::logError("Editor", "Failed to create device: {}", deviceResult.error().format());
                 return 1;
             }
-            gfx::handle::Device device = deviceResult.value();
+            auto  device_owner = std::move(deviceResult.value());
+            auto& device       = *device_owner;
 
             auto gfxQueueRes = device.graphicsQueue();
             auto prsQueueRes = device.presentQueue();
@@ -2440,25 +2452,27 @@ namespace {
                 base::logError("Editor", "Failed to acquire graphics/present queues");
                 return 1;
             }
-            gfx::handle::Queue graphicsQueue = gfxQueueRes.value();
-            gfx::handle::Queue presentQueue  = prsQueueRes.value();
+            const gfx::Queue& graphicsQueue = gfxQueueRes.value().get();
+            const gfx::Queue& presentQueue  = prsQueueRes.value().get();
 
             gfx::SwapchainDesc swapDesc{
-                .desiredExtent = gfx::Extent2D{.width = window.extent().width, .height = window.extent().height}
+                .desired_extent = gfx::Extent2D{.width = window.extent().width, .height = window.extent().height}
             };
             auto swapResult = device.createSwapchain(surface, swapDesc);
             if (!swapResult.has_value()) {
                 base::logError("Editor", "Failed to create swapchain: {}", swapResult.error().format());
                 return 1;
             }
-            gfx::handle::Swapchain swapchain = swapResult.value();
+            auto  swapchain_owner = std::move(swapResult.value());
+            auto& swapchain       = *swapchain_owner;
 
             auto timelineResult = device.createTimelineSemaphore(0u);
             if (!timelineResult.has_value()) {
                 base::logError("Editor", "Failed to create frame timeline semaphore: {}", timelineResult.error().format());
                 return 1;
             }
-            gfx::handle::TimelineSemaphore frameTimeline = timelineResult.value();
+            auto  timeline_owner = std::move(timelineResult.value());
+            auto& frameTimeline  = *timeline_owner;
 
             FrameSyncState frameState{};
             if (!initFrameSyncState(device, frameState)) {
@@ -2513,7 +2527,7 @@ namespace {
                 }
 
                 if (needsRecreate || winExt.width != swapchain.extent().width || winExt.height != swapchain.extent().height) {
-                    swapDesc.desiredExtent = gfx::Extent2D{.width = winExt.width, .height = winExt.height};
+                    swapDesc.desired_extent = gfx::Extent2D{.width = winExt.width, .height = winExt.height};
                     if (const auto recRes = swapchain.recreate(swapDesc); !recRes.has_value()) {
                         base::logError("Editor", "Swapchain recreate failed: {}", recRes.error().format());
                         exitCode = 1;
@@ -2541,22 +2555,22 @@ namespace {
 
                 ui.feedEvents(context.events());
                 stepBehaviorSimulation(workspace, ui.input(), previewInputLatch, deltaSeconds);
-                const float sceneTime = static_cast<float>(workspace.stepClock.elapsedSeconds);
+                const float sceneTime = static_cast<float>(workspace.stepClock.elapsed_seconds);
 
                 const gfx::Extent2D swapExt = swapchain.extent();
                 const gfx::MemoryStats memStats = device.memoryStats();
                 stats.fps                = (rawDelta > 0.0001f) ? (1.0f / rawDelta) : 0.0f;
                 stats.gpuDrawCalls       = workspace.renderGraph.totalDrawCalls();
-                stats.vramAllocatedBytes = memStats.allocatedBytes;
-                stats.allocationCount    = memStats.allocationCount;
+                stats.vramAllocatedBytes = memStats.allocated_bytes;
+                stats.allocationCount    = memStats.allocation_count;
                 stats.validationErrors   = instance.validationErrorCount();
                 stats.validationWarnings = instance.validationWarningCount();
                 stats.lastHint           = ui.refreshHint();
 
                 if (resources.viewportExtent.width > 0u && resources.viewportExtent.height > 0u) {
                     const aru::math::Vec2 vpSize{static_cast<float>(resources.viewportExtent.width), static_cast<float>(resources.viewportExtent.height)};
-                    workspace.camera2D.viewportSize = vpSize;
-                    workspace.camera3D.viewportSize = vpSize;
+                    workspace.camera2D.viewport_size = vpSize;
+                    workspace.camera3D.viewport_size = vpSize;
                 }
 
                 if (workspace.autoWatchShaders) {
@@ -2576,7 +2590,7 @@ namespace {
 
                 ui.beginFrame(aru::math::Rect{0.0f, 0.0f, static_cast<float>(swapExt.width), static_cast<float>(swapExt.height)}, deltaSeconds);
                 const uint64_t customSpriteId = resources.customSpriteTexture.isValid()
-                    ? static_cast<uint64_t>(resources.customSpriteTexture.bindlessIndex)
+                    ? static_cast<uint64_t>(resources.customSpriteTexture.bindless_index)
                     : 0ull;
                 const editor::EditorBuildResult built = editor::buildEditorWorkspace(ui, workspace, static_cast<uint64_t>(resources.viewportBindlessIndex), stats, customSpriteId);
                 {
@@ -2600,7 +2614,7 @@ namespace {
                             const float                deltaS  = param - workspace.gizmoDragStartParam;
 
                             if (workspace.activeTransformTool == 2u) {
-                                tr->rotationEuler = workspace.gizmoDragStartTransform.rotationEuler + axisDir * (deltaS * 1.5f);
+                                tr->rotation_euler = workspace.gizmoDragStartTransform.rotation_euler + axisDir * (deltaS * 1.5f);
                             }
                             else if (workspace.activeTransformTool == 3u) {
                                 const aru::math::Vec3& baseScale = workspace.gizmoDragStartTransform.scale;
@@ -2855,7 +2869,7 @@ namespace {
 
         runtimeLauncher.stop();
         std::remove(playTempScenePath.c_str());
-        static_cast<void>(context.destroyWindow(window.id()));
+        window_owner.reset();
         return exitCode;
     }
 }

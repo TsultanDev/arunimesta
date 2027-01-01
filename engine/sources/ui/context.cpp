@@ -29,7 +29,7 @@ namespace aru::ui {
                 "Failed to allocate UiContext."
             );
         }
-        return aru::base::adoptOwner(raw);
+        return aru::base::adoptHandle(raw);
     }
 
     namespace handle {
@@ -266,8 +266,8 @@ namespace aru::ui {
                 }
 
                 aru::math::Rect clipRect = ctx.currentViewport;
-                const uint32_t  clipIdx  = (item.clipNodeIndex != aru::base::invalidIndex) ? item.clipNodeIndex : item.layoutNodeIndex;
-                if (clipIdx != aru::base::invalidIndex) {
+                const uint32_t  clipIdx  = (item.clipNodeIndex != aru::base::invalid_index) ? item.clipNodeIndex : item.layoutNodeIndex;
+                if (clipIdx != aru::base::invalid_index) {
                     const LayoutNode* clipNode = ctx.layoutTree.node(clipIdx);
                     if (clipNode != nullptr) {
                         clipRect = clipNode->clipRect;

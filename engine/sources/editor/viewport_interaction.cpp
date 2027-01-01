@@ -111,20 +111,20 @@ namespace aru::editor {
 
         for (const aru::engine::EntityId entity : scene.entities()) {
             const aru::engine::MeshRendererComponent* mesh = scene.meshRenderers().get(entity);
-            if (mesh == nullptr || !mesh->visible || mesh->meshKind == aru::engine::PrimitiveMeshKind::None) {
+            if (mesh == nullptr || !mesh->visible || mesh->mesh_kind == aru::engine::PrimitiveMeshKind::None) {
                 continue;
             }
 
             const aru::engine::TransformComponent* transform = scene.transforms().get(entity);
             const aru::math::Vec3                  scale     = (transform != nullptr) ? transform->scale : aru::math::Vec3{1.0f, 1.0f, 1.0f};
             const float                            maxScale  = std::max({std::abs(scale.x), std::abs(scale.y), std::abs(scale.z)});
-            const float                            radius    = baseBoundingRadius(mesh->meshKind) * maxScale;
+            const float                            radius    = baseBoundingRadius(mesh->mesh_kind) * maxScale;
             if (!(radius > 0.0f) || !std::isfinite(radius)) {
                 continue;
             }
 
             aru::math::Vec3 center = scene.worldPosition(entity);
-            if (mesh->meshKind == aru::engine::PrimitiveMeshKind::Pyramid) {
+            if (mesh->mesh_kind == aru::engine::PrimitiveMeshKind::Pyramid) {
                 center.y += 0.8f * std::abs(scale.y);
             }
 
@@ -178,9 +178,9 @@ namespace aru::editor {
             const float           hiY     = std::max(minY, maxY);
 
             if (worldPos.x >= loX && worldPos.x <= hiX && worldPos.y >= loY && worldPos.y <= hiY) {
-                if (!hasHit || sprite->sortLayer >= bestSortLayer) {
+                if (!hasHit || sprite->sort_layer >= bestSortLayer) {
                     hasHit        = true;
-                    bestSortLayer = sprite->sortLayer;
+                    bestSortLayer = sprite->sort_layer;
                     bestEntity    = entity;
                 }
             }

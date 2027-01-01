@@ -33,7 +33,7 @@ namespace aru::editor {
         };
 
         struct PassEnabledTransition {
-            aru::renderer::RenderPassId passId{aru::renderer::invalidRenderPassId};
+            aru::renderer::RenderPassId passId{aru::renderer::invalid_render_pass_id};
             bool                        oldEnabled{true};
             bool                        newEnabled{true};
         };
@@ -77,7 +77,7 @@ namespace aru::editor {
             const aru::engine::TransformComponent& b
         ) noexcept {
             return a.position == b.position &&
-                a.rotationEuler == b.rotationEuler &&
+                a.rotation_euler == b.rotation_euler &&
                 a.scale == b.scale &&
                 a.parent == b.parent;
         }
@@ -184,13 +184,13 @@ namespace aru::editor {
         ) noexcept {
             return a.id == b.id &&
                 a.kind == b.kind &&
-                a.targetEntityUid == b.targetEntityUid &&
+                a.target_entity_uid == b.target_entity_uid &&
                 a.key == b.key &&
-                a.vecParam == b.vecParam &&
-                a.colorParam == b.colorParam &&
-                a.scalarA == b.scalarA &&
-                a.scalarB == b.scalarB &&
-                a.editorPosition == b.editorPosition &&
+                a.vec_param == b.vec_param &&
+                a.color_param == b.color_param &&
+                a.scalar_a == b.scalar_a &&
+                a.scalar_b == b.scalar_b &&
+                a.editor_position == b.editor_position &&
                 a.enabled == b.enabled;
         }
 
@@ -199,7 +199,7 @@ namespace aru::editor {
             uint32_t                          fromNodeId,
             uint32_t                          toNodeId
         ) noexcept {
-            const aru::engine::BehaviorEdge target{.fromNodeId = fromNodeId, .toNodeId = toNodeId};
+            const aru::engine::BehaviorEdge target{.from_node_id = fromNodeId, .to_node_id = toNodeId};
             for (const aru::engine::BehaviorEdge& edge : graph.edges()) {
                 if (edge == target) {
                     return true;
@@ -222,15 +222,15 @@ namespace aru::editor {
             for (size_t head = 0u; head < queue.size(); ++head) {
                 const uint32_t current = queue[head];
                 for (const aru::engine::BehaviorEdge& edge : edges) {
-                    if (edge.fromNodeId != current) {
+                    if (edge.from_node_id != current) {
                         continue;
                     }
-                    if (edge.toNodeId == fromNodeId) {
+                    if (edge.to_node_id == fromNodeId) {
                         return true;
                     }
-                    if (std::find(visited.begin(), visited.end(), edge.toNodeId) == visited.end()) {
-                        visited.push_back(edge.toNodeId);
-                        queue.push_back(edge.toNodeId);
+                    if (std::find(visited.begin(), visited.end(), edge.to_node_id) == visited.end()) {
+                        visited.push_back(edge.to_node_id);
+                        queue.push_back(edge.to_node_id);
                     }
                 }
             }
@@ -496,7 +496,7 @@ namespace aru::editor {
             aru::engine::BehaviorGraph&       graph = state.scene.behaviorGraph();
             const uint32_t                    id    = graph.addNodeWithId(rec.node.id, rec.node);
             for (const aru::engine::BehaviorEdge& edge : rec.incidentEdges) {
-                static_cast<void>(graph.connect(edge.fromNodeId, edge.toNodeId));
+                static_cast<void>(graph.connect(edge.from_node_id, edge.to_node_id));
             }
             state.selectedBehaviorNodeId = id;
             markSceneDirtyIfEditing(state);
@@ -518,11 +518,11 @@ namespace aru::editor {
                 return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Behavior edge record index out of range.");
             }
             const BehaviorEdgeRecord& rec = state.behaviorEdgeUndoRecords[data->recordIndex];
-            if (!state.scene.behaviorGraph().connect(rec.edge.fromNodeId, rec.edge.toNodeId)) {
+            if (!state.scene.behaviorGraph().connect(rec.edge.from_node_id, rec.edge.to_node_id)) {
                 return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Failed to connect behavior nodes.");
             }
             markSceneDirtyIfEditing(state);
-            appendConsoleLog(state, std::format("[Behavior] Link #{} -> #{}", rec.edge.fromNodeId, rec.edge.toNodeId));
+            appendConsoleLog(state, std::format("[Behavior] Link #{} -> #{}", rec.edge.from_node_id, rec.edge.to_node_id));
             return {};
         }
 
@@ -540,9 +540,9 @@ namespace aru::editor {
                 return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Behavior edge record index out of range.");
             }
             const BehaviorEdgeRecord& rec = state.behaviorEdgeUndoRecords[data->recordIndex];
-            static_cast<void>(state.scene.behaviorGraph().disconnect(rec.edge.fromNodeId, rec.edge.toNodeId));
+            static_cast<void>(state.scene.behaviorGraph().disconnect(rec.edge.from_node_id, rec.edge.to_node_id));
             markSceneDirtyIfEditing(state);
-            appendConsoleLog(state, std::format("[Undo] Unlink #{} -> #{}", rec.edge.fromNodeId, rec.edge.toNodeId));
+            appendConsoleLog(state, std::format("[Undo] Unlink #{} -> #{}", rec.edge.from_node_id, rec.edge.to_node_id));
             return {};
         }
 
@@ -560,11 +560,11 @@ namespace aru::editor {
                 return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Behavior edge record index out of range.");
             }
             const BehaviorEdgeRecord& rec = state.behaviorEdgeUndoRecords[data->recordIndex];
-            if (!state.scene.behaviorGraph().disconnect(rec.edge.fromNodeId, rec.edge.toNodeId)) {
+            if (!state.scene.behaviorGraph().disconnect(rec.edge.from_node_id, rec.edge.to_node_id)) {
                 return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Behavior edge not found.");
             }
             markSceneDirtyIfEditing(state);
-            appendConsoleLog(state, std::format("[Behavior] Unlink #{} -> #{}", rec.edge.fromNodeId, rec.edge.toNodeId));
+            appendConsoleLog(state, std::format("[Behavior] Unlink #{} -> #{}", rec.edge.from_node_id, rec.edge.to_node_id));
             return {};
         }
 
@@ -582,11 +582,11 @@ namespace aru::editor {
                 return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Behavior edge record index out of range.");
             }
             const BehaviorEdgeRecord& rec = state.behaviorEdgeUndoRecords[data->recordIndex];
-            if (!state.scene.behaviorGraph().connect(rec.edge.fromNodeId, rec.edge.toNodeId)) {
+            if (!state.scene.behaviorGraph().connect(rec.edge.from_node_id, rec.edge.to_node_id)) {
                 return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Failed to restore behavior edge.");
             }
             markSceneDirtyIfEditing(state);
-            appendConsoleLog(state, std::format("[Undo] Link #{} -> #{}", rec.edge.fromNodeId, rec.edge.toNodeId));
+            appendConsoleLog(state, std::format("[Undo] Link #{} -> #{}", rec.edge.from_node_id, rec.edge.to_node_id));
             return {};
         }
 
@@ -1100,8 +1100,8 @@ namespace aru::editor {
                 return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Entity mesh renderer not found.");
             }
             mesh->color    = rec.newColor;
-            mesh->rimColor = rec.newRimColor;
-            mesh->rimPower = rec.newRimPower;
+            mesh->rim_color = rec.newRimColor;
+            mesh->rim_power = rec.newRimPower;
             markSceneDirtyIfEditing(state);
             appendConsoleLog(state, std::format("[Editor] Material -> {} (#{})", entityDisplayName(state.scene, target), rec.entityUid));
             return {};
@@ -1127,8 +1127,8 @@ namespace aru::editor {
                 return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Entity mesh renderer not found.");
             }
             mesh->color    = rec.oldColor;
-            mesh->rimColor = rec.oldRimColor;
-            mesh->rimPower = rec.oldRimPower;
+            mesh->rim_color = rec.oldRimColor;
+            mesh->rim_power = rec.oldRimPower;
             markSceneDirtyIfEditing(state);
             appendConsoleLog(state, std::format("[Undo] Material -> {} (#{})", entityDisplayName(state.scene, target), rec.entityUid));
             return {};
@@ -1191,36 +1191,36 @@ namespace aru::editor {
             .name       = "Scene3DPass",
             .kind       = aru::renderer::RenderPassKind::Scene3D,
             .enabled    = true,
-            .vulkanOnly = false,
-            .clearColor = {0.09f, 0.09f, 0.13f, 1.0f}
+            .vulkan_only = false,
+            .clear_color = {0.09f, 0.09f, 0.13f, 1.0f}
         });
         state.grid3dPassId = state.renderGraph.addPass(aru::renderer::RenderPassDesc{
             .name       = "Grid3DPass",
             .kind       = aru::renderer::RenderPassKind::Scene3D,
             .enabled    = true,
-            .vulkanOnly = false,
-            .clearColor = {0.0f, 0.0f, 0.0f, 0.0f}
+            .vulkan_only = false,
+            .clear_color = {0.0f, 0.0f, 0.0f, 0.0f}
         });
         state.gizmo3dPassId = state.renderGraph.addPass(aru::renderer::RenderPassDesc{
             .name       = "Gizmo3DPass",
             .kind       = aru::renderer::RenderPassKind::Scene3D,
             .enabled    = true,
-            .vulkanOnly = false,
-            .clearColor = {0.0f, 0.0f, 0.0f, 0.0f}
+            .vulkan_only = false,
+            .clear_color = {0.0f, 0.0f, 0.0f, 0.0f}
         });
         state.sprite2dPassId = state.renderGraph.addPass(aru::renderer::RenderPassDesc{
             .name       = "Sprite2DPass",
             .kind       = aru::renderer::RenderPassKind::Scene2D,
             .enabled    = true,
-            .vulkanOnly = false,
-            .clearColor = {0.06f, 0.08f, 0.12f, 1.0f}
+            .vulkan_only = false,
+            .clear_color = {0.06f, 0.08f, 0.12f, 1.0f}
         });
         state.uiPassId = state.renderGraph.addPass(aru::renderer::RenderPassDesc{
             .name       = "UiComposite",
             .kind       = aru::renderer::RenderPassKind::UiOverlay,
             .enabled    = true,
-            .vulkanOnly = false,
-            .clearColor = {0.0f, 0.0f, 0.0f, 1.0f}
+            .vulkan_only = false,
+            .clear_color = {0.0f, 0.0f, 0.0f, 1.0f}
         });
         state.selectedPassIndex = 0u;
 
@@ -1329,8 +1329,8 @@ namespace aru::editor {
         for (uint32_t attempt = 0u; attempt < 64u; ++attempt) {
             bool overlaps = false;
             for (const aru::engine::BehaviorNode& existing : state.scene.behaviorGraph().nodes()) {
-                if (std::abs(existing.editorPosition.x - pos.x) < 175.0f &&
-                    std::abs(existing.editorPosition.y - pos.y) < 72.0f) {
+                if (std::abs(existing.editor_position.x - pos.x) < 175.0f &&
+                    std::abs(existing.editor_position.y - pos.y) < 72.0f) {
                     overlaps = true;
                     break;
                 }
@@ -1348,7 +1348,7 @@ namespace aru::editor {
         aru::engine::BehaviorNode node{};
         node.id             = allocateStableBehaviorNodeId(state);
         node.kind           = kind;
-        node.editorPosition = pos;
+        node.editor_position = pos;
         node.enabled        = true;
         if (kind == aru::engine::BehaviorNodeKind::OnKeyHeld) {
             node.key = aru::windowing::KeyCode::W;
@@ -1357,28 +1357,28 @@ namespace aru::editor {
             node.key = aru::windowing::KeyCode::Space;
         }
         else if (kind == aru::engine::BehaviorNodeKind::RotateEntity) {
-            node.vecParam = {0.0f, 1.0f, 0.0f};
-            node.scalarA  = 0.85f;
+            node.vec_param = {0.0f, 1.0f, 0.0f};
+            node.scalar_a  = 0.85f;
         }
         else if (kind == aru::engine::BehaviorNodeKind::MoveEntity) {
-            node.vecParam = {0.0f, 0.0f, -1.0f};
-            node.scalarA  = 1.5f;
+            node.vec_param = {0.0f, 0.0f, -1.0f};
+            node.scalar_a  = 1.5f;
         }
         else if (kind == aru::engine::BehaviorNodeKind::OrbitAround) {
-            node.vecParam = {0.0f, 1.05f, 0.0f};
-            node.scalarA  = 1.55f;
-            node.scalarB  = 0.90f;
+            node.vec_param = {0.0f, 1.05f, 0.0f};
+            node.scalar_a  = 1.55f;
+            node.scalar_b  = 0.90f;
         }
         else if (kind == aru::engine::BehaviorNodeKind::PulseScale) {
-            node.scalarA = 1.0f;
-            node.scalarB = 0.25f;
+            node.scalar_a = 1.0f;
+            node.scalar_b = 0.25f;
         }
         else if (kind == aru::engine::BehaviorNodeKind::SetColor) {
-            node.colorParam = {1.0f, 0.55f, 0.20f, 1.0f};
+            node.color_param = {1.0f, 0.55f, 0.20f, 1.0f};
         }
 
         if (!isTrigger && state.scene.isAlive(state.selectedEntity)) {
-            node.targetEntityUid = state.scene.entityUid(state.selectedEntity);
+            node.target_entity_uid = state.scene.entityUid(state.selectedEntity);
         }
 
         const auto recordIndex = static_cast<uint32_t>(state.behaviorNodeUndoRecords.size());
@@ -1404,7 +1404,7 @@ namespace aru::editor {
         BehaviorNodeSnapshotRecord snap{};
         snap.node = *existing;
         for (const aru::engine::BehaviorEdge& edge : graph.edges()) {
-            if (edge.fromNodeId == nodeId || edge.toNodeId == nodeId) {
+            if (edge.from_node_id == nodeId || edge.to_node_id == nodeId) {
                 snap.incidentEdges.push_back(edge);
             }
         }
@@ -1437,7 +1437,7 @@ namespace aru::editor {
         }
 
         const auto recordIndex = static_cast<uint32_t>(state.behaviorEdgeUndoRecords.size());
-        state.behaviorEdgeUndoRecords.push_back(BehaviorEdgeRecord{.edge = {.fromNodeId = fromNodeId, .toNodeId = toNodeId}});
+        state.behaviorEdgeUndoRecords.push_back(BehaviorEdgeRecord{.edge = {.from_node_id = fromNodeId, .to_node_id = toNodeId}});
         return state.commandHistory.execute(aru::ui::Command{
             .typeId  = cmdConnectBehaviorNodes,
             .label   = "ConnectBehaviorNodes",
@@ -1451,7 +1451,7 @@ namespace aru::editor {
         }
 
         const auto recordIndex = static_cast<uint32_t>(state.behaviorEdgeUndoRecords.size());
-        state.behaviorEdgeUndoRecords.push_back(BehaviorEdgeRecord{.edge = {.fromNodeId = fromNodeId, .toNodeId = toNodeId}});
+        state.behaviorEdgeUndoRecords.push_back(BehaviorEdgeRecord{.edge = {.from_node_id = fromNodeId, .to_node_id = toNodeId}});
         return state.commandHistory.execute(aru::ui::Command{
             .typeId  = cmdDisconnectBehaviorNodes,
             .label   = "DisconnectBehaviorNodes",
@@ -1580,12 +1580,12 @@ namespace aru::editor {
         snap.transform.position = {offsetX, offsetY, 0.0f};
         snap.hasMesh            = true;
         snap.mesh               = aru::engine::MeshRendererComponent{
-            .meshKind  = kind,
+            .mesh_kind  = kind,
             .color     = {0.86f, 0.90f, 0.98f, 1.0f},
-            .rimColor  = {0.40f, 0.72f, 1.0f, 0.45f},
-            .rimPower  = 3.0f,
+            .rim_color  = {0.40f, 0.72f, 1.0f, 0.45f},
+            .rim_power  = 3.0f,
             .visible   = true,
-            .spinSpeed = 0.0f
+            .spin_speed = 0.0f
         };
 
         const auto recordIndex = static_cast<uint32_t>(state.entityUndoRecords.size());
