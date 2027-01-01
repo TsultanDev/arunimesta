@@ -18,14 +18,14 @@ export namespace aru::base {
     };
 
     [[nodiscard]] std::string_view logLevelName(LogLevel level) noexcept;
-    void                           setLogLevel(LogLevel minLevel) noexcept;
+    void                           setLogLevel(LogLevel min_level) noexcept;
     [[nodiscard]] LogLevel         getLogLevel() noexcept;
     void                           logMessage(LogLevel level, std::string_view category, std::string_view message);
 
     template <typename... Args>
     void log(LogLevel level, std::string_view category, std::format_string<Args...> fmt, Args&&... args) {
-        const LogLevel minLevel = getLogLevel();
-        if (minLevel == LogLevel::Off || level == LogLevel::Off || static_cast<uint32_t>(level) < static_cast<uint32_t>(minLevel)) {
+        const auto min_level = getLogLevel();
+        if (min_level == LogLevel::Off || level == LogLevel::Off || static_cast<uint32_t>(level) < static_cast<uint32_t>(min_level)) {
             return;
         }
         logMessage(level, category, std::format(fmt, std::forward<Args>(args)...));

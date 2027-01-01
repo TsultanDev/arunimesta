@@ -12,9 +12,9 @@ import :base.Log;
 namespace aru::base {
     namespace {
 #if defined(ARU_DEBUG) && ARU_DEBUG
-        std::atomic<LogLevel> gMinLogLevel{LogLevel::Trace};
+        auto g_min_log_level = std::atomic<LogLevel>{LogLevel::Trace};
 #else
-        std::atomic<LogLevel> gMinLogLevel{LogLevel::Info};
+        auto g_min_log_level = std::atomic<LogLevel>{LogLevel::Info};
 #endif
     }
 
@@ -37,21 +37,21 @@ namespace aru::base {
         }
     }
 
-    void setLogLevel(LogLevel minLevel) noexcept {
-        gMinLogLevel.store(minLevel, std::memory_order_relaxed);
+    void setLogLevel(LogLevel min_level) noexcept {
+        g_min_log_level.store(min_level, std::memory_order_relaxed);
     }
 
     LogLevel getLogLevel() noexcept {
-        return gMinLogLevel.load(std::memory_order_relaxed);
+        return g_min_log_level.load(std::memory_order_relaxed);
     }
 
     void logMessage(LogLevel level, std::string_view category, std::string_view message) {
-        const LogLevel minLevel = getLogLevel();
-        if (minLevel == LogLevel::Off || level == LogLevel::Off || static_cast<uint32_t>(level) < static_cast<uint32_t>(minLevel)) {
+        const auto min_level = getLogLevel();
+        if (min_level == LogLevel::Off || level == LogLevel::Off || static_cast<uint32_t>(level) < static_cast<uint32_t>(min_level)) {
             return;
         }
 
-        FILE* stream = (level == LogLevel::Warn || level == LogLevel::Error) ? stderr : stdout;
+        auto* stream = (level == LogLevel::Warn || level == LogLevel::Error) ? stderr : stdout;
         std::println(stream, "[{}] [{}] {}", logLevelName(level), category, message);
     }
 }

@@ -171,7 +171,7 @@ namespace aru::render3d {
 
             for (uint32_t sector = 0u; sector <= safeSector; ++sector) {
                 const float u     = static_cast<float>(sector) / static_cast<float>(safeSector);
-                const float theta = u * aru::math::twoPi;
+                const float theta = u * aru::math::two_pi;
                 const float nx    = sinP * std::cos(theta);
                 const float ny    = cosP;
                 const float nz    = sinP * std::sin(theta);

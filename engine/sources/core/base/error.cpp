@@ -49,22 +49,22 @@ namespace aru::base {
         }
     }
 
-    Error Error::make(ErrorCode code, std::string message, std::optional<int64_t> nativeCode) {
+    Error Error::make(ErrorCode code, std::string message, std::optional<int64_t> native_code) {
         return Error{
-            .code       = code,
-            .message    = std::move(message),
-            .nativeCode = nativeCode
+            .code        = code,
+            .message     = std::move(message),
+            .native_code = native_code
         };
     }
 
     std::string Error::format() const {
-        if (nativeCode.has_value()) {
-            return std::format("[{}] {} (native={})", errorCodeName(code), message, *nativeCode);
+        if (native_code.has_value()) {
+            return std::format("[{}] {} (native={})", errorCodeName(code), message, *native_code);
         }
         return std::format("[{}] {}", errorCodeName(code), message);
     }
 
-    std::unexpected<Error> makeUnexpected(ErrorCode code, std::string message, std::optional<int64_t> nativeCode) {
-        return std::unexpected<Error>(Error::make(code, std::move(message), nativeCode));
+    std::unexpected<Error> makeUnexpected(ErrorCode code, std::string message, std::optional<int64_t> native_code) {
+        return std::unexpected<Error>(Error::make(code, std::move(message), native_code));
     }
 }

@@ -64,9 +64,9 @@ namespace {
         record.bytes  = std::move(loaded);
         record.status = aru::engine::AssetStatus::Ready;
         record.error  = aru::base::Error{
-            .code       = aru::base::ErrorCode::None,
-            .message    = {},
-            .nativeCode = std::nullopt
+            .code        = aru::base::ErrorCode::None,
+            .message     = {},
+            .native_code = std::nullopt
         };
     }
 

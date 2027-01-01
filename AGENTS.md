@@ -1,6 +1,6 @@
 # AGENTS.md — Panduan Orkestrasi Arunimesta Engine
 
-Dokumen ini adalah kontrak kerja resmi bagi setiap agent yang membantu mengembangkan **Arunimesta Engine** — sebuah **2D/3D Game Engine berbasis Vulkan 1.3/1.4 Modern** (prioritas *Graphics-first*) yang dibangun dengan **C++23 Named Modules (`.cppm`)**, CMake ≥ 3.28, dan Ninja.
+Dokumen ini adalah kontrak kerja resmi bagi setiap agent yang membantu mengembangkan **Arunimesta Engine** — sebuah **2D/3D Game Engine berbasis Vulkan 1.3/1.4 Modern** (prioritas *Graphics-first*) yang dibangun dengan **C++26 Named Modules (`.cppm`)**, GCC, CMake ≥ 3.28, dan Ninja.
 
 ---
 
@@ -24,19 +24,20 @@ Agent **WAJIB bertanya dan meminta persetujuan pemilik proyek terlebih dahulu** 
 5. **Build & Verifikasi:** Jalankan build, pengujian, dan pengecekan static/runtime yang relevan.
 6. **Laporan & Konfirmasi Langkah Berikutnya:** Laporkan hasil, bukti verifikasi, dan risiko/catatan tersisa, lalu minta persetujuan untuk melangkah ke tahap berikutnya.
 
-### Struktur 5 Divisi & Batas Tanggung Jawab
+### Struktur 6 Divisi & Batas Tanggung Jawab
 
 | Divisi | Pelaksana / Definisi | Fokus & Batas Izin |
 | :--- | :--- | :--- |
-| **Orkestra & Arsitektur** | Agent Utama | Koordinasi *human-in-the-loop*, arsitektur C++23/Vulkan, kontrak API, review akhir |
+| **Orkestra & Arsitektur** | Agent Utama | Koordinasi *human-in-the-loop*, arsitektur C++26/Vulkan, kontrak API, review akhir |
 | **Implementasi (`cpp-coder`)** | [.agents/agents/cpp-coder.md](.agents/agents/cpp-coder.md) | `engine/`, `apps/`, `CMakeLists.txt`, `CMakePresets.json` |
-| **QA & Verifikasi (`qa-tester`)** | [.agents/agents/qa-tester.md](.agents/agents/qa-tester.md) | `tests/`, build Debug/Release, `ctest`, audit *edge-case*/lifetime & Vulkan validation |
+| **Shader & Graphics (`shader-graphics`)** | [.agents/agents/shader-graphics.md](.agents/agents/shader-graphics.md) | `shaders/` (Slang → SPIR-V 1.6, `spirv-val`), kontrak layout CPU↔GPU & audit Vulkan 1.3/1.4 |
+| **QA & Verifikasi (`qa-tester`)** | [.agents/agents/qa-tester.md](.agents/agents/qa-tester.md) | `tests/`, build Debug/Release, `ctest`, audit *edge-case*/lifetime `Handle<T>` & Vulkan validation |
 | **Dokumentasi (`docs-writer`)** | [.agents/agents/docs-writer.md](.agents/agents/docs-writer.md) | `docs/` (termasuk `docs/api/*.md`, `docs/building.md`) & `README.md` |
 | **Riset (`research`)** | Subagent bawaan (*read-only*) | Survei codebase, spesifikasi Win32/Vulkan, investigasi toolchain |
 
 ---
 
-## 2. Konvensi C++23 Named Modules & Namespace
+## 2. Konvensi C++26 Named Modules & Namespace
 
 Seluruh kode inti engine dikelompokkan dalam primary module `aru.core` dengan pemisahan berbasis C++23 module partitions.
 
@@ -60,9 +61,9 @@ Seluruh kode inti engine dikelompokkan dalam primary module `aru.core` dengan pe
 - Layer lebih rendah **dilarang** meng-import layer lebih tinggi:
   `base` ← `math`, `windowing` ← `graphics` ← `renderer` ← `engine` ← `apps/sandbox`.
 - Untuk relasi **Factory → Product** di dalam primary module `aru.core`:
-  - Seluruh partisi berbagi *module ownership* yang sama sehingga *forward declaration* dan `friend` lintas partisi sah menurut C++23.
+  - Seluruh partisi berbagi *module ownership* yang sama sehingga *forward declaration* dan `friend` lintas partisi sah menurut C++26.
   - File interface **Product** (`.cppm`) men-forward-declare Factory dan mendeklarasikan `friend class Factory;` tanpa meng-import partisi Factory.
-  - File interface **Factory** (`.cppm`) meng-import partisi Product, menyimpan kepemilikan stabilnya, dan mengembalikan `std::expected<handle::Product, Error>`.
+  - File interface **Factory** (`.cppm`) meng-import partisi Product dan mengembalikan `std::expected<Handle<Product>, Error>` (`Handle<T> = std::unique_ptr<T>`).
   - File implementasi (`.cpp`) memakai `module aru.core;` dan bebas meng-import partisi yang dibutuhkan tanpa menciptakan siklus antarmuka.
 
 ### Global Module Fragment & Kebocoran Header
@@ -75,25 +76,30 @@ Seluruh kode inti engine dikelompokkan dalam primary module `aru.core` dengan pe
 ## 3. Model Kepemilikan (Hybrid Ownership) & Error Handling
 
 ### 3 Kategori Tipe Engine
-1. **Hierarki Inti** (`Context`, `Window`, `Instance`, `Surface`, `Adapter`, `Device`, `Queue`, `Swapchain`):
-   - **Data Class (`T`)**: bersifat *pinned* (copy & move `= delete`), konstruktor `private`, destruktor `public noexcept`, hanya menyimpan state/data.
-   - Kepemilikan *data class* dipegang Parent melalui alias `std::unique_ptr<T>` (`template <typename T> using Owner = std::unique_ptr<T>;` di `aru.core:base.Owner` — alias `std::unique_ptr` dipakai khusus untuk *data class* saja).
-   - **Behavioral Handle (`namespace handle { class T { ... }; }`)**: dibuat **setelah** *data class* terkonstruksi dan ter-pin di memori; memegang referensi non-owning `T&`. **Seluruh fungsi publik diletakkan pada `handle::T`**, bukan pada *data class* `T`.
+1. **Hierarki Inti** (`Context`, `Window`, `DynLib`, `Loader`, `Instance`, `Surface`, `Device`, `Swapchain`, `CommandPool`, `CommandBuffer`, `BinarySemaphore`, `TimelineSemaphore`):
+   - Satu **`class T`** tunggal yang bersifat *pinned* (copy & move `= delete("...")`, konstruktor `private`, destruktor `public noexcept`). **Seluruh fungsi publik diletakkan langsung pada `class T`** (tanpa `namespace handle` terpisah).
+   - Kepemilikan dipegang langsung oleh **caller melalui RAII** lewat alias `template <typename T> using Handle = std::unique_ptr<T>;` di `aru.core:base.Handle`; factory `createT(...)` mengembalikan `std::expected<Handle<T>, Error>` (`aru::base::Result<aru::base::Handle<T>>`).
+   - Objek non-creatable yang dimiliki parent (seperti `Queue` dan `Adapter`) tetap dikembalikan sebagai referensi non-owning (`T&` / `const T&`).
 2. **Resource GPU Dinamis** (`Buffer`, `Image`, `ImageView`, `Sampler`, `Shader`, `Pipeline`, `DescriptorSet`):
    - Disimpan di dalam `ResourcePool<Data, Tag>` berbasis slot stabil dan diakses lewat **Generational Handle** (`index` + `generation`) untuk mencegah *use-after-free* dan menjaga *cache locality*.
 3. **Tipe Ringan / Value Types** (`Vec`, `Mat`, `Quat`, `*Desc`, `enum class : uint32_t` + `*FlagBits`):
-   - Struct/enum value biasa tanpa heap allocation maupun `handle::`.
+   - Struct/enum value biasa tanpa heap allocation maupun `Handle<T>`.
 
 ### Error Handling & Performa (Zero Exceptions, Zero Virtualism)
 - Gunakan `std::expected<T, Error>` (`aru::base::Result<T>`) dan `std::unexpected(...)` (`aru::base::makeUnexpected(...)`) untuk seluruh kegagalan yang dapat dipulihkan.
-- **No Exceptions:** Dilarang memakai `throw`, `try`, maupun `catch`. Ditegakkan lewat flag compiler `-fno-exceptions` (GCC/Clang) dan `/EHs-c-` + `_HAS_EXCEPTIONS=0` (MSVC).
-- **No Virtualism:** Dilarang memakai `virtual`, vtable, inheritance polimorfik, `dynamic_cast`, RTTI (`-fno-rtti` / `/GR-`), maupun type-erasure mahal seperti `std::function`. Abstraksi lintas platform menggunakan **compile/link-time polymorphism** (1 interface `.cppm` konkret + implementasi `.cpp` yang dipilih CMake per OS).
+- **No Exceptions:** Dilarang memakai `throw`, `try`, maupun `catch`. Ditegakkan lewat flag compiler `-fno-exceptions`.
+- **No Virtualism:** Dilarang memakai `virtual`, vtable, inheritance polimorfik, `dynamic_cast`, RTTI (`-fno-rtti`), maupun type-erasure mahal seperti `std::function`. Abstraksi lintas platform menggunakan **compile/link-time polymorphism** (1 interface `.cppm` konkret + implementasi `.cpp` yang dipilih CMake per OS).
 - Tandai fungsi yang mengembalikan error/resource penting dengan `[[nodiscard]]`, dan pastikan destruktor `noexcept`.
 
 ---
 
 ## 4. Standar Kualitas, Formatting & Kebijakan Dependensi
 
+- **Konvensi Penamaan & Inisialisasi Engine:**
+  - `PascalCase` untuk `class`, `struct`, `enum`, `union`, alias tipe, dan partisi modul.
+  - `camelCase` untuk fungsi dan method.
+  - `snake_case` untuk seluruh variabel (lokal, parameter, member privat, maupun field struct publik seperti `*Desc`).
+  - Inisialisasi variabel lokal menggunakan pola AAA: `auto x = T{};` / `const auto x = T{...};` (contoh: `auto angka = uint32_t{};`).
 - **Acuan resmi penulisan kode:**
   - [docs/coding-style.md](docs/coding-style.md)
   - [.clang-format](.clang-format) (4 spasi, `UseTab: Never`, `AccessModifierOffset: 0`, attached braces, `NamespaceIndentation: All`, `PointerAlignment: Left`, consecutive alignment)
@@ -113,7 +119,8 @@ Seluruh kode inti engine dikelompokkan dalam primary module `aru.core` dengan pe
 
 ## 5. Toolchain Lingkungan & Target
 
-- Mendukung **GCC**, **Clang**, dan **MSVC** melalui CMake Presets.
+- Saat ini menargetkan **GCC (C++26) saja** melalui CMake Presets (`gcc-x64-debug` / `gcc-x64-release`).
+- Build tooling opsional (`aru.ui` dan `aru.editor` / `apps/editor`) dinonaktifkan secara default (`ARU_BUILD_UI=OFF`, `ARU_BUILD_EDITOR=OFF`) selama fokus pengembangan berada pada engine runtime.
 - Lingkungan lokal terdeteksi saat inisialisasi: `g++ 16.2.0` (MSYS2 UCRT64), `cmake 4.5.2`, `ninja 1.13.2`, `Vulkan SDK 1.4.363.1`.
 - Saat menjalankan validasi `g++ -fmodules` manual di luar folder build CMake, jalankan dari direktori sementara (`$env:TEMP`) agar folder `gcm.cache` tidak mengotori repositori.
 

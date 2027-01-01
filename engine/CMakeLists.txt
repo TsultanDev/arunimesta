@@ -34,6 +34,7 @@ target_sources(aru_core
         FILES
             "modules/core/lib.cppm"
             "modules/core/base/types.cppm"
+            "modules/core/base/handle.cppm"
             "modules/core/base/owner.cppm"
             "modules/core/base/error.cppm"
             "modules/core/base/flags.cppm"
@@ -83,11 +84,7 @@ target_sources(aru_core
         "sources/core/graphics/vulkan/instance_vulkan.cpp"
 )
 
-if(MSVC OR CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
-    set_source_files_properties("sources/core/graphics/vulkan/vma_impl.cpp" PROPERTIES COMPILE_OPTIONS "/w")
-else()
-    set_source_files_properties("sources/core/graphics/vulkan/vma_impl.cpp" PROPERTIES COMPILE_OPTIONS "-w")
-endif()
+set_source_files_properties("sources/core/graphics/vulkan/vma_impl.cpp" PROPERTIES COMPILE_OPTIONS "-w")
 
 if(WIN32)
     target_sources(aru_core
@@ -131,11 +128,7 @@ target_sources(aru_renderer
         "sources/renderer/render3d/renderer3d.cpp"
 )
 
-if(MSVC OR CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
-    set_source_files_properties("sources/renderer/stb_image_impl.cpp" PROPERTIES COMPILE_OPTIONS "/w")
-else()
-    set_source_files_properties("sources/renderer/stb_image_impl.cpp" PROPERTIES COMPILE_OPTIONS "-w")
-endif()
+set_source_files_properties("sources/renderer/stb_image_impl.cpp" PROPERTIES COMPILE_OPTIONS "-w")
 
 add_library(aru_engine STATIC)
 target_link_libraries(aru_engine PUBLIC aru_core aru_renderer)
@@ -170,46 +163,50 @@ target_sources(aru
             "modules/aru.cppm"
 )
 
-add_library(aru_ui STATIC)
-target_link_libraries(aru_ui PUBLIC aru_core)
+if(ARU_BUILD_UI)
+    add_library(aru_ui STATIC)
+    target_link_libraries(aru_ui PUBLIC aru_core)
 
-target_sources(aru_ui
-    PUBLIC
-        FILE_SET CXX_MODULES
-        BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/modules"
-        FILES
-            "modules/ui/lib.cppm"
-            "modules/ui/types.cppm"
-            "modules/ui/theme.cppm"
-            "modules/ui/layout.cppm"
-            "modules/ui/command.cppm"
-            "modules/ui/context.cppm"
-            "modules/ui/widgets.cppm"
-    PRIVATE
-        "sources/ui/layout.cpp"
-        "sources/ui/command.cpp"
-        "sources/ui/context.cpp"
-        "sources/ui/widgets.cpp"
-)
+    target_sources(aru_ui
+        PUBLIC
+            FILE_SET CXX_MODULES
+            BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/modules"
+            FILES
+                "modules/ui/lib.cppm"
+                "modules/ui/types.cppm"
+                "modules/ui/theme.cppm"
+                "modules/ui/layout.cppm"
+                "modules/ui/command.cppm"
+                "modules/ui/context.cppm"
+                "modules/ui/widgets.cppm"
+        PRIVATE
+            "sources/ui/layout.cpp"
+            "sources/ui/command.cpp"
+            "sources/ui/context.cpp"
+            "sources/ui/widgets.cpp"
+    )
+endif()
 
-add_library(aru_editor_lib STATIC)
-target_link_libraries(aru_editor_lib PUBLIC aru_core aru_renderer aru_engine aru_ui)
+if(ARU_BUILD_EDITOR)
+    add_library(aru_editor_lib STATIC)
+    target_link_libraries(aru_editor_lib PUBLIC aru_core aru_renderer aru_engine aru_ui)
 
-target_sources(aru_editor_lib
-    PUBLIC
-        FILE_SET CXX_MODULES
-        BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/modules"
-        FILES
-            "modules/editor/lib.cppm"
-            "modules/editor/types.cppm"
-            "modules/editor/sprite_micro_editor.cppm"
-            "modules/editor/viewport_interaction.cppm"
-            "modules/editor/workspace.cppm"
-            "modules/editor/panels.cppm"
-    PRIVATE
-        "sources/editor/sprite_micro_editor.cpp"
-        "sources/editor/viewport_interaction.cpp"
-        "sources/editor/workspace.cpp"
-        "sources/editor/workspace_commands.cpp"
-        "sources/editor/panels.cpp"
-)
+    target_sources(aru_editor_lib
+        PUBLIC
+            FILE_SET CXX_MODULES
+            BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/modules"
+            FILES
+                "modules/editor/lib.cppm"
+                "modules/editor/types.cppm"
+                "modules/editor/sprite_micro_editor.cppm"
+                "modules/editor/viewport_interaction.cppm"
+                "modules/editor/workspace.cppm"
+                "modules/editor/panels.cppm"
+        PRIVATE
+            "sources/editor/sprite_micro_editor.cpp"
+            "sources/editor/viewport_interaction.cpp"
+            "sources/editor/workspace.cpp"
+            "sources/editor/workspace_commands.cpp"
+            "sources/editor/panels.cpp"
+    )
+endif()

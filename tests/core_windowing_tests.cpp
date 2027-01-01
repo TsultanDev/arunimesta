@@ -197,7 +197,7 @@ ARU_TEST("windowing.DynLib load, symbol resolution, and error handling") {
     ARU_EXPECT(!missingLib.has_value());
     if (!missingLib.has_value()) {
         ARU_EXPECT_EQ(missingLib.error().code, ErrorCode::LibraryLoadFailed);
-        ARU_EXPECT(missingLib.error().nativeCode.has_value());
+        ARU_EXPECT(missingLib.error().native_code.has_value());
     }
 
     auto libResult = loadDynLib("kernel32.dll");
@@ -231,7 +231,7 @@ ARU_TEST("windowing.DynLib load, symbol resolution, and error handling") {
     ARU_EXPECT(!missingSym.has_value());
     if (!missingSym.has_value()) {
         ARU_EXPECT_EQ(missingSym.error().code, ErrorCode::NotFound);
-        ARU_EXPECT(missingSym.error().nativeCode.has_value());
+        ARU_EXPECT(missingSym.error().native_code.has_value());
     }
 #endif
 }

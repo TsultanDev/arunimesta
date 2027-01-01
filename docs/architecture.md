@@ -1,16 +1,16 @@
 # Arsitektur Besar — Arunimesta Engine
 
-**Arunimesta** adalah game engine **2D/3D ringan/*stylized* modular berbasis Vulkan 1.3/1.4 Modern** yang dibangun dari nol menggunakan **C++23 Named Modules (`.cppm`)**, CMake ≥ 3.28, dan Ninja. Fondasi RHI Vulkan dibangun *graphics-first* terlebih dahulu, lalu diperluas dengan lapisan tooling modular (`aru.ui` & `aru.editor`) yang terpisah tegas dari runtime game.
+**Arunimesta** adalah game engine **2D/3D ringan/*stylized* modular berbasis Vulkan 1.3/1.4 Modern** yang dibangun dari nol menggunakan **C++26 Named Modules (`.cppm`)**, GCC, CMake ≥ 3.28, dan Ninja. Fondasi RHI Vulkan dibangun *graphics-first* terlebih dahulu, lalu diperluas dengan lapisan tooling modular (`aru.ui` & `aru.editor`) yang terpisah tegas dari runtime game.
 
 ---
 
 ## 1. Visi & Prinsip Desain
 
-1. **Hybrid Modular & *Progressive Disclosure* ("Low Floor, No Ceiling"):** Engine dibangun sebagai library C++23 terlebih dahulu dengan GUI Editor (`apps/editor`) opsional di atasnya. Fitur diekspos bertingkat melalui mode **Creator** (ramah pemula / *zero-syntax*), **Builder** (komponen kustom, modul C++23, shader), dan **Systems** (akses penuh ke *Render Graph*, *pipeline*, dan *memory budget*). Lihat [vision.md](vision.md).
-2. **C++23 Named Modules Sejak Hari Pertama:** Mengeliminasi ketergantungan header klasik antar-modul internal, memperketat batas antarmuka publik, dan menjaga arah dependensi tetap asiklik.
+1. **Hybrid Modular & *Progressive Disclosure* ("Low Floor, No Ceiling"):** Engine dibangun sebagai library C++26 terlebih dahulu dengan GUI Editor (`apps/editor`) opsional di atasnya. Fitur diekspos bertingkat melalui mode **Creator** (ramah pemula / *zero-syntax*), **Builder** (komponen kustom, modul C++26, shader), dan **Systems** (akses penuh ke *Render Graph*, *pipeline*, dan *memory budget*). Lihat [vision.md](vision.md).
+2. **C++26 Named Modules Sejak Hari Pertama:** Mengeliminasi ketergantungan header klasik antar-modul internal, memperketat batas antarmuka publik, dan menjaga arah dependensi tetap asiklik.
 3. **Platform-Agnostic Public API & *Step-based Main Loop*:** Seluruh API publik engine tidak membocorkan tipe OS atau Vulkan. Backend Win32 Unicode (`...W`) diimplementasikan terlebih dahulu, dengan batas modul siap Linux (Wayland/X11) serta kontrak siklus *step-based* (`init`, `tick(dt)`, `render`, `shutdown`) dan I/O siap sinkron/asinkron agar kompatibel dengan loop native maupun *requestAnimationFrame* Browser/WASM.
 4. ***Target-First Graphics* (Anti Rata-Bawah):** Memanfaatkan penuh Vulkan 1.3/1.4 Modern (*Dynamic Rendering*, *Synchronization2*, *Timeline Semaphores*, *BDA*, *Descriptor Indexing*) pada profil Desktop tanpa dikebiri, sambil menyediakan jalur profil Web (WASM + WebGPU) terpisah lewat CMake *compile/link-time* dan shader **Slang (`slangc`)** multi-target.
-5. **Hybrid Ownership, Zero Exceptions & Zero Virtualism:** Kepemilikan memori bersifat eksplisit dan deterministik (`Owner<T>` + `handle::T` untuk hierarki inti, `ResourcePool` + `GenerationalHandle` untuk resource GPU dinamis, value types untuk math/desc/flags). Penanganan error memakai `std::expected<T, Error>` tanpa C++ exceptions, serta seluruh desain menghindari `virtual`, vtable, RTTI, dan `std::function`.
+5. **Hybrid Ownership, Zero Exceptions & Zero Virtualism:** Kepemilikan memori bersifat eksplisit dan deterministik (single pinned `class T` + `Handle<T>` (`std::unique_ptr<T>`) caller-owned RAII untuk hierarki inti, `ResourcePool` + `GenerationalHandle` untuk resource GPU dinamis, value types untuk math/desc/flags). Penanganan error memakai `std::expected<T, Error>` tanpa C++ exceptions, serta seluruh desain menghindari `virtual`, vtable, RTTI, dan `std::function`.
 6. **Pemisahan Tegas Tooling dari Runtime:** Primary module opsional `aru.ui` (`namespace aru::ui`) dan `aru.editor` (`namespace aru::editor`) berada di luar facade `aru`, sehingga build rilis game membawa **0 byte** kode Editor maupun widget tooling. Lihat [ui-editor-architecture.md](ui-editor-architecture.md).
 7. **Minimal & Terkendali:** Vulkan dimuat secara dinamis (`vulkan-1.dll`), sementara library pihak ketiga hanya ditambahkan jika memberikan nilai nyata dan telah disetujui pemilik proyek.
 
@@ -78,7 +78,7 @@ flowchart TB
 
 ---
 
-## 3. Sistem C++23 Named Modules & Konvensi Namespace
+## 3. Sistem C++26 Named Modules & Konvensi Namespace
 
 ### Pemetaan Primary Module, Partisi, dan Namespace
 
@@ -86,7 +86,7 @@ Kata **`core`** hanya dipakai untuk **folder** (`engine/modules/core/`, `engine/
 
 | Primary Module | Contoh Partisi (`.cppm`) | Namespace C++ | Keterangan |
 | :--- | :--- | :--- | :--- |
-| `aru.core` | `aru.core:base.Owner` | `aru::base` | Tipe dasar, `Owner<T>`, `Error`, `Log`, `Flags`, `ResourcePool`, `GenerationalHandle` |
+| `aru.core` | `aru.core:base.Handle` | `aru::base` | Tipe dasar, `Handle<T>`, `Error`, `Log`, `Flags`, `ResourcePool`, `GenerationalHandle` |
 | `aru.core` | `aru.core:math.Mat4` | `aru::math` | Vektor, matriks, quaternion, transformasi, proyeksi Vulkan |
 | `aru.core` | `aru.core:windowing.Window` | `aru::windowing` | Abstraksi platform, window, event loop, input, `DynLib` |
 | `aru.core` | `aru.core:graphics.Instance` | `aru::graphics` | Dynamic loader & RHI Vulkan 1.3/1.4 |
@@ -100,13 +100,13 @@ Kata **`core`** hanya dipakai untuk **folder** (`engine/modules/core/`, `engine/
 
 ### Alur Factory → Product Tanpa Siklus Impor
 
-Dalam C++23, seluruh partisi dari primary module `aru.core` berbagi *module ownership* yang sama. Karena itu, *forward declaration* dan `friend` antar-partisi **sah**, sehingga arah impor antarmuka selalu satu arah dari **Factory ke Product**:
+Dalam C++26, seluruh partisi dari primary module `aru.core` berbagi *module ownership* yang sama. Karena itu, *forward declaration* dan `friend` antar-partisi **sah**, sehingga arah impor antarmuka selalu satu arah dari **Factory ke Product**:
 
 ```mermaid
 flowchart LR
     subgraph InterfaceUnits["Module Interface Units (.cppm)"]
-        Product["aru.core:graphics.Device\n- forward decl: class Instance;\n- class Device (data, private ctor)\n- friend class Instance;\n- friend class handle::Device;\n- using DeviceOwner = Owner;\n- namespace handle { class Device; }"]
-        Factory["aru.core:graphics.Instance\n- import :graphics.Device;\n- menyimpan vector/DeviceOwner\n- handle::Instance::createDevice()\n  -> std::expected of handle::Device, Error"]
+        Product["aru.core:graphics.Device\n- forward decl: class Instance;\n- class Device (pinned, private ctor)\n- friend class Instance;\n- using DeviceHandle = Handle<Device>;"]
+        Factory["aru.core:graphics.Instance\n- import :graphics.Device;\n- createDevice()\n  -> std::expected of DeviceHandle, Error"]
     end
 
     subgraph ImplUnits["Module Implementation Units (.cpp)"]
@@ -120,8 +120,8 @@ flowchart LR
 
 Manfaat desain ini:
 - Grafik impor file `.cppm` menjadi DAG murni (tidak pernah ada *circular import*).
-- State internal `Device` tetap terenkapsulasi penuh dari pengguna luar — hanya `Instance` (Factory) dan `handle::Device` (Behavioral Handle) yang dapat mengaksesnya.
-- File `.cpp` implementasi memakai `module aru.core;` (bukan *partition implementation unit* khusus bila perlu meng-import banyak partisi sekaligus) untuk menjaga kompilasi tetap sederhana lintas GCC, Clang, dan MSVC.
+- State internal `Device` tetap terenkapsulasi penuh dari pengguna luar — hanya `Instance` (Factory) yang dapat mengkonstruksinya.
+- File `.cpp` implementasi memakai `module aru.core;` (bukan *partition implementation unit* khusus bila perlu meng-import banyak partisi sekaligus) untuk menjaga kompilasi tetap sederhana.
 
 ---
 
@@ -129,25 +129,27 @@ Manfaat desain ini:
 
 Arunimesta memisahkan **tiga kategori tipe** agar kepemilikan memori, stabilitas alamat, dan performa GPU seimbang.
 
-### 4.1 Hierarki Inti — Data Class (`Owner<T>`) + Behavioral Handle (`handle::T`)
+### 4.1 Hierarki Inti — Pinned `class T` + Caller-Owned `Handle<T>` (`std::unique_ptr<T>`)
 
 Digunakan untuk objek hierarki inti berjumlah sedikit namun berumur panjang dan memiliki alamat memori sensitif:
 - `aru::windowing`: `Context`, `Window`, `DynLib`
-- `aru::graphics`: `Instance`, `Surface`, `Adapter`, `Device`, `Queue`, `Swapchain`, `CommandPool`, `CommandBuffer`
+- `aru::graphics`: `Loader`, `Instance`, `Surface`, `Device`, `Swapchain`, `CommandPool`, `CommandBuffer`, `BinarySemaphore`, `TimelineSemaphore`
+- `aru::render2d` / `aru::render3d`: `SpriteBatch`, `Renderer3D`
 
 Aturan:
-- **Data Class (`T`)**:
-  - Menyimpan data/state saja, tanpa method publik selain destruktor dan operator copy/move yang dihapus (`= delete`).
+- **Satu `class T` Tunggal (Pinned):**
+  - Menyimpan data/state dan menyediakan **seluruh method publik** secara langsung (tanpa `namespace handle` terpisah).
   - Konstruktor `private` (hanya bisa dipanggil Factory via `friend`).
-  - Bersifat *pinned* — tidak dapat di-copy maupun di-move sehingga referensi `T&` pada `handle::T` tidak pernah menjadi *dangling* akibat relokasi memori.
-  - Dimiliki oleh Parent lewat alias `std::unique_ptr<T>` (contoh: `template <typename T> using Owner = std::unique_ptr<T>;` di `aru.core:base.Owner` — alias `std::unique_ptr` dipakai khusus untuk *data class*).
-- **Behavioral Handle (`namespace handle { class T { ... }; }`)**:
-  - Dibuat **setelah** *data class* `T` selesai dikonstruksi dan ter-pin di memori.
-  - Memegang referensi non-owning `T&`.
-  - **Seluruh fungsi publik** diletakkan pada `handle::T`.
-  - Aman dikembalikan di dalam `std::expected<handle::T, Error>` karena ukuran kecil (sebuah referensi/pointer) dan bersifat *trivially copyable* / *movable* secara konseptual (menggunakan referensi atau wrapper non-owning).
+  - Destruktor `public noexcept`.
+  - Bersifat *pinned* — copy dan move dihapus dengan alasan C++26 (`= delete("...")`).
+- **Caller-Owned `Handle<T>` (`std::unique_ptr<T>`):**
+  - Alias di `aru.core:base.Handle`: `template <typename T> using Handle = std::unique_ptr<T>;`.
+  - Factory `createT(...)` mengembalikan `aru::base::Result<aru::base::Handle<T>>` (`std::expected<Handle<T>, Error>`).
+  - Pemanggil memegang ownership penuh melalui RAII, sehingga destruksi otomatis berjalan dalam urutan deklarasi terbalik.
+- **Objek Non-Creatable Milik Parent (`Queue`, `Adapter`):**
+  - Tidak dibuat dengan `create*`; tetap dikembalikan sebagai referensi non-owning (`T&` / `const T&`).
 
-#### Contoh Pola C++23 (`Instance` & `Device`)
+#### Contoh Pola C++26 (`Instance` & `Device`)
 
 ```cpp
 // engine/modules/core/graphics/device.cppm
@@ -157,46 +159,32 @@ module;
 
 export module aru.core:graphics.Device;
 
-import :base.Owner;
+import :base.Handle;
 
 export namespace aru::graphics {
-    namespace handle {
-        class Device;
-    }
-
     class Instance;
 
     class Device {
-        void*    nativeHandle{};  // handle backend disimpan opaque agar header eksternal tidak bocor
-        uint32_t queueFamily{};
+        void*    native_handle{};  // handle backend disimpan opaque agar header eksternal tidak bocor
+        uint32_t queue_family{};
 
-        Device(void* rawDevice, uint32_t familyIndex) noexcept;
+        Device(void* raw_device, uint32_t family_index) noexcept;
 
-        friend class handle::Device;
         friend class Instance;
 
         public:
         ~Device() noexcept;
 
-        Device(const Device&)            = delete;
-        Device& operator=(const Device&) = delete;
+        Device(const Device&)            = delete("Pinned engine object; manage via Handle<T>");
+        Device& operator=(const Device&) = delete("Pinned engine object; manage via Handle<T>");
 
-        Device(Device&&) noexcept            = delete;
-        Device& operator=(Device&&) noexcept = delete;
+        Device(Device&&) noexcept            = delete("Pinned engine object; manage via Handle<T>");
+        Device& operator=(Device&&) noexcept = delete("Pinned engine object; manage via Handle<T>");
+
+        void waitIdle() const noexcept;
     };
 
-    using DeviceOwner = aru::base::Owner<Device>;
-
-    namespace handle {
-        class Device {
-            aru::graphics::Device& baseDevice;
-
-            public:
-            explicit Device(aru::graphics::Device& target) noexcept;
-
-            void waitIdle() const noexcept;
-        };
-    }
+    using DeviceHandle = aru::base::Handle<Device>;
 }
 ```
 
@@ -205,57 +193,40 @@ export namespace aru::graphics {
 module;
 #include <cstdint>
 #include <expected>
-#include <vector>
 
 export module aru.core:graphics.Instance;
 
 import :base.Error;
-import :base.Owner;
+import :base.Handle;
 import :graphics.Device;
 
 export namespace aru::graphics {
-    namespace handle {
-        class Instance;
-    }
-
     struct DeviceCreateDesc {
-        uint32_t adapterIndex{};
+        uint32_t adapter_index{};
     };
 
     class Instance {
-        void*                    nativeHandle{};
-        std::vector<DeviceOwner> devices;
+        void* native_handle{};
 
-        explicit Instance(void* rawInstance) noexcept;
-
-        friend class handle::Instance;
+        explicit Instance(void* raw_instance) noexcept;
 
         public:
         ~Instance() noexcept;
 
-        Instance(const Instance&)            = delete;
-        Instance& operator=(const Instance&) = delete;
+        Instance(const Instance&)            = delete("Pinned engine object; manage via Handle<T>");
+        Instance& operator=(const Instance&) = delete("Pinned engine object; manage via Handle<T>");
 
-        Instance(Instance&&) noexcept            = delete;
-        Instance& operator=(Instance&&) noexcept = delete;
+        Instance(Instance&&) noexcept            = delete("Pinned engine object; manage via Handle<T>");
+        Instance& operator=(Instance&&) noexcept = delete("Pinned engine object; manage via Handle<T>");
+
+        [[nodiscard]] aru::base::Result<DeviceHandle> createDevice(const DeviceCreateDesc& desc);
     };
 
-    using InstanceOwner = aru::base::Owner<Instance>;
-
-    namespace handle {
-        class Instance {
-            aru::graphics::Instance& baseInstance;
-
-            public:
-            explicit Instance(aru::graphics::Instance& target) noexcept;
-
-            [[nodiscard]] std::expected<Device, aru::base::Error> createDevice(const DeviceCreateDesc& desc);
-        };
-    }
+    using InstanceHandle = aru::base::Handle<Instance>;
 }
 ```
 
-> **Catatan tentang `handle::T` & Assignment:** Sejak Phase 2, seluruh `handle::T` (`handle::DynLib`, `handle::Window`, `handle::Context`) memegang referensi non-owning `T&`. Copy constructor dan move constructor aktif (`= default`), sementara copy/move assignment ter-delete secara implisit. Simpan ID ringan (mis. `uint32_t windowId`) bila membutuhkan referensi yang dapat di-assign ulang di dalam kontainer, sambil menjaga *data class* tetap *pinned* dan seluruh method publik berada di `handle::T`.
+> **Catatan Urutan Hidup (Lifetime):** Karena kepemilikan `Handle<T>` dipegang oleh pemanggil (caller-owned RAII), pastikan anak (mis. `DeviceHandle`, `SwapchainHandle`, `SurfaceHandle`) dideklarasikan **setelah** induk (`InstanceHandle`, `WindowHandle`, `ContextHandle`) agar hancur lebih dulu secara deterministik.
 
 ### 4.2 Resource GPU Dinamis — `ResourcePool<Data>` + `GenerationalHandle`
 
@@ -285,8 +256,8 @@ Parent bertanggung jawab menghancurkan seluruh anak dalam **urutan terbalik** se
 
 Untuk menjaga prediktabilitas performa, ukuran biner, dan alur kontrol yang eksplisit di seluruh layer engine:
 
-- **Zero Exceptions:** Penggunaan `throw`, `try`, dan `catch` dilarang. Aturan ini ditegakkan langsung oleh compiler melalui flag `-fno-exceptions` (GCC/Clang) serta `/EHs-c-` dan definisi `_HAS_EXCEPTIONS=0` (MSVC). Seluruh kegagalan yang dapat dipulihkan wajib dikembalikan melalui `aru::base::Result<T>` (`std::expected<T, Error>`) dan `aru::base::makeUnexpected(...)`.
-- **Zero Virtualism & Tanpa RTTI:** Penggunaan `virtual`, vtable, inheritance polimorfik, `dynamic_cast`, maupun type-erasure ber-overhead seperti `std::function` dilarang. RTTI dinonaktifkan lewat `-fno-rtti` (GCC/Clang) dan `/GR-` (MSVC).
+- **Zero Exceptions:** Penggunaan `throw`, `try`, dan `catch` dilarang. Aturan ini ditegakkan langsung oleh compiler melalui flag `-fno-exceptions` (GCC). Seluruh kegagalan yang dapat dipulihkan wajib dikembalikan melalui `aru::base::Result<T>` (`std::expected<T, Error>`) dan `aru::base::makeUnexpected(...)`.
+- **Zero Virtualism & Tanpa RTTI:** Penggunaan `virtual`, vtable, inheritance polimorfik, `dynamic_cast`, maupun type-erasure ber-overhead seperti `std::function` dilarang. RTTI dinonaktifkan lewat `-fno-rtti` (GCC).
 - **Compile/Link-Time Polymorphism:** Abstraksi lintas platform menggunakan **satu interface `.cppm` konkret** yang seragam di semua OS, dipasangkan dengan unit implementasi `.cpp` spesifik platform yang dipilih langsung oleh CMake pada waktu build (mis. `if(WIN32)` memilih `engine/sources/core/windowing/win32/*.cpp`).
 
 ---

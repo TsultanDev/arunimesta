@@ -47,14 +47,14 @@ export namespace aru::math {
             if (empty() || other.empty()) {
                 return {};
             }
-            const float x0 = (x > other.x) ? x : other.x;
-            const float y0 = (y > other.y) ? y : other.y;
-            const float r0 = right();
-            const float r1 = other.right();
-            const float b0 = bottom();
-            const float b1 = other.bottom();
-            const float x1 = (r0 < r1) ? r0 : r1;
-            const float y1 = (b0 < b1) ? b0 : b1;
+            const auto x0 = (x > other.x) ? x : other.x;
+            const auto y0 = (y > other.y) ? y : other.y;
+            const auto r0 = right();
+            const auto r1 = other.right();
+            const auto b0 = bottom();
+            const auto b1 = other.bottom();
+            const auto x1 = (r0 < r1) ? r0 : r1;
+            const auto y1 = (b0 < b1) ? b0 : b1;
             if (x1 <= x0 || y1 <= y0) {
                 return {};
             }
@@ -62,13 +62,13 @@ export namespace aru::math {
         }
 
         [[nodiscard]] constexpr Rect inset(const EdgeInsets& padding) const noexcept {
-            const float newWidth  = width - padding.horizontalTotal();
-            const float newHeight = height - padding.verticalTotal();
+            const auto new_width  = width - padding.horizontalTotal();
+            const auto new_height = height - padding.verticalTotal();
             return {
                 x + padding.left,
                 y + padding.top,
-                (newWidth > 0.0f) ? newWidth : 0.0f,
-                (newHeight > 0.0f) ? newHeight : 0.0f
+                (new_width > 0.0f) ? new_width : 0.0f,
+                (new_height > 0.0f) ? new_height : 0.0f
             };
         }
 

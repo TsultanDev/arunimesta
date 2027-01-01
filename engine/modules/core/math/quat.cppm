@@ -29,11 +29,11 @@ export namespace aru::math {
         }
 
         [[nodiscard]] inline Quat normalize() const noexcept {
-            const float len = length();
+            const auto len = length();
             if (len <= epsilon) {
                 return identity();
             }
-            const float inv = 1.0f / len;
+            const auto inv = 1.0f / len;
             return {x * inv, y * inv, z * inv, w * inv};
         }
 
@@ -42,25 +42,25 @@ export namespace aru::math {
         }
 
         [[nodiscard]] inline Vec3 rotate(const Vec3& v) const noexcept {
-            const Quat n = normalize();
-            const Vec3 u{n.x, n.y, n.z};
-            const Vec3 t = cross(u, v) * 2.0f;
+            const auto n = normalize();
+            const auto u = Vec3{n.x, n.y, n.z};
+            const auto t = cross(u, v) * 2.0f;
             return v + t * n.w + cross(u, t);
         }
 
         [[nodiscard]] inline Mat4 toMat4() const noexcept {
-            const Quat  n  = normalize();
-            const float xx = n.x * n.x;
-            const float yy = n.y * n.y;
-            const float zz = n.z * n.z;
-            const float xy = n.x * n.y;
-            const float xz = n.x * n.z;
-            const float yz = n.y * n.z;
-            const float wx = n.w * n.x;
-            const float wy = n.w * n.y;
-            const float wz = n.w * n.z;
+            const auto n  = normalize();
+            const auto xx = n.x * n.x;
+            const auto yy = n.y * n.y;
+            const auto zz = n.z * n.z;
+            const auto xy = n.x * n.y;
+            const auto xz = n.x * n.z;
+            const auto yz = n.y * n.z;
+            const auto wx = n.w * n.x;
+            const auto wy = n.w * n.y;
+            const auto wz = n.w * n.z;
 
-            Mat4 result{};
+            auto result       = Mat4{};
             result.columns[0] = {1.0f - 2.0f * (yy + zz), 2.0f * (xy + wz), 2.0f * (xz - wy), 0.0f};
             result.columns[1] = {2.0f * (xy - wz), 1.0f - 2.0f * (xx + zz), 2.0f * (yz + wx), 0.0f};
             result.columns[2] = {2.0f * (xz + wy), 2.0f * (yz - wx), 1.0f - 2.0f * (xx + yy), 0.0f};
@@ -69,22 +69,22 @@ export namespace aru::math {
         }
 
         [[nodiscard]] static inline Quat fromAxisAngle(const Vec3& axis, float radians) noexcept {
-            const Vec3 unitAxis = aru::math::normalize(axis);
-            if (aru::math::lengthSquared(unitAxis) <= epsilon) {
+            const auto unit_axis = aru::math::normalize(axis);
+            if (aru::math::lengthSquared(unit_axis) <= epsilon) {
                 return identity();
             }
-            const float half = radians * 0.5f;
-            const float s    = std::sin(half);
-            const float c    = std::cos(half);
-            return {unitAxis.x * s, unitAxis.y * s, unitAxis.z * s, c};
+            const auto half = radians * 0.5f;
+            const auto s    = std::sin(half);
+            const auto c    = std::cos(half);
+            return {unit_axis.x * s, unit_axis.y * s, unit_axis.z * s, c};
         }
 
-        [[nodiscard]] static inline Quat fromEuler(float pitchX, float yawY, float rollZ) noexcept {
-            const Quat qx = fromAxisAngle({1.0f, 0.0f, 0.0f}, pitchX);
-            const Quat qy = fromAxisAngle({0.0f, 1.0f, 0.0f}, yawY);
-            const Quat qz = fromAxisAngle({0.0f, 0.0f, 1.0f}, rollZ);
+        [[nodiscard]] static inline Quat fromEuler(float pitch_x, float yaw_y, float roll_z) noexcept {
+            const auto qx = fromAxisAngle({1.0f, 0.0f, 0.0f}, pitch_x);
+            const auto qy = fromAxisAngle({0.0f, 1.0f, 0.0f}, yaw_y);
+            const auto qz = fromAxisAngle({0.0f, 0.0f, 1.0f}, roll_z);
             // Yaw (Y) * Pitch (X) * Roll (Z)
-            const Quat qyx{
+            const auto qyx = Quat{
                 qy.w * qx.x + qy.x * qx.w + qy.y * qx.z - qy.z * qx.y,
                 qy.w * qx.y - qy.x * qx.z + qy.y * qx.w + qy.z * qx.x,
                 qy.w * qx.z + qy.x * qx.y - qy.y * qx.x + qy.z * qx.w,
@@ -109,16 +109,16 @@ export namespace aru::math {
     }
 
     [[nodiscard]] inline Quat slerp(const Quat& a, const Quat& b, float t) noexcept {
-        const Quat qa       = a.normalize();
-        Quat       qb       = b.normalize();
-        float      cosTheta = qa.x * qb.x + qa.y * qb.y + qa.z * qb.z + qa.w * qb.w;
+        const auto qa        = a.normalize();
+        auto       qb        = b.normalize();
+        auto       cos_theta = qa.x * qb.x + qa.y * qb.y + qa.z * qb.z + qa.w * qb.w;
 
-        if (cosTheta < 0.0f) {
-            qb       = {-qb.x, -qb.y, -qb.z, -qb.w};
-            cosTheta = -cosTheta;
+        if (cos_theta < 0.0f) {
+            qb        = {-qb.x, -qb.y, -qb.z, -qb.w};
+            cos_theta = -cos_theta;
         }
 
-        if (cosTheta > 0.9995f) {
+        if (cos_theta > 0.9995f) {
             return Quat{
                 lerp(qa.x, qb.x, t),
                 lerp(qa.y, qb.y, t),
@@ -127,13 +127,13 @@ export namespace aru::math {
             }.normalize();
         }
 
-        const float theta    = std::acos(clamp(cosTheta, -1.0f, 1.0f));
-        const float sinTheta = std::sin(theta);
-        if (sinTheta <= epsilon) {
+        const auto theta     = std::acos(clamp(cos_theta, -1.0f, 1.0f));
+        const auto sin_theta = std::sin(theta);
+        if (sin_theta <= epsilon) {
             return qa;
         }
-        const float w0 = std::sin((1.0f - t) * theta) / sinTheta;
-        const float w1 = std::sin(t * theta) / sinTheta;
+        const auto w0 = std::sin((1.0f - t) * theta) / sin_theta;
+        const auto w1 = std::sin(t * theta) / sin_theta;
 
         return Quat{
             qa.x * w0 + qb.x * w1,

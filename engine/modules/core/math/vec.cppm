@@ -148,7 +148,7 @@ export namespace aru::math {
     [[nodiscard]] inline float length(const Vec4& v) noexcept { return std::sqrt(lengthSquared(v)); }
 
     [[nodiscard]] inline Vec2 normalize(const Vec2& v) noexcept {
-        const float len = length(v);
+        const auto len = length(v);
         if (len <= epsilon) {
             return {};
         }
@@ -156,7 +156,7 @@ export namespace aru::math {
     }
 
     [[nodiscard]] inline Vec3 normalize(const Vec3& v) noexcept {
-        const float len = length(v);
+        const auto len = length(v);
         if (len <= epsilon) {
             return {};
         }
@@ -164,7 +164,7 @@ export namespace aru::math {
     }
 
     [[nodiscard]] inline Vec4 normalize(const Vec4& v) noexcept {
-        const float len = length(v);
+        const auto len = length(v);
         if (len <= epsilon) {
             return {};
         }

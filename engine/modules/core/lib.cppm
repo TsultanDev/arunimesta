@@ -1,6 +1,7 @@
 export module aru.core;
 
 export import :base.Types;
+export import :base.Handle;
 export import :base.Owner;
 export import :base.Error;
 export import :base.Flags;

@@ -53,18 +53,22 @@ target_link_libraries(aru_engine_tests PRIVATE aru)
 
 add_test(NAME aru_engine_tests COMMAND aru_engine_tests)
 
-add_executable(aru_ui_tests
-    "ui_tests.cpp"
-)
+if(ARU_BUILD_UI)
+    add_executable(aru_ui_tests
+        "ui_tests.cpp"
+    )
 
-target_link_libraries(aru_ui_tests PRIVATE aru_ui)
+    target_link_libraries(aru_ui_tests PRIVATE aru_ui)
 
-add_test(NAME aru_ui_tests COMMAND aru_ui_tests)
+    add_test(NAME aru_ui_tests COMMAND aru_ui_tests)
+endif()
 
-add_executable(aru_editor_tests
-    "editor_tests.cpp"
-)
+if(ARU_BUILD_EDITOR)
+    add_executable(aru_editor_tests
+        "editor_tests.cpp"
+    )
 
-target_link_libraries(aru_editor_tests PRIVATE aru_editor_lib aru_ui aru_core)
+    target_link_libraries(aru_editor_tests PRIVATE aru_editor_lib aru_ui aru_core)
 
-add_test(NAME aru_editor_tests COMMAND aru_editor_tests)
+    add_test(NAME aru_editor_tests COMMAND aru_editor_tests)
+endif()

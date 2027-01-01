@@ -16,16 +16,16 @@ export namespace aru::base {
 
     template <Uint32Enum Enum>
     [[nodiscard]] constexpr bool hasFlag(uint32_t bits, Enum flag) noexcept {
-        const uint32_t flagBits = toFlagBits(flag);
-        return (bits & flagBits) == flagBits;
+        const auto flag_bits = toFlagBits(flag);
+        return (bits & flag_bits) == flag_bits;
     }
 
-    [[nodiscard]] constexpr bool hasAllFlags(uint32_t bits, uint32_t requiredBits) noexcept {
-        return (bits & requiredBits) == requiredBits;
+    [[nodiscard]] constexpr bool hasAllFlags(uint32_t bits, uint32_t required_bits) noexcept {
+        return (bits & required_bits) == required_bits;
     }
 
-    [[nodiscard]] constexpr bool hasAnyFlag(uint32_t bits, uint32_t maskBits) noexcept {
-        return (bits & maskBits) != 0u;
+    [[nodiscard]] constexpr bool hasAnyFlag(uint32_t bits, uint32_t mask_bits) noexcept {
+        return (bits & mask_bits) != 0u;
     }
 
     template <Uint32Enum Enum>
@@ -35,7 +35,7 @@ export namespace aru::base {
         public:
         constexpr Flags() noexcept = default;
         constexpr Flags(Enum flag) noexcept : mask{toFlagBits(flag)} {}
-        constexpr explicit Flags(uint32_t rawBits) noexcept : mask{rawBits} {}
+        constexpr explicit Flags(uint32_t raw_bits) noexcept : mask{raw_bits} {}
 
         [[nodiscard]] constexpr uint32_t bits() const noexcept { return mask; }
         [[nodiscard]] constexpr bool     empty() const noexcept { return mask == 0u; }

@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <limits>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 import aru;
@@ -10,49 +11,34 @@ import aru;
 namespace {
     using namespace aru::base;
 
-    namespace handle {
-        class PinnedItem;
-    }
-
     class PinnedItem {
-        int value{};
-        int* destroyedCounter{};
+        int  value_data{};
+        int* destroyed_counter{};
 
-        PinnedItem(int initialValue, int* counter) noexcept
-            : value{initialValue}, destroyedCounter{counter} {}
-
-        friend class handle::PinnedItem;
+        PinnedItem(int initial_value, int* counter) noexcept
+            : value_data{initial_value}, destroyed_counter{counter} {}
 
         public:
         ~PinnedItem() noexcept {
-            if (destroyedCounter != nullptr) {
-                ++(*destroyedCounter);
+            if (destroyed_counter != nullptr) {
+                ++(*destroyed_counter);
             }
         }
 
-        PinnedItem(const PinnedItem&)            = delete;
-        PinnedItem& operator=(const PinnedItem&) = delete;
+        PinnedItem(const PinnedItem&)            = delete("Pinned object; manage via Handle<T>");
+        PinnedItem& operator=(const PinnedItem&) = delete("Pinned object; manage via Handle<T>");
 
-        PinnedItem(PinnedItem&&) noexcept            = delete;
-        PinnedItem& operator=(PinnedItem&&) noexcept = delete;
+        PinnedItem(PinnedItem&&) noexcept            = delete("Pinned object; manage via Handle<T>");
+        PinnedItem& operator=(PinnedItem&&) noexcept = delete("Pinned object; manage via Handle<T>");
 
-        [[nodiscard]] static Owner<PinnedItem> create(int initialValue, int* counter) {
-            return adoptOwner(new PinnedItem(initialValue, counter));
+        [[nodiscard]] static Handle<PinnedItem> create(int initial_value, int* counter) {
+            return adoptHandle(new PinnedItem(initial_value, counter));
         }
+
+        [[nodiscard]] const PinnedItem* address() const noexcept { return this; }
+        [[nodiscard]] int               value() const noexcept { return value_data; }
+        void                            setValue(int next) noexcept { value_data = next; }
     };
-
-    namespace handle {
-        class PinnedItem {
-            ::PinnedItem& baseItem;
-
-            public:
-            explicit PinnedItem(::PinnedItem& target) noexcept : baseItem{target} {}
-
-            [[nodiscard]] const ::PinnedItem* address() const noexcept { return &baseItem; }
-            [[nodiscard]] int                 value() const noexcept { return baseItem.value; }
-            void                              setValue(int next) noexcept { baseItem.value = next; }
-        };
-    }
 
     struct PlainStruct {
         int value{};
@@ -69,47 +55,48 @@ namespace {
 
     struct TrackedItem {
         int               id{};
-        std::vector<int>* destroyOrder{};
+        std::vector<int>* destroy_order{};
 
-        TrackedItem(int itemId, std::vector<int>* order) noexcept
-            : id{itemId}, destroyOrder{order} {}
+        TrackedItem(int item_id, std::vector<int>* order) noexcept
+            : id{item_id}, destroy_order{order} {}
 
         ~TrackedItem() noexcept {
-            if (destroyOrder != nullptr) {
-                destroyOrder->push_back(id);
+            if (destroy_order != nullptr) {
+                destroy_order->push_back(id);
             }
         }
 
-        TrackedItem(const TrackedItem&)            = delete;
-        TrackedItem& operator=(const TrackedItem&) = delete;
+        TrackedItem(const TrackedItem&)            = delete("TrackedItem is move-only");
+        TrackedItem& operator=(const TrackedItem&) = delete("TrackedItem is move-only");
 
         TrackedItem(TrackedItem&& other) noexcept
-            : id{other.id}, destroyOrder{other.destroyOrder} {
-            other.destroyOrder = nullptr;
+            : id{other.id}, destroy_order{other.destroy_order} {
+            other.destroy_order = nullptr;
         }
 
         TrackedItem& operator=(TrackedItem&& other) noexcept {
             if (this != &other) {
-                if (destroyOrder != nullptr) {
-                    destroyOrder->push_back(id);
+                if (destroy_order != nullptr) {
+                    destroy_order->push_back(id);
                 }
-                id                 = other.id;
-                destroyOrder       = other.destroyOrder;
-                other.destroyOrder = nullptr;
+                id                  = other.id;
+                destroy_order       = other.destroy_order;
+                other.destroy_order = nullptr;
             }
             return *this;
         }
     };
 }
 
-static_assert(PinnedDataClass<PinnedItem>);
-static_assert(!PinnedDataClass<PlainStruct>);
+static_assert(PinnedObject<PinnedItem>);
+static_assert(!PinnedObject<PlainStruct>);
+static_assert(!std::is_polymorphic_v<PinnedItem>);
 static_assert(sizeof(Flags<SampleFlag>) == sizeof(uint32_t));
 static_assert(currentPlatform() == Platform::Windows || currentPlatform() == Platform::Linux || currentPlatform() == Platform::Unknown);
 
 ARU_TEST("base.Types constants and platform helpers") {
-    ARU_EXPECT_EQ(invalidIndex, std::numeric_limits<uint32_t>::max());
-    ARU_EXPECT_EQ(invalidGeneration, 0u);
+    ARU_EXPECT_EQ(invalid_index, std::numeric_limits<uint32_t>::max());
+    ARU_EXPECT_EQ(invalid_generation, 0u);
     ARU_EXPECT_EQ(platformName(Platform::Windows), std::string_view{"Windows"});
     ARU_EXPECT_EQ(platformName(Platform::Linux), std::string_view{"Linux"});
     ARU_EXPECT_EQ(platformName(Platform::Unknown), std::string_view{"Unknown"});
@@ -120,20 +107,19 @@ ARU_TEST("base.Types constants and platform helpers") {
 #endif
 }
 
-ARU_TEST("base.Owner pinned address stability and deterministic destruction") {
-    int destroyedCount = 0;
+ARU_TEST("base.Handle pinned address stability and deterministic destruction") {
+    auto destroyed_count = int{0};
     {
-        Owner<PinnedItem> owner = PinnedItem::create(10, &destroyedCount);
-        const PinnedItem* rawAddress = owner.get();
-        handle::PinnedItem item{*owner};
+        auto        item        = PinnedItem::create(10, &destroyed_count);
+        const auto* raw_address = item.get();
 
-        ARU_EXPECT_EQ(item.address(), rawAddress);
-        ARU_EXPECT_EQ(item.value(), 10);
-        item.setValue(99);
-        ARU_EXPECT_EQ(item.value(), 99);
-        ARU_EXPECT_EQ(destroyedCount, 0);
+        ARU_EXPECT_EQ(item->address(), raw_address);
+        ARU_EXPECT_EQ(item->value(), 10);
+        item->setValue(99);
+        ARU_EXPECT_EQ(item->value(), 99);
+        ARU_EXPECT_EQ(destroyed_count, 0);
     }
-    ARU_EXPECT_EQ(destroyedCount, 1);
+    ARU_EXPECT_EQ(destroyed_count, 1);
 }
 
 ARU_TEST("base.Error formatting and Result helpers") {
@@ -141,35 +127,35 @@ ARU_TEST("base.Error formatting and Result helpers") {
     ARU_EXPECT_EQ(errorCodeName(ErrorCode::InvalidHandle), std::string_view{"InvalidHandle"});
     ARU_EXPECT_EQ(errorCodeName(ErrorCode::GraphicsFailure), std::string_view{"GraphicsFailure"});
 
-    const Error plain = Error::make(ErrorCode::NotFound, "Shader missing");
+    const auto plain = Error::make(ErrorCode::NotFound, "Shader missing");
     ARU_EXPECT_EQ(plain.format(), std::string{"[NotFound] Shader missing"});
-    ARU_EXPECT(!plain.nativeCode.has_value());
+    ARU_EXPECT(!plain.native_code.has_value());
 
-    const Error withNative = Error::make(ErrorCode::GraphicsFailure, "vkCreateInstance failed", -7);
-    ARU_EXPECT_EQ(withNative.format(), std::string{"[GraphicsFailure] vkCreateInstance failed (native=-7)"});
-    ARU_EXPECT_EQ(withNative.nativeCode.value(), static_cast<int64_t>(-7));
+    const auto with_native = Error::make(ErrorCode::GraphicsFailure, "vkCreateInstance failed", -7);
+    ARU_EXPECT_EQ(with_native.format(), std::string{"[GraphicsFailure] vkCreateInstance failed (native=-7)"});
+    ARU_EXPECT_EQ(with_native.native_code.value(), static_cast<int64_t>(-7));
 
-    const Result<int> ok{123};
+    const auto ok = Result<int>{123};
     ARU_EXPECT(ok.has_value());
     ARU_EXPECT_EQ(ok.value(), 123);
 
-    const Result<int> failed = makeUnexpected(ErrorCode::InvalidArgument, "Bad extent", 42);
+    const auto failed = Result<int>{makeUnexpected(ErrorCode::InvalidArgument, "Bad extent", 42)};
     ARU_EXPECT(!failed.has_value());
     ARU_EXPECT_EQ(failed.error().code, ErrorCode::InvalidArgument);
-    ARU_EXPECT_EQ(failed.error().nativeCode.value(), static_cast<int64_t>(42));
+    ARU_EXPECT_EQ(failed.error().native_code.value(), static_cast<int64_t>(42));
 }
 
 ARU_TEST("base.Flags raw helpers and wrapper operators") {
-    const uint32_t rawBits = toFlagBits(SampleFlag::Read) | toFlagBits(SampleFlag::Write);
-    ARU_EXPECT(hasFlag(rawBits, SampleFlag::Read));
-    ARU_EXPECT(hasFlag(rawBits, SampleFlag::Write));
-    ARU_EXPECT(!hasFlag(rawBits, SampleFlag::Exec));
-    ARU_EXPECT(hasAllFlags(rawBits, toFlagBits(SampleFlag::Read) | toFlagBits(SampleFlag::Write)));
-    ARU_EXPECT(!hasAllFlags(rawBits, rawBits | toFlagBits(SampleFlag::Exec)));
-    ARU_EXPECT(hasAnyFlag(rawBits, toFlagBits(SampleFlag::Exec) | toFlagBits(SampleFlag::Read)));
-    ARU_EXPECT(!hasAnyFlag(rawBits, toFlagBits(SampleFlag::Exec)));
+    const auto raw_bits = toFlagBits(SampleFlag::Read) | toFlagBits(SampleFlag::Write);
+    ARU_EXPECT(hasFlag(raw_bits, SampleFlag::Read));
+    ARU_EXPECT(hasFlag(raw_bits, SampleFlag::Write));
+    ARU_EXPECT(!hasFlag(raw_bits, SampleFlag::Exec));
+    ARU_EXPECT(hasAllFlags(raw_bits, toFlagBits(SampleFlag::Read) | toFlagBits(SampleFlag::Write)));
+    ARU_EXPECT(!hasAllFlags(raw_bits, raw_bits | toFlagBits(SampleFlag::Exec)));
+    ARU_EXPECT(hasAnyFlag(raw_bits, toFlagBits(SampleFlag::Exec) | toFlagBits(SampleFlag::Read)));
+    ARU_EXPECT(!hasAnyFlag(raw_bits, toFlagBits(SampleFlag::Exec)));
 
-    Flags<SampleFlag> flags{};
+    auto flags = Flags<SampleFlag>{};
     ARU_EXPECT(flags.empty());
     ARU_EXPECT(!static_cast<bool>(flags));
 
@@ -192,7 +178,7 @@ ARU_TEST("base.Flags raw helpers and wrapper operators") {
     flags &= Flags<SampleFlag>{SampleFlag::Read};
     ARU_EXPECT_EQ(flags.bits(), toFlagBits(SampleFlag::Read));
 
-    const Flags<SampleFlag> inverted = ~flags;
+    const auto inverted = ~flags;
     ARU_EXPECT(!inverted.has(SampleFlag::Read));
     ARU_EXPECT(inverted.has(SampleFlag::Write));
     ARU_EXPECT(inverted.has(SampleFlag::Exec));
@@ -206,7 +192,7 @@ ARU_TEST("base.Log level control and emission") {
     ARU_EXPECT_EQ(logLevelName(LogLevel::Error), std::string_view{"ERROR"});
     ARU_EXPECT_EQ(logLevelName(LogLevel::Off), std::string_view{"OFF"});
 
-    const LogLevel previous = getLogLevel();
+    const auto previous = getLogLevel();
     setLogLevel(LogLevel::Off);
     ARU_EXPECT_EQ(getLogLevel(), LogLevel::Off);
     logWarn("Test", "This message should be suppressed");
@@ -220,25 +206,25 @@ ARU_TEST("base.Log level control and emission") {
 }
 
 ARU_TEST("base.Pool invalid handles, emplace, lookup, and ABA reuse") {
-    ResourcePool<int, ItemTag> pool{};
+    auto pool = ResourcePool<int, ItemTag>{};
     ARU_EXPECT(pool.empty());
     ARU_EXPECT_EQ(pool.size(), static_cast<size_t>(0u));
     ARU_EXPECT_EQ(pool.capacity(), static_cast<size_t>(0u));
 
-    const GenerationalHandle<ItemTag> defaultHandle{};
-    ARU_EXPECT(!defaultHandle.isValid());
-    ARU_EXPECT(!pool.isAlive(defaultHandle));
-    ARU_EXPECT_EQ(pool.get(defaultHandle), static_cast<int*>(nullptr));
-    const auto invalidLookup = pool.getChecked(defaultHandle);
-    ARU_EXPECT(!invalidLookup.has_value());
-    ARU_EXPECT_EQ(invalidLookup.error().code, ErrorCode::InvalidHandle);
-    ARU_EXPECT(!pool.destroy(defaultHandle));
+    const auto default_handle = GenerationalHandle<ItemTag>{};
+    ARU_EXPECT(!default_handle.isValid());
+    ARU_EXPECT(!pool.isAlive(default_handle));
+    ARU_EXPECT_EQ(pool.get(default_handle), static_cast<int*>(nullptr));
+    const auto invalid_lookup = pool.getChecked(default_handle);
+    ARU_EXPECT(!invalid_lookup.has_value());
+    ARU_EXPECT_EQ(invalid_lookup.error().code, ErrorCode::InvalidHandle);
+    ARU_EXPECT(!pool.destroy(default_handle));
 
-    const GenerationalHandle<ItemTag> oobHandle{.index = 999u, .generation = 1u};
-    ARU_EXPECT(oobHandle.isValid());
-    ARU_EXPECT(!pool.isAlive(oobHandle));
-    ARU_EXPECT_EQ(pool.get(oobHandle), static_cast<int*>(nullptr));
-    ARU_EXPECT(!pool.destroy(oobHandle));
+    const auto oob_handle = GenerationalHandle<ItemTag>{.index = 999u, .generation = 1u};
+    ARU_EXPECT(oob_handle.isValid());
+    ARU_EXPECT(!pool.isAlive(oob_handle));
+    ARU_EXPECT_EQ(pool.get(oob_handle), static_cast<int*>(nullptr));
+    ARU_EXPECT(!pool.destroy(oob_handle));
 
     const auto h1 = pool.emplace(100);
     const auto h2 = pool.emplace(200);
@@ -251,15 +237,15 @@ ARU_TEST("base.Pool invalid handles, emplace, lookup, and ABA reuse") {
     ARU_EXPECT_EQ(*pool.get(h1), 100);
     ARU_EXPECT_EQ(pool.getChecked(h2).value().get(), 200);
 
-    const bool firstDestroy = pool.destroy(h1);
-    ARU_EXPECT(firstDestroy);
+    const auto first_destroy = pool.destroy(h1);
+    ARU_EXPECT(first_destroy);
     ARU_EXPECT(!pool.isAlive(h1));
     ARU_EXPECT_EQ(pool.get(h1), static_cast<int*>(nullptr));
     ARU_EXPECT_EQ(pool.size(), static_cast<size_t>(1u));
 
     // Double destroy must return false without affecting pool size or free list.
-    const bool secondDestroy = pool.destroy(h1);
-    ARU_EXPECT(!secondDestroy);
+    const auto second_destroy = pool.destroy(h1);
+    ARU_EXPECT(!second_destroy);
     ARU_EXPECT_EQ(pool.size(), static_cast<size_t>(1u));
 
     // Slot reuse must bump generation and reject the old handle (ABA protection).
@@ -274,9 +260,9 @@ ARU_TEST("base.Pool invalid handles, emplace, lookup, and ABA reuse") {
     ARU_EXPECT_EQ(pool.size(), static_cast<size_t>(2u));
 
     // forEachAlive must visit only living items.
-    int sum = 0;
-    const auto& constPool = pool;
-    constPool.forEachAlive([&sum](GenerationalHandle<ItemTag> handle, const int& val) {
+    auto        sum        = int{0};
+    const auto& const_pool = pool;
+    const_pool.forEachAlive([&sum](GenerationalHandle<ItemTag> handle, const int& val) {
         if (handle.isValid()) {
             sum += val;
         }
@@ -285,24 +271,24 @@ ARU_TEST("base.Pool invalid handles, emplace, lookup, and ABA reuse") {
 }
 
 ARU_TEST("base.Pool clear destroys in reverse order and preserves ABA protection") {
-    std::vector<int> destroyOrder{};
-    ResourcePool<TrackedItem, ItemTag> pool{};
+    auto destroy_order = std::vector<int>{};
+    auto pool          = ResourcePool<TrackedItem, ItemTag>{};
 
-    const auto h0 = pool.emplace(0, &destroyOrder);
-    const auto h1 = pool.emplace(1, &destroyOrder);
-    const auto h2 = pool.emplace(2, &destroyOrder);
+    const auto h0 = pool.emplace(0, &destroy_order);
+    const auto h1 = pool.emplace(1, &destroy_order);
+    const auto h2 = pool.emplace(2, &destroy_order);
     ARU_EXPECT_EQ(pool.size(), static_cast<size_t>(3u));
 
     pool.clear();
     ARU_EXPECT(pool.empty());
     ARU_EXPECT_EQ(pool.size(), static_cast<size_t>(0u));
-    ARU_EXPECT_EQ(destroyOrder.size(), static_cast<size_t>(3u));
-    ARU_EXPECT_EQ(destroyOrder[0], 2);
-    ARU_EXPECT_EQ(destroyOrder[1], 1);
-    ARU_EXPECT_EQ(destroyOrder[2], 0);
+    ARU_EXPECT_EQ(destroy_order.size(), static_cast<size_t>(3u));
+    ARU_EXPECT_EQ(destroy_order[0], 2);
+    ARU_EXPECT_EQ(destroy_order[1], 1);
+    ARU_EXPECT_EQ(destroy_order[2], 0);
 
     // Re-emplacing after clear must yield bumped generations so old handles remain invalid.
-    const auto n0 = pool.emplace(10, &destroyOrder);
+    const auto n0 = pool.emplace(10, &destroy_order);
     ARU_EXPECT_EQ(n0.index, h0.index);
     ARU_EXPECT(n0.generation > h0.generation);
     ARU_EXPECT(!pool.isAlive(h0));
@@ -310,14 +296,14 @@ ARU_TEST("base.Pool clear destroys in reverse order and preserves ABA protection
     ARU_EXPECT(!pool.isAlive(h2));
     ARU_EXPECT(pool.isAlive(n0));
 
-    destroyOrder.clear();
+    destroy_order.clear();
 }
 
 ARU_TEST("base.Pool move semantics transfer ownership cleanly") {
-    ResourcePool<int, ItemTag> source{};
-    const auto h1 = source.emplace(77);
+    auto       source = ResourcePool<int, ItemTag>{};
+    const auto h1     = source.emplace(77);
 
-    ResourcePool<int, ItemTag> moved{std::move(source)};
+    auto moved = ResourcePool<int, ItemTag>{std::move(source)};
     ARU_EXPECT(source.empty());
     ARU_EXPECT_EQ(source.size(), static_cast<size_t>(0u));
     ARU_EXPECT_EQ(moved.size(), static_cast<size_t>(1u));

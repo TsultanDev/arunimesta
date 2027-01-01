@@ -59,7 +59,7 @@ namespace aru::graphics {
 
         const aru::base::Result<void*> getInstanceProcRaw = dynLib.symbolRaw("vkGetInstanceProcAddr");
         if (!getInstanceProcRaw.has_value()) {
-            return aru::base::makeUnexpected(aru::base::ErrorCode::GraphicsFailure, "Failed to resolve vkGetInstanceProcAddr from Vulkan loader", getInstanceProcRaw.error().nativeCode);
+            return aru::base::makeUnexpected(aru::base::ErrorCode::GraphicsFailure, "Failed to resolve vkGetInstanceProcAddr from Vulkan loader", getInstanceProcRaw.error().native_code);
         }
 
         const auto getInstanceProcAddr = std::bit_cast<PFN_vkGetInstanceProcAddr>(getInstanceProcRaw.value());
