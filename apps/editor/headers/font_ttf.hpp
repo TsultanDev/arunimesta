@@ -24,6 +24,7 @@ namespace aru::editor_app {
         uint32_t                    height{0u};
         float                       pixelHeight{16.0f};
         float                       ascent{12.0f};
+        float                       capHeight{10.0f};
         float                       lineHeight{16.0f};
         float                       charWidth{8.0f};
         bool                        isTtf{false};

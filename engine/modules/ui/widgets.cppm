@@ -13,15 +13,27 @@ import :Layout;
 import :Context;
 
 export namespace aru::ui {
+    enum class PanelSurface : uint32_t {
+        Panel     = 0,
+        Elevated  = 1,
+        TopBar    = 2,
+        Canvas    = 3,
+        Segmented = 4
+    };
+
     struct PanelDesc {
         LayoutDirection       direction{LayoutDirection::Column};
         SizeSpec              width{SizeSpec::fill()};
         SizeSpec              height{SizeSpec::fill()};
         aru::math::EdgeInsets padding{};
         float                 gap{0.0f};
+        LayoutAlign           crossAlign{LayoutAlign::Stretch};
         bool                  drawBackground{true};
         bool                  drawBorder{true};
         bool                  elevated{false};
+        PanelSurface          surface{PanelSurface::Panel};
+        bool                  sharpCorners{false};
+        bool                  blocksInput{true};
     };
 
     enum class ButtonTone : uint32_t {
@@ -39,6 +51,15 @@ export namespace aru::ui {
         UiIconId         icon{UiIconId::None};
         UiFontStyle      fontStyle{UiFontStyle::Body};
         bool             iconOnly{false};
+        bool             muted{false};
+        bool             accentBarLeft{false};
+        std::string_view tooltip{};
+    };
+
+    struct ColorSwatchDesc {
+        bool             selected{false};
+        SizeSpec         width{SizeSpec::fixed(26.0f)};
+        float            height{24.0f};
         std::string_view tooltip{};
     };
 
@@ -47,6 +68,7 @@ export namespace aru::ui {
         bool            hovered{false};
         bool            held{false};
         aru::math::Rect rect{};
+        bool            doubleClicked{false};
     };
 
     struct ViewportSlotResult {
@@ -65,6 +87,9 @@ export namespace aru::ui {
         uint32_t        pixelX{0u};
         uint32_t        pixelY{0u};
         bool            pixelValid{false};
+        bool            rightPressed{false};
+        bool            rightHeld{false};
+        bool            rightReleased{false};
     };
 
     struct GraphCanvasDesc {
@@ -82,6 +107,8 @@ export namespace aru::ui {
         bool             useCustomHeaderColor{false};
         bool             hasInputPort{true};
         bool             hasOutputPort{true};
+        bool             selected{false};
+        bool             linkingSource{false};
     };
 
     struct ScrollRegionDesc {
@@ -91,15 +118,35 @@ export namespace aru::ui {
         float                 gap{6.0f};
     };
 
+    struct GraphCanvasResult {
+        aru::math::Rect screenRect{};
+        bool            hovered{false};
+        bool            rightClickedEmpty{false};
+        bool            doubleClickedEmpty{false};
+        aru::math::Vec2 mouseWorldPos{};
+        aru::math::Vec2 mouseScreenPos{};
+    };
+
     struct GraphNodeResult {
         aru::math::Rect screenRect{};
         bool            selected{false};
         bool            dragged{false};
         bool            clicked{false};
+        bool            hovered{false};
+        bool            rightClicked{false};
+        bool            doubleClicked{false};
+        bool            outputPortHovered{false};
+        bool            inputPortHovered{false};
+        bool            outputPortPressed{false};
+        bool            outputPortRightClicked{false};
+        bool            inputPortRightClicked{false};
+        aru::math::Vec2 outputPortWorldPos{};
+        aru::math::Vec2 inputPortWorldPos{};
     };
 
     void beginPanel(handle::UiContext& ui, std::string_view id, const PanelDesc& desc = {});
     void endPanel(handle::UiContext& ui);
+    void panelHeader(handle::UiContext& ui, std::string_view title, UiIconId iconId = UiIconId::None, std::string_view rightMeta = {});
 
     void label(handle::UiContext& ui, std::string_view text);
     void labelStyled(handle::UiContext& ui, std::string_view text, UiFontStyle fontStyle, Color color);
@@ -130,9 +177,10 @@ export namespace aru::ui {
 
     [[nodiscard]] ButtonResult button(handle::UiContext& ui, std::string_view text);
     [[nodiscard]] ButtonResult button(handle::UiContext& ui, std::string_view text, const ButtonDesc& desc);
+    [[nodiscard]] ButtonResult colorSwatch(handle::UiContext& ui, std::string_view id, Color swatchColor, const ColorSwatchDesc& desc = {});
     bool toggle(handle::UiContext& ui, std::string_view text, bool& value);
     bool sliderFloat(handle::UiContext& ui, std::string_view text, float& value, float minVal, float maxVal);
-    bool sliderFloatRow(handle::UiContext& ui, std::string_view labelText, float& value, float minVal, float maxVal, std::string_view formattedValue);
+    bool sliderFloatRow(handle::UiContext& ui, std::string_view labelText, float& value, float minVal, float maxVal, std::string_view formattedValue, Color accentColor = {0.0f, 0.0f, 0.0f, 0.0f});
     bool splitter(handle::UiContext& ui, std::string_view id, LayoutDirection direction, float& ratio, float minRatio = 0.1f, float maxRatio = 0.9f);
     bool tabBar(handle::UiContext& ui, std::string_view id, std::span<const std::string_view> labels, uint32_t& activeIndex);
     bool segmentedControl(
@@ -184,6 +232,7 @@ export namespace aru::ui {
         aru::math::Vec2      size,
         const GraphNodeDesc& desc
     );
-    void graphEdge(handle::UiContext& ui, aru::math::Vec2 fromPos, aru::math::Vec2 toPos);
-    void endGraphCanvas(handle::UiContext& ui);
+    void graphEdge(handle::UiContext& ui, aru::math::Vec2 fromPos, aru::math::Vec2 toPos, Color edgeColor = {0.0f, 0.0f, 0.0f, 0.0f});
+    GraphCanvasResult endGraphCanvas(handle::UiContext& ui);
+    void resetGraphCanvasView(handle::UiContext& ui, std::string_view id);
 }

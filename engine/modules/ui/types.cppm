@@ -80,6 +80,12 @@ export namespace aru::ui {
         MonoSmall = 2
     };
 
+    enum class TextAlign : uint32_t {
+        Left   = 0,
+        Center = 1,
+        Right  = 2
+    };
+
     enum class UiIconId : uint32_t {
         None         = 0,
         Creator      = 1,
@@ -145,6 +151,7 @@ export namespace aru::ui {
         uint32_t          textLength{0u};
         UiIconId          iconId{UiIconId::None};
         UiFontStyle       fontStyle{UiFontStyle::Body};
+        TextAlign         textAlign{TextAlign::Left};
     };
 
     enum class UiRefreshMode : uint32_t {

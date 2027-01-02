@@ -14,6 +14,10 @@ struct PushConstants {
     GpuUiPrimitive* primitives;
     float           viewportWidth;
     float           viewportHeight;
+    uint            outputIsSrgb;
+    uint            pad0;
+    uint            pad1;
+    uint            pad2;
 };
 
 [[vk::push_constant]]
@@ -421,6 +425,23 @@ VsOut vsMain(uint vertexId : SV_VertexID) {
     return output;
 }
 
+float3 srgbToLinear(float3 c) {
+    float3 low  = c / 12.92;
+    float3 high = pow((c + 0.055) / 1.055, float3(2.4, 2.4, 2.4));
+    return float3(
+        (c.x <= 0.04045) ? low.x : high.x,
+        (c.y <= 0.04045) ? low.y : high.y,
+        (c.z <= 0.04045) ? low.z : high.z
+    );
+}
+
+float4 encodeOutput(float4 rgba) {
+    if (pc.outputIsSrgb != 0u) {
+        return float4(srgbToLinear(clamp(rgba.rgb, 0.0, 1.0)), rgba.a);
+    }
+    return rgba;
+}
+
 [shader("fragment")]
 float4 fsMain(VsOut input) : SV_Target {
     GpuUiPrimitive prim = pc.primitives[input.primIndex];
@@ -432,20 +453,21 @@ float4 fsMain(VsOut input) : SV_Target {
     }
 
     if (prim.kind == 0u) {
-        return prim.color;
+        return encodeOutput(prim.color);
     }
 
     if (prim.kind == 1u) {
         float d     = roundedRectSdf(input.pixelPos, prim.bounds, prim.cornerRadius);
         float alpha = 1.0 - smoothstep(-0.5, 0.5, d);
-        return float4(prim.color.rgb, prim.color.a * alpha);
+        return encodeOutput(float4(prim.color.rgb, prim.color.a * alpha));
     }
 
     if (prim.kind == 2u) {
-        float d          = roundedRectSdf(input.pixelPos, prim.bounds, prim.cornerRadius);
-        float borderDist = abs(d) - prim.thickness * 0.5;
+        float halfThick  = prim.thickness * 0.5;
+        float d          = roundedRectSdf(input.pixelPos, prim.bounds, prim.cornerRadius) + halfThick;
+        float borderDist = abs(d) - halfThick;
         float alpha      = 1.0 - smoothstep(-0.5, 0.5, borderDist);
-        return float4(prim.color.rgb, prim.color.a * alpha);
+        return encodeOutput(float4(prim.color.rgb, prim.color.a * alpha));
     }
 
     if (prim.kind == 3u) {
@@ -462,28 +484,35 @@ float4 fsMain(VsOut input) : SV_Target {
             prev       = cur;
         }
         float alpha = 1.0 - smoothstep(-0.5, 0.5, minDist - prim.thickness * 0.5);
-        return float4(prim.color.rgb, prim.color.a * alpha);
+        return encodeOutput(float4(prim.color.rgb, prim.color.a * alpha));
     }
 
     if (prim.kind == 4u) {
         float2 atlasUv  = lerp(prim.p0p1.xy, prim.p0p1.zw, input.uv);
         float  coverage = gTextures[NonUniformResourceIndex(prim.textureIndex)].Sample(atlasUv).a;
-        return float4(prim.color.rgb, prim.color.a * coverage);
+        return encodeOutput(float4(prim.color.rgb, prim.color.a * coverage));
     }
 
     if (prim.kind == 5u) {
         float4 texel = gTextures[NonUniformResourceIndex(prim.textureIndex)].Sample(input.uv);
-        return texel * prim.color;
+        return encodeOutput(texel * prim.color);
     }
 
     if (prim.kind == 6u) {
+        if (prim.p2p3.w > 0.5) {
+            float  cellSize = max(prim.p0p1.z, 4.0);
+            float2 rel      = floor((input.pixelPos - prim.bounds.xy) / cellSize);
+            float  checker  = fmod(abs(rel.x + rel.y), 2.0);
+            float3 col      = (checker < 0.5) ? prim.color.rgb : prim.p2p3.rgb;
+            return encodeOutput(float4(col, prim.color.a));
+        }
         float  spacing = max(prim.p0p1.z, 8.0);
         float  radius  = max(prim.p0p1.w, 1.0);
         float2 rel     = input.pixelPos - prim.bounds.xy - prim.p0p1.xy;
         float2 cell    = frac(rel / spacing + 0.5) - 0.5;
         float  dist    = length(cell * spacing) - radius;
         float  alpha   = 1.0 - smoothstep(-0.5, 0.5, dist);
-        return float4(prim.color.rgb, prim.color.a * alpha);
+        return encodeOutput(float4(prim.color.rgb, prim.color.a * alpha));
     }
 
     if (prim.kind == 7u) {
@@ -495,7 +524,7 @@ float4 fsMain(VsOut input) : SV_Target {
         float4 col   = lerp(prim.color, prim.p0p1, t);
         float  d     = roundedRectSdf4(input.pixelPos, prim.bounds, radii);
         float  alpha = 1.0 - smoothstep(-0.5, 0.5, d);
-        return float4(col.rgb, col.a * alpha);
+        return encodeOutput(float4(col.rgb, col.a * alpha));
     }
 
     if (prim.kind == 8u) {
@@ -509,7 +538,7 @@ float4 fsMain(VsOut input) : SV_Target {
         float d     = roundedRectSdf(input.pixelPos, shadowBounds, prim.cornerRadius + max(spread, 0.0));
         float alpha = 1.0 - smoothstep(-blur * 0.35, blur, d);
         alpha *= alpha;
-        return float4(prim.color.rgb, prim.color.a * alpha);
+        return encodeOutput(float4(prim.color.rgb, prim.color.a * alpha));
     }
 
     if (prim.kind == 9u) {
@@ -517,11 +546,22 @@ float4 fsMain(VsOut input) : SV_Target {
         float  s       = max(min(prim.bounds.z, prim.bounds.w), 1.0);
         float  invHalf = 2.0 / s;
         float2 p       = (input.pixelPos - center) * invHalf;
+        float  rot     = prim.p0p1.x;
+        float  morphT  = clamp(prim.p0p1.y, 0.0, 1.0);
+        uint   iconB   = uint(max(prim.p0p1.z, 0.0) + 0.5);
+        if (abs(rot) > 1e-4) {
+            float c = cos(-rot);
+            float sn = sin(-rot);
+            p = float2(p.x * c - p.y * sn, p.x * sn + p.y * c);
+        }
         float  stroke  = clamp(max(prim.thickness, 1.2) * 0.5 * invHalf, 0.07, 0.22);
         float  aa      = invHalf * 0.85;
         float  d       = evalIconSdf(prim.textureIndex, p, stroke);
+        if (iconB > 0u) {
+            d = lerp(d, evalIconSdf(iconB, p, stroke), morphT);
+        }
         float  alpha   = 1.0 - smoothstep(-aa, aa, d);
-        return float4(prim.color.rgb, prim.color.a * alpha);
+        return encodeOutput(float4(prim.color.rgb, prim.color.a * alpha));
     }
 
     return float4(0.0, 0.0, 0.0, 0.0);

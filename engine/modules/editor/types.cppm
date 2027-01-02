@@ -90,12 +90,57 @@ export namespace aru::editor {
         Both            = 2
     };
 
+    enum class EditorLayoutPreset : uint32_t {
+        Classic    = 0,
+        Wide       = 1,
+        Focus      = 2,
+        NodeStudio = 3
+    };
+
+    [[nodiscard]] constexpr std::string_view editorLayoutPresetName(EditorLayoutPreset preset) noexcept {
+        switch (preset) {
+            case EditorLayoutPreset::Classic:
+                return "Classic";
+            case EditorLayoutPreset::Wide:
+                return "Wide";
+            case EditorLayoutPreset::Focus:
+                return "Focus";
+            case EditorLayoutPreset::NodeStudio:
+                return "Node Studio";
+            default:
+                return "Classic";
+        }
+    }
+
+    enum class EditorThemePreset : uint32_t {
+        ObsidianSlate = 0,
+        GraphitePro   = 1,
+        LightStudio   = 2,
+        Wireframe     = 3
+    };
+
+    [[nodiscard]] constexpr std::string_view editorThemePresetName(EditorThemePreset preset) noexcept {
+        switch (preset) {
+            case EditorThemePreset::ObsidianSlate:
+                return "Obsidian Slate";
+            case EditorThemePreset::GraphitePro:
+                return "Graphite Pro";
+            case EditorThemePreset::LightStudio:
+                return "Light Studio";
+            case EditorThemePreset::Wireframe:
+                return "Wireframe";
+            default:
+                return "Obsidian Slate";
+        }
+    }
+
     struct EditorLayoutConfig {
-        ControlPlacement refreshModePlacement{ControlPlacement::SettingsPopover};
-        ControlPlacement themePlacement{ControlPlacement::SettingsPopover};
-        ControlPlacement profilePlacement{ControlPlacement::TopBar};
-        bool             showStatusBar{true};
-        bool             showViewportHeader{true};
+        EditorLayoutPreset layoutPreset{EditorLayoutPreset::Classic};
+        ControlPlacement   refreshModePlacement{ControlPlacement::SettingsPopover};
+        ControlPlacement   themePlacement{ControlPlacement::SettingsPopover};
+        ControlPlacement   profilePlacement{ControlPlacement::TopBar};
+        bool               showStatusBar{true};
+        bool               showViewportHeader{true};
     };
 
     struct EditorFrameStats {
@@ -205,6 +250,12 @@ export namespace aru::editor {
         uint32_t    reloadCount{0u};
     };
 
+    struct EditorToast {
+        std::string message{};
+        float       remainingSeconds{2.6f};
+        bool        isError{false};
+    };
+
     struct EditorWorkspaceState {
         EditorLayerMode                         layerMode{EditorLayerMode::Creator};
         TargetBuildProfile                      targetProfile{TargetBuildProfile::Portable};
@@ -276,5 +327,28 @@ export namespace aru::editor {
         EditorLayoutConfig                      layoutConfig{};
         bool                                    settingsPopoverOpen{false};
         aru::math::Rect                         settingsButtonRect{};
+        bool                                    materialPickerOpen{false};
+        aru::math::Rect                         materialPickerButtonRect{};
+        bool                                    uiAnimationsEnabled{false};
+        std::vector<EditorToast>                toasts{};
+        EditorThemePreset                       themePreset{EditorThemePreset::ObsidianSlate};
+        EditorThemePreset                       appliedThemePreset{EditorThemePreset::ObsidianSlate};
+        aru::ui::ThemeTokens                    themeCrossFadeFrom{};
+        bool                                    themeCrossFadeActive{false};
+        uint64_t                                themeCrossFadeGeneration{0u};
+        bool                                    commandPaletteOpen{false};
+        bool                                    commandPaletteJustOpened{false};
+        std::string                             commandPaletteQuery{};
+        uint32_t                                commandPaletteSelectedIndex{0u};
+        bool                                    pendingLinkDragActive{false};
+        bool                                    graphContextMenuOpen{false};
+        aru::math::Vec2                         graphContextMenuScreenPos{};
+        aru::math::Vec2                         graphContextMenuWorldPos{};
+        aru::math::Vec2                         lastBehaviorMouseWorldPos{};
+        uint32_t                                graphContextMenuNodeId{0u};
+        bool                                    requestFitBehaviorCanvas{false};
+        bool                                    focusCameraOnSelectedRequested{false};
+        bool                                    behaviorCanvasHovered{false};
+        bool                                    spriteEraseStrokeActive{false};
     };
 }
