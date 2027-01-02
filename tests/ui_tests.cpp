@@ -1,7 +1,9 @@
 #include "test_harness.hpp"
 
 #include <array>
+#include <cmath>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -66,6 +68,14 @@ static_assert(!std::is_polymorphic_v<Color>);
 static_assert(!std::is_polymorphic_v<UiDrawCommand>);
 static_assert(!std::is_polymorphic_v<TextMetrics>);
 static_assert(!std::is_polymorphic_v<ThemeTokens>);
+static_assert(!std::is_polymorphic_v<CubicBezier>);
+static_assert(!std::is_polymorphic_v<SpringConfig>);
+static_assert(!std::is_polymorphic_v<SpringState>);
+static_assert(!std::is_polymorphic_v<SpringVec2>);
+static_assert(!std::is_polymorphic_v<SpringRect>);
+static_assert(!std::is_polymorphic_v<SpringColor>);
+static_assert(!std::is_polymorphic_v<TweenState>);
+static_assert(!std::is_polymorphic_v<AnimationStore>);
 static_assert(!std::is_polymorphic_v<SizeSpec>);
 static_assert(!std::is_polymorphic_v<LayoutNodeDesc>);
 static_assert(!std::is_polymorphic_v<LayoutNode>);
@@ -668,6 +678,7 @@ ARU_TEST("ui.FrameRefreshHint policy") {
     }
     UiContextOwner    owner = std::move(ownerResult.value());
     aru::ui::handle::UiContext ui{*owner};
+    ui.setReducedMotion(true);
 
     const Rect viewport{0.0f, 0.0f, 400.0f, 300.0f};
     const auto buildFrame = [&](std::span<const Event> events) {
@@ -974,7 +985,10 @@ ARU_TEST("ui.CollapsingHeader, SearchBox, SliderFloatRow, DotGrid, and colored G
         {.type = EventType::KeyDown, .key = KeyCode::Escape},
         {.type = EventType::KeyUp, .key = KeyCode::Escape}
     }};
-    buildFrame(escapeEv);
+    buildFrame(escapeEv); // 1st Escape clears non-empty text
+    ARU_EXPECT(searchText.empty());
+    ARU_EXPECT(ui.focusedId() == searchId);
+    buildFrame(escapeEv); // 2nd Escape releases focus
     ARU_EXPECT(!ui.focusedId().isValid());
 
     // SliderFloatRow click/drag updates value accurately.
@@ -1378,6 +1392,7 @@ ARU_TEST("ui.polish primitives, segmentedControl, dropdown, scrollRegion, overla
         }
         UiContextOwner             scOwner = std::move(scOwnerRes.value());
         aru::ui::handle::UiContext scUi{*scOwner};
+        scUi.setReducedMotion(true);
 
         const auto buildScrollFrame = [&](std::span<const Event> events) {
             scUi.feedEvents(events);
@@ -1531,6 +1546,609 @@ ARU_TEST("ui.polish primitives, segmentedControl, dropdown, scrollRegion, overla
             ARU_EXPECT(tipCmd.bounds.right() <= smallVp.right());
             ARU_EXPECT(tipCmd.bounds.bottom() <= smallVp.bottom());
         }
+    }
+}
+
+ARU_TEST("ui.Animation easing curves and cubic bezier") {
+    constexpr std::array<EasingKind, 6> allCurves{
+        EasingKind::Linear,
+        EasingKind::EaseOutCubic,
+        EasingKind::EaseInOutCubic,
+        EasingKind::EaseOutExpo,
+        EasingKind::EaseOutQuint,
+        EasingKind::EaseOutBack
+    };
+
+    for (const EasingKind kind : allCurves) {
+        ARU_EXPECT(approxEqual(evaluateEasing(kind, -0.5f), 0.0f, 1e-4f));
+        ARU_EXPECT(approxEqual(evaluateEasing(kind, 0.0f), 0.0f, 1e-4f));
+        ARU_EXPECT(approxEqual(evaluateEasing(kind, 1.0f), 1.0f, 1e-4f));
+        ARU_EXPECT(approxEqual(evaluateEasing(kind, 1.5f), 1.0f, 1e-4f));
+    }
+
+    // Standard easing curves must be monotonic.
+    constexpr std::array<EasingKind, 5> monotonicCurves{
+        EasingKind::Linear,
+        EasingKind::EaseOutCubic,
+        EasingKind::EaseInOutCubic,
+        EasingKind::EaseOutExpo,
+        EasingKind::EaseOutQuint
+    };
+    for (const EasingKind kind : monotonicCurves) {
+        float prev = evaluateEasing(kind, 0.0f);
+        for (int step = 1; step <= 20; ++step) {
+            const float cur = evaluateEasing(kind, static_cast<float>(step) / 20.0f);
+            ARU_EXPECT(cur >= prev - 1e-5f);
+            prev = cur;
+        }
+    }
+
+    // EaseOutBack overshoots above 1.0 before settling at 1.0.
+    ARU_EXPECT(evaluateEasing(EasingKind::EaseOutBack, 0.6f) > 1.0f);
+
+    // CubicBezier identity and standard ease-out curve.
+    constexpr CubicBezier linearCurve{0.0f, 0.0f, 1.0f, 1.0f};
+    ARU_EXPECT(approxEqual(evaluateCubicBezier(linearCurve, 0.0f), 0.0f, 1e-4f));
+    ARU_EXPECT(approxEqual(evaluateCubicBezier(linearCurve, 0.35f), 0.35f, 1e-3f));
+    ARU_EXPECT(approxEqual(evaluateCubicBezier(linearCurve, 0.80f), 0.80f, 1e-3f));
+    ARU_EXPECT(approxEqual(evaluateCubicBezier(linearCurve, 1.0f), 1.0f, 1e-4f));
+
+    constexpr CubicBezier easeOutCurve{0.0f, 0.0f, 0.2f, 1.0f};
+    ARU_EXPECT(evaluateCubicBezier(easeOutCurve, 0.5f) > 0.7f);
+}
+
+ARU_TEST("ui.Animation damped spring stability and convergence") {
+    const SpringConfig cfg = springSmooth();
+
+    SpringState state{};
+    state.target = 100.0f;
+    bool active  = false;
+    for (int i = 0; i < 180; ++i) {
+        active = stepSpring(state, 1.0f / 60.0f, cfg);
+        ARU_EXPECT(std::isfinite(state.value));
+        ARU_EXPECT(std::isfinite(state.velocity));
+    }
+    ARU_EXPECT(!active);
+    ARU_EXPECT(state.settled);
+    ARU_EXPECT(approxEqual(state.value, 100.0f, cfg.epsilon));
+
+    // Large hitch dt must remain finite and clamped safely.
+    SpringState hitch{};
+    hitch.target = 50.0f;
+    ARU_EXPECT(stepSpring(hitch, 10.0f, cfg));
+    ARU_EXPECT(std::isfinite(hitch.value));
+    ARU_EXPECT(hitch.value > 0.0f && hitch.value < 60.0f);
+
+    // Non-positive / NaN dt must not produce NaN.
+    SpringState badDt{};
+    badDt.target = 25.0f;
+    ARU_EXPECT(stepSpring(badDt, 0.0f, cfg));
+    ARU_EXPECT(approxEqual(badDt.value, 0.0f, 1e-5f));
+    ARU_EXPECT(stepSpring(badDt, std::numeric_limits<float>::quiet_NaN(), cfg));
+    ARU_EXPECT(std::isfinite(badDt.value));
+
+    // SpringRect & SpringColor convergence.
+    SpringRect rect{};
+    rect.snap({0.0f, 0.0f, 10.0f, 10.0f});
+    rect.setTarget({40.0f, 20.0f, 120.0f, 60.0f});
+    for (int i = 0; i < 180; ++i) {
+        static_cast<void>(rect.step(1.0f / 60.0f, springSnappy()));
+    }
+    ARU_EXPECT(rect.isSettled());
+    ARU_EXPECT(approxRect(rect.value(), {40.0f, 20.0f, 120.0f, 60.0f}, 0.01f));
+
+    SpringColor col{};
+    col.snap(Color::fromRgba8(0, 0, 0, 255));
+    col.setTarget(Color::fromRgba8(255, 128, 64, 255));
+    for (int i = 0; i < 180; ++i) {
+        static_cast<void>(col.step(1.0f / 60.0f, springSmooth()));
+    }
+    ARU_EXPECT(col.isSettled());
+    ARU_EXPECT(approxEqual(col.value().r, 1.0f, 0.01f));
+    ARU_EXPECT(approxEqual(col.value().g, 128.0f / 255.0f, 0.01f));
+}
+
+ARU_TEST("ui.Animation store auto-idle, reducedMotion, and GC") {
+    auto ownerRes = createUiContext(darkDefaultTheme());
+    ARU_EXPECT(ownerRes.has_value());
+    handle::UiContext ui{*ownerRes.value()};
+
+    const Rect vp{0.0f, 0.0f, 640.0f, 480.0f};
+    const WidgetId trackId = makeWidgetId("anim_slider");
+    const WidgetId tweenId = makeWidgetId("anim_tween");
+    const WidgetId tempId  = makeWidgetId("anim_ephemeral");
+
+    // Frame 1: first touch snaps immediately (no active animation).
+    ui.beginFrame(vp, 0.016f);
+    ARU_EXPECT(approxEqual(ui.animations().animateFloat(trackId, 10.0f), 10.0f, 1e-4f));
+    ARU_EXPECT(approxEqual(ui.animations().animateTween(tweenId, 0.0f, 0.2f), 0.0f, 1e-4f));
+    ARU_EXPECT(approxEqual(ui.animations().animateVec2(tempId, {5.0f, 5.0f}).x, 5.0f, 1e-4f));
+    ui.endFrame();
+    ARU_EXPECT_EQ(ui.activeAnimationCount(), 0u);
+    ARU_EXPECT_EQ(ui.animations().trackCount(), 3u);
+
+    // Frame 2: target changes -> active animations trigger Continuous refresh hint.
+    ui.beginFrame(vp, 1.0f / 60.0f);
+    const float fMid = ui.animations().animateFloat(trackId, 100.0f);
+    const float tMid = ui.animations().animateTween(tweenId, 1.0f, 0.1f, EasingKind::EaseOutCubic);
+    ui.endFrame();
+    ARU_EXPECT(fMid > 10.0f && fMid < 100.0f);
+    ARU_EXPECT(tMid > 0.0f && tMid < 1.0f);
+    ARU_EXPECT(ui.activeAnimationCount() >= 2u);
+    ARU_EXPECT_EQ(ui.refreshHint(), FrameRefreshHint::Continuous);
+
+    // Run enough frames without touching tempId -> settled (Idle) and tempId GC'd.
+    for (int i = 0; i < 160; ++i) {
+        ui.beginFrame(vp, 1.0f / 60.0f);
+        static_cast<void>(ui.animations().animateFloat(trackId, 100.0f));
+        static_cast<void>(ui.animations().animateTween(tweenId, 1.0f, 0.1f, EasingKind::EaseOutCubic));
+        ui.endFrame();
+    }
+    ARU_EXPECT_EQ(ui.activeAnimationCount(), 0u);
+    ARU_EXPECT_EQ(ui.refreshHint(), FrameRefreshHint::Idle);
+    ARU_EXPECT_EQ(ui.animations().trackCount(), 2u);
+
+    // reducedMotion snaps immediately and keeps activeAnimationCount == 0.
+    ui.setReducedMotion(true);
+    ARU_EXPECT(ui.reducedMotion());
+    ui.beginFrame(vp, 1.0f / 60.0f);
+    ARU_EXPECT(approxEqual(ui.animations().animateFloat(trackId, 250.0f), 250.0f, 1e-4f));
+    ARU_EXPECT(approxEqual(ui.animations().animateTween(tweenId, 0.25f, 0.5f), 0.25f, 1e-4f));
+    ui.endFrame();
+    ARU_EXPECT_EQ(ui.activeAnimationCount(), 0u);
+    ARU_EXPECT_EQ(ui.refreshHint(), FrameRefreshHint::RedrawOnce);
+}
+
+ARU_TEST("ui.ObsidianSlate theme layers and panelHeader") {
+    const ThemeTokens slate = darkDefaultTheme();
+    // 4-layer surface hierarchy must remain visually distinct.
+    ARU_EXPECT(slate.bgCanvas != slate.bgPanel);
+    ARU_EXPECT(slate.bgPanel != slate.bgPanelHeader);
+    ARU_EXPECT(slate.bgPanelHeader != slate.bgInput);
+    ARU_EXPECT(slate.bgCanvas != slate.bgInput);
+    ARU_EXPECT(slate.accentPrimary != slate.accentSecondary);
+    ARU_EXPECT(slate.accentSecondary != slate.accentWarm);
+
+    auto ownerRes = createUiContext(slate);
+    ARU_EXPECT(ownerRes.has_value());
+    handle::UiContext ui{*ownerRes.value()};
+
+    ui.beginFrame({0.0f, 0.0f, 640.0f, 360.0f}, 0.016f);
+    beginPanel(ui, "TestCard");
+    panelHeader(ui, "Scene Graph", UiIconId::Layers, "6");
+    endPanel(ui);
+    ui.endFrame();
+
+    bool foundIcon    = false;
+    bool foundHeading = false;
+    bool foundMeta    = false;
+    for (const UiDrawCommand& cmd : ui.drawCommands()) {
+        if (cmd.kind == DrawPrimitiveKind::Icon && cmd.iconId == UiIconId::Layers) {
+            foundIcon = true;
+        }
+        else if (cmd.kind == DrawPrimitiveKind::TextGlyph && ui.commandText(cmd) == "Scene Graph") {
+            foundHeading = (cmd.fontStyle == UiFontStyle::Heading);
+        }
+        else if (cmd.kind == DrawPrimitiveKind::TextGlyph && ui.commandText(cmd) == "6") {
+            foundMeta = (cmd.fontStyle == UiFontStyle::MonoSmall);
+        }
+    }
+    ARU_EXPECT(foundIcon);
+    ARU_EXPECT(foundHeading);
+    ARU_EXPECT(foundMeta);
+}
+
+ARU_TEST("ui.Visual bug regressions: text align, tabBar sync, overlay clamp") {
+    auto ownerRes = createUiContext(darkDefaultTheme());
+    ARU_EXPECT(ownerRes.has_value());
+    handle::UiContext ui{*ownerRes.value()};
+    const Rect vp{0.0f, 0.0f, 400.0f, 240.0f};
+
+    // 1. Default button text is centered; sliderFloatRow readout is centered.
+    float sliderVal = 0.5f;
+    uint32_t tabIdx = 0u;
+    constexpr std::array<std::string_view, 3> tabLabels{"One", "Two", "Three"};
+
+    ui.beginFrame(vp, 0.016f);
+    static_cast<void>(button(ui, "CenteredBtn"));
+    static_cast<void>(sliderFloatRow(ui, "Speed", sliderVal, 0.0f, 1.0f, "0.50"));
+    static_cast<void>(tabBar(ui, "SyncTabs", tabLabels, tabIdx));
+    ui.endFrame();
+
+    bool foundBtnCentered     = false;
+    bool foundReadoutCentered = false;
+    for (const UiDrawCommand& cmd : ui.drawCommands()) {
+        if (cmd.kind == DrawPrimitiveKind::TextGlyph && ui.commandText(cmd) == "CenteredBtn") {
+            foundBtnCentered = (cmd.textAlign == TextAlign::Center);
+        }
+        else if (cmd.kind == DrawPrimitiveKind::TextGlyph && ui.commandText(cmd) == "0.50") {
+            foundReadoutCentered = (cmd.textAlign == TextAlign::Center);
+        }
+    }
+    ARU_EXPECT(foundBtnCentered);
+    ARU_EXPECT(foundReadoutCentered);
+
+    // 2. tabBar preserves retained activeIndex when clamped inside range.
+    tabIdx = 1u;
+    uint32_t retainedIdx = 0u;
+    constexpr std::array<std::string_view, 3> retLabels{"A", "B", "C"};
+    ui.beginFrame(vp, 0.016f);
+    static_cast<void>(tabBar(ui, "RetainedTabs", retLabels, tabIdx));
+    ui.endFrame();
+    ARU_EXPECT_EQ(tabIdx, 1u);
+    ui.beginFrame(vp, 0.016f);
+    static_cast<void>(tabBar(ui, "RetainedTabs", retLabels, retainedIdx));
+    ui.endFrame();
+    ARU_EXPECT_EQ(retainedIdx, 1u);
+
+    // 3. beginOverlayPanel clamps rect safely inside viewport bounds.
+    ui.beginFrame(vp, 0.016f);
+    beginOverlayPanel(ui, "ClampedOv", {380.0f, 220.0f, 160.0f, 100.0f});
+    label(ui, "Inside");
+    endOverlayPanel(ui);
+    ui.endFrame();
+
+    const auto ovRect = ui.findWidgetRect(makeWidgetId("ClampedOv"));
+    ARU_EXPECT(ovRect.has_value());
+    if (ovRect.has_value()) {
+        ARU_EXPECT(ovRect->x >= vp.x);
+        ARU_EXPECT(ovRect->y >= vp.y);
+        ARU_EXPECT(ovRect->right() <= vp.right());
+        ARU_EXPECT(ovRect->bottom() <= vp.bottom());
+    }
+
+    // 4. PanelSurface::TopBar resolves to theme.bgTopBar.
+    ui.beginFrame(vp, 0.016f);
+    beginPanel(ui, "TopSurface", PanelDesc{.surface = PanelSurface::TopBar, .sharpCorners = true});
+    endPanel(ui);
+    ui.endFrame();
+    bool foundTopBg = false;
+    for (const UiDrawCommand& cmd : ui.drawCommands()) {
+        if (cmd.kind == DrawPrimitiveKind::Rect && cmd.color == darkDefaultTheme().bgTopBar) {
+            foundTopBg = true;
+            break;
+        }
+    }
+    ARU_EXPECT(foundTopBg);
+}
+
+ARU_TEST("ui.colorSwatch, accentBarLeft, muted button, and axis slider") {
+    auto ownerRes = createUiContext(darkDefaultTheme());
+    ARU_EXPECT(ownerRes.has_value());
+    handle::UiContext ui{*ownerRes.value()};
+    const Rect vp{0.0f, 0.0f, 400.0f, 240.0f};
+    const Color swatchCol = Color::fromRgba8(240, 120, 40, 255);
+    const Color axisX     = Color::fromRgba8(232, 84, 92, 255);
+    float       val       = 0.5f;
+
+    ui.beginFrame(vp, 0.016f);
+    static_cast<void>(colorSwatch(ui, "TestSwatch", swatchCol, ColorSwatchDesc{.selected = true, .tooltip = "Amber"}));
+    static_cast<void>(button(ui, "HiddenEnt", ButtonDesc{.tone = ButtonTone::Ghost, .alignLeft = true, .icon = UiIconId::Cube, .muted = true, .accentBarLeft = true}));
+    static_cast<void>(button(ui, "SelectedEnt", ButtonDesc{.selected = true, .tone = ButtonTone::Ghost, .alignLeft = true, .icon = UiIconId::Cube, .accentBarLeft = true}));
+    static_cast<void>(sliderFloatRow(ui, "Pos X", val, -1.0f, 1.0f, "0.50", axisX));
+    ui.endFrame();
+
+    bool foundSwatchFill = false;
+    bool foundFocusRing  = false;
+    bool foundMutedText  = false;
+    bool foundAccentBar  = false;
+    bool foundAxisFill   = false;
+    for (const UiDrawCommand& cmd : ui.drawCommands()) {
+        if (cmd.kind == DrawPrimitiveKind::RoundedRect && cmd.color == swatchCol) {
+            foundSwatchFill = true;
+        }
+        else if (cmd.kind == DrawPrimitiveKind::Border && cmd.color == darkDefaultTheme().borderFocus) {
+            foundFocusRing = true;
+        }
+        else if (cmd.kind == DrawPrimitiveKind::TextGlyph && ui.commandText(cmd) == "HiddenEnt") {
+            foundMutedText = (cmd.color == darkDefaultTheme().textMuted);
+        }
+        else if (cmd.kind == DrawPrimitiveKind::RoundedRect && cmd.color == darkDefaultTheme().accentPrimary &&
+                 cmd.bounds.width <= 4.0f && cmd.bounds.height >= 12.0f) {
+            foundAccentBar = true;
+        }
+        else if (cmd.kind == DrawPrimitiveKind::RoundedRect && cmd.color == axisX && cmd.bounds.width >= 3.0f) {
+            foundAxisFill = true;
+        }
+    }
+    ARU_EXPECT(foundSwatchFill);
+    ARU_EXPECT(foundFocusRing);
+    ARU_EXPECT(foundMutedText);
+    ARU_EXPECT(foundAccentBar);
+    ARU_EXPECT(foundAxisFill);
+
+    // Click swatch returns clicked == true.
+    const auto swRect = ui.findWidgetRect(makeWidgetId("TestSwatch"));
+    ARU_EXPECT(swRect.has_value());
+    if (swRect.has_value()) {
+        const Vec2 c = swRect->center();
+        const std::array<Event, 2> press{{
+            {.type = EventType::MouseMoved, .mouse_x = static_cast<int32_t>(c.x), .mouse_y = static_cast<int32_t>(c.y)},
+            {.type = EventType::MouseButtonDown, .mouse_button = MouseButton::Left}
+        }};
+        ui.feedEvents(press);
+        ui.beginFrame(vp, 0.016f);
+        static_cast<void>(colorSwatch(ui, "TestSwatch", swatchCol, ColorSwatchDesc{.selected = true}));
+        ui.endFrame();
+
+        const std::array<Event, 1> release{{{.type = EventType::MouseButtonUp, .mouse_button = MouseButton::Left}}};
+        ui.feedEvents(release);
+        ui.beginFrame(vp, 0.016f);
+        const ButtonResult res = colorSwatch(ui, "TestSwatch", swatchCol, ColorSwatchDesc{.selected = true});
+        ui.endFrame();
+        ARU_EXPECT(res.clicked);
+    }
+}
+
+ARU_TEST("ui.PhaseUI4 graphNode glow, colored graphEdge shadow, and pixelCanvas checkerboard") {
+    auto ownerRes = createUiContext(darkDefaultTheme());
+    ARU_EXPECT(ownerRes.has_value());
+    handle::UiContext ui{*ownerRes.value()};
+    const Rect vp{0.0f, 0.0f, 640.0f, 360.0f};
+    const Color customEdge = Color::fromRgba8(242, 145, 32, 255);
+    Vec2        posA{20.0f, 20.0f};
+    Vec2        posB{240.0f, 40.0f};
+
+    ui.beginFrame(vp, 0.016f);
+    beginGraphCanvas(ui, "TestGraph");
+    graphEdge(ui, {200.0f, 54.0f}, {240.0f, 74.0f}, customEdge);
+    static_cast<void>(graphNode(ui, "src", "Trigger", posA, {180.0f, 68.0f}, GraphNodeDesc{.selected = true, .linkingSource = true}));
+    static_cast<void>(graphNode(ui, "dst", "Action", posB, {180.0f, 68.0f}));
+    endGraphCanvas(ui);
+    static_cast<void>(pixelCanvas(ui, "TestPx", 12u, 16u, 16u));
+    ui.endFrame();
+
+    uint32_t bezierCount   = 0u;
+    bool     foundEdgeCol  = false;
+    bool     foundLinkGlow = false;
+    bool     foundLinkBdr  = false;
+    bool     foundChecker  = false;
+    for (const UiDrawCommand& cmd : ui.drawCommands()) {
+        if (cmd.kind == DrawPrimitiveKind::BezierEdge) {
+            ++bezierCount;
+            if (cmd.color == customEdge) {
+                foundEdgeCol = true;
+            }
+        }
+        else if (cmd.kind == DrawPrimitiveKind::SoftShadow && cmd.p0.x == 0.0f && cmd.p0.y == 0.0f) {
+            foundLinkGlow = true;
+        }
+        else if (cmd.kind == DrawPrimitiveKind::Border && cmd.color == darkDefaultTheme().accentSecondary) {
+            foundLinkBdr = true;
+        }
+        else if (cmd.kind == DrawPrimitiveKind::DotGrid && cmd.p3.y > 0.5f) {
+            foundChecker = true;
+        }
+    }
+    ARU_EXPECT_EQ(bezierCount, 2u); // shadow edge + colored main edge
+    ARU_EXPECT(foundEdgeCol);
+    ARU_EXPECT(foundLinkGlow);
+    ARU_EXPECT(foundLinkBdr);
+    ARU_EXPECT(foundChecker);
+}
+
+ARU_TEST("ui.PhaseUI5 animateAppear, shared element FLIP, and gliding indicators") {
+    AnimationStore store{};
+    const WidgetId appearId = makeWidgetId("ToastAppear");
+    const WidgetId heroId   = makeWidgetId("HeroCard");
+
+    // animateAppear starts below 1.0 and settles to 1.0.
+    store.beginFrame(1u, 0.016f);
+    const float a0 = store.animateAppear(appearId, 0.16f, EasingKind::EaseOutCubic);
+    ARU_EXPECT(a0 > 0.0f && a0 < 1.0f);
+    ARU_EXPECT(store.hasActiveAnimations());
+    store.endFrame();
+
+    float lastA = a0;
+    for (uint64_t f = 2u; f <= 20u; ++f) {
+        store.beginFrame(f, 0.016f);
+        lastA = store.animateAppear(appearId, 0.16f, EasingKind::EaseOutCubic);
+        store.endFrame();
+    }
+    ARU_EXPECT(approxEqual(lastA, 1.0f));
+    ARU_EXPECT(!store.hasActiveAnimations());
+
+    // Re-trigger after absence > 1 frame.
+    store.beginFrame(25u, 0.016f);
+    const float reAppear = store.animateAppear(appearId, 0.16f, EasingKind::EaseOutCubic);
+    ARU_EXPECT(reAppear > 0.0f && reAppear < 1.0f);
+    store.endFrame();
+
+    // Shared element interpolates from seeded rect toward target and settles.
+    const Rect  startRect{10.0f, 10.0f, 40.0f, 20.0f};
+    const Rect  endRect{210.0f, 110.0f, 200.0f, 120.0f};
+    const Color startCol = Color::fromRgba8(20, 120, 220, 255);
+    const Color endCol   = Color::fromRgba8(32, 39, 51, 255);
+    store.beginFrame(26u, 0.016f);
+    store.seedSharedElement(heroId, startRect, 4.0f, startCol);
+    const SharedElementSnapshot midSnap = store.animateSharedElement(heroId, endRect, 8.0f, endCol, springSmooth());
+    ARU_EXPECT(midSnap.valid);
+    ARU_EXPECT(midSnap.rect.x > startRect.x && midSnap.rect.x < endRect.x);
+    ARU_EXPECT(store.hasActiveAnimations());
+    store.endFrame();
+
+    // Reduced motion snaps immediately with 0 active animations.
+    store.setReducedMotion(true);
+    store.beginFrame(27u, 0.016f);
+    ARU_EXPECT(approxEqual(store.animateAppear(makeWidgetId("InstantAppear"), 0.2f), 1.0f));
+    const SharedElementSnapshot snap = store.animateSharedElement(heroId, endRect, 8.0f, endCol, springSmooth());
+    ARU_EXPECT(approxRect(snap.rect, endRect));
+    ARU_EXPECT(!store.hasActiveAnimations());
+    store.endFrame();
+
+    // Gliding segmentedControl pill and tabBar indicator emit when reducedMotion == false.
+    auto ownerRes = createUiContext(darkDefaultTheme());
+    ARU_EXPECT(ownerRes.has_value());
+    handle::UiContext ui{*ownerRes.value()};
+    ui.setReducedMotion(false);
+    const Rect vp{0.0f, 0.0f, 640.0f, 240.0f};
+    constexpr std::array<std::string_view, 3> segLabels{"One", "Two", "Three"};
+    uint32_t segIdx = 0u;
+    uint32_t tabIdx = 0u;
+
+    const auto runUi = [&](float dt) {
+        ui.beginFrame(vp, dt);
+        static_cast<void>(segmentedControl(ui, "GlideSeg", segLabels, segIdx));
+        static_cast<void>(tabBar(ui, "GlideTabs", segLabels, tabIdx));
+        ui.endFrame();
+    };
+    runUi(0.016f); // populate cached rects
+    runUi(0.016f); // seed shared-element tracks at index 0
+    segIdx = 2u;
+    runUi(0.016f); // glide pill from index 0 toward index 2
+    ARU_EXPECT(ui.activeAnimationCount() > 0u);
+    ARU_EXPECT_EQ(ui.refreshHint(), FrameRefreshHint::Continuous);
+
+    // Eventually settles back to Idle (no stuck Continuous loop).
+    for (int i = 0; i < 60; ++i) {
+        runUi(0.016f);
+    }
+    ARU_EXPECT_EQ(ui.activeAnimationCount(), 0u);
+    ARU_EXPECT_EQ(ui.refreshHint(), FrameRefreshHint::Idle);
+}
+
+ARU_TEST("ui.PhaseUI6 GraphitePro, LightStudio, and lerpThemeTokens") {
+    const ThemeTokens obsidian = darkDefaultTheme();
+    const ThemeTokens graphite = graphiteProTheme();
+    const ThemeTokens light    = lightStudioTheme();
+
+    // Graphite Pro is neutral charcoal (R == G, B within 0.02 of R) and distinct from Obsidian Slate.
+    ARU_EXPECT(std::abs(graphite.bgCanvas.r - graphite.bgCanvas.g) < 1e-4f);
+    ARU_EXPECT(std::abs(graphite.bgCanvas.b - graphite.bgCanvas.r) <= 0.02f);
+    ARU_EXPECT(graphite.bgCanvas != obsidian.bgCanvas);
+
+    // Light Studio has bright canvas luminance and dark readable text.
+    ARU_EXPECT(light.bgCanvas.r > 0.8f);
+    ARU_EXPECT(light.textPrimary.r < 0.2f);
+
+    // lerpThemeTokens interpolates midpoint colors and radii while preserving target font metrics.
+    ThemeTokens target = light;
+    target.fontUiBody  = TextMetrics{9.0f, 18.0f};
+    const ThemeTokens mid = lerpThemeTokens(obsidian, target, 0.5f);
+    ARU_EXPECT(approxEqual(mid.bgCanvas.r, 0.5f * (obsidian.bgCanvas.r + target.bgCanvas.r), 1e-4f));
+    ARU_EXPECT(approxEqual(mid.accentPrimary.g, 0.5f * (obsidian.accentPrimary.g + target.accentPrimary.g), 1e-4f));
+    ARU_EXPECT(approxEqual(mid.fontUiBody.charWidth, 9.0f, 1e-4f));
+    ARU_EXPECT(approxEqual(mid.fontUiBody.lineHeight, 18.0f, 1e-4f));
+    ARU_EXPECT(lerpThemeTokens(obsidian, target, 0.0f).bgCanvas == obsidian.bgCanvas);
+    ARU_EXPECT(lerpThemeTokens(obsidian, target, 1.0f).bgCanvas == target.bgCanvas);
+}
+
+ARU_TEST("ui.UX direct port drag, right-click empty canvas, searchBox clear, wantsTextInput, right-click pixelCanvas") {
+    auto ownerRes = createUiContext(darkDefaultTheme());
+    ARU_EXPECT(ownerRes.has_value());
+    handle::UiContext ui{*ownerRes.value()};
+    ui.setReducedMotion(true);
+    const Rect vp{0.0f, 0.0f, 800.0f, 600.0f};
+
+    std::string       searchStr = "hello";
+    Vec2              nodePos{80.0f, 120.0f};
+    GraphNodeResult   nodeRes{};
+    GraphCanvasResult canvasRes{};
+    PixelCanvasResult pxRes{};
+
+    const auto runFrame = [&](std::span<const Event> events) {
+        ui.feedEvents(events);
+        ui.beginFrame(vp, 0.016f);
+        static_cast<void>(button(ui, "FocusBtn"));
+        static_cast<void>(searchBox(ui, "UxSearch", "Search...", searchStr, 32u));
+        pxRes = pixelCanvas(ui, "UxPx", 10u, 8u, 8u, SizeSpec::fixed(80.0f), SizeSpec::fixed(80.0f));
+        beginGraphCanvas(ui, "UxGraph", {.defaultPan = {0.0f, 0.0f}, .defaultZoom = 1.0f});
+        nodeRes   = graphNode(ui, "n1", "Trigger", nodePos, {160.0f, 68.0f}, GraphNodeDesc{.hasInputPort = true, .hasOutputPort = true});
+        canvasRes = endGraphCanvas(ui);
+        ui.endFrame();
+    };
+
+    // Frame 1: populate rects.
+    runFrame({});
+    ARU_EXPECT(!ui.wantsTextInput());
+
+    // Focus normal button -> wantsTextInput() remains false!
+    const auto btnRect = ui.findWidgetRect(makeWidgetId("FocusBtn"));
+    ARU_EXPECT(btnRect.has_value());
+    if (btnRect.has_value()) {
+        const Vec2 bc = btnRect->center();
+        const std::array<Event, 2> clickBtn{{
+            {.type = EventType::MouseMoved, .mouse_x = static_cast<int32_t>(bc.x), .mouse_y = static_cast<int32_t>(bc.y)},
+            {.type = EventType::MouseButtonDown, .mouse_button = MouseButton::Left}
+        }};
+        const std::array<Event, 1> up{{{.type = EventType::MouseButtonUp, .mouse_button = MouseButton::Left}}};
+        runFrame(clickBtn);
+        runFrame(up);
+        ARU_EXPECT(ui.focusedId() == makeWidgetId("FocusBtn"));
+        ARU_EXPECT(!ui.wantsTextInput());
+    }
+
+    // Focus searchBox -> wantsTextInput() == true; 1st Escape clears text; 2nd Escape releases focus.
+    const auto searchRect = ui.findWidgetRect(makeWidgetId("UxSearch"));
+    ARU_EXPECT(searchRect.has_value());
+    if (searchRect.has_value()) {
+        const Vec2 sc = searchRect->center();
+        const std::array<Event, 2> clickSearch{{
+            {.type = EventType::MouseMoved, .mouse_x = static_cast<int32_t>(sc.x), .mouse_y = static_cast<int32_t>(sc.y)},
+            {.type = EventType::MouseButtonDown, .mouse_button = MouseButton::Left}
+        }};
+        const std::array<Event, 1> up{{{.type = EventType::MouseButtonUp, .mouse_button = MouseButton::Left}}};
+        runFrame(clickSearch);
+        runFrame(up);
+        ARU_EXPECT(ui.wantsTextInput());
+
+        const std::array<Event, 2> esc{{
+            {.type = EventType::KeyDown, .key = KeyCode::Escape},
+            {.type = EventType::KeyUp, .key = KeyCode::Escape}
+        }};
+        runFrame(esc);
+        ARU_EXPECT(searchStr.empty());
+        ARU_EXPECT(ui.focusedId() == makeWidgetId("UxSearch"));
+        runFrame(esc);
+        ARU_EXPECT(!ui.focusedId().isValid());
+        ARU_EXPECT(!ui.wantsTextInput());
+    }
+
+    // GraphNode output port left-press returns outputPortPressed without dragging the node.
+    const Vec2 outPortScreen{nodeRes.screenRect.right(), nodeRes.screenRect.y + nodeRes.screenRect.height * 0.5f};
+    const Vec2 startNodePos = nodePos;
+    const std::array<Event, 2> pressOutPort{{
+        {.type = EventType::MouseMoved, .mouse_x = static_cast<int32_t>(outPortScreen.x), .mouse_y = static_cast<int32_t>(outPortScreen.y)},
+        {.type = EventType::MouseButtonDown, .mouse_button = MouseButton::Left}
+    }};
+    runFrame(pressOutPort);
+    ARU_EXPECT(nodeRes.outputPortPressed);
+    ARU_EXPECT(!nodeRes.dragged);
+    ARU_EXPECT(approxVec2(nodePos, startNodePos));
+    const std::array<Event, 1> releaseLeft{{{.type = EventType::MouseButtonUp, .mouse_button = MouseButton::Left}}};
+    runFrame(releaseLeft);
+
+    // Right-click on output port returns outputPortRightClicked.
+    const std::array<Event, 1> rightPressOut{{{.type = EventType::MouseButtonDown, .mouse_button = MouseButton::Right}}};
+    const std::array<Event, 1> rightRelease{{{.type = EventType::MouseButtonUp, .mouse_button = MouseButton::Right}}};
+    runFrame(rightPressOut);
+    ARU_EXPECT(nodeRes.outputPortRightClicked);
+    runFrame(rightRelease);
+
+    // Quick right-click on empty canvas returns rightClickedEmpty.
+    const std::array<Event, 2> rightEmptyDown{{
+        {.type = EventType::MouseMoved, .mouse_x = 650, .mouse_y = 450},
+        {.type = EventType::MouseButtonDown, .mouse_button = MouseButton::Right}
+    }};
+    runFrame(rightEmptyDown);
+    runFrame(rightRelease);
+    ARU_EXPECT(canvasRes.rightClickedEmpty);
+
+    // Right-click on pixelCanvas reports rightPressed / rightHeld / rightReleased.
+    const auto pxRect = ui.findWidgetRect(makeWidgetId("UxPx"));
+    ARU_EXPECT(pxRect.has_value());
+    if (pxRect.has_value()) {
+        const Vec2 pc = pxRect->center();
+        const std::array<Event, 2> rightPxDown{{
+            {.type = EventType::MouseMoved, .mouse_x = static_cast<int32_t>(pc.x), .mouse_y = static_cast<int32_t>(pc.y)},
+            {.type = EventType::MouseButtonDown, .mouse_button = MouseButton::Right}
+        }};
+        runFrame(rightPxDown);
+        ARU_EXPECT(pxRes.rightPressed);
+        ARU_EXPECT(pxRes.rightHeld);
+        ARU_EXPECT(pxRes.pixelValid);
+        runFrame(rightRelease);
+        ARU_EXPECT(pxRes.rightReleased);
     }
 }
 

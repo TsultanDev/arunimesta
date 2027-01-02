@@ -16,13 +16,14 @@ Dokumen ini adalah referensi API resmi untuk primary module **`aru.ui`** beserta
 
 | Modul / Partisi | File Interface (`.cppm`) | File Implementasi (`.cpp`) | Isi Utama |
 | :--- | :--- | :--- | :--- |
-| `aru.ui` | [engine/modules/ui/lib.cppm](../../engine/modules/ui/lib.cppm) | — (*facade*) | Me-re-export `:Types`, `:Theme`, `:Layout`, `:Command`, `:Context`, `:Widgets` |
-| `aru.ui:Types` | [types.cppm](../../engine/modules/ui/types.cppm) | — (*interface-only*) | `WidgetId`, `makeWidgetId()`, `combineWidgetId()`, `Color`, `UiFontStyle`, `UiIconId` (`None=0..Check=31`), `DrawPrimitiveKind` (`0..9`), `UiDrawCommand` (`colorBottom`, `iconId`, `fontStyle`), `UiRefreshMode`, `FrameRefreshHint`, `TextMetrics` (monospace & proporsional) |
-| `aru.ui:Theme` | [theme.cppm](../../engine/modules/ui/theme.cppm) | — (*interface-only*) | `ThemeTokens` (6 kategori, 30 token warna, `fontMetrics(UiFontStyle)`), `wireframeNeutralTheme()`, `darkDefaultTheme()` |
+| `aru.ui` | [engine/modules/ui/lib.cppm](../../engine/modules/ui/lib.cppm) | — (*facade*) | Me-re-export `:Types`, `:Animation`, `:Theme`, `:Layout`, `:Command`, `:Context`, `:Widgets` |
+| `aru.ui:Types` | [types.cppm](../../engine/modules/ui/types.cppm) | — (*interface-only*) | `WidgetId`, `makeWidgetId()`, `combineWidgetId()`, `Color`, `TextAlign`, `UiFontStyle`, `UiIconId` (`None=0..Check=31`), `DrawPrimitiveKind` (`0..9`), `UiDrawCommand` (`colorBottom`, `iconId`, `fontStyle`, `textAlign`), `UiRefreshMode`, `FrameRefreshHint`, `TextMetrics` (monospace & proporsional) |
+| `aru.ui:Animation` | [animation.cppm](../../engine/modules/ui/animation.cppm) | [animation.cpp](../../engine/sources/ui/animation.cpp) | `EasingKind`, `CubicBezier`, `evaluateEasing()`, `evaluateCubicBezier()`, `lerpFloat()`/`lerpVec2()`/`lerpRect()`/`lerpColor()`, `SpringConfig`/`springSnappy()`/`springSmooth()`/`springGentle()`, `SpringState`/`SpringVec2`/`SpringRect`/`SpringColor`, `TweenState`, `SharedElementSnapshot`, `AnimationStore` (`animateFloat`, `animateVec2`, `animateRect`, `animateColor`, `animateTween`, `animateAppear`, `seedSharedElement`, `animateSharedElement`, `lastDeltaSeconds`, auto-GC `120` frame) |
+| `aru.ui:Theme` | [theme.cppm](../../engine/modules/ui/theme.cppm) | — (*interface-only*) | `ThemeTokens` (6 kategori, 30 token warna, motion tokens, `fontMetrics(UiFontStyle)`), `wireframeNeutralTheme()`, `darkDefaultTheme()` (**Obsidian Slate**), `graphiteProTheme()` (**Graphite Pro**), `lightStudioTheme()` (**Light Studio**), `lerpThemeTokens()` |
 | `aru.ui:Layout` | [layout.cppm](../../engine/modules/ui/layout.cppm) | [layout.cpp](../../engine/sources/ui/layout.cpp) | `LayoutDirection`, `SizeMode`, `SizeSpec`, `LayoutAlign`, `LayoutNodeDesc` (`scrollableY`, `scrollOffsetY`, `isFloating`, `floatingRect`), `LayoutNode` (`contentMainSize`), `LayoutTree` (*2-pass solver* & *water-fill*) |
 | `aru.ui:Command` | [command.cppm](../../engine/modules/ui/command.cppm) | [command.cpp](../../engine/sources/ui/command.cpp) | `CommandTypeId`, `maxCommandPayloadBytes`, `CommandPayload`, `packCommandPayload()`, `unpackCommandPayload()`, `Command`, `CommandApplyFn`, `CommandUndoFn`, `CommandHandler`, `CommandHistory` |
-| `aru.ui:Context` | [context.cppm](../../engine/modules/ui/context.cppm) | [context.cpp](../../engine/sources/ui/context.cpp) | `ActiveMenuPopup`, `ScrollState`, `UiContext` (`overlayDraws`, `closeMenuAtEndOfFrame`), `UiContextOwner`, `createUiContext()`, `handle::UiContext` (`textInputCodepoints()`) |
-| `aru.ui:Widgets` | [widgets.cppm](../../engine/modules/ui/widgets.cppm) | [widgets.cpp](../../engine/sources/ui/widgets.cpp) | `PanelDesc`, `ButtonTone`, `ButtonDesc`, `ButtonResult`, `ViewportSlotResult`, `PixelCanvasResult`, `GraphCanvasDesc`, `GraphNodeDesc`, `ScrollRegionDesc`, `GraphNodeResult`, `beginPanel()`/`endPanel()`, `label()`, `labelStyled()`, `icon()`, `tooltip()`, `badge()`, `beginScrollRegion()`/`endScrollRegion()`, `beginOverlayPanel()`/`endOverlayPanel()`, `shouldCloseOverlay()`, `separatorVertical()`/`separatorHorizontal()`/`spacer()`, `beginMenuBar()`/`endMenuBar()`/`beginMenu()`/`menuItem()`/`menuSeparator()`/`endMenu()`, `collapsingHeader()`, `searchBox()`, `button()`, `toggle()`, `sliderFloat()`, `sliderFloatRow()`, `splitter()`, `tabBar()`, `segmentedControl()`, `dropdown()`, `viewportSlot()`, `pixelCanvas()`, `beginGraphCanvas()`/`graphNode()`/`graphEdge()`/`endGraphCanvas()` |
+| `aru.ui:Context` | [context.cppm](../../engine/modules/ui/context.cppm) | [context.cpp](../../engine/sources/ui/context.cpp) | `ActiveMenuPopup`, `ScrollState` (`visualScrollY`), `UiContext` (3 Z-layer: `deferredDraws` → `overlayDraws` → `popupDraws`, `AnimationStore`, tracking double-click & `wantsTextInput()`), `UiContextOwner`, `createUiContext()`, `handle::UiContext` (`textInputCodepoints()`, `wantsTextInput()`, `deltaSeconds()`, `setReducedMotion()`, `reducedMotion()`, `animations()`, `activeAnimationCount()`) |
+| `aru.ui:Widgets` | [widgets.cppm](../../engine/modules/ui/widgets.cppm) | [widgets.cpp](../../engine/sources/ui/widgets.cpp) | `PanelSurface`, `PanelDesc` (`crossAlign`, `sharpCorners`, `blocksInput`), `ButtonTone`, `ButtonDesc` (`muted`, `accentBarLeft`), `ColorSwatchDesc`, `ButtonResult` (`doubleClicked`), `ViewportSlotResult`, `PixelCanvasResult` (`rightPressed`/`rightHeld`/`rightReleased`), `GraphCanvasDesc`, `GraphCanvasResult`, `GraphNodeDesc` (`selected`, `linkingSource`), `ScrollRegionDesc`, `GraphNodeResult` (port hover/press/right-click & world positions), `beginPanel()`/`endPanel()`, `panelHeader()`, `label()`, `labelStyled()`, `icon()`, `tooltip()`, `badge()`, `colorSwatch()`, `beginScrollRegion()`/`endScrollRegion()`, `beginOverlayPanel()`/`endOverlayPanel()`, `shouldCloseOverlay()`, `separatorVertical()`/`separatorHorizontal()`/`spacer()`, `beginMenuBar()`/`endMenuBar()`/`beginMenu()`/`menuItem()`/`menuSeparator()`/`endMenu()`, `collapsingHeader()`, `searchBox()` (tombol clear `x` & 2-stage `Escape`), `button()`, `toggle()`, `sliderFloat()`, `sliderFloatRow()` (opsional `accentColor` & `Shift+Drag` presisi 0.15x), `splitter()`, `tabBar()`, `segmentedControl()`, `dropdown()`, `viewportSlot()`, `pixelCanvas()`, `beginGraphCanvas()`/`graphNode()`/`graphEdge()` (opsional `edgeColor` + drop shadow)/`endGraphCanvas()`/`resetGraphCanvasView()` |
 
 ### Grafik Impor Internal
 
@@ -884,7 +885,7 @@ int main() {
 
 ## 9. Status Verifikasi
 
-Unit test [tests/ui_tests.cpp](../../tests/ui_tests.cpp) (`aru_ui_tests`) terverifikasi **14/14 PASS** (100% ***headless*** tanpa window maupun GPU):
+Unit test [tests/ui_tests.cpp](../../tests/ui_tests.cpp) (`aru_ui_tests`) terverifikasi **24/24 PASS** (100% ***headless*** tanpa window maupun GPU):
 
 1. `ui.WidgetId and TextMetrics`
 2. `ui.TextMetrics proportional measurement`
@@ -900,6 +901,16 @@ Unit test [tests/ui_tests.cpp](../../tests/ui_tests.cpp) (`aru_ui_tests`) terver
 12. `ui.pixelCanvas coordinate mapping, drag, and hover border` *(Phase 7C)*
 13. `ui.UiIconId, UiFontStyle, and ThemeTokens fontMetrics` *(UI Visual Polish Pass)*
 14. `ui.polish primitives, segmentedControl, dropdown, scrollRegion, overlayPanel, tooltip, and badge` *(UI Visual Polish Pass)*
+15. `ui.Animation easing curves and cubic bezier` *(UI-1)*
+16. `ui.Animation damped spring stability and convergence` *(UI-1)*
+17. `ui.Animation store auto-idle, reducedMotion, and GC` *(UI-1)*
+18. `ui.ObsidianSlate theme layers and panelHeader` *(UI-2)*
+19. `ui.Visual bug regressions: text align, tabBar sync, overlay clamp` *(Visual Bug Fixes)*
+20. `ui.colorSwatch, accentBarLeft, muted button, and axis slider` *(UI-3)*
+21. `ui.PhaseUI4 graphNode glow, colored graphEdge shadow, and pixelCanvas checkerboard` *(UI-4)*
+22. `ui.PhaseUI5 animateAppear, shared element FLIP, and gliding indicators` *(UI-5)*
+23. `ui.PhaseUI6 GraphitePro, LightStudio, and lerpThemeTokens` *(UI-6)*
+24. `ui.UX direct port drag, right-click empty canvas, searchBox clear, wantsTextInput, right-click pixelCanvas` *(UX Simplification Pass)*
 
 Seluruh tipe utama diverifikasi dengan `static_assert`: `PinnedDataClass<UiContext>` serta `!std::is_polymorphic_v<...>` pada `WidgetId`, `Color`, `UiDrawCommand`, `TextMetrics`, `ThemeTokens`, `SizeSpec`, `LayoutNodeDesc`, `LayoutNode`, `LayoutTree`, `CommandPayload`, `Command`, `CommandHandler`, `CommandHistory`, `UiContext`, dan `handle::UiContext`.
 

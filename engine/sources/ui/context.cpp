@@ -10,6 +10,7 @@ module aru.ui;
 
 import aru.core;
 import :Types;
+import :Animation;
 import :Theme;
 import :Layout;
 import :Context;
@@ -65,6 +66,29 @@ namespace aru::ui {
             ctx.continuousRequestedThisFrame = true;
         }
 
+        void UiContext::setReducedMotion(bool enabled) noexcept {
+            if (ctx.animationStore.reducedMotion() != enabled) {
+                ctx.animationStore.setReducedMotion(enabled);
+                ctx.hadEventsThisFrame = true;
+            }
+        }
+
+        bool UiContext::reducedMotion() const noexcept {
+            return ctx.animationStore.reducedMotion();
+        }
+
+        AnimationStore& UiContext::animations() noexcept {
+            return ctx.animationStore;
+        }
+
+        const AnimationStore& UiContext::animations() const noexcept {
+            return ctx.animationStore;
+        }
+
+        uint32_t UiContext::activeAnimationCount() const noexcept {
+            return ctx.animationStore.activeAnimationCount();
+        }
+
         void UiContext::feedEvents(std::span<const aru::windowing::Event> events) noexcept {
             if (!events.empty()) {
                 ctx.hadEventsThisFrame = true;
@@ -102,14 +126,23 @@ namespace aru::ui {
             ctx.lastDeltaSeconds         = deltaSeconds;
             ctx.viewportChangedThisFrame = (viewport != ctx.currentViewport);
             ctx.currentViewport          = viewport;
+            ctx.animationStore.beginFrame(ctx.currentFrameCount, deltaSeconds);
             ctx.prevHoveredId            = ctx.currentHoveredId;
             ctx.currentHoveredId         = {};
             ctx.prevFocusedId            = ctx.currentFocusedId;
             ctx.continuousRequestedThisFrame = false;
+            ctx.textInputActiveThisFrame     = false;
+            if (deltaSeconds > 0.0f) {
+                ctx.timeSinceLastLeftClick += deltaSeconds;
+                if (ctx.timeSinceLastLeftClick > 10.0f) {
+                    ctx.timeSinceLastLeftClick = 10.0f;
+                }
+            }
 
             ctx.layoutTree.clear();
             ctx.deferredDraws.clear();
             ctx.overlayDraws.clear();
+            ctx.popupDraws.clear();
             ctx.frameDrawCommands.clear();
             ctx.frameTextBuffer.clear();
             ctx.scopeStack.clear();
@@ -191,7 +224,7 @@ namespace aru::ui {
                 tipShadow.cornerRadius      = theme.radiusSm;
                 tipShadow.p0                = {0.0f, 3.0f};
                 tipShadow.p1                = {10.0f, 0.0f};
-                ctx.overlayDraws.push_back(tipShadow);
+                ctx.popupDraws.push_back(tipShadow);
 
                 DeferredDrawItem tipBg{};
                 tipBg.kind              = (theme.radiusSm > 0.0f) ? DrawPrimitiveKind::RoundedRect : DrawPrimitiveKind::Rect;
@@ -199,7 +232,7 @@ namespace aru::ui {
                 tipBg.explicitBounds    = tipRect;
                 tipBg.color             = theme.bgElevated;
                 tipBg.cornerRadius      = theme.radiusSm;
-                ctx.overlayDraws.push_back(tipBg);
+                ctx.popupDraws.push_back(tipBg);
 
                 DeferredDrawItem tipBorder{};
                 tipBorder.kind              = DrawPrimitiveKind::Border;
@@ -208,7 +241,7 @@ namespace aru::ui {
                 tipBorder.color             = theme.borderStrong;
                 tipBorder.cornerRadius      = theme.radiusSm;
                 tipBorder.thickness         = theme.strokeThin;
-                ctx.overlayDraws.push_back(tipBorder);
+                ctx.popupDraws.push_back(tipBorder);
 
                 DeferredDrawItem tipText{};
                 tipText.kind              = DrawPrimitiveKind::TextGlyph;
@@ -220,7 +253,7 @@ namespace aru::ui {
                 tipText.textOffset        = static_cast<uint32_t>(ctx.frameTextBuffer.size());
                 tipText.textLength        = static_cast<uint32_t>(ctx.pendingTooltipText.size());
                 ctx.frameTextBuffer.append(ctx.pendingTooltipText);
-                ctx.overlayDraws.push_back(tipText);
+                ctx.popupDraws.push_back(tipText);
             }
 
             ctx.prevFrameRects.clear();
@@ -291,6 +324,7 @@ namespace aru::ui {
                 cmd.textLength       = item.textLength;
                 cmd.iconId           = item.iconId;
                 cmd.fontStyle        = item.fontStyle;
+                cmd.textAlign        = item.textAlign;
                 ctx.frameDrawCommands.push_back(cmd);
             };
 
@@ -298,6 +332,9 @@ namespace aru::ui {
                 resolveDrawItem(item);
             }
             for (const DeferredDrawItem& item : ctx.overlayDraws) {
+                resolveDrawItem(item);
+            }
+            for (const DeferredDrawItem& item : ctx.popupDraws) {
                 resolveDrawItem(item);
             }
 
@@ -378,6 +415,11 @@ namespace aru::ui {
             const bool hoverChanged = (ctx.currentHoveredId != ctx.prevHoveredId);
             const bool focusChanged = (ctx.currentFocusedId != ctx.prevFocusedId);
 
+            ctx.animationStore.endFrame();
+            if (ctx.animationStore.hasActiveAnimations()) {
+                ctx.continuousRequestedThisFrame = true;
+            }
+
             if (ctx.currentRefreshMode == UiRefreshMode::Uncapped ||
                 ctx.continuousRequestedThisFrame ||
                 ctx.currentActiveId.isValid()) {
@@ -438,6 +480,10 @@ namespace aru::ui {
             }
         }
 
+        bool UiContext::wantsTextInput() const noexcept {
+            return ctx.textInputActiveThisFrame;
+        }
+
         std::optional<aru::math::Rect> UiContext::findWidgetRect(WidgetId id) const noexcept {
             if (!id.isValid()) {
                 return std::nullopt;
@@ -465,6 +511,10 @@ namespace aru::ui {
 
         uint64_t UiContext::frameCount() const noexcept {
             return ctx.currentFrameCount;
+        }
+
+        float UiContext::deltaSeconds() const noexcept {
+            return ctx.lastDeltaSeconds;
         }
 
         uint32_t UiContext::layoutNodeCount() const noexcept {
