@@ -338,6 +338,10 @@ namespace {
         aru::renderer::ParticleRendererHandle particle_renderer_owner{};
         aru::graphics::Format                particle_color_format{aru::graphics::Format::Unknown};
         std::vector<uint32_t>                particle_spirv{};
+        aru::renderer::PostProcessorHandle   post_processor_owner{};
+        aru::graphics::Format                postfx_output_format{aru::graphics::Format::Unknown};
+        std::vector<uint32_t>                postfx_spirv{};
+        bool                                 use_hdr_postfx{false};
     };
 
     enum class SceneRenderMode : uint32_t {
@@ -425,6 +429,12 @@ namespace {
 
         resources.depth_image  = depthResult.value();
         resources.depth_extent = extent;
+        if (resources.post_processor_owner) {
+            if (const auto r = resources.post_processor_owner->resize(device, extent); !r.has_value()) {
+                base::logError("Sandbox", "Failed to resize PostProcessor ({}x{}): {}", extent.width, extent.height, r.error().format());
+                return false;
+            }
+        }
         return true;
     }
 
@@ -436,14 +446,19 @@ namespace {
         namespace base = aru::base;
         namespace gfx  = aru::graphics;
 
-        const auto need_3d   = !resources.renderer3d_owner || resources.renderer_color_format != colorFormat;
-        const auto need_2d   = !resources.sprite_batch_owner || resources.sprite_color_format != colorFormat;
-        const auto need_part = !resources.particle_renderer_owner || resources.particle_color_format != colorFormat;
-        if (!need_3d && !need_2d && !need_part) {
+        const auto target_3d_format = (resources.use_hdr_postfx && !resources.postfx_spirv.empty())
+                                          ? gfx::Format::R16G16B16A16Sfloat
+                                          : colorFormat;
+        const auto need_3d     = !resources.renderer3d_owner || resources.renderer_color_format != target_3d_format;
+        const auto need_2d     = !resources.sprite_batch_owner || resources.sprite_color_format != colorFormat;
+        const auto need_part   = !resources.particle_renderer_owner || resources.particle_color_format != target_3d_format;
+        const auto need_postfx = resources.use_hdr_postfx && !resources.postfx_spirv.empty() &&
+                                 (!resources.post_processor_owner || resources.postfx_output_format != colorFormat);
+        if (!need_3d && !need_2d && !need_part && !need_postfx) {
             return true;
         }
 
-        if (resources.renderer3d_owner || resources.sprite_batch_owner || resources.particle_renderer_owner) {
+        if (resources.renderer3d_owner || resources.sprite_batch_owner || resources.particle_renderer_owner || resources.post_processor_owner) {
             if (const auto waitResult = device.waitIdle(); !waitResult.has_value()) {
                 base::logError("Sandbox", "device.waitIdle failed before runtime renderer recreate: {}", waitResult.error().format());
                 return false;
@@ -458,7 +473,7 @@ namespace {
             }
 
             auto rendererResult = aru::render3d::createRenderer3D(device, aru::render3d::Renderer3DDesc{
-                .color_format          = colorFormat,
+                .color_format          = target_3d_format,
                 .depth_format          = gfx::Format::D32Sfloat,
                 .mesh_spirv_words      = std::span{resources.mesh_spirv},
                 .grid_spirv_words      = std::span{resources.grid_spirv},
@@ -474,7 +489,7 @@ namespace {
             }
 
             resources.renderer3d_owner      = std::move(rendererResult.value());
-            resources.renderer_color_format = colorFormat;
+            resources.renderer_color_format = target_3d_format;
         }
 
         if (need_2d) {
@@ -507,7 +522,7 @@ namespace {
             }
 
             auto part_res = aru::renderer::createParticleRenderer(device, aru::renderer::ParticleRendererDesc{
-                .color_format              = colorFormat,
+                .color_format              = target_3d_format,
                 .depth_format              = gfx::Format::D32Sfloat,
                 .shader_spirv_words        = std::span{resources.particle_spirv},
                 .max_frames_in_flight      = max_frames_in_flight,
@@ -519,7 +534,29 @@ namespace {
             }
 
             resources.particle_renderer_owner = std::move(part_res.value());
-            resources.particle_color_format   = colorFormat;
+            resources.particle_color_format   = target_3d_format;
+        }
+
+        if (need_postfx) {
+            if (resources.post_processor_owner) {
+                resources.post_processor_owner->destroy(device);
+                resources.post_processor_owner.reset();
+                resources.postfx_output_format = gfx::Format::Unknown;
+            }
+            const auto post_extent = (resources.depth_extent.width > 0u && resources.depth_extent.height > 0u)
+                                         ? resources.depth_extent
+                                         : gfx::Extent2D{1280u, 720u};
+            auto post_res = aru::renderer::createPostProcessor(device, aru::renderer::PostProcessorDesc{
+                .output_format      = colorFormat,
+                .extent             = post_extent,
+                .shader_spirv_words = std::span{resources.postfx_spirv}
+            });
+            if (!post_res.has_value()) {
+                base::logError("Sandbox", "Failed to create runtime PostProcessor: {}", post_res.error().format());
+                return false;
+            }
+            resources.post_processor_owner = std::move(post_res.value());
+            resources.postfx_output_format = colorFormat;
         }
 
         return true;
@@ -529,18 +566,23 @@ namespace {
         aru::graphics::Device&  device,
         aru::graphics::Format   colorFormat,
         aru::graphics::Extent2D extent,
-        SceneRuntimeResources&  resources
+        SceneRuntimeResources&  resources,
+        bool                    enable_hdr_postfx = false
     ) {
         namespace gfx = aru::graphics;
 
-        resources.mesh_spirv   = loadShaderSpirv("mesh3d.spv");
-        resources.shadow_spirv = loadShaderSpirv("shadow3d.spv");
-        resources.grid_spirv   = loadShaderSpirv("grid3d.spv");
-        resources.gizmo_spirv  = loadShaderSpirv("gizmo3d.spv");
+        resources.use_hdr_postfx = enable_hdr_postfx;
+        resources.mesh_spirv     = loadShaderSpirv("mesh3d.spv");
+        resources.shadow_spirv   = loadShaderSpirv("shadow3d.spv");
+        resources.grid_spirv     = loadShaderSpirv("grid3d.spv");
+        resources.gizmo_spirv    = loadShaderSpirv("gizmo3d.spv");
         resources.sprite_spirv   = loadShaderSpirv("sprite2d.spv");
         resources.particle_spirv = loadShaderSpirv("particle.spv");
-        if (resources.mesh_spirv.empty() || resources.shadow_spirv.empty() || resources.grid_spirv.empty() || resources.gizmo_spirv.empty() || resources.sprite_spirv.empty() || resources.particle_spirv.empty()) {
-            aru::base::logError("Sandbox", "Failed to load mesh3d/shadow3d/grid3d/gizmo3d/sprite2d/particle SPIR-V shaders for runtime mode");
+        resources.postfx_spirv   = loadShaderSpirv("postfx.spv");
+        if (resources.mesh_spirv.empty() || resources.shadow_spirv.empty() || resources.grid_spirv.empty() ||
+            resources.gizmo_spirv.empty() || resources.sprite_spirv.empty() || resources.particle_spirv.empty() ||
+            (enable_hdr_postfx && resources.postfx_spirv.empty())) {
+            aru::base::logError("Sandbox", "Failed to load required SPIR-V shaders for runtime mode");
             return false;
         }
 
@@ -611,6 +653,11 @@ namespace {
             resources.particle_renderer_owner.reset();
         }
         resources.particle_color_format = aru::graphics::Format::Unknown;
+        if (resources.post_processor_owner) {
+            resources.post_processor_owner->destroy(device);
+            resources.post_processor_owner.reset();
+        }
+        resources.postfx_output_format = aru::graphics::Format::Unknown;
         destroySceneDepthImage(device, resources);
     }
 
@@ -1131,7 +1178,9 @@ namespace {
         std::span<const ArenaExtraDraw>             extra_draws            = {},
         std::span<const aru::render2d::SpriteDesc>  extra_sprites          = {},
         const aru::renderer::ParticleSystem*        particles_3d           = nullptr,
-        uint32_t*                                   out_particles_rendered = nullptr
+        uint32_t*                                   out_particles_rendered = nullptr,
+        const aru::renderer::PostFxSettings*        postfx_settings        = nullptr,
+        uint32_t*                                   out_postfx_draws       = nullptr
     ) {
         namespace base = aru::base;
         namespace gfx  = aru::graphics;
@@ -1143,6 +1192,9 @@ namespace {
         }
         if (out_particles_rendered != nullptr) {
             *out_particles_rendered = 0u;
+        }
+        if (out_postfx_draws != nullptr) {
+            *out_postfx_draws = 0u;
         }
 
         const auto slot = frameState.slot;
@@ -1297,7 +1349,14 @@ namespace {
                 .store_op    = gfx::StoreOp::DontCare,
                 .clear_value = gfx::ClearDepthStencil{.depth = 1.0f, .stencil = 0u}
             };
-            if (const auto renderResult = cmd.beginSwapchainRendering(swapchain, acquired.image_index, color_attachment, resources.depth_image, depth_attachment); !renderResult.has_value()) {
+            const auto use_postfx = resources.use_hdr_postfx && static_cast<bool>(resources.post_processor_owner);
+            if (use_postfx) {
+                if (const auto renderResult = resources.post_processor_owner->beginHdrScenePass(cmd, resources.depth_image, color_attachment, depth_attachment); !renderResult.has_value()) {
+                    base::logError("Sandbox", "Runtime 3D beginHdrScenePass failed: {}", renderResult.error().format());
+                    return FrameOutcome::Failed;
+                }
+            }
+            else if (const auto renderResult = cmd.beginSwapchainRendering(swapchain, acquired.image_index, color_attachment, resources.depth_image, depth_attachment); !renderResult.has_value()) {
                 base::logError("Sandbox", "Runtime 3D beginSwapchainRendering failed: {}", renderResult.error().format());
                 return FrameOutcome::Failed;
             }
@@ -1319,6 +1378,17 @@ namespace {
             }
 
             cmd.endRendering();
+            if (use_postfx) {
+                const auto active_settings = (postfx_settings != nullptr) ? *postfx_settings : aru::renderer::PostFxSettings{};
+                const auto pf_res = resources.post_processor_owner->executeToSwapchain(cmd, swapchain, acquired.image_index, active_settings);
+                if (!pf_res.has_value()) {
+                    base::logError("Sandbox", "Runtime PostProcessor::executeToSwapchain failed: {}", pf_res.error().format());
+                    return FrameOutcome::Failed;
+                }
+                if (out_postfx_draws != nullptr) {
+                    *out_postfx_draws = *pf_res;
+                }
+            }
             color_cleared = true;
         }
 
@@ -2186,6 +2256,7 @@ namespace {
         aru::audio::AudioClipHandle             bgm_clip{};
         aru::audio::AudioVoiceHandle            bgm_voice{};
         aru::renderer::ParticleSystem           particles{2048u};
+        aru::renderer::PostFxSettings           postfx_settings{};
         aru::render3d::AnimationPlayer          artifact_anim_player{};
         std::vector<aru::math::Mat4>            artifact_global_mats{};
         std::vector<aru::math::Mat4>            artifact_skin_mats{};
@@ -2208,6 +2279,7 @@ namespace {
         uint32_t                                last_meshes_rendered{0u};
         uint32_t                                last_shadow_draws{0u};
         uint32_t                                last_particles_rendered{0u};
+        uint32_t                                last_postfx_draws{0u};
         uint32_t                                last_sprites_rendered{0u};
         uint32_t                                frames_completed{0u};
         uint32_t                                recreate_count{0u};
@@ -2274,8 +2346,11 @@ namespace {
         }
         const auto muted  = state.audio_engine && state.audio_engine->isMuted();
         const auto bgm_st = !state.bgm_loaded ? "None" : (state.bgm_paused ? "Paused" : "Playing");
-        auto title = std::string{"Arunimesta Phase 10B Arena | Score: "} + std::to_string(state.score) +
+        auto title = std::string{"Arunimesta Phase 10C Arena | Score: "} + std::to_string(state.score) +
                      " | [V]Cam:" + (state.camera_follow_enabled ? "Follow" : "Orbit") +
+                     " | [O]PostFX:" + (state.postfx_settings.enabled ? "On" : "Off") +
+                     " [K]Bloom:" + (state.postfx_settings.bloom_enabled ? "On" : "Off") +
+                     " [F]FXAA:" + (state.postfx_settings.fxaa_enabled ? "On" : "Off") +
                      " | BGM:" + bgm_st +
                      " | [M]Mute:" + (muted ? "On" : "Off") +
                      " [N]BGM [P]Prefab:" + std::to_string(state.prefabs_spawned) +
@@ -2983,6 +3058,18 @@ namespace {
             state->textures_enabled = !state->textures_enabled;
             updateArenaWindowTitle(*state);
         }
+        if (input.isKeyPressed(aru::windowing::KeyCode::O)) {
+            state->postfx_settings.enabled = !state->postfx_settings.enabled;
+            updateArenaWindowTitle(*state);
+        }
+        if (input.isKeyPressed(aru::windowing::KeyCode::K)) {
+            state->postfx_settings.bloom_enabled = !state->postfx_settings.bloom_enabled;
+            updateArenaWindowTitle(*state);
+        }
+        if (input.isKeyPressed(aru::windowing::KeyCode::F)) {
+            state->postfx_settings.fxaa_enabled = !state->postfx_settings.fxaa_enabled;
+            updateArenaWindowTitle(*state);
+        }
         if (input.isKeyPressed(aru::windowing::KeyCode::G)) {
             toggleArenaStressColliders(*state);
         }
@@ -3272,6 +3359,7 @@ namespace {
         auto       meshes_rendered    = uint32_t{0u};
         auto       shadow_draws       = uint32_t{0u};
         auto       particles_rendered = uint32_t{0u};
+        auto       postfx_draws       = uint32_t{0u};
         auto       sprites_rendered   = uint32_t{0u};
         const auto outcome            = renderSceneRuntimeFrame(
             *state->device,
@@ -3296,7 +3384,9 @@ namespace {
             extra_draws,
             extra_sp_span,
             &state->particles,
-            &particles_rendered
+            &particles_rendered,
+            &state->postfx_settings,
+            &postfx_draws
         );
         if (outcome == FrameOutcome::Failed) {
             return base::makeUnexpected(base::ErrorCode::GraphicsFailure, "Arena frame rendering failed.");
@@ -3305,6 +3395,7 @@ namespace {
             state->last_meshes_rendered    = meshes_rendered;
             state->last_shadow_draws       = shadow_draws;
             state->last_particles_rendered = particles_rendered;
+            state->last_postfx_draws       = postfx_draws;
             state->last_sprites_rendered   = sprites_rendered;
             ++state->frames_completed;
         }
@@ -3407,7 +3498,7 @@ namespace {
             }
 
             auto resources = SceneRuntimeResources{};
-            if (!initSceneRuntimeResources(device, swapchain.format(), swapchain.extent(), resources)) {
+            if (!initSceneRuntimeResources(device, swapchain.format(), swapchain.extent(), resources, true)) {
                 destroySceneRuntimeResources(device, resources);
                 return 1;
             }
@@ -3813,6 +3904,11 @@ namespace {
                     base::logError("Sandbox", "Arena smoke expected 3D particles rendered, got 0");
                     exit_code = 1;
                 }
+                const auto smoke_postfx_ok = (render_mode == SceneRenderMode::Only2D) || (app_state.last_postfx_draws == 4u);
+                if (!smoke_postfx_ok) {
+                    base::logError("Sandbox", "Arena smoke expected HDR PostFX 4 draw calls, got {}", app_state.last_postfx_draws);
+                    exit_code = 1;
+                }
                 if (render_mode != SceneRenderMode::Only3D && app_state.last_sprites_rendered == 0u) {
                     base::logError("Sandbox", "Arena smoke expected 2D HUD sprites rendered, got 0");
                     exit_code = 1;
@@ -3844,7 +3940,7 @@ namespace {
                 if (exit_code == 0) {
                     base::logInfo(
                         "Sandbox",
-                        "ECS 2.0 + Collision Arena smoke passed (mode={}, entities={}, customPools={}, raycastOk={}, hud2dOk={}, solidOk={}, slideOk={}, broadphaseOk={}, contactOk={}, eventBusOk={}, prefabOk={}, audioOk={}, animOk={}, camRigOk={}, meshesRendered={}, shadowDraws={}, particlesRendered={}, pointLights={}, gltfPrimitives={}, texturedMaterials=true, spritesRendered={}, frames={}, recreates={}, images={}, samplers={}, bindless={}, pipelines={}, shaders={}, buffers={}, allocations={}, validationErrors={}, validationWarnings={})",
+                        "ECS 2.0 + Collision Arena smoke passed (mode={}, entities={}, customPools={}, raycastOk={}, hud2dOk={}, solidOk={}, slideOk={}, broadphaseOk={}, contactOk={}, eventBusOk={}, prefabOk={}, audioOk={}, animOk={}, camRigOk={}, postFxOk={}, postFxDraws={}, meshesRendered={}, shadowDraws={}, particlesRendered={}, pointLights={}, gltfPrimitives={}, texturedMaterials=true, spritesRendered={}, frames={}, recreates={}, images={}, samplers={}, bindless={}, pipelines={}, shaders={}, buffers={}, allocations={}, validationErrors={}, validationWarnings={})",
                         sceneRenderModeName(render_mode),
                         scene.entityCount(),
                         scene.customPoolCount(),
@@ -3859,6 +3955,8 @@ namespace {
                         smoke_audio_ok,
                         smoke_anim_ok,
                         smoke_camrig_ok,
+                        smoke_postfx_ok,
+                        app_state.last_postfx_draws,
                         app_state.last_meshes_rendered,
                         app_state.last_shadow_draws,
                         app_state.last_particles_rendered,

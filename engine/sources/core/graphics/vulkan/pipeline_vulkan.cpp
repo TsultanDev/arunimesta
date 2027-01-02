@@ -64,6 +64,7 @@ namespace aru::graphics {
                 case Format::R8G8B8A8Srgb:
                 case Format::B8G8R8A8Unorm:
                 case Format::B8G8R8A8Srgb:
+                case Format::R16G16B16A16Sfloat:
                     return true;
                 case Format::Unknown:
                 case Format::D32Sfloat:

@@ -90,8 +90,9 @@ export namespace aru::graphics {
         R8G8B8A8Srgb   = 2,
         B8G8R8A8Unorm  = 3,
         B8G8R8A8Srgb   = 4,
-        D32Sfloat      = 5,
-        D24UnormS8Uint = 6
+        D32Sfloat          = 5,
+        D24UnormS8Uint     = 6,
+        R16G16B16A16Sfloat = 7
     };
 
     enum class PresentMode : uint32_t {

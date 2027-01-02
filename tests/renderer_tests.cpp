@@ -2776,6 +2776,196 @@ ARU_TEST("renderer.Dynamic mesh upload and vertex update GPU draw") {
     ARU_EXPECT_EQ(inst.validationWarningCount(), uint64_t{0u});
 }
 
+ARU_TEST("renderer.PostProcessor HDR offscreen, Bloom, ACES, FXAA, and resize") {
+    const auto mesh_spirv   = loadShaderSpirv("mesh3d.spv");
+    const auto grid_spirv   = loadShaderSpirv("grid3d.spv");
+    const auto gizmo_spirv  = loadShaderSpirv("gizmo3d.spv");
+    const auto postfx_spirv = loadShaderSpirv("postfx.spv");
+    ARU_EXPECT(!mesh_spirv.empty() && !grid_spirv.empty() && !gizmo_spirv.empty() && !postfx_spirv.empty());
+    if (mesh_spirv.empty() || grid_spirv.empty() || gizmo_spirv.empty() || postfx_spirv.empty()) {
+        return;
+    }
+
+    ARU_EXPECT_EQ(renderer::renderPassKindName(renderer::RenderPassKind::PostProcess), std::string_view{"PostProcess"});
+
+    auto inst_res = gfx::createInstance(gfx::InstanceDesc{
+        .application_name          = "ArunimestaPostFxTest",
+        .validation                = gfx::ValidationMode::Enabled,
+        .require_validation        = false,
+        .enable_surface_extensions = true
+    });
+    ARU_EXPECT(inst_res.has_value());
+    if (!inst_res.has_value()) {
+        return;
+    }
+    auto  inst_owner = std::move(*inst_res);
+    auto& inst       = *inst_owner;
+    auto  adp_res    = inst.selectBestAdapter(gfx::AdapterPreference::HighPerformance, nullptr);
+    ARU_EXPECT(adp_res.has_value());
+    if (!adp_res.has_value()) {
+        return;
+    }
+    auto dev_res = inst.createDevice(gfx::DeviceDesc{.adapter_index = adp_res.value().get().info().adapter_index}, nullptr);
+    ARU_EXPECT(dev_res.has_value());
+    if (!dev_res.has_value()) {
+        return;
+    }
+    auto  dev_owner = std::move(*dev_res);
+    auto& device    = *dev_owner;
+    auto  gfx_q_res = device.graphicsQueue();
+    ARU_EXPECT(gfx_q_res.has_value());
+    if (!gfx_q_res.has_value()) {
+        return;
+    }
+    const auto& gfx_q = gfx_q_res.value().get();
+
+    auto post_res = renderer::createPostProcessor(device, renderer::PostProcessorDesc{
+        .output_format      = gfx::Format::R8G8B8A8Unorm,
+        .extent             = {128u, 128u},
+        .shader_spirv_words = std::span{postfx_spirv}
+    });
+    auto r3d_res = render3d::createRenderer3D(device, render3d::Renderer3DDesc{
+        .color_format          = gfx::Format::R16G16B16A16Sfloat,
+        .depth_format          = gfx::Format::D32Sfloat,
+        .mesh_spirv_words      = std::span{mesh_spirv},
+        .grid_spirv_words      = std::span{grid_spirv},
+        .gizmo_spirv_words     = std::span{gizmo_spirv},
+        .max_frames_in_flight  = 1u,
+        .initial_draw_capacity = 4u
+    });
+    auto depth_res = device.createImage(gfx::ImageDesc{
+        .extent = {128u, 128u},
+        .format = gfx::Format::D32Sfloat,
+        .usage  = base::Flags<gfx::ImageUsageFlag>{gfx::ImageUsageFlag::DepthStencilAttachment}
+    });
+    auto dst_res = device.createImage(gfx::ImageDesc{
+        .extent = {128u, 128u},
+        .format = gfx::Format::R8G8B8A8Unorm,
+        .usage  = base::Flags<gfx::ImageUsageFlag>{gfx::ImageUsageFlag::ColorAttachment} | gfx::ImageUsageFlag::Sampled
+    });
+    auto pool_res = device.createCommandPool();
+    auto sem_res  = device.createTimelineSemaphore(0u);
+    auto pyr_res  = render3d::uploadMesh(device, render3d::makePyramidMesh(1.0f, 1.5f));
+    ARU_EXPECT(post_res.has_value() && r3d_res.has_value() && depth_res.has_value() && dst_res.has_value() && pool_res.has_value() && sem_res.has_value() && pyr_res.has_value());
+    if (!post_res.has_value() || !r3d_res.has_value() || !depth_res.has_value() || !dst_res.has_value() || !pool_res.has_value() || !sem_res.has_value() || !pyr_res.has_value()) {
+        return;
+    }
+
+    auto  post_owner = std::move(*post_res);
+    auto  r3d_owner  = std::move(*r3d_res);
+    auto  pool_owner = std::move(*pool_res);
+    auto  sem_owner  = std::move(*sem_res);
+    auto& post       = *post_owner;
+    auto& r3d        = *r3d_owner;
+    auto  pyr_mesh   = *pyr_res;
+
+    ARU_EXPECT_EQ(post.hdrFormat(), gfx::Format::R16G16B16A16Sfloat);
+    ARU_EXPECT_EQ(post.outputFormat(), gfx::Format::R8G8B8A8Unorm);
+
+    // Frame 1: Full HDR -> Bloom (Extract + BlurH + BlurV) -> ACES + FXAA (4 draws).
+    auto cmd_res = pool_owner->allocateCommandBuffer();
+    ARU_EXPECT(cmd_res.has_value());
+    if (cmd_res.has_value()) {
+        auto  cmd_owner = std::move(*cmd_res);
+        auto& cmd       = *cmd_owner;
+        r3d.begin(render3d::Camera3D{});
+        r3d.drawMesh(pyr_mesh, render3d::MeshDrawDesc{.base_color = {2.5f, 1.8f, 0.9f, 1.0f}});
+        r3d.end();
+        ARU_EXPECT(r3d.uploadFrameData(device, 0u).has_value());
+
+        ARU_EXPECT(cmd.begin(gfx::CommandBufferUsageFlag::OneTimeSubmit).has_value());
+        ARU_EXPECT(cmd.transitionImage(*depth_res, gfx::ImageLayout::Undefined, gfx::ImageLayout::DepthStencilAttachment).has_value());
+        ARU_EXPECT(cmd.transitionImage(*dst_res, gfx::ImageLayout::Undefined, gfx::ImageLayout::ColorAttachment).has_value());
+        ARU_EXPECT(post.beginHdrScenePass(
+            cmd,
+            *depth_res,
+            gfx::ColorAttachmentDesc{.load_op = gfx::LoadOp::Clear, .store_op = gfx::StoreOp::Store, .clear_color = {0.02f, 0.03f, 0.05f, 1.0f}},
+            gfx::DepthAttachmentDesc{.load_op = gfx::LoadOp::Clear, .store_op = gfx::StoreOp::DontCare, .clear_value = {.depth = 1.0f, .stencil = 0u}}
+        ).has_value());
+        ARU_EXPECT(r3d.flushMeshes(device, cmd, 0u, {128u, 128u}, false).has_value());
+        cmd.endRendering();
+        const auto d_full = post.executeToImage(cmd, *dst_res, {128u, 128u}, renderer::PostFxSettings{.enabled = true, .bloom_enabled = true, .fxaa_enabled = true});
+        ARU_EXPECT(d_full.has_value() && d_full.value() == 4u);
+        ARU_EXPECT_EQ(post.lastDrawCalls(), uint32_t{4u});
+        ARU_EXPECT(cmd.end().has_value());
+
+        const auto cmds = std::array<const gfx::CommandBuffer*, 1>{&cmd};
+        const auto sig  = std::array<gfx::TimelineSemaphoreOp, 1>{
+            gfx::TimelineSemaphoreOp{.semaphore = sem_owner.get(), .value = 1u, .stage = gfx::PipelineStageFlag::AllCommands}
+        };
+        ARU_EXPECT(gfx_q.submit(gfx::QueueSubmitDesc{.command_buffers = cmds, .signal_timeline_semaphores = sig}).has_value());
+        ARU_EXPECT(sem_owner->wait(1u).has_value());
+        cmd_owner.reset();
+    }
+
+    // Resize -> 256x128 & run passthrough (enabled=false -> 1 draw).
+    ARU_EXPECT(device.waitIdle().has_value());
+    static_cast<void>(device.destroyImage(*depth_res));
+    static_cast<void>(device.destroyImage(*dst_res));
+    ARU_EXPECT(post.resize(device, {256u, 128u}).has_value());
+    ARU_EXPECT(post.extent() == (gfx::Extent2D{256u, 128u}));
+
+    auto depth2 = device.createImage(gfx::ImageDesc{
+        .extent = {256u, 128u},
+        .format = gfx::Format::D32Sfloat,
+        .usage  = base::Flags<gfx::ImageUsageFlag>{gfx::ImageUsageFlag::DepthStencilAttachment}
+    });
+    auto dst2 = device.createImage(gfx::ImageDesc{
+        .extent = {256u, 128u},
+        .format = gfx::Format::R8G8B8A8Unorm,
+        .usage  = base::Flags<gfx::ImageUsageFlag>{gfx::ImageUsageFlag::ColorAttachment} | gfx::ImageUsageFlag::Sampled
+    });
+    auto cmd2_res = pool_owner->allocateCommandBuffer();
+    ARU_EXPECT(depth2.has_value() && dst2.has_value() && cmd2_res.has_value());
+    if (depth2.has_value() && dst2.has_value() && cmd2_res.has_value()) {
+        auto  cmd_owner = std::move(*cmd2_res);
+        auto& cmd       = *cmd_owner;
+        ARU_EXPECT(cmd.begin(gfx::CommandBufferUsageFlag::OneTimeSubmit).has_value());
+        ARU_EXPECT(cmd.transitionImage(*depth2, gfx::ImageLayout::Undefined, gfx::ImageLayout::DepthStencilAttachment).has_value());
+        ARU_EXPECT(cmd.transitionImage(*dst2, gfx::ImageLayout::Undefined, gfx::ImageLayout::ColorAttachment).has_value());
+        ARU_EXPECT(post.beginHdrScenePass(
+            cmd,
+            *depth2,
+            gfx::ColorAttachmentDesc{.load_op = gfx::LoadOp::Clear, .store_op = gfx::StoreOp::Store, .clear_color = {0.1f, 0.2f, 0.3f, 1.0f}},
+            gfx::DepthAttachmentDesc{.load_op = gfx::LoadOp::Clear, .store_op = gfx::StoreOp::DontCare, .clear_value = {.depth = 1.0f, .stencil = 0u}}
+        ).has_value());
+        cmd.endRendering();
+        const auto d_pass = post.executeToImage(cmd, *dst2, {256u, 128u}, renderer::PostFxSettings{.enabled = false});
+        ARU_EXPECT(d_pass.has_value() && d_pass.value() == 1u);
+        ARU_EXPECT(cmd.end().has_value());
+
+        const auto cmds = std::array<const gfx::CommandBuffer*, 1>{&cmd};
+        const auto sig  = std::array<gfx::TimelineSemaphoreOp, 1>{
+            gfx::TimelineSemaphoreOp{.semaphore = sem_owner.get(), .value = 2u, .stage = gfx::PipelineStageFlag::AllCommands}
+        };
+        ARU_EXPECT(gfx_q.submit(gfx::QueueSubmitDesc{.command_buffers = cmds, .signal_timeline_semaphores = sig}).has_value());
+        ARU_EXPECT(sem_owner->wait(2u).has_value());
+        cmd_owner.reset();
+    }
+
+    ARU_EXPECT(device.waitIdle().has_value());
+    render3d::destroyMesh(device, pyr_mesh);
+    post.destroy(device);
+    r3d.destroy(device);
+    sem_owner.reset();
+    pool_owner.reset();
+    if (depth2.has_value()) {
+        static_cast<void>(device.destroyImage(*depth2));
+    }
+    if (dst2.has_value()) {
+        static_cast<void>(device.destroyImage(*dst2));
+    }
+
+    ARU_EXPECT_EQ(device.imageCount(), static_cast<size_t>(0u));
+    ARU_EXPECT_EQ(device.samplerCount(), static_cast<size_t>(0u));
+    ARU_EXPECT_EQ(device.bindlessTextureCount(), static_cast<size_t>(0u));
+    ARU_EXPECT_EQ(device.pipelineCount(), static_cast<size_t>(0u));
+    ARU_EXPECT_EQ(device.shaderCount(), static_cast<size_t>(0u));
+    ARU_EXPECT_EQ(device.bufferCount(), static_cast<size_t>(0u));
+    ARU_EXPECT_EQ(inst.validationErrorCount(), uint64_t{0u});
+    ARU_EXPECT_EQ(inst.validationWarningCount(), uint64_t{0u});
+}
+
 int main() {
     return aru::test::runAllTests();
 }

@@ -34,6 +34,7 @@ namespace aru::graphics {
         static_assert(detail::toVkFormat(static_cast<uint32_t>(Format::B8G8R8A8Srgb)) == VK_FORMAT_B8G8R8A8_SRGB);
         static_assert(detail::toVkFormat(static_cast<uint32_t>(Format::D32Sfloat)) == VK_FORMAT_D32_SFLOAT);
         static_assert(detail::toVkFormat(static_cast<uint32_t>(Format::D24UnormS8Uint)) == VK_FORMAT_D24_UNORM_S8_UINT);
+        static_assert(detail::toVkFormat(static_cast<uint32_t>(Format::R16G16B16A16Sfloat)) == VK_FORMAT_R16G16B16A16_SFLOAT);
 
         static_assert(detail::toVkPresentMode(static_cast<uint32_t>(PresentMode::Immediate)) == VK_PRESENT_MODE_IMMEDIATE_KHR);
         static_assert(detail::toVkPresentMode(static_cast<uint32_t>(PresentMode::Mailbox)) == VK_PRESENT_MODE_MAILBOX_KHR);

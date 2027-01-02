@@ -34,6 +34,7 @@ namespace aru::graphics {
         static_assert(detail::imageFormatBytesPerPixel(static_cast<uint32_t>(Format::B8G8R8A8Srgb)) == 4u);
         static_assert(detail::imageFormatBytesPerPixel(static_cast<uint32_t>(Format::D32Sfloat)) == 4u);
         static_assert(detail::imageFormatBytesPerPixel(static_cast<uint32_t>(Format::D24UnormS8Uint)) == 4u);
+        static_assert(detail::imageFormatBytesPerPixel(static_cast<uint32_t>(Format::R16G16B16A16Sfloat)) == 8u);
         static_assert(detail::imageFormatBytesPerPixel(static_cast<uint32_t>(Format::Unknown)) == 0u);
 
         inline constexpr auto valid_image_usage_mask = uint32_t{0x0000003Fu};
@@ -44,6 +45,7 @@ namespace aru::graphics {
                 case Format::R8G8B8A8Srgb:
                 case Format::B8G8R8A8Unorm:
                 case Format::B8G8R8A8Srgb:
+                case Format::R16G16B16A16Sfloat:
                     return true;
                 case Format::Unknown:
                 case Format::D32Sfloat:

@@ -15,9 +15,10 @@ Dokumen ini adalah referensi API resmi untuk primary module **`aru.renderer`** (
 
 | Modul / Partisi | File Interface (`.cppm`) | File Implementasi (`.cpp`) | Namespace | Isi Utama |
 | :--- | :--- | :--- | :--- | :--- |
-| `aru.renderer` | [engine/modules/renderer/lib.cppm](../../engine/modules/renderer/lib.cppm) | — (*facade*) | — | Me-re-export `:graph.RenderGraph`, `:particles.ParticleSystem`, `:render2d.{Camera2D,Texture2D,SpriteBatch,SpriteAnim,Tilemap}`, `:render3d.{Camera3D,Mesh,Gltf,Renderer3D}` |
+| `aru.renderer` | [engine/modules/renderer/lib.cppm](../../engine/modules/renderer/lib.cppm) | — (*facade*) | — | Me-re-export `:graph.RenderGraph`, `:particles.ParticleSystem`, `:postfx.PostProcessor`, `:render2d.{Camera2D,Texture2D,SpriteBatch,SpriteAnim,Tilemap}`, `:render3d.{Camera3D,Mesh,Animation,Gltf,Renderer3D}` |
 | `aru.renderer:graph.RenderGraph` | [render_graph.cppm](../../engine/modules/renderer/graph/render_graph.cppm) | [render_graph.cpp](../../engine/sources/renderer/graph/render_graph.cpp) | `aru::renderer` | `RenderPassId`, `invalid_render_pass_id`, `RenderPassKind`, `renderPassKindName()`, `RenderPassDesc`, `RenderPassInfo`, `RenderGraph` |
 | `aru.renderer:particles.ParticleSystem` | [particle_system.cppm](../../engine/modules/renderer/particles/particle_system.cppm) | [particle_system.cpp](../../engine/sources/renderer/particles/particle_system.cpp) | `aru::renderer` | `ParticleShape`, `ParticleEmitterDesc`, `Particle`, `ParticleSystem` (*xorshift32*, *swap-and-pop*), *single pinned class* `ParticleRenderer`, `createParticleRenderer()` (`shaders/particle.slang`) |
+| `aru.renderer:postfx.PostProcessor` | [post_processor.cppm](../../engine/modules/renderer/postfx/post_processor.cppm) | [post_processor.cpp](../../engine/sources/renderer/postfx/post_processor.cpp) | `aru::renderer` | `PostFxSettings`, `PostProcessorDesc`, *single pinned class* `PostProcessor`, `PostProcessorHandle`, `createPostProcessor()` (`shaders/postfx.slang`) |
 | `aru.renderer:render2d.Camera2D` | [camera2d.cppm](../../engine/modules/renderer/render2d/camera2d.cppm) | — (*interface-only*) | `aru::render2d` | Value type trivially copyable `Camera2D` |
 | `aru.renderer:render2d.Texture2D` | [texture2d.cppm](../../engine/modules/renderer/render2d/texture2d.cppm) | [texture2d.cpp](../../engine/sources/renderer/render2d/texture2d.cpp), [stb_image_impl.cpp](../../engine/sources/renderer/stb_image_impl.cpp) | `aru::render2d` | `DecodedImage`, `Texture2D`, `decodeImageFile()`, `decodeImageMemory()`, `makeCheckerboardImage()`, `createTexture2D()`, `loadTexture2D()`, `destroyTexture2D()` |
 | `aru.renderer:render2d.SpriteBatch` | [sprite_batch.cppm](../../engine/modules/renderer/render2d/sprite_batch.cppm) | [sprite_batch.cpp](../../engine/sources/renderer/render2d/sprite_batch.cpp) | `aru::render2d` | `SpriteDesc`, `SpriteBatchDesc`, *single pinned class* `SpriteBatch`, `SpriteBatchHandle`, `createSpriteBatch()` |
@@ -47,10 +48,11 @@ using RenderPassId = uint32_t;
 inline constexpr auto invalid_render_pass_id = RenderPassId{0u};
 
 enum class RenderPassKind : uint32_t {
-    Scene2D   = 0,
-    Scene3D   = 1,
-    UiOverlay = 2,
-    Custom    = 3
+    Scene2D     = 0,
+    Scene3D     = 1,
+    UiOverlay   = 2,
+    Custom      = 3,
+    PostProcess = 4
 };
 
 [[nodiscard]] constexpr std::string_view renderPassKindName(RenderPassKind kind) noexcept;
@@ -676,9 +678,19 @@ Sumber: [particle_system.cppm](../../engine/modules/renderer/particles/particle_
 
 ---
 
+## 2B. `aru.renderer:postfx.PostProcessor`
+
+Sumber: [post_processor.cppm](../../engine/modules/renderer/postfx/post_processor.cppm) · Implementasi: [post_processor.cpp](../../engine/sources/renderer/postfx/post_processor.cpp) · Shader: [shaders/postfx.slang](../../shaders/postfx.slang) · Namespace: `aru::renderer`
+
+- Mengelola target warna HDR offscreen (`Format::R16G16B16A16Sfloat`) + 2 buffer bloom setengah resolusi (`bloom_a`/`bloom_b`) dengan transisi layout Synchronization2 otomatis (`Undefined`/`ShaderReadOnly` ↔ `ColorAttachment`).
+- **`PostFxSettings`:** `enabled`, `bloom_enabled`, `fxaa_enabled`, `bloom_threshold` (`0.75f`), `bloom_knee` (`0.45f`), `bloom_intensity` (`0.55f`), `exposure` (`1.05f`), `fxaa_span_max` (`8.0f`).
+- Pipeline fullscreen triangle *zero-vertex-buffer*: **Bloom Bright Extract** (4-tap downsample + soft-knee), **Separable Blur H/V** (5-tap bilinear 9-tap Gaussian), dan **Composite + Narkowicz ACES Filmic Tonemapping + FXAA** (`4` draw call aktif; `1` draw call passthrough bila `enabled == false`).
+
+---
+
 ## 10. Status Verifikasi
 
-Unit test [tests/renderer_tests.cpp](../../tests/renderer_tests.cpp) (`aru_renderer_tests`) memiliki **17 test**:
+Unit test [tests/renderer_tests.cpp](../../tests/renderer_tests.cpp) (`aru_renderer_tests`) memiliki **18 test**:
 
 1. `renderer.RenderGraph lifecycle and pass stats`
 2. `renderer.Camera2D ortho, screenToWorld, worldToScreen, pan, and zoomAt`
@@ -697,6 +709,7 @@ Unit test [tests/renderer_tests.cpp](../../tests/renderer_tests.cpp) (`aru_rende
 15. `renderer.ParticleRenderer 3D and 2D instanced billboard draw calls`
 16. `renderer.Animation skeleton pose, LBS skinning, and skinned GLB round-trip`
 17. `renderer.Dynamic mesh upload and vertex update GPU draw`
+18. `renderer.PostProcessor HDR offscreen, Bloom, ACES, FXAA, and resize`
 
 ---
 

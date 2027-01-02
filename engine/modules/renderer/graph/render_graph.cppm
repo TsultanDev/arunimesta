@@ -18,8 +18,9 @@ export namespace aru::renderer {
     enum class RenderPassKind : uint32_t {
         Scene2D   = 0,
         Scene3D   = 1,
-        UiOverlay = 2,
-        Custom    = 3
+        UiOverlay   = 2,
+        Custom      = 3,
+        PostProcess = 4
     };
 
     [[nodiscard]] constexpr std::string_view renderPassKindName(RenderPassKind kind) noexcept {
@@ -30,6 +31,8 @@ export namespace aru::renderer {
                 return "Scene3D";
             case RenderPassKind::UiOverlay:
                 return "UiOverlay";
+            case RenderPassKind::PostProcess:
+                return "PostProcess";
             case RenderPassKind::Custom:
             default:
                 return "Custom";
