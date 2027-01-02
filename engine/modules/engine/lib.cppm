@@ -8,4 +8,5 @@ export import :CameraRig;
 export import :EventBus;
 export import :Prefab;
 export import :Serializer;
+export import :Pak;
 export import :Asset;

@@ -307,7 +307,25 @@ namespace {
         return words;
     }
 
+    const aru::engine::PakArchive* g_active_pak = nullptr;
+
+    [[nodiscard]] std::string resolveLooseShaderPath(std::string_view fileName) {
+#if defined(ARU_SHADERS_DIR)
+        const auto configured = std::string{ARU_SHADERS_DIR} + "/" + std::string{fileName};
+        if (std::filesystem::exists(configured)) {
+            return configured;
+        }
+#endif
+        return std::string{"shaders/"} + std::string{fileName};
+    }
+
     [[nodiscard]] std::vector<uint32_t> loadShaderSpirv(std::string_view fileName) {
+        if (g_active_pak != nullptr && g_active_pak->isOpen()) {
+            const auto virtual_path = std::string{"shaders/"} + std::string{fileName};
+            if (auto pak_res = g_active_pak->readSpirvWords(virtual_path, true); pak_res.has_value()) {
+                return std::move(*pak_res);
+            }
+        }
 #if defined(ARU_SHADERS_DIR)
         const std::string configuredPath = std::string{ARU_SHADERS_DIR} + "/" + std::string{fileName};
         std::vector<uint32_t> words = readSpirvFile(configuredPath);
@@ -370,6 +388,14 @@ namespace {
     ) {
         namespace base     = aru::base;
         namespace render2d = aru::render2d;
+
+        if (g_active_pak != nullptr && g_active_pak->isOpen()) {
+            if (auto pak_bytes = g_active_pak->readEntry("assets/icon.png", true); pak_bytes.has_value()) {
+                if (auto dec = render2d::decodeImageMemory(*pak_bytes); dec.has_value()) {
+                    return render2d::createTexture2D(device, sampler, *dec);
+                }
+            }
+        }
 
 #if defined(ARU_ASSETS_DIR)
         const auto configured_path = std::string{ARU_ASSETS_DIR} + "/icon.png";
@@ -3701,6 +3727,7 @@ namespace {
             auto smoke_audio_ok      = false;
             auto smoke_anim_ok       = false;
             auto smoke_camrig_ok     = false;
+            auto smoke_pak_ok        = false;
 
             if (smoke_mode) {
                 // Verify 3D raycast hits Player.
@@ -3846,6 +3873,43 @@ namespace {
                     smoke_camrig_ok      = has_shake && converged && decayed;
                 }
 
+                // Verify ARUPAK bundle build, file mount, SPIR-V parity, AssetRegistry lookup, and CRC-32 corruption rejection.
+                {
+                    auto builder = aru::engine::PakBuilder{};
+                    const auto mesh_path = resolveLooseShaderPath("mesh3d.spv");
+                    const auto post_path = resolveLooseShaderPath("postfx.spv");
+                    const auto r1 = builder.addFile("shaders/mesh3d.spv", static_cast<uint32_t>(aru::engine::AssetKind::ShaderSpirv), mesh_path);
+                    const auto r2 = builder.addFile("shaders/postfx.spv", static_cast<uint32_t>(aru::engine::AssetKind::ShaderSpirv), post_path);
+                    const auto r3 = builder.addText("scenes/default.arucsn", static_cast<uint32_t>(aru::engine::AssetKind::Scene), "ARUCSN 1\n[scene]\nname = PakSmoke\n");
+                    if (r1 && r2 && r3) {
+                        const auto tmp_pak = (std::filesystem::temp_directory_path() / "arunimesta_smoke.arupak").string();
+                        if (builder.writeToFile(tmp_pak).has_value()) {
+                            auto reg = aru::engine::AssetRegistry{};
+                            auto pak = aru::engine::PakArchive{};
+                            if (reg.mountPakFile(tmp_pak).has_value() && pak.openFile(tmp_pak).has_value()) {
+                                const auto scene_id   = reg.loadSync(aru::engine::AssetKind::Scene, "scenes/default.arucsn");
+                                const auto scene_ok   = (reg.status(scene_id) == aru::engine::AssetStatus::Ready) && (reg.text(scene_id).find("PakSmoke") != std::string_view::npos);
+                                const auto loose_mesh = readSpirvFile(mesh_path);
+                                const auto pak_mesh   = pak.readSpirvWords("shaders/mesh3d.spv", true);
+                                const auto spirv_ok   = pak_mesh.has_value() && (*pak_mesh == loose_mesh);
+                                auto       corrupt_ok = false;
+                                if (auto blob = builder.buildToMemory(); blob.has_value() && blob->size() > 40u) {
+                                    (*blob)[36u] = static_cast<std::byte>(std::to_integer<uint8_t>((*blob)[36u]) ^ 0xFFu);
+                                    auto bad_pak = aru::engine::PakArchive{};
+                                    if (bad_pak.openMemory(std::move(*blob)).has_value()) {
+                                        corrupt_ok = !bad_pak.readSpirvWords("shaders/mesh3d.spv", true).has_value();
+                                    }
+                                }
+                                smoke_pak_ok = scene_ok && spirv_ok && corrupt_ok;
+                            }
+                            reg.unmountAllPaks();
+                            pak.close();
+                            auto ec = std::error_code{};
+                            std::filesystem::remove(tmp_pak, ec);
+                        }
+                    }
+                }
+
                 // Emit smoke particles (mixed alpha + additive) so 3D ParticleRenderer executes during smoke frames.
                 static_cast<void>(app_state.particles.emitBurst(aru::renderer::ParticleEmitterDesc{
                     .position     = {0.0f, 1.2f, 0.0f},
@@ -3979,10 +4043,10 @@ namespace {
             if (smoke_mode) {
                 if (scene.customPoolCount() < 5u || !smoke_ray_ok || !smoke_hud_ok || !smoke_solid_ok ||
                     !smoke_slide_ok || !smoke_broadphase_ok || !smoke_contact_ok || !smoke_eventbus_ok ||
-                    !smoke_prefab_ok || !smoke_audio_ok || !smoke_anim_ok || !smoke_camrig_ok) {
+                    !smoke_prefab_ok || !smoke_audio_ok || !smoke_anim_ok || !smoke_camrig_ok || !smoke_pak_ok) {
                     base::logError(
                         "Sandbox",
-                        "Arena smoke check failed (customPools={}, raycastOk={}, hud2dOk={}, solidOk={}, slideOk={}, broadphaseOk={}, contactOk={}, eventBusOk={}, prefabOk={}, audioOk={}, animOk={}, camRigOk={})",
+                        "Arena smoke check failed (customPools={}, raycastOk={}, hud2dOk={}, solidOk={}, slideOk={}, broadphaseOk={}, contactOk={}, eventBusOk={}, prefabOk={}, audioOk={}, animOk={}, camRigOk={}, pakOk={})",
                         scene.customPoolCount(),
                         smoke_ray_ok,
                         smoke_hud_ok,
@@ -3994,7 +4058,8 @@ namespace {
                         smoke_prefab_ok,
                         smoke_audio_ok,
                         smoke_anim_ok,
-                        smoke_camrig_ok
+                        smoke_camrig_ok,
+                        smoke_pak_ok
                     );
                     exit_code = 1;
                 }
@@ -4051,7 +4116,7 @@ namespace {
                 if (exit_code == 0) {
                     base::logInfo(
                         "Sandbox",
-                        "ECS 2.0 + Collision Arena smoke passed (mode={}, entities={}, customPools={}, raycastOk={}, hud2dOk={}, solidOk={}, slideOk={}, broadphaseOk={}, contactOk={}, eventBusOk={}, prefabOk={}, audioOk={}, animOk={}, camRigOk={}, postFxOk={}, postFxDraws={}, cacheOk={}, profilerOk={}, gpuMs={:.3f}, meshesRendered={}, shadowDraws={}, particlesRendered={}, pointLights={}, gltfPrimitives={}, texturedMaterials=true, spritesRendered={}, frames={}, recreates={}, images={}, samplers={}, bindless={}, pipelines={}, shaders={}, buffers={}, queryPools={}, allocations={}, validationErrors={}, validationWarnings={})",
+                        "ECS 2.0 + Collision Arena smoke passed (mode={}, entities={}, customPools={}, raycastOk={}, hud2dOk={}, solidOk={}, slideOk={}, broadphaseOk={}, contactOk={}, eventBusOk={}, prefabOk={}, audioOk={}, animOk={}, camRigOk={}, pakOk={}, postFxOk={}, postFxDraws={}, cacheOk={}, profilerOk={}, gpuMs={:.3f}, meshesRendered={}, shadowDraws={}, particlesRendered={}, pointLights={}, gltfPrimitives={}, texturedMaterials=true, spritesRendered={}, frames={}, recreates={}, images={}, samplers={}, bindless={}, pipelines={}, shaders={}, buffers={}, queryPools={}, allocations={}, validationErrors={}, validationWarnings={})",
                         sceneRenderModeName(render_mode),
                         scene.entityCount(),
                         scene.customPoolCount(),
@@ -4066,6 +4131,7 @@ namespace {
                         smoke_audio_ok,
                         smoke_anim_ok,
                         smoke_camrig_ok,
+                        smoke_pak_ok,
                         smoke_postfx_ok,
                         app_state.last_postfx_draws,
                         smoke_cache_ok,
@@ -4873,6 +4939,57 @@ namespace {
         }
         return exit_code;
     }
+    [[nodiscard]] int runPackCommand(std::string_view output_path) {
+        auto builder = aru::engine::PakBuilder{};
+        constexpr auto shader_names = std::array<std::string_view, 8>{
+            "mesh3d.spv", "shadow3d.spv", "grid3d.spv", "gizmo3d.spv",
+            "sprite2d.spv", "particle.spv", "postfx.spv", "triangle.spv"
+        };
+        for (const auto name : shader_names) {
+            const auto full_path = resolveLooseShaderPath(name);
+            if (std::filesystem::exists(full_path)) {
+                if (const auto res = builder.addFile(std::string{"shaders/"} + std::string{name}, static_cast<uint32_t>(aru::engine::AssetKind::ShaderSpirv), full_path); !res) {
+                    aru::base::logError("Pack", "Failed adding shader '{}': {}", name, res.error().format());
+                    return 1;
+                }
+            }
+        }
+        if (std::filesystem::exists("scene_default.arucsn")) {
+            static_cast<void>(builder.addFile("scenes/scene_default.arucsn", static_cast<uint32_t>(aru::engine::AssetKind::Scene), "scene_default.arucsn"));
+        }
+#if defined(ARU_ASSETS_DIR)
+        const auto icon_path = std::string{ARU_ASSETS_DIR} + "/icon.png";
+        const auto bgm_path  = std::string{ARU_ASSETS_DIR} + "/T-KT.mp3";
+#else
+        const auto icon_path = std::string{"assets/icon.png"};
+        const auto bgm_path  = std::string{"assets/T-KT.mp3"};
+#endif
+        if (std::filesystem::exists(icon_path)) {
+            static_cast<void>(builder.addFile("assets/icon.png", static_cast<uint32_t>(aru::engine::AssetKind::Image), icon_path));
+        }
+        if (std::filesystem::exists(bgm_path)) {
+            static_cast<void>(builder.addFile("assets/T-KT.mp3", static_cast<uint32_t>(aru::engine::AssetKind::Audio), bgm_path));
+        }
+
+        if (const auto w_res = builder.writeToFile(output_path); !w_res) {
+            aru::base::logError("Pack", "Failed writing ARUPAK '{}': {}", output_path, w_res.error().format());
+            return 1;
+        }
+        auto verify = aru::engine::PakArchive{};
+        if (const auto o_res = verify.openFile(output_path); !o_res) {
+            aru::base::logError("Pack", "Failed verifying ARUPAK '{}': {}", output_path, o_res.error().format());
+            return 1;
+        }
+        for (const auto& entry : verify.entries()) {
+            if (!verify.readEntry(entry.virtual_path, true).has_value()) {
+                aru::base::logError("Pack", "CRC-32 verification failed for '{}'", entry.virtual_path);
+                return 1;
+            }
+        }
+        const auto file_size = std::filesystem::file_size(std::filesystem::path{output_path});
+        aru::base::logInfo("Pack", "ARUPAK bundle built & verified: '{}' (entries={}, bytes={}, verified=true)", output_path, verify.entryCount(), file_size);
+        return 0;
+    }
 }
 
 int main(int argc, char* argv[]) {
@@ -4881,6 +4998,8 @@ int main(int argc, char* argv[]) {
     auto scene_path  = std::string_view{};
     auto gltf_path   = std::string_view{};
     auto bgm_path    = std::string_view{};
+    auto pack_path   = std::string_view{};
+    auto pak_path    = std::string_view{};
     auto render_mode = SceneRenderMode::Auto;
     for (auto i = 1; i < argc; ++i) {
         const auto arg = std::string_view{argv[i]};
@@ -4889,6 +5008,20 @@ int main(int argc, char* argv[]) {
         }
         else if (arg == "--demo-2d") {
             demo_2d = true;
+        }
+        else if (arg == "--pack") {
+            if (i + 1 >= argc) {
+                aru::base::logError("Sandbox", "Missing output .arupak path after --pack");
+                return 1;
+            }
+            pack_path = std::string_view{argv[++i]};
+        }
+        else if (arg == "--pak") {
+            if (i + 1 >= argc) {
+                aru::base::logError("Sandbox", "Missing bundle .arupak path after --pak");
+                return 1;
+            }
+            pak_path = std::string_view{argv[++i]};
         }
         else if (arg == "--bgm") {
             if (i + 1 >= argc) {
@@ -4933,11 +5066,30 @@ int main(int argc, char* argv[]) {
         }
     }
 
+    if (!pack_path.empty()) {
+        return runPackCommand(pack_path);
+    }
+
+    auto mounted_pak = aru::engine::PakArchive{};
+    if (!pak_path.empty()) {
+        if (const auto res = mounted_pak.openFile(pak_path); !res) {
+            aru::base::logError("Sandbox", "Failed to mount ARUPAK '{}': {}", pak_path, res.error().format());
+            return 1;
+        }
+        g_active_pak = &mounted_pak;
+        aru::base::logInfo("Sandbox", "Mounted ARUPAK '{}' ({} entries)", pak_path, mounted_pak.entryCount());
+    }
+
+    auto exit_code = 0;
     if (!scene_path.empty()) {
-        return runSceneRuntimeMode(scene_path, smoke_mode, render_mode);
+        exit_code = runSceneRuntimeMode(scene_path, smoke_mode, render_mode);
     }
-    if (demo_2d) {
-        return runDemo2DMode(smoke_mode);
+    else if (demo_2d) {
+        exit_code = runDemo2DMode(smoke_mode);
     }
-    return runEcsArenaMode(smoke_mode, render_mode, gltf_path, bgm_path);
+    else {
+        exit_code = runEcsArenaMode(smoke_mode, render_mode, gltf_path, bgm_path);
+    }
+    g_active_pak = nullptr;
+    return exit_code;
 }

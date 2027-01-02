@@ -362,7 +362,7 @@ Roadmap ini disusun untuk membangun **Arunimesta Engine** (2D/3D ringan/*stylize
 
 ### Phase 11 — Profiling, Asset Packaging & Showcase Game — Berjalan
 - **11A — GPU Timestamp Queries, Pass Profiler & PipelineCache (Selesai):** Partisi **`aru.core:graphics.Query`** (`TimestampQueryPoolDesc`, `QueryPoolHandle`, `resetQueryPool()`, `writeTimestamp()`), **`PipelineCache` Vulkan** pada `Device` (`hasPipelineCache()`, `load/savePipelineCacheData()`, `load/savePipelineCacheFile()` terhubung otomatis ke `createGraphicsPipelines()`), perluasan `RenderGraph` (`cpu_time_ms`, `gpu_time_ms`), serta partisi **`aru.renderer:graph.FrameProfiler`**. Live di Arena (metrik `CPU/GPU ms` pada title bar, tombol **`F3`** untuk breakdown per pass, penyimpanan cache ke `%TEMP%`).
-- **11B — Asset Bundle (`.arupak`) & Cache Biner:** Pembungkusan aset scene, tekstur, shader SPIR-V, dan audio ke paket biner siap rilis.
+- **11B — Asset Bundle (`.arupak`) & Cache Biner (Selesai):** Partisi **`aru.engine:Pak`** (`ARUPAK1\0`, FNV-1a 64-bit, **CRC-32 IEEE**, `PakBuilder`, `PakArchive` *seek-on-read*), integrasi mount **LIFO** di `AssetRegistry`, serta CLI `--pack <out.arupak>` & `--pak <in.arupak>` di `aru_sandbox.exe`.
 - **11C — Showcase Mini-Game 2D/3D:** Mini-game utuh (*end-to-end*) untuk *long-run stress test* stabilitas frame & memori.
 - **Demo & Verifikasi:** Rilis standalone ramping dengan metrik waktu GPU per-pass aktif dan 0 memory/resource leak pada sesi bermain panjang.
 

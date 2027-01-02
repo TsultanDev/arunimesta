@@ -14,7 +14,7 @@ Dokumen ini adalah referensi API resmi untuk primary module **`aru.engine`** (ta
 
 | Modul / Partisi | File Interface (`.cppm`) | File Implementasi (`.cpp`) | Namespace | Isi Utama |
 | :--- | :--- | :--- | :--- | :--- |
-| `aru.engine` | [engine/modules/engine/lib.cppm](../../engine/modules/engine/lib.cppm) | — (*facade*) | — | Me-re-export `:App`, `:Behavior`, `:Scene`, `:Collision`, `:CameraRig`, `:EventBus`, `:Prefab`, `:Serializer`, dan `:Asset` |
+| `aru.engine` | [engine/modules/engine/lib.cppm](../../engine/modules/engine/lib.cppm) | — (*facade*) | — | Me-re-export `:App`, `:Behavior`, `:Scene`, `:Collision`, `:CameraRig`, `:EventBus`, `:Prefab`, `:Serializer`, `:Pak`, dan `:Asset` |
 | `aru.engine:App` | [app.cppm](../../engine/modules/engine/app.cppm) | [app.cpp](../../engine/sources/engine/app.cpp) | `aru::engine` | `StepStatus`, `FrameContext`, `FixedStepClock`, `AppCallbacks`, `StepApp` |
 | `aru.engine:Behavior` | [behavior.cppm](../../engine/modules/engine/behavior.cppm) | [behavior.cpp](../../engine/sources/engine/behavior.cpp) | `aru::engine` | `BehaviorNodeKind` + helper, `behaviorKeyName()`/`tryParseBehaviorKey()`, `BehaviorNode`, `BehaviorEdge`, `BehaviorInputState`, `BehaviorGraph` |
 | `aru.engine:Scene` | [scene.cppm](../../engine/modules/engine/scene.cppm) | [scene.cpp](../../engine/sources/engine/scene.cpp) | `aru::engine` | `EntityTag`, `EntityId`, `ComponentPool<T>`, 6 tipe komponen, `PrimitiveMeshKind` + helper, `Scene`, `evaluateBehaviorStep()`, `seedDefaultShowcaseScene()` |
@@ -606,6 +606,17 @@ Sumber: [camera_rig.cppm](../../engine/modules/engine/camera_rig.cppm) · Implem
 
 ---
 
+## 7D. `aru.engine:Pak` (`ARUPAK` v1)
+
+Sumber: [pak.cppm](../../engine/modules/engine/pak.cppm) · Implementasi: [pak.cpp](../../engine/sources/engine/pak.cpp) · Namespace: `aru::engine`
+
+- Format bundel biner *self-contained* **`ARUPAK1\0`** (header 32B, payload rata 8B, TOC dengan hash FNV-1a 64-bit & **CRC-32 IEEE**).
+- **`PakBuilder`:** `addBytes()`, `addText()`, `addFile()`, `buildToMemory()`, `writeToFile()`.
+- **`PakArchive`:** `openFile()` (*seek-on-read*, hanya TOC di RAM), `openMemory()`, `findEntry()`, `contains()`, `readEntry(path, verify_crc)`, `readSpirvWords()`.
+- **`AssetRegistry`:** `mountPakFile()`, `mountPakMemory()`, `unmountAllPaks()`, `mountedPakCount()` dengan urutan pencarian **LIFO** (*patch/mod override*) dan *fallback* otomatis ke file *loose* di disk.
+
+---
+
 ## 8. Status Verifikasi
 
 Unit test *headless* [tests/engine_tests.cpp](../../tests/engine_tests.cpp) (`aru_engine_tests`) mencakup:
@@ -626,6 +637,7 @@ Unit test *headless* [tests/engine_tests.cpp](../../tests/engine_tests.cpp) (`ar
 14. `engine.EventBus publish, drain, subscribe, and re-entrant unsubscribe`
 15. `engine.Prefab ARUCSN instancing, hierarchy remapping, behavior remapping, and subtree capture`
 16. `engine.CameraRig shake trauma decay and 2D/3D smooth follow`
+17. `engine.Pak .arupak build, CRC32 integrity, corruption rejection, and AssetRegistry LIFO mount`
 
 ---
 

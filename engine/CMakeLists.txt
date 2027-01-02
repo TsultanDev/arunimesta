@@ -176,6 +176,7 @@ target_sources(aru_engine
             "modules/engine/event_bus.cppm"
             "modules/engine/prefab.cppm"
             "modules/engine/serializer.cppm"
+            "modules/engine/pak.cppm"
             "modules/engine/asset.cppm"
     PRIVATE
         "sources/engine/app.cpp"
@@ -186,6 +187,7 @@ target_sources(aru_engine
         "sources/engine/event_bus.cpp"
         "sources/engine/prefab.cpp"
         "sources/engine/serializer.cpp"
+        "sources/engine/pak.cpp"
         "sources/engine/asset.cpp"
 )
 

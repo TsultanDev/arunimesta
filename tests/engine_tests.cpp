@@ -2417,6 +2417,88 @@ ARU_TEST("engine.CameraRig shake trauma decay and 2D/3D smooth follow") {
     ARU_EXPECT(std::abs(cam2d.rotation_radians - 0.25f) > 1e-5f);
 }
 
+ARU_TEST("engine.Pak .arupak build, CRC32 integrity, corruption rejection, and AssetRegistry LIFO mount") {
+    // Path normalization & hashing.
+    ARU_EXPECT_EQ(engine::normalizeVirtualPath(".\\shaders\\\\mesh3d.spv"), std::string{"shaders/mesh3d.spv"});
+    ARU_EXPECT_EQ(engine::normalizeVirtualPath("/assets//icon.png/"), std::string{"assets/icon.png"});
+    ARU_EXPECT_EQ(engine::hashVirtualPath("shaders/mesh3d.spv"), engine::hashVirtualPath("./shaders\\mesh3d.spv"));
+
+    // Standard IEEE CRC-32 check vector: "123456789" -> 0xCBF43926.
+    constexpr auto check_str = std::string_view{"123456789"};
+    const auto check_bytes   = std::span<const std::byte>{reinterpret_cast<const std::byte*>(check_str.data()), check_str.size()};
+    ARU_EXPECT_EQ(engine::computeCrc32(check_bytes), uint32_t{0xCBF43926u});
+
+    // Build base bundle with text + SPIR-V payload.
+    auto builder = engine::PakBuilder{};
+    ARU_EXPECT(builder.addText("config/hello.txt", static_cast<uint32_t>(engine::AssetKind::Text), "BasePayload").has_value());
+    // Duplicate normalized path must fail.
+    ARU_EXPECT(!builder.addText("./config\\hello.txt", static_cast<uint32_t>(engine::AssetKind::Text), "Dup").has_value());
+    const auto dummy_spv = std::array<uint32_t, 3>{0x07230203u, 0x00010600u, 0x00000001u};
+    ARU_EXPECT(builder.addBytes("shaders/test.spv", static_cast<uint32_t>(engine::AssetKind::ShaderSpirv), std::as_bytes(std::span{dummy_spv})).has_value());
+    ARU_EXPECT_EQ(builder.entryCount(), static_cast<size_t>(2u));
+
+    const auto base_blob = builder.buildToMemory();
+    ARU_EXPECT(base_blob.has_value());
+    if (!base_blob.has_value()) {
+        return;
+    }
+
+    // Write/read file round-trip in %TEMP%.
+    const auto tmp_pak = (std::filesystem::temp_directory_path() / "aru_test_bundle.arupak").string();
+    ARU_EXPECT(builder.writeToFile(tmp_pak).has_value());
+    auto file_pak = engine::PakArchive{};
+    ARU_EXPECT(file_pak.openFile(tmp_pak).has_value());
+    ARU_EXPECT(file_pak.isOpen() && file_pak.entryCount() == static_cast<size_t>(2u));
+    const auto spv_words = file_pak.readSpirvWords("./shaders\\test.spv", true);
+    ARU_EXPECT(spv_words.has_value() && spv_words->size() == 3u && (*spv_words)[0] == 0x07230203u);
+    file_pak.close();
+    std::filesystem::remove(tmp_pak);
+
+    // Corruption rejection: invalid magic, truncated buffer, and 1-bit payload flip CRC-32 failure.
+    auto bad_pak = engine::PakArchive{};
+    ARU_EXPECT(!bad_pak.openMemory(std::vector<std::byte>(16u, std::byte{0u})).has_value());
+    auto bad_magic = *base_blob;
+    bad_magic[0] = std::byte{'X'};
+    ARU_EXPECT(!bad_pak.openMemory(std::move(bad_magic)).has_value());
+    auto flipped = *base_blob;
+    flipped[34] = static_cast<std::byte>(std::to_integer<uint8_t>(flipped[34]) ^ 0x01u);
+    ARU_EXPECT(bad_pak.openMemory(std::move(flipped)).has_value());
+    ARU_EXPECT(!bad_pak.readEntry("config/hello.txt", true).has_value());
+
+    // Build patch bundle overriding config/hello.txt and verify LIFO mount priority in AssetRegistry.
+    auto patch_builder = engine::PakBuilder{};
+    ARU_EXPECT(patch_builder.addText("config/hello.txt", static_cast<uint32_t>(engine::AssetKind::Text), "PatchOverride!").has_value());
+    const auto patch_blob = patch_builder.buildToMemory();
+    ARU_EXPECT(patch_blob.has_value());
+    if (!patch_blob.has_value()) {
+        return;
+    }
+
+    auto reg = engine::AssetRegistry{};
+    ARU_EXPECT(reg.mountPakMemory(*base_blob).has_value());
+    ARU_EXPECT_EQ(reg.mountedPakCount(), static_cast<size_t>(1u));
+    const auto id_base = reg.loadSync(engine::AssetKind::Text, "config/hello.txt");
+    ARU_EXPECT_EQ(reg.status(id_base), engine::AssetStatus::Ready);
+    ARU_EXPECT_EQ(reg.text(id_base), std::string_view{"BasePayload"});
+
+    ARU_EXPECT(reg.mountPakMemory(*patch_blob).has_value());
+    ARU_EXPECT_EQ(reg.mountedPakCount(), static_cast<size_t>(2u));
+    const auto id_patch = reg.loadSync(engine::AssetKind::Text, "config/hello.txt", true);
+    ARU_EXPECT_EQ(reg.status(id_patch), engine::AssetStatus::Ready);
+    ARU_EXPECT_EQ(reg.text(id_patch), std::string_view{"PatchOverride!"});
+
+    // Unmounted fallback to loose file on disk.
+    const auto tmp_txt = (std::filesystem::temp_directory_path() / "aru_test_loose.txt").string();
+    ARU_EXPECT(writeTextFile(tmp_txt, "LooseFileData"));
+    const auto id_loose = reg.loadSync(engine::AssetKind::Text, tmp_txt);
+    ARU_EXPECT_EQ(reg.status(id_loose), engine::AssetStatus::Ready);
+    ARU_EXPECT_EQ(reg.text(id_loose), std::string_view{"LooseFileData"});
+    std::filesystem::remove(tmp_txt);
+
+    reg.unmountAllPaks();
+    ARU_EXPECT_EQ(reg.mountedPakCount(), static_cast<size_t>(0u));
+}
+
 int main() {
     return aru::test::runAllTests();
 }
