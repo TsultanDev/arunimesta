@@ -9,7 +9,7 @@
 <img src="https://img.shields.io/badge/CMake-3.28%2B-064F8C.svg" alt="CMake 3.28+">
 <img src="https://img.shields.io/badge/Vulkan-1.3%2F1.4-AC162C.svg" alt="Vulkan 1.3/1.4">
 <img src="https://img.shields.io/badge/Platform-Windows%20x64-lightgrey.svg" alt="Windows x64">
-<img src="https://img.shields.io/badge/Status-Phase%207C%20%2B%20C%2B%2B26%20Refactor-brightgreen.svg" alt="Phase 7C + C++26 Refactor">
+<img src="https://img.shields.io/badge/Status-Phase%207D%20%2B%20ECS%202.0%20%26%20Collision-brightgreen.svg" alt="Phase 7D + ECS 2.0 & Collision">
 
 </div>
 
@@ -42,7 +42,12 @@ Arsitektur runtime memakai primary module `aru.core` (partisi `aru.core:<subname
   3. **Single Pinned Class (Tanpa `namespace handle`):** Seluruh tipe Hierarki Inti (`Context`, `Window`, `DynLib`, `Loader`, `Instance`, `Surface`, `Device`, `Swapchain`, `CommandPool`, `CommandBuffer`, `BinarySemaphore`, `TimelineSemaphore`, `SpriteBatch`, `Renderer3D`) kini berupa satu `class T` tunggal *pinned* (`= delete("...")`) dengan seluruh method publik langsung pada `class T` serta pelepasan deterministik berbasis `Handle<T>` (*out-of-order parent teardown* aman via `detach*`/`teardownResources()`).
   4. **Parent-Owned Non-Creatable References:** `Instance::adapter()`, `Instance::selectBestAdapter()`, `Device::*Queue()`, dan `Swapchain::renderFinishedSemaphore()` mengembalikan `std::reference_wrapper`.
   5. **Konvensi Penamaan & Inisialisasi:** `PascalCase` (tipe/alias/partisi), `camelCase` (fungsi/method), `snake_case` (seluruh variabel, konstanta modul, & field struct publik seperti `*Desc`), serta inisialisasi AAA (`auto x = T{};`).
-- **Opsi Langkah Lanjut (Berikutnya):** *Upgrade `Play Scene` ke 2D+3D*, *Project Hub*, dan **Phase 7D** (Demo Game Mini *end-to-end*, Multi-Target Linux / WebGPU).
+- **Phase 7D (Selesai — Runtime Engine):**
+  - *Upgrade `Play Scene`* (`aru_sandbox.exe --scene`) ke **3D + 2D terpadu** (`--mode auto|3d|2d`), pemetaan penuh **64 `KeyCode`**, perluasan **`BehaviorGraph`** (`OnTimer`, `SetPosition`, `SetRotation`, `SetScale`, `SetVisible`, `SetLightIntensity`, *short-circuit*, deduplikasi per tick, evaluasi *zero-allocation*, helper *dangling target*), serta `FixedStepClock::fixed_elapsed_seconds`.
+  - **ECS 2.0 (`aru.engine:Scene`):** `Scene` *move-only*, custom component storage *zero-virtualism* / *zero-RTTI* (`ErasedComponentPool`), API generik seragam (`pool`, `tryPool`, `emplace`, `has`, `get`, `remove`), dan multi-component query `forEach<Ts...>()` / `count<Ts...>()`.
+  - **`aru.engine:Collision`:** `ColliderComponent` (`Aabb3D`, `Sphere3D`, `Aabb2D`, `Circle2D`), `computeWorldBounds()`, `testBoundsOverlap()` (MTV), `raycast3D()`, `overlapPoint2D()`, `overlapSphere3D()`, `overlapBox3D()`, `collectOverlaps()`, dan 8 key opsional `ARUCSN 1` (`collider.*`).
+  - **Interactive ECS 2.0 + Collision Arena** sebagai mode default `aru_sandbox.exe` (20 entitas, 6 custom pools, 3D + 2D HUD interaktif, **115 MB Debug / 112 MB Release RAM**, 0 validation errors/warnings, 0 leaks); demo 128-sprite lama dipindah ke `--demo-2d`.
+- **Langkah Lanjut (Roadmap Baru):** **Phase 8 – Phase 12** di [docs/roadmap.md](docs/roadmap.md) (dimulai dari **Phase 8A — Directional Shadow Mapping & Point Lights**). Jalur UI/Editor paralel (`UI-0`–`UI-6`) dikelola di [docs/ui-roadmap.md](docs/ui-roadmap.md).
 
 ## Build, Test, dan Run
 
@@ -54,9 +59,11 @@ Prasyarat: **CMake ≥ 3.28**, **Ninja**, **GCC dengan dukungan C++26 Named Modu
 cmake --preset gcc-x64-debug
 cmake --build --preset build-debug
 ctest --preset test-debug
-.\build\gcc-x64-debug\apps\sandbox\aru_sandbox.exe                     # mode interaktif sandbox
-.\build\gcc-x64-debug\apps\sandbox\aru_sandbox.exe --smoke             # smoke check sandbox headless/CI
-.\build\gcc-x64-debug\apps\sandbox\aru_sandbox.exe --scene <file>      # jalankan file scene .arucsn standalone
+.\build\gcc-x64-debug\apps\sandbox\aru_sandbox.exe                                   # Interactive ECS 2.0 + Collision Arena (default)
+.\build\gcc-x64-debug\apps\sandbox\aru_sandbox.exe --smoke                           # smoke check Arena headless/CI
+.\build\gcc-x64-debug\apps\sandbox\aru_sandbox.exe --scene scene_default.arucsn      # jalankan file scene .arucsn (3D+2D auto)
+.\build\gcc-x64-debug\apps\sandbox\aru_sandbox.exe --scene <file> --mode 3d          # paksa mode 3d atau 2d
+.\build\gcc-x64-debug\apps\sandbox\aru_sandbox.exe --demo-2d                         # demo SpriteBatch 2D klasik (128 sprite)
 ```
 
 ### GCC (MinGW UCRT64) — Release
@@ -90,9 +97,10 @@ ctest --preset test-debug
 - [Referensi API Windowing](docs/api/windowing.md) — Dokumentasi lengkap `aru.core:windowing.*` (`DynLib`, `Window`, `Context`)
 - [Referensi API Graphics](docs/api/graphics.md) — Dokumentasi lengkap `aru.core:graphics.*` (Phase 3A–6B, `Handle<T>`, `std::reference_wrapper`, depth & bindless)
 - [Referensi API Renderer](docs/api/renderer.md) — Dokumentasi lengkap `aru.renderer` (`RenderGraph`, `render2d.*`, `render3d.*`, *pipeline hot-reload*)
-- [Referensi API Engine](docs/api/engine.md) — Dokumentasi lengkap `aru.engine` (`App`, `Behavior`, `Scene`, `ARUCSN 1`, `Asset`)
+- [Referensi API Engine](docs/api/engine.md) — Dokumentasi lengkap `aru.engine` (`App`, `Behavior`, `Scene` ECS 2.0, `Collision`, `ARUCSN 1`, `Asset`)
 - [Referensi API UI](docs/api/ui.md) — Dokumentasi `aru.ui` (opsional, di luar facade `aru`)
 - [Referensi API Editor](docs/api/editor.md) — Dokumentasi `aru.editor` & `apps/editor` (opsional, di luar facade `aru`)
 - [Arsitektur Besar](docs/architecture.md)
-- [Roadmap Phase 0–7](docs/roadmap.md)
+- [Roadmap Engine Runtime (Phase 0–12)](docs/roadmap.md)
+- [Roadmap UI & Aplikasi (`UI-0`–`UI-6`)](docs/ui-roadmap.md)
 - [Coding Style](docs/coding-style.md)

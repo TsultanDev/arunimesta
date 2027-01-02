@@ -1,10 +1,10 @@
 # Roadmap Pengembangan — Arunimesta Engine
 
-Roadmap ini disusun untuk membangun **Arunimesta Engine** (2D/3D ringan/*stylized*, Vulkan 1.3/1.4 Modern, C++23 Named Modules) secara bertahap dan terukur — dimulai dari fondasi RHI *graphics-first* hingga **Phase 4B**, lalu memprioritaskan arsitektur tooling `aru.ui` & `aru.editor` sebelum memperluas renderer 2D/3D dan multi-target (lihat [vision.md](vision.md) dan [ui-editor-architecture.md](ui-editor-architecture.md)). Setiap perpindahan fase dan penambahan dependensi eksternal **wajib mendapat persetujuan pemilik proyek** sesuai [AGENTS.md](../AGENTS.md).
+Roadmap ini disusun untuk membangun **Arunimesta Engine** (2D/3D ringan/*stylized*, Vulkan 1.3/1.4 Modern, **C++26 Named Modules (GCC)**) secara bertahap dan terukur — dimulai dari fondasi RHI *graphics-first* hingga **Phase 4B**, arsitektur tooling `aru.ui` & `aru.editor` (**Phase 5A–7C**), konsolidasi **Refaktor C++26 GCC & Phase 7D** (*ECS 2.0*, *Collision 2D+3D*, dan *Arena interaktif*), lalu dilanjutkan ke **Roadmap Baru Engine Runtime (`Phase 8 – Phase 12`)**. Jalur pengembangan UI/Editor paralel (`UI-0`–`UI-6`, branch kolaborasi `interface`) didokumentasikan terpisah di [ui-roadmap.md](ui-roadmap.md). Setiap perpindahan fase dan penambahan dependensi eksternal **wajib mendapat persetujuan pemilik proyek** sesuai [AGENTS.md](../AGENTS.md).
 
 ---
 
-## Ringkasan Fase (Phase 0 – Phase 7)
+## Ringkasan Fase (Phase 0 – Phase 12)
 
 | Fase | Fokus Utama | Primary Module / Partisi Baru | Milestone Verifikasi | Status |
 | :--- | :--- | :--- | :--- | :--- |
@@ -25,7 +25,13 @@ Roadmap ini disusun untuk membangun **Arunimesta Engine** (2D/3D ringan/*stylize
 | **Phase 7B** | Live *Visual Behavior* runtime, *Node Editor* interaktif, & Alur Opsi C Hybrid (`Play Scene` + `Preview/Pause/Stop`) | `aru.engine:Behavior` (+ `evaluateBehaviorStep()`, `.arucsn` perilaku, `std::from_chars`), `aru.ui` (`subtitle`, `clicked`), `aru.editor` (`PreviewState`, `cmdAddBehaviorNode`..`cmdUpdateBehaviorNode`), `apps/editor/headers/process_launcher.hpp`, `docs/app-flow.md` | Build Debug/Release 0 error/0 warning, **8/8 suites / 67/67 unit tests PASS** (`base` 8/8, `windowing` 8/8, `graphics` 15/15, `math` 5/5, `renderer` 8/8, `engine` 6/6, `ui` 11/11, `editor` 6/6), 6/6 Slang shaders `spirv-val`, 8/8 smoke runs (incl. `aru_sandbox.exe --scene --smoke` Phase 7A & 7B + `aru_editor.exe --smoke`) exit 0, 0 validation errors/warnings, 0 leaks, 0 new third-party deps | Selesai |
 | **Phase 7C** | *Sprite Micro-Editor* (`8×8`/`16×16`/`32×32` + PNG export), *3D Material Authoring*, *Live Shader Hot-Reload* (`Reload Shaders` + `Auto-Watch`), & pemisahan `headers/`/`modules/`/`sources/` | `aru.editor:SpriteMicroEditor`, `aru.ui` (`pixelCanvas()`), `aru.renderer` (`reloadPipeline()`, `reloadPipelines()`), `apps/editor/headers/{png_exporter,shader_compiler}.hpp`, `apps/editor/sources/stb_image_write_impl.cpp` | Build Debug/Release 0 error/0 warning, **8/8 suites / 71/71 unit tests PASS** (`base` 8, `windowing` 8, `graphics` 15, `math` 5, `renderer` 9, `engine` 7, `ui` 12, `editor` 7), `6/6` Slang shaders `spirv-val`, `6/6` smoke runs exit 0, 0 validation errors/warnings, 0 leaks, `pendingDestructions=0`, strict `headers/`/`modules/`/`sources/` separation, 0 new third-party repos | Selesai |
 | **UI Visual Polish Pass** | **Opsi A + Opsi A + Modular Layout Refactor** — tipografi 3 skala `EditorFontSet`, 31 ikon SDF analitis, primitif GPU 96 byte (`GradientRoundedRect`/`SoftShadow`/`Icon`), widget polish, `KeyCode::Delete` + `setIconRgba8()`, global keyboard shortcuts, & `aru.editor:Panels` + `EditorLayoutConfig` popover `Settings` | `aru.editor:Panels` (`panels.cppm`, `panels.cpp`, `workspace_commands.cpp`), perluasan `aru.ui` (`UiFontStyle`, `UiIconId`, `ThemeTokens`, `ScrollRegionDesc`, overlay/dropdown/segmented), `aru.core:windowing` (`Delete`, `setIconRgba8`) | Build Debug/Release 0 error/0 warning, **8/8 suites / 76/76 unit tests PASS** (`base` 8, `windowing` 10, `graphics` 15, `math` 5, `renderer` 9, `engine` 7, `ui` 14, `editor` 8), `6/6` Slang shaders `spirv-val`, `6/6` smoke runs exit 0, 0 validation errors/warnings, 0 leaks, 0-byte tooling isolation | Selesai |
-| **Phase 7D** | Opsi langkah lanjut: *Upgrade `Play Scene` ke 2D+3D*, *Project Hub*, Demo Game Mini *End-to-End*, & Multi-Target (Linux + Web/WebGPU Profile) | Backend `windowing/linux/`, profil CMake Web/WASM + WebGPU & Slang `WGSL` | Demo game mini di dalam `aru_editor.exe` & pembuktian profil Linux / WebGPU | Berikutnya |
+| **Refaktor C++26 GCC & Kolaborasi** | Migrasi runtime ke **C++26 (GCC-only)**, model `Handle<T>` & single pinned `class T`, konvensi `snake_case`/AAA init, serta pemisahan build kolaborasi `engine` vs `interface` | `aru.core:base.Handle`, `engine/cmake/{ui,editor}.cmake`, `tests/cmake/ui_editor_tests.cmake` | Build runtime & cross-check `UI+Editor` 0 error/0 warning, `aru_editor.exe --smoke` exit 0, branch `main`/`engine`/`interface` terisolasi | Selesai |
+| **Phase 7D** | Konsolidasi Runtime: `Play Scene` 3D+2D terpadu (`--mode auto|3d|2d`), perluasan `BehaviorGraph` (Paket A/B/C), **ECS 2.0** (custom components + `forEach<Ts...>`), **`aru.engine:Collision`** 2D+3D + `ARUCSN 1` `collider.*`, & **Interactive ECS 2.0 + Collision Arena** di `aru_sandbox.exe` *(portability dipindah ke Phase 12)* | `aru.engine:Collision`, perluasan `aru.engine:{App,Behavior,Scene,Serializer}`, `apps/sandbox` (Arena 3D+2D) | Build Debug/Release 0 error/0 warning, **6/6** runtime tests & **8/8** UI+Editor cross-check PASS, **5/5** sandbox smoke exit 0, Arena RAM **115 MB/112 MB** (Debug/Release), 0 validation errors/warnings, 0 leaks | Selesai |
+| **Phase 8** | **Rendering 3D & 2D Next-Level** (*Graphics-First*): **8A** Directional Shadow Mapping (PCF soft shadow) & Point Lights; **8B** Textured 3D Materials (bindless) & glTF 2.0 Loader minimal; **8C** 2D Sprite Sheet Animation & Tilemap batching | Perluasan `aru.renderer:{render3d,render2d}`, `shaders/` | Arena 3D berbayangan real-time, model `.glb`/`.gltf` bertekstur, & sprite 2D teranimasi di `aru_sandbox.exe` (`0` validation errors) | Berikutnya |
+| **Phase 9** | **Gameplay Systems, Kinematics & Audio**: **9A** `shapeCast` sweep, `moveAndSlide` 2D/3D, *Collision Enter/Stay/Exit*, broadphase grid/BVH; **9B** Typed Event Bus (*zero-virtualism*) & Prefab Instancing `.arucsn`; **9C** Audio Runtime (`aru.core:audio`, SFX polyphonic, BGM streaming, spatial 2D/3D) | `aru.engine:{Collision,Events,Prefab}`, `aru.core:audio` | Gerakan karakter *move-and-slide* mulus, ratusan collider ringan, & SFX/BGM nyata di `aru_sandbox.exe` | Terencana |
+| **Phase 10** | **Particles, Animation & Post-Processing**: **10A** Instanced Particle System 2D/3D (1 draw call); **10B** Keyframe/Skeletal Animation (glTF skinning) & Camera Follow/Shake; **10C** RenderGraph Post-Processing (HDR offscreen, Bloom ringan, ACES Tonemapping, FXAA) | `aru.renderer:{particles,postfx}`, perluasan `aru.renderer:render3d` | Visual *stylized* lengkap: bayangan + partikel + animasi + bloom/tonemap di `aru_sandbox.exe` | Terencana |
+| **Phase 11** | **Profiling, Asset Packaging & Showcase Game**: **11A** GPU Timestamp Queries & CPU/GPU Pass Profiler; **11B** Asset Bundle (`.arupak`) & cache biner; **11C** Showcase Mini-Game 2D/3D (*long-run stress test*) | Perluasan `aru.core:graphics`, `aru.engine:Asset`, `apps/sandbox` | Rilis standalone ramping + metrik waktu GPU per-pass aktif + uji stabilitas memori jangka panjang | Terencana |
+| **Phase 12** | **Multi-Target Portability** *(Disampingkan Sementara)*: Backend Linux (`windowing/linux/` Wayland/X11) & Profil Web/WASM + WebGPU (Slang → `WGSL`) | `engine/sources/core/windowing/linux/`, profil CMake Web/WebGPU | Build & smoke lintas target saat dijadwalkan | Disampingkan Sementara |
 
 ---
 
@@ -311,6 +317,59 @@ Roadmap ini disusun untuk membangun **Arunimesta Engine** (2D/3D ringan/*stylize
 
 ---
 
-### Phase 7D — Demo Game Mini & Multi-Target (Linux + Web/WebGPU Profile) — Berikutnya
-- **Opsi Langkah Lanjut:** *Upgrade `Play Scene` ke 2D+3D* (menyelaraskan renderer standalone `aru_sandbox.exe` agar merender layer 2D+3D bersama), *Project Hub* (layar pembuka pemilihan/pembuatan proyek `.arucsn`), serta pelaksanaan **Phase 7D** (demo game mini 2D/3D *end-to-end* di dalam `aru_editor.exe`, backend **Linux Wayland/X11** di `engine/sources/core/windowing/linux/`, dan **profil Web WASM + WebGPU** terpisah lewat CMake *compile/link-time* + target shader Slang `WGSL`).
-- **Verifikasi:** Uji stabilitas memori jangka panjang demo game mini serta build lintas preset (GCC/Clang/MSVC + target baru saat dijadwalkan).
+### Phase 7D — Konsolidasi Runtime, ECS 2.0, `aru.engine:Collision` & Interactive Arena — Selesai
+- **Deliverable Inti:**
+  - **Refaktor C++26 GCC-only & Isolasi Kolaborasi:** migrasi ke `Handle<T>` / single pinned `class T`, penamaan `snake_case` & AAA init, serta pemisahan build `engine/cmake/{ui,editor}.cmake` (jalur UI paralel dilanjutkan di [ui-roadmap.md](ui-roadmap.md)).
+  - **Phase 7B Audit & Expansion (Paket A, B, C):** pemetaan penuh 64 `KeyCode`, evaluasi `BehaviorGraph` *zero-allocation*, `FixedStepClock::fixed_elapsed_seconds` & `substepElapsedSeconds()`, kedalaman hierarki transform `64u`, `BehaviorNodeKind` baru (`OnTimer`, `SetPosition`, `SetRotation`, `SetScale`, `SetVisible`, `SetLightIntensity`), *short-circuit* rantai aksi gagal, deduplikasi lintas trigger per tick, helper *dangling target*, serta `aru_sandbox.exe --scene` **3D + 2D terpadu** (`--mode auto|3d|2d`).
+  - **ECS 2.0 (`aru.engine:Scene`):** `Scene` *move-only*, `ErasedComponentPool` (*zero-virtualism*, *zero-RTTI*, function pointers `noexcept`), API generik seragam (`pool<T>()`, `tryPool<T>()`, `emplace<T>()`, `has<T>()`, `get<T>()`, `remove<T>()`, `customPoolCount()`), serta multi-component query `forEach<Ts...>()` & `count<Ts...>()` (*smallest-pool driver*).
+  - **Collision & Spatial Query (`aru.engine:Collision`):** `ColliderShape` (`Aabb3D`, `Sphere3D`, `Aabb2D`, `Circle2D`), `ColliderComponent`, `computeWorldBounds()` (hierarki `parent → child`, *Arvo's method*), `testBoundsOverlap()` (MTV normal `a → b`), `raycast3D()`, `overlapPoint2D()`, `overlapSphere3D()`, `overlapBox3D()`, `collectOverlaps()`, dan 8 key opsional `ARUCSN 1` (`collider.*`, 100% kompatibel mundur).
+  - **Interactive ECS 2.0 + Collision Arena ([apps/sandbox/sources/main.cpp](../apps/sandbox/sources/main.cpp)):** mode default `aru_sandbox.exe` (20 entitas, 6 custom pools, kontrol `WASD`+`Space`, solid wall/pillar MTV, orb emas + score bar 2D, hazard piramid merah, `raycast3D` pick klik kiri, `overlapPoint2D` hover/klik badge reset 2D, orbit/zoom kamera); demo 128-sprite lama dipindah ke `--demo-2d`.
+- **Verifikasi:**
+  - Build Debug & Release: **0 error, 0 warning**.
+  - **6/6** runtime CTest suites PASS (`Debug` & `Release`), **8/8** cross-check `build/gcc-x64-ui-debug` PASS (tanpa menyentuh file `interface`).
+  - **5/5** smoke check `aru_sandbox.exe` (Arena default, `--scene` `auto`/`3d`/`2d`, `--demo-2d`) exit `0`, **0 Vulkan validation errors/warnings**, **0 leaks**.
+  - Uji manual pengguna pada Arena interaktif: pemakaian RAM **115 MB (Debug) / 112 MB (Release)**.
+
+---
+
+## Roadmap Baru Engine Runtime (`Phase 8 – Phase 12`)
+
+> Seluruh fase berikut berfokus pada wilayah runtime (`aru.core`, `aru.renderer`, `aru.engine`, `apps/sandbox`, shader non-UI) dan **setiap fase wajib menyertakan demo visual/interaktif langsung di `aru_sandbox.exe`**. Jalur UI/Editor (`UI-0`–`UI-6`, termasuk *Project Hub*) berjalan paralel pada branch `interface` sesuai [ui-roadmap.md](ui-roadmap.md).
+
+### Phase 8 — Rendering 3D & 2D Next-Level (*Graphics-First*) — Berikutnya
+- **8A — Directional Shadow Mapping & Point Lights:** Shadow pass offscreen (`D32Sfloat`) + *PCF soft shadow* dan dukungan lampu titik (*point lights*) pada `Renderer3D` (`shaders/mesh3d.slang`).
+- **8B — Textured 3D Materials & glTF 2.0 Loader Minimal:** Material berbasis tekstur bindless (*albedo*/*normal*/*roughness*) dan loader model `.glb`/`.gltf` statis minimal (*tanpa* dependensi berat tanpa persetujuan eksplisit).
+- **8C — 2D Sprite Sheet Animation & Tilemap Batching:** Frame UV animation & layer *tilemap* ter-batch di `aru.renderer:render2d`.
+- **Demo & Verifikasi:** Arena 3D menampilkan bayangan real-time, lampu titik, model `.glb`/`.gltf` bertekstur, serta animasi sprite 2D di `aru_sandbox.exe` dengan `0` validation errors/warnings & `0` leaks.
+- **Kebijakan Dependensi:** Evaluasi & persetujuan user wajib sebelum menambah library eksternal (mis. parser glTF bila diperlukan).
+
+---
+
+### Phase 9 — Gameplay Systems, Kinematics & Audio — Terencana
+- **9A — Collision & Broadphase Lanjut:** `shapeCast` (*sphere/box sweep*), `moveAndSlide` 2D/3D yang mulus pada dinding/sudut, event *Enter/Stay/Exit*, dan broadphase (*uniform grid* atau BVH ringan).
+- **9B — Typed Event Bus & Prefab Instancing:** Event bus *zero-virtualism* lintas sistem ECS serta *prefab instancing* berbasis `.arucsn`.
+- **9C — Audio Runtime (`aru.core:audio`):** SFX *polyphonic*, BGM *streaming*, kontrol volume/pitch, dan attenuasi spasial 2D/3D.
+- **Demo & Verifikasi:** Karakter meluncur mulus di sudut dinding Arena, ratusan collider berjalan ringan, dan efek suara nyata saat mengambil orb / terkena hazard.
+- **Kebijakan Dependensi:** Evaluasi & persetujuan user wajib sebelum menambah backend audio (mis. `miniaudio` atau WASAPI native).
+
+---
+
+### Phase 10 — Particles, Animation & Post-Processing — Terencana
+- **10A — Particle System 2D/3D:** *Instanced billboard particles* (1 GPU draw call) untuk percikan, debu langkah, dan efek *dash*.
+- **10B — Keyframe / Skeletal Animation & Camera Polish:** Skinning tulang glTF dasar, *camera follow*, dan *screen shake*.
+- **10C — RenderGraph Post-Processing:** Target *HDR offscreen*, *Bloom* ringan, *ACES Tonemapping*, dan *FXAA*.
+- **Demo & Verifikasi:** Showcase *stylized* lengkap di `aru_sandbox.exe` dengan bayangan + partikel + animasi + bloom/tonemap, seluruh shader lulus `spirv-val`, `0` validation errors.
+
+---
+
+### Phase 11 — Profiling, Asset Packaging & Showcase Game — Terencana
+- **11A — GPU Timestamp Queries & Pass Profiler:** Pengukuran waktu CPU/GPU per render pass di `aru.core:graphics` & `RenderGraph` (siap dikonsumsi `aru.editor`).
+- **11B — Asset Bundle (`.arupak`) & Cache Biner:** Pembungkusan aset scene, tekstur, shader SPIR-V, dan audio ke paket biner siap rilis.
+- **11C — Showcase Mini-Game 2D/3D:** Mini-game utuh (*end-to-end*) untuk *long-run stress test* stabilitas frame & memori.
+- **Demo & Verifikasi:** Rilis standalone ramping dengan metrik waktu GPU per-pass aktif dan 0 memory/resource leak pada sesi bermain panjang.
+
+---
+
+### Phase 12 — Multi-Target Portability — Disampingkan Sementara
+- **Cakupan:** Backend **Linux** (`engine/sources/core/windowing/linux/` — Wayland/X11) dan **profil Web/WASM + WebGPU** terpisah lewat CMake *compile/link-time* + target shader Slang `WGSL`.
+- **Verifikasi:** Build & smoke lintas target ketika fase ini resmi dijadwalkan oleh pemilik proyek.
