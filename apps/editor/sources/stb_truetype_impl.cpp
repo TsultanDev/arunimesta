@@ -147,6 +147,8 @@ namespace {
 
         const float advanceM = outAtlas.asciiAdvances[static_cast<size_t>('M' - firstGlyphCode)];
         outAtlas.charWidth   = (advanceM > 0.0f) ? advanceM : (pixelHeight * 0.5f);
+        const aru::editor_app::PackedGlyph& gH = outAtlas.glyphs[static_cast<size_t>('H' - firstGlyphCode)];
+        outAtlas.capHeight   = (gH.valid && gH.y0 < 0.0f) ? (-gH.y0) : (ascent * 0.72f);
         return true;
     }
 
@@ -156,6 +158,7 @@ namespace {
         atlas.height      = aru::editor::app::fontAtlasHeight;
         atlas.pixelHeight = 16.0f;
         atlas.ascent      = 12.0f;
+        atlas.capHeight   = 11.0f;
         atlas.lineHeight  = 16.0f;
         atlas.charWidth   = 8.0f;
         atlas.isTtf       = false;

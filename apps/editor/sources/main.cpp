@@ -55,8 +55,21 @@ namespace {
         uint64_t primitivesAddress{0u};
         float    viewportWidth{0.0f};
         float    viewportHeight{0.0f};
+        uint32_t outputIsSrgb{0u};
+        uint32_t pad0{0u};
+        uint32_t pad1{0u};
+        uint32_t pad2{0u};
     };
-    static_assert(sizeof(UiPushConstants) == 16u);
+    static_assert(sizeof(UiPushConstants) == 32u);
+
+    [[nodiscard]] constexpr bool isSrgbSwapchainFormat(aru::graphics::Format fmt) noexcept {
+        return fmt == aru::graphics::Format::B8G8R8A8Srgb || fmt == aru::graphics::Format::R8G8B8A8Srgb;
+    }
+
+    [[nodiscard]] float srgbChannelToLinear(float c) noexcept {
+        const float clamped = std::clamp(c, 0.0f, 1.0f);
+        return (clamped <= 0.04045f) ? (clamped / 12.92f) : std::pow((clamped + 0.055f) / 1.055f, 2.4f);
+    }
 
     struct FrameSyncState {
         std::vector<aru::graphics::CommandPoolHandle>     commandPools{};
@@ -1059,7 +1072,7 @@ namespace {
                     .clipRect     = {cmd.clipRect.x, cmd.clipRect.y, cmd.clipRect.width, cmd.clipRect.height},
                     .color        = {cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a},
                     .p0p1         = {cmd.p0.x, cmd.p0.y, cmd.p1.x, cmd.p1.y},
-                    .p2p3         = {0.0f, 0.0f, 0.0f, 0.0f},
+                    .p2p3         = {cmd.p2.x, cmd.p2.y, cmd.p3.x, cmd.p3.y},
                     .kind         = 6u,
                     .textureIndex = 0u,
                     .cornerRadius = 0.0f,
@@ -1112,7 +1125,7 @@ namespace {
                     .bounds       = {cmd.bounds.x, cmd.bounds.y, cmd.bounds.width, cmd.bounds.height},
                     .clipRect     = {cmd.clipRect.x, cmd.clipRect.y, cmd.clipRect.width, cmd.clipRect.height},
                     .color        = {cmd.color.r, cmd.color.g, cmd.color.b, cmd.color.a},
-                    .p0p1         = {0.0f, 0.0f, 0.0f, 0.0f},
+                    .p0p1         = {cmd.p0.x, cmd.p0.y, cmd.p1.x, cmd.p1.y},
                     .p2p3         = {0.0f, 0.0f, 0.0f, 0.0f},
                     .kind         = static_cast<uint32_t>(aru::ui::DrawPrimitiveKind::Icon),
                     .textureIndex = static_cast<uint32_t>(cmd.iconId),
@@ -1127,16 +1140,46 @@ namespace {
                 const aru::editor_app::LoadedFontAtlas& fontAtlas    = selectFontAtlas(fontSet, cmd.fontStyle);
                 const uint32_t                          fontTexIndex = resources.fontBindlessIndices[atlasIdx];
                 const std::string_view                  text         = ui.commandText(cmd);
+                const bool                              isSingleLine = (text.find('\n') == std::string_view::npos);
                 if (fontAtlas.isTtf) {
-                    float cursorX   = cmd.bounds.x;
-                    float baselineY = cmd.bounds.y + std::floor((cmd.bounds.height - fontAtlas.lineHeight) * 0.5f + fontAtlas.ascent);
+                    const auto measureLineTtf = [&](std::string_view line) noexcept -> float {
+                        float width = 0.0f;
+                        for (const char ch : line) {
+                            if (ch == '\r') {
+                                continue;
+                            }
+                            uint8_t code = static_cast<uint8_t>(ch);
+                            if (code < 0x20u || code > 0x7Fu) {
+                                code = static_cast<uint8_t>('?');
+                            }
+                            const aru::editor_app::PackedGlyph& g = fontAtlas.glyphs[static_cast<size_t>(code - 0x20u)];
+                            width += (g.xadvance > 0.0f) ? g.xadvance : fontAtlas.charWidth;
+                        }
+                        return width;
+                    };
+
+                    float startX = std::round(cmd.bounds.x);
+                    if (isSingleLine && cmd.textAlign != aru::ui::TextAlign::Left) {
+                        const float lineW = measureLineTtf(text);
+                        if (cmd.textAlign == aru::ui::TextAlign::Center) {
+                            startX = std::round(cmd.bounds.x + std::max(0.0f, (cmd.bounds.width - lineW) * 0.5f));
+                        }
+                        else if (cmd.textAlign == aru::ui::TextAlign::Right) {
+                            startX = std::round(cmd.bounds.right() - lineW);
+                        }
+                    }
+
+                    float cursorX   = startX;
+                    float baselineY = isSingleLine
+                        ? std::round(cmd.bounds.y + (cmd.bounds.height + fontAtlas.capHeight) * 0.5f)
+                        : std::round(cmd.bounds.y + fontAtlas.ascent);
 
                     for (const char ch : text) {
                         if (ch == '\r') {
                             continue;
                         }
                         if (ch == '\n') {
-                            cursorX = cmd.bounds.x;
+                            cursorX = startX;
                             baselineY += fontAtlas.lineHeight;
                             continue;
                         }
@@ -1164,15 +1207,33 @@ namespace {
                     continue;
                 }
 
-                float penX = cmd.bounds.x;
-                float penY = cmd.bounds.y;
+                float startPenX = std::round(cmd.bounds.x);
+                if (isSingleLine && cmd.textAlign != aru::ui::TextAlign::Left) {
+                    float charCount = 0.0f;
+                    for (const char ch : text) {
+                        if (ch != '\r') {
+                            charCount += 1.0f;
+                        }
+                    }
+                    const float lineW = charCount * static_cast<float>(aru::editor::app::fontGlyphWidth);
+                    if (cmd.textAlign == aru::ui::TextAlign::Center) {
+                        startPenX = std::round(cmd.bounds.x + std::max(0.0f, (cmd.bounds.width - lineW) * 0.5f));
+                    }
+                    else if (cmd.textAlign == aru::ui::TextAlign::Right) {
+                        startPenX = std::round(cmd.bounds.right() - lineW);
+                    }
+                }
+                float penX = startPenX;
+                float penY = isSingleLine
+                    ? std::round(cmd.bounds.y + (cmd.bounds.height - static_cast<float>(aru::editor::app::fontGlyphHeight)) * 0.5f)
+                    : std::round(cmd.bounds.y);
 
                 for (const char ch : text) {
                     if (ch == '\r') {
                         continue;
                     }
                     if (ch == '\n') {
-                        penX = cmd.bounds.x;
+                        penX = startPenX;
                         penY += static_cast<float>(aru::editor::app::fontGlyphHeight);
                         continue;
                     }
@@ -1556,7 +1617,14 @@ namespace {
             return FrameOutcome::Failed;
         }
 
-        const gfx::ClearColor swapClear{.r = 0.06f, .g = 0.06f, .b = 0.07f, .a = 1.0f};
+        const bool            swapIsSrgb = isSrgbSwapchainFormat(swapchain.format());
+        const aru::ui::Color  clearSrc   = aru::editor::themeTokensForPreset(workspaceState.themePreset).bgCanvas;
+        const gfx::ClearColor swapClear{
+            .r = swapIsSrgb ? srgbChannelToLinear(clearSrc.r) : clearSrc.r,
+            .g = swapIsSrgb ? srgbChannelToLinear(clearSrc.g) : clearSrc.g,
+            .b = swapIsSrgb ? srgbChannelToLinear(clearSrc.b) : clearSrc.b,
+            .a = 1.0f
+        };
         if (const auto r2 = cmd.beginSwapchainRendering(swapchain, acquired.image_index, gfx::ColorAttachmentDesc{.load_op = gfx::LoadOp::Clear, .store_op = gfx::StoreOp::Store, .clear_color = swapClear}); !r2.has_value()) {
             base::logError("Editor", "beginSwapchainRendering failed: {}", r2.error().format());
             return FrameOutcome::Failed;
@@ -1576,7 +1644,11 @@ namespace {
             const UiPushConstants uiPc{
                 .primitivesAddress = resources.uiPrimitiveAddresses[slot],
                 .viewportWidth     = static_cast<float>(swapExt.width),
-                .viewportHeight    = static_cast<float>(swapExt.height)
+                .viewportHeight    = static_cast<float>(swapExt.height),
+                .outputIsSrgb      = swapIsSrgb ? 1u : 0u,
+                .pad0              = 0u,
+                .pad1              = 0u,
+                .pad2              = 0u
             };
             if (const auto pcUi = cmd.pushConstants(resources.uiPipeline, gfx::ShaderStageFlag::AllGraphics, 0u, std::as_bytes(std::span{&uiPc, 1u})); !pcUi.has_value()) {
                 base::logError("Editor", "pushConstants (ui) failed: {}", pcUi.error().format());
@@ -2747,7 +2819,26 @@ namespace {
                     else if (ctrlDown && in.isKeyPressed(win::KeyCode::S)) {
                         if (const auto saveRes = editor::saveActiveScene(workspace); !saveRes.has_value()) {
                             base::logError("Editor", "Ctrl+S failed to save active scene '{}': {}", workspace.activeScenePath, saveRes.error().format());
+                            editor::pushEditorToast(workspace, "Save scene failed", true);
                         }
+                        else {
+                            editor::pushEditorToast(workspace, "Scene saved");
+                        }
+                    }
+                    else if (ctrlDown && in.isKeyPressed(win::KeyCode::O) && !ui.wantsTextInput()) {
+                        if (const auto loadRes = editor::loadActiveScene(workspace); !loadRes.has_value()) {
+                            base::logError("Editor", "Ctrl+O failed to open active scene '{}': {}", workspace.activeScenePath, loadRes.error().format());
+                            editor::pushEditorToast(workspace, "Open scene failed", true);
+                        }
+                        else {
+                            editor::pushEditorToast(workspace, "Scene loaded");
+                        }
+                    }
+                    else if (ctrlDown && in.isKeyPressed(win::KeyCode::N) && !ui.wantsTextInput()) {
+                        aru::engine::seedDefaultShowcaseScene(workspace.scene);
+                        workspace.sceneName  = "Default Showcase";
+                        workspace.sceneDirty = false;
+                        editor::pushEditorToast(workspace, "New scene created");
                     }
 
                     if (in.isKeyPressed(win::KeyCode::F5)) {
@@ -2759,22 +2850,51 @@ namespace {
                         }
                     }
 
-                    if (!ctrlDown && !ui.focusedId().isValid() && workspace.previewState == editor::PreviewState::Editing) {
-                        if (in.isKeyPressed(win::KeyCode::Q)) {
-                            workspace.activeTransformTool = 0u;
+                    const bool overlayOpen = workspace.commandPaletteOpen ||
+                                             workspace.settingsPopoverOpen ||
+                                             workspace.materialPickerOpen ||
+                                             workspace.graphContextMenuOpen;
+                    if (!ctrlDown && !ui.wantsTextInput() && !overlayOpen) {
+                        if (in.isKeyPressed(win::KeyCode::Space)) {
+                            if (workspace.previewState == editor::PreviewState::Previewing) {
+                                editor::pausePreview(workspace);
+                            }
+                            else {
+                                static_cast<void>(editor::startPreview(workspace));
+                            }
                         }
-                        else if (in.isKeyPressed(win::KeyCode::W)) {
-                            workspace.activeTransformTool = 1u;
+                        else if (in.isKeyPressed(win::KeyCode::F)) {
+                            editor::focusCameraOnSelectedEntity(workspace);
                         }
-                        else if (in.isKeyPressed(win::KeyCode::E)) {
-                            workspace.activeTransformTool = 2u;
+                        else if (in.isKeyPressed(win::KeyCode::G)) {
+                            static_cast<void>(editor::setPassEnabled(workspace, workspace.grid3dPassId, !workspace.gridEnabled));
                         }
-                        else if (in.isKeyPressed(win::KeyCode::R)) {
-                            workspace.activeTransformTool = 3u;
-                        }
-                        else if (in.isKeyPressed(win::KeyCode::Delete) && workspace.scene.isAlive(workspace.selectedEntity)) {
-                            if (const auto delRes = editor::deleteEntity(workspace, workspace.selectedEntity); !delRes.has_value()) {
-                                base::logError("Editor", "Delete shortcut failed to delete entity: {}", delRes.error().format());
+                        else if (workspace.previewState == editor::PreviewState::Editing) {
+                            if (in.isKeyPressed(win::KeyCode::Q)) {
+                                workspace.activeTransformTool = 0u;
+                            }
+                            else if (in.isKeyPressed(win::KeyCode::W)) {
+                                workspace.activeTransformTool = 1u;
+                            }
+                            else if (in.isKeyPressed(win::KeyCode::E)) {
+                                workspace.activeTransformTool = 2u;
+                            }
+                            else if (in.isKeyPressed(win::KeyCode::R)) {
+                                workspace.activeTransformTool = 3u;
+                            }
+                            else if (in.isKeyPressed(win::KeyCode::Delete)) {
+                                if (workspace.behaviorCanvasHovered && workspace.selectedBehaviorNodeId != 0u) {
+                                    static_cast<void>(editor::removeBehaviorNode(workspace, workspace.selectedBehaviorNodeId));
+                                    editor::pushEditorToast(workspace, "Node deleted (Ctrl+Z)");
+                                }
+                                else if (workspace.scene.isAlive(workspace.selectedEntity)) {
+                                    if (const auto delRes = editor::deleteEntity(workspace, workspace.selectedEntity); !delRes.has_value()) {
+                                        base::logError("Editor", "Delete shortcut failed to delete entity: {}", delRes.error().format());
+                                    }
+                                    else {
+                                        editor::pushEditorToast(workspace, "Entity deleted (Ctrl+Z)");
+                                    }
+                                }
                             }
                         }
                     }

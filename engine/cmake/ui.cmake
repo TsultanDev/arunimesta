@@ -8,12 +8,14 @@ target_sources(aru_ui
         FILES
             "modules/ui/lib.cppm"
             "modules/ui/types.cppm"
+            "modules/ui/animation.cppm"
             "modules/ui/theme.cppm"
             "modules/ui/layout.cppm"
             "modules/ui/command.cppm"
             "modules/ui/context.cppm"
             "modules/ui/widgets.cppm"
     PRIVATE
+        "sources/ui/animation.cpp"
         "sources/ui/layout.cpp"
         "sources/ui/command.cpp"
         "sources/ui/context.cpp"

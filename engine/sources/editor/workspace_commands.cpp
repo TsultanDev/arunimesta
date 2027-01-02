@@ -709,6 +709,7 @@ namespace aru::editor {
             }
             EditorWorkspaceState& state = *stateRes.value();
             state.darkTheme             = data->newValue;
+            state.themePreset           = state.darkTheme ? EditorThemePreset::ObsidianSlate : EditorThemePreset::Wireframe;
             appendConsoleLog(state, state.darkTheme ? "[Editor] Theme -> Dark" : "[Editor] Theme -> Wireframe");
             return {};
         }
@@ -724,6 +725,7 @@ namespace aru::editor {
             }
             EditorWorkspaceState& state = *stateRes.value();
             state.darkTheme             = data->oldValue;
+            state.themePreset           = state.darkTheme ? EditorThemePreset::ObsidianSlate : EditorThemePreset::Wireframe;
             appendConsoleLog(state, state.darkTheme ? "[Undo] Theme -> Dark" : "[Undo] Theme -> Wireframe");
             return {};
         }

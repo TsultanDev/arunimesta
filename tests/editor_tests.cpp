@@ -1407,8 +1407,8 @@ ARU_TEST("editor.LayoutConfig, SettingsPopover, and polish draw primitives") {
         ARU_EXPECT(hasExactTextInRect(uiCtx, "Auto", *popoverRect));
         ARU_EXPECT(hasExactTextInRect(uiCtx, "60Hz", *popoverRect));
         ARU_EXPECT(hasExactTextInRect(uiCtx, "Uncapped", *popoverRect));
-        ARU_EXPECT(hasExactTextInRect(uiCtx, "Dark", *popoverRect));
-        ARU_EXPECT(hasExactTextInRect(uiCtx, "Wireframe", *popoverRect));
+        ARU_EXPECT(hasExactTextInRect(uiCtx, "Theme", *popoverRect));
+        ARU_EXPECT(hasExactTextInRect(uiCtx, "Obsidian Slate", *popoverRect));
     }
 
     // Click "60Hz" inside SettingsPopover -> uiCtx.refreshMode() == UiRefreshMode::PowerSaver.
@@ -1436,6 +1436,686 @@ ARU_TEST("editor.LayoutConfig, SettingsPopover, and polish draw primitives") {
         ARU_EXPECT(hasExactTextInRect(uiCtx, "60Hz", *topBarRectUpdated));
         ARU_EXPECT(hasExactTextInRect(uiCtx, "Uncapped", *topBarRectUpdated));
     }
+}
+
+ARU_TEST("editor.Four layout presets and interactive ViewportHeader chips") {
+    constexpr uint64_t viewportTexId = 55u;
+    const math::Rect   viewport{0.0f, 0.0f, 1280.0f, 720.0f};
+
+    ed::EditorWorkspaceState state{};
+    ARU_EXPECT(ed::initEditorWorkspace(state).has_value());
+
+    auto uiOwnerRes = ui::createUiContext(ui::darkDefaultTheme());
+    ARU_EXPECT(uiOwnerRes.has_value());
+    if (!uiOwnerRes.has_value()) {
+        return;
+    }
+    ui::UiContextOwner         uiOwner = std::move(uiOwnerRes.value());
+    ui::handle::UiContext      uiCtx{*uiOwner};
+    const ed::EditorFrameStats stats{.gpuDrawCalls = 2u};
+
+    const auto runFrame = [&](std::span<const aru::windowing::Event> events) {
+        uiCtx.feedEvents(events);
+        uiCtx.beginFrame(viewport, 1.0f / 60.0f);
+        static_cast<void>(ed::buildEditorWorkspace(uiCtx, state, viewportTexId, stats));
+        uiCtx.endFrame();
+    };
+
+    const auto viewportRectOf = [&]() -> std::optional<math::Rect> {
+        return uiCtx.findWidgetRect(ui::makeWidgetId("ViewportColumn", ui::makeWidgetId("MiddleArea")));
+    };
+
+    // Classic baseline.
+    ed::applyLayoutPreset(state, ed::EditorLayoutPreset::Classic);
+    runFrame({});
+    const auto classicVp = viewportRectOf();
+    ARU_EXPECT(classicVp.has_value() && !classicVp->empty());
+    ARU_EXPECT(uiCtx.findWidgetRect(ui::makeWidgetId("BottomDock")).has_value());
+    ARU_EXPECT(hasTextContaining(uiCtx, "Layout: Classic"));
+
+    // Wide preset puts LeftPanel into RightStack -> viewport widens significantly.
+    ed::applyLayoutPreset(state, ed::EditorLayoutPreset::Wide);
+    runFrame({});
+    const auto wideVp = viewportRectOf();
+    ARU_EXPECT(wideVp.has_value() && classicVp.has_value() && wideVp->width > classicVp->width + 100.0f);
+    ARU_EXPECT(uiCtx.findWidgetRect(ui::makeWidgetId("RightStack", ui::makeWidgetId("MiddleArea"))).has_value());
+    ARU_EXPECT(hasTextContaining(uiCtx, "Layout: Wide"));
+
+    // Focus preset hides LeftPanel and BottomDock -> viewport spans full height.
+    ed::applyLayoutPreset(state, ed::EditorLayoutPreset::Focus);
+    runFrame({});
+    const auto focusVp = viewportRectOf();
+    ARU_EXPECT(focusVp.has_value() && classicVp.has_value() && focusVp->height > classicVp->height + 100.0f);
+    ARU_EXPECT(!uiCtx.findWidgetRect(ui::makeWidgetId("BottomDock")).has_value());
+    ARU_EXPECT(hasTextContaining(uiCtx, "Layout: Focus"));
+
+    // Node Studio preset expands BottomDock taller than Classic.
+    ed::applyLayoutPreset(state, ed::EditorLayoutPreset::NodeStudio);
+    runFrame({});
+    const auto nodeBottom = uiCtx.findWidgetRect(ui::makeWidgetId("BottomDock"));
+    const auto nodeVp     = viewportRectOf();
+    ARU_EXPECT(nodeBottom.has_value() && nodeVp.has_value() && classicVp.has_value());
+    if (nodeBottom.has_value() && nodeVp.has_value() && classicVp.has_value()) {
+        ARU_EXPECT(nodeVp->height < classicVp->height - 60.0f);
+    }
+    ARU_EXPECT(hasTextContaining(uiCtx, "Layout: Node Studio"));
+
+    // Interactive Grid chip in ViewportHeader toggles state.gridEnabled.
+    ed::applyLayoutPreset(state, ed::EditorLayoutPreset::Classic);
+    runFrame({});
+    ARU_EXPECT(state.gridEnabled);
+    math::Rect gridChipRect{};
+    bool       foundGridChip = false;
+    for (const ui::UiDrawCommand& cmd : uiCtx.drawCommands()) {
+        if (cmd.kind == ui::DrawPrimitiveKind::TextGlyph && uiCtx.commandText(cmd) == "Grid [On]") {
+            gridChipRect  = cmd.bounds;
+            foundGridChip = true;
+            break;
+        }
+    }
+    ARU_EXPECT(foundGridChip);
+    if (foundGridChip) {
+        const math::Vec2 gc = gridChipRect.center();
+        const std::array<aru::windowing::Event, 2> pressGrid{{
+            {.type = aru::windowing::EventType::MouseMoved, .mouse_x = static_cast<int32_t>(gc.x), .mouse_y = static_cast<int32_t>(gc.y)},
+            {.type = aru::windowing::EventType::MouseButtonDown, .mouse_button = aru::windowing::MouseButton::Left}
+        }};
+        const std::array<aru::windowing::Event, 1> mouseUp{{
+            {.type = aru::windowing::EventType::MouseButtonUp, .mouse_button = aru::windowing::MouseButton::Left}
+        }};
+        runFrame(pressGrid);
+        runFrame(mouseUp);
+        ARU_EXPECT(!state.gridEnabled);
+    }
+}
+
+ARU_TEST("editor.ViewportHeader fits inside 1280x720 Classic and TopBar is centered") {
+    constexpr uint64_t viewportTexId = 66u;
+    const math::Rect   viewport{0.0f, 0.0f, 1280.0f, 720.0f};
+
+    ed::EditorWorkspaceState state{};
+    ARU_EXPECT(ed::initEditorWorkspace(state).has_value());
+    ed::applyLayoutPreset(state, ed::EditorLayoutPreset::Classic);
+
+    auto uiOwnerRes = ui::createUiContext(ui::darkDefaultTheme());
+    ARU_EXPECT(uiOwnerRes.has_value());
+    if (!uiOwnerRes.has_value()) {
+        return;
+    }
+    ui::UiContextOwner         uiOwner = std::move(uiOwnerRes.value());
+    ui::handle::UiContext      uiCtx{*uiOwner};
+    const ed::EditorFrameStats stats{.gpuDrawCalls = 2u};
+
+    uiCtx.beginFrame(viewport, 1.0f / 60.0f);
+    static_cast<void>(ed::buildEditorWorkspace(uiCtx, state, viewportTexId, stats));
+    uiCtx.endFrame();
+
+    const ui::WidgetId vpColId    = ui::makeWidgetId("ViewportColumn", ui::makeWidgetId("MiddleArea"));
+    const ui::WidgetId vpHeaderId = ui::makeWidgetId("ViewportHeader", vpColId);
+    const auto         vpHdrRect  = uiCtx.findWidgetRect(vpHeaderId);
+    ARU_EXPECT(vpHdrRect.has_value() && !vpHdrRect->empty());
+
+    const auto layoutBtnRect = uiCtx.findWidgetRect(ui::makeWidgetId("Layout: Classic", vpHeaderId));
+    ARU_EXPECT(layoutBtnRect.has_value() && !layoutBtnRect->empty());
+    if (vpHdrRect.has_value() && layoutBtnRect.has_value()) {
+        ARU_EXPECT(layoutBtnRect->right() <= vpHdrRect->right() + 0.5f);
+        ARU_EXPECT(layoutBtnRect->bottom() <= vpHdrRect->bottom() + 0.5f);
+        ARU_EXPECT(layoutBtnRect->y >= vpHdrRect->y - 0.5f);
+    }
+
+    const ui::WidgetId topBarId   = ui::makeWidgetId("TopBar");
+    const auto         topBarRect = uiCtx.findWidgetRect(topBarId);
+    const auto         playRect   = uiCtx.findWidgetRect(ui::makeWidgetId("Play Scene", topBarId));
+    ARU_EXPECT(topBarRect.has_value() && playRect.has_value());
+    if (topBarRect.has_value() && playRect.has_value()) {
+        const float topCenterY  = topBarRect->center().y;
+        const float playCenterY = playRect->center().y;
+        ARU_EXPECT(math::approxEqual(topCenterY, playCenterY, 1.5f));
+    }
+}
+
+ARU_TEST("editor.SettingsPopover LayoutPreset dropdown Z-order and no click-through") {
+    constexpr uint64_t viewportTexId = 77u;
+    const math::Rect   viewport{0.0f, 0.0f, 1280.0f, 720.0f};
+
+    ed::EditorWorkspaceState state{};
+    ARU_EXPECT(ed::initEditorWorkspace(state).has_value());
+    state.settingsPopoverOpen = true;
+
+    auto uiOwnerRes = ui::createUiContext(ui::darkDefaultTheme());
+    ARU_EXPECT(uiOwnerRes.has_value());
+    if (!uiOwnerRes.has_value()) {
+        return;
+    }
+    ui::UiContextOwner         uiOwner = std::move(uiOwnerRes.value());
+    ui::handle::UiContext      uiCtx{*uiOwner};
+    const ed::EditorFrameStats stats{.gpuDrawCalls = 2u};
+
+    const auto runFrame = [&](std::span<const aru::windowing::Event> events) {
+        uiCtx.feedEvents(events);
+        uiCtx.beginFrame(viewport, 1.0f / 60.0f);
+        static_cast<void>(ed::buildEditorWorkspace(uiCtx, state, viewportTexId, stats));
+        uiCtx.endFrame();
+    };
+    const std::array<aru::windowing::Event, 1> mouseUp{{
+        {.type = aru::windowing::EventType::MouseButtonUp, .mouse_button = aru::windowing::MouseButton::Left}
+    }};
+
+    // Frame 1: populate cached rects for SettingsPopover & LayoutPresetDropdown.
+    runFrame({});
+    const ui::WidgetId popoverId = ui::makeWidgetId("SettingsPopover");
+    const ui::WidgetId secId     = ui::makeWidgetId("EditorSettingsSection", popoverId);
+    const ui::WidgetId dropId    = ui::makeWidgetId("LayoutPresetDropdown", secId);
+    const auto         dropRect  = uiCtx.findWidgetRect(dropId);
+    ARU_EXPECT(dropRect.has_value() && !dropRect->empty());
+    if (!dropRect.has_value()) {
+        return;
+    }
+
+    // Click LayoutPresetDropdown to open it.
+    const math::Vec2 dc = dropRect->center();
+    const std::array<aru::windowing::Event, 2> pressDrop{{
+        {.type = aru::windowing::EventType::MouseMoved, .mouse_x = static_cast<int32_t>(dc.x), .mouse_y = static_cast<int32_t>(dc.y)},
+        {.type = aru::windowing::EventType::MouseButtonDown, .mouse_button = aru::windowing::MouseButton::Left}
+    }};
+    runFrame(pressDrop);
+    runFrame(mouseUp);
+
+    // Every dropdown option must render AFTER SettingsPopover children (Target Profile, UI Animations).
+    std::optional<size_t> targetProfileIdx{};
+    std::optional<size_t> uiAnimationsIdx{};
+    std::optional<size_t> wideOptIdx{};
+    std::optional<size_t> focusOptIdx{};
+    std::optional<size_t> nodeOptIdx{};
+    math::Rect            focusOptRect{};
+    const auto            cmds = uiCtx.drawCommands();
+    for (size_t i = 0u; i < cmds.size(); ++i) {
+        if (cmds[i].kind != ui::DrawPrimitiveKind::TextGlyph) {
+            continue;
+        }
+        const std::string_view txt = uiCtx.commandText(cmds[i]);
+        if (txt == "Target Profile") {
+            targetProfileIdx = i;
+        }
+        else if (txt == "UI Animations") {
+            uiAnimationsIdx = i;
+        }
+        else if (txt == "Wide") {
+            wideOptIdx = i;
+        }
+        else if (txt == "Focus") {
+            focusOptIdx  = i;
+            focusOptRect = cmds[i].bounds;
+        }
+        else if (txt == "Node Studio") {
+            nodeOptIdx = i;
+        }
+    }
+    ARU_EXPECT(targetProfileIdx.has_value());
+    ARU_EXPECT(uiAnimationsIdx.has_value());
+    ARU_EXPECT(wideOptIdx.has_value());
+    ARU_EXPECT(focusOptIdx.has_value());
+    ARU_EXPECT(nodeOptIdx.has_value());
+    if (targetProfileIdx && uiAnimationsIdx && wideOptIdx && focusOptIdx && nodeOptIdx) {
+        ARU_EXPECT(*wideOptIdx > *targetProfileIdx);
+        ARU_EXPECT(*wideOptIdx > *uiAnimationsIdx);
+        ARU_EXPECT(*focusOptIdx > *targetProfileIdx);
+        ARU_EXPECT(*focusOptIdx > *uiAnimationsIdx);
+        ARU_EXPECT(*nodeOptIdx > *uiAnimationsIdx);
+    }
+
+    // Click "Focus" inside open dropdown -> switches layout preset without touching Target Profile or toggles.
+    const auto prevProfile = state.targetProfile;
+    const auto prevRefresh = state.layoutConfig.refreshModePlacement;
+    const auto prevTheme   = state.layoutConfig.themePlacement;
+    if (!focusOptRect.empty()) {
+        const math::Vec2 fc = focusOptRect.center();
+        const std::array<aru::windowing::Event, 2> pressFocus{{
+            {.type = aru::windowing::EventType::MouseMoved, .mouse_x = static_cast<int32_t>(fc.x), .mouse_y = static_cast<int32_t>(fc.y)},
+            {.type = aru::windowing::EventType::MouseButtonDown, .mouse_button = aru::windowing::MouseButton::Left}
+        }};
+        runFrame(pressFocus);
+        runFrame(mouseUp);
+    }
+    ARU_EXPECT_EQ(state.layoutConfig.layoutPreset, ed::EditorLayoutPreset::Focus);
+    ARU_EXPECT_EQ(state.targetProfile, prevProfile);
+    ARU_EXPECT_EQ(state.layoutConfig.refreshModePlacement, prevRefresh);
+    ARU_EXPECT_EQ(state.layoutConfig.themePlacement, prevTheme);
+    ARU_EXPECT(state.settingsPopoverOpen);
+}
+
+ARU_TEST("editor.Inspector Material Color Picker popover and swatch Undo/Redo") {
+    constexpr uint64_t viewportTexId = 88u;
+    const math::Rect   viewport{0.0f, 0.0f, 1280.0f, 720.0f};
+
+    ed::EditorWorkspaceState state{};
+    ARU_EXPECT(ed::initEditorWorkspace(state).has_value());
+    state.layerMode         = ed::EditorLayerMode::Creator;
+    state.inspectorTabIndex = 0u;
+    state.secTransformOpen  = false;
+    state.secMaterialOpen   = true;
+    state.secBehaviorOpen   = false;
+
+    auto uiOwnerRes = ui::createUiContext(ui::darkDefaultTheme());
+    ARU_EXPECT(uiOwnerRes.has_value());
+    if (!uiOwnerRes.has_value()) {
+        return;
+    }
+    ui::UiContextOwner         uiOwner = std::move(uiOwnerRes.value());
+    ui::handle::UiContext      uiCtx{*uiOwner};
+    const ed::EditorFrameStats stats{.gpuDrawCalls = 2u};
+
+    const auto runFrame = [&](std::span<const aru::windowing::Event> events) {
+        uiCtx.feedEvents(events);
+        uiCtx.beginFrame(viewport, 1.0f / 60.0f);
+        static_cast<void>(ed::buildEditorWorkspace(uiCtx, state, viewportTexId, stats));
+        uiCtx.endFrame();
+    };
+    const std::array<aru::windowing::Event, 1> mouseUp{{
+        {.type = aru::windowing::EventType::MouseButtonUp, .mouse_button = aru::windowing::MouseButton::Left}
+    }};
+
+    // Frame 1-2: populate cached rects so colorSwatch returns its solved rect.
+    runFrame({});
+    runFrame({});
+    ARU_EXPECT(!state.materialPickerOpen);
+    ARU_EXPECT(hasTextContaining(uiCtx, "Base Color"));
+    ARU_EXPECT(hasTextContaining(uiCtx, "#"));
+
+    const math::Rect swatchRect = state.materialPickerButtonRect;
+    ARU_EXPECT(!swatchRect.empty());
+    const math::Vec2 sc = swatchRect.center();
+    const std::array<aru::windowing::Event, 2> openPicker{{
+        {.type = aru::windowing::EventType::MouseMoved, .mouse_x = static_cast<int32_t>(sc.x), .mouse_y = static_cast<int32_t>(sc.y)},
+        {.type = aru::windowing::EventType::MouseButtonDown, .mouse_button = aru::windowing::MouseButton::Left}
+    }};
+    runFrame(openPicker);
+    runFrame(mouseUp);
+    ARU_EXPECT(state.materialPickerOpen);
+
+    // Frame after opening: popover renders Material Color header and RGB sliders.
+    runFrame({});
+    const auto pickerRect = uiCtx.findWidgetRect(ui::makeWidgetId("MaterialColorPickerPopover"));
+    ARU_EXPECT(pickerRect.has_value() && !pickerRect->empty());
+    if (pickerRect.has_value()) {
+        ARU_EXPECT(hasExactTextInRect(uiCtx, "Material Color", *pickerRect));
+        ARU_EXPECT(hasExactTextInRect(uiCtx, "Red", *pickerRect));
+        ARU_EXPECT(hasExactTextInRect(uiCtx, "Green", *pickerRect));
+        ARU_EXPECT(hasExactTextInRect(uiCtx, "Blue", *pickerRect));
+    }
+
+    // Click "Coral" preset swatch inside popover -> updates material color with Undo support.
+    const auto* beforeMesh = state.scene.meshRenderers().get(state.selectedEntity);
+    ARU_EXPECT(beforeMesh != nullptr);
+    if (beforeMesh != nullptr) {
+        const math::Vec4 origColor = beforeMesh->color;
+        const ui::WidgetId coralId = ui::makeWidgetId(
+            "Coral",
+            ui::makeWidgetId("PickerPresets", ui::makeWidgetId("MaterialColorPickerPopover"))
+        );
+        const auto coralRect = uiCtx.findWidgetRect(coralId);
+        ARU_EXPECT(coralRect.has_value() && !coralRect->empty());
+        if (coralRect.has_value()) {
+            const math::Vec2 cc = coralRect->center();
+            const std::array<aru::windowing::Event, 2> pressCoral{{
+                {.type = aru::windowing::EventType::MouseMoved, .mouse_x = static_cast<int32_t>(cc.x), .mouse_y = static_cast<int32_t>(cc.y)},
+                {.type = aru::windowing::EventType::MouseButtonDown, .mouse_button = aru::windowing::MouseButton::Left}
+            }};
+            runFrame(pressCoral);
+            runFrame(mouseUp);
+            const auto* afterMesh = state.scene.meshRenderers().get(state.selectedEntity);
+            ARU_EXPECT(afterMesh != nullptr && afterMesh->color != origColor);
+            ARU_EXPECT(state.commandHistory.undo().value_or(false));
+            const auto* undoneMesh = state.scene.meshRenderers().get(state.selectedEntity);
+            ARU_EXPECT(undoneMesh != nullptr && undoneMesh->color == origColor);
+        }
+    }
+}
+
+ARU_TEST("editor.PhaseUI4 BottomDock linking badge, Console Clear Logs, and Memory cards") {
+    constexpr uint64_t viewportTexId = 99u;
+    const math::Rect   viewport{0.0f, 0.0f, 1280.0f, 720.0f};
+
+    ed::EditorWorkspaceState state{};
+    ARU_EXPECT(ed::initEditorWorkspace(state).has_value());
+
+    auto uiOwnerRes = ui::createUiContext(ui::darkDefaultTheme());
+    ARU_EXPECT(uiOwnerRes.has_value());
+    if (!uiOwnerRes.has_value()) {
+        return;
+    }
+    ui::UiContextOwner         uiOwner = std::move(uiOwnerRes.value());
+    ui::handle::UiContext      uiCtx{*uiOwner};
+    const ed::EditorFrameStats stats{.fps = 60.0f, .vramAllocatedBytes = 2048u * 1024u, .allocationCount = 7u};
+
+    const auto runFrame = [&](std::span<const aru::windowing::Event> events) {
+        uiCtx.feedEvents(events);
+        uiCtx.beginFrame(viewport, 1.0f / 60.0f);
+        static_cast<void>(ed::buildEditorWorkspace(uiCtx, state, viewportTexId, stats));
+        uiCtx.endFrame();
+    };
+
+    // 1. Creator -> Visual Behavior shows Linking badge when pendingLinkFromNodeId != 0.
+    state.layerMode             = ed::EditorLayerMode::Creator;
+    state.bottomTabIndex        = 0u;
+    state.pendingLinkFromNodeId = 1u;
+    runFrame({});
+    ARU_EXPECT(hasTextContaining(uiCtx, "Linking #1"));
+
+    // 2. Builder -> Console / Logs Clear Logs button empties consoleLogs.
+    state.pendingLinkFromNodeId = 0u;
+    state.layerMode             = ed::EditorLayerMode::Builder;
+    state.bottomTabIndex        = 0u;
+    state.consoleLogs.push_back("[Shader] test log line");
+    runFrame({});
+    runFrame({});
+    const auto clearRect = uiCtx.findWidgetRect(
+        ui::makeWidgetId("Clear Logs", ui::makeWidgetId("ConsoleToolbar", ui::makeWidgetId("BottomDock")))
+    );
+    ARU_EXPECT(clearRect.has_value() && !clearRect->empty());
+    if (clearRect.has_value()) {
+        const math::Vec2 c = clearRect->center();
+        const std::array<aru::windowing::Event, 2> pressClear{{
+            {.type = aru::windowing::EventType::MouseMoved, .mouse_x = static_cast<int32_t>(c.x), .mouse_y = static_cast<int32_t>(c.y)},
+            {.type = aru::windowing::EventType::MouseButtonDown, .mouse_button = aru::windowing::MouseButton::Left}
+        }};
+        const std::array<aru::windowing::Event, 1> mouseUp{{
+            {.type = aru::windowing::EventType::MouseButtonUp, .mouse_button = aru::windowing::MouseButton::Left}
+        }};
+        runFrame(pressClear);
+        runFrame(mouseUp);
+        ARU_EXPECT(state.consoleLogs.empty());
+    }
+
+    // 3. Systems -> Memory Budget renders GpuMemoryCard and FrameHealthCard.
+    state.layerMode      = ed::EditorLayerMode::Systems;
+    state.bottomTabIndex = 1u;
+    runFrame({});
+    ARU_EXPECT(uiCtx.findWidgetRect(
+        ui::makeWidgetId("GpuMemoryCard", ui::makeWidgetId("MemoryCardsRow", ui::makeWidgetId("BottomDock")))
+    ).has_value());
+    ARU_EXPECT(uiCtx.findWidgetRect(
+        ui::makeWidgetId("FrameHealthCard", ui::makeWidgetId("MemoryCardsRow", ui::makeWidgetId("BottomDock")))
+    ).has_value());
+    ARU_EXPECT(hasTextContaining(uiCtx, "GPU Memory"));
+    ARU_EXPECT(hasTextContaining(uiCtx, "Frame Health"));
+}
+
+ARU_TEST("editor.PhaseUI5 default-OFF UI Animations toggle and toast overlay auto-expiry") {
+    constexpr uint64_t viewportTexId = 101u;
+    const math::Rect   viewport{0.0f, 0.0f, 1280.0f, 720.0f};
+
+    ed::EditorWorkspaceState state{};
+    ARU_EXPECT(ed::initEditorWorkspace(state).has_value());
+    ARU_EXPECT(!state.uiAnimationsEnabled);
+
+    auto uiOwnerRes = ui::createUiContext(ui::darkDefaultTheme());
+    ARU_EXPECT(uiOwnerRes.has_value());
+    if (!uiOwnerRes.has_value()) {
+        return;
+    }
+    ui::UiContextOwner         uiOwner = std::move(uiOwnerRes.value());
+    ui::handle::UiContext      uiCtx{*uiOwner};
+    const ed::EditorFrameStats stats{.fps = 60.0f};
+
+    const auto runFrame = [&](std::span<const aru::windowing::Event> events, float dt = 1.0f / 60.0f) {
+        uiCtx.feedEvents(events);
+        uiCtx.beginFrame(viewport, dt);
+        static_cast<void>(ed::buildEditorWorkspace(uiCtx, state, viewportTexId, stats));
+        uiCtx.endFrame();
+    };
+
+    // Animations start OFF by default -> reducedMotion() is true.
+    runFrame({});
+    ARU_EXPECT(uiCtx.reducedMotion());
+
+    // Open SettingsPopover and click "UI Animations" toggle -> enables animations.
+    state.settingsPopoverOpen = true;
+    runFrame({});
+    runFrame({});
+    const ui::WidgetId toggleId = ui::makeWidgetId(
+        "UI Animations",
+        ui::makeWidgetId("EditorSettingsSection", ui::makeWidgetId("SettingsPopover"))
+    );
+    const auto toggleRect = uiCtx.findWidgetRect(toggleId);
+    ARU_EXPECT(toggleRect.has_value() && !toggleRect->empty());
+    if (toggleRect.has_value()) {
+        const math::Vec2 tc = toggleRect->center();
+        const std::array<aru::windowing::Event, 2> pressToggle{{
+            {.type = aru::windowing::EventType::MouseMoved, .mouse_x = static_cast<int32_t>(tc.x), .mouse_y = static_cast<int32_t>(tc.y)},
+            {.type = aru::windowing::EventType::MouseButtonDown, .mouse_button = aru::windowing::MouseButton::Left}
+        }};
+        const std::array<aru::windowing::Event, 1> mouseUp{{
+            {.type = aru::windowing::EventType::MouseButtonUp, .mouse_button = aru::windowing::MouseButton::Left}
+        }};
+        runFrame(pressToggle);
+        runFrame(mouseUp);
+    }
+    ARU_EXPECT(state.uiAnimationsEnabled);
+    runFrame({});
+    ARU_EXPECT(!uiCtx.reducedMotion());
+
+    // Toast overlay renders message and auto-expires cleanly back to Idle.
+    state.settingsPopoverOpen = false;
+    state.uiAnimationsEnabled = false;
+    ed::pushEditorToast(state, "Scene saved");
+    runFrame({}, 0.016f);
+    ARU_EXPECT(hasTextContaining(uiCtx, "Scene saved"));
+    ARU_EXPECT_EQ(uiCtx.refreshHint(), ui::FrameRefreshHint::Continuous);
+
+    for (int i = 0; i < 65; ++i) {
+        runFrame({}, 0.05f);
+    }
+    ARU_EXPECT(state.toasts.empty());
+    ARU_EXPECT_EQ(uiCtx.refreshHint(), ui::FrameRefreshHint::Idle);
+}
+
+ARU_TEST("editor.PhaseUI6 Command Palette Ctrl+K, fuzzy filter, execution, and theme presets") {
+    constexpr uint64_t viewportTexId = 102u;
+    const math::Rect   viewport{0.0f, 0.0f, 1280.0f, 720.0f};
+
+    ed::EditorWorkspaceState state{};
+    ARU_EXPECT(ed::initEditorWorkspace(state).has_value());
+    ARU_EXPECT_EQ(state.themePreset, ed::EditorThemePreset::ObsidianSlate);
+
+    auto uiOwnerRes = ui::createUiContext(ui::darkDefaultTheme());
+    ARU_EXPECT(uiOwnerRes.has_value());
+    if (!uiOwnerRes.has_value()) {
+        return;
+    }
+    ui::UiContextOwner         uiOwner = std::move(uiOwnerRes.value());
+    ui::handle::UiContext      uiCtx{*uiOwner};
+    const ed::EditorFrameStats stats{.fps = 60.0f};
+
+    const auto runFrame = [&](std::span<const aru::windowing::Event> events, float dt = 1.0f / 60.0f) {
+        uiCtx.feedEvents(events);
+        uiCtx.beginFrame(viewport, dt);
+        static_cast<void>(ed::buildEditorWorkspace(uiCtx, state, viewportTexId, stats));
+        uiCtx.endFrame();
+    };
+
+    // 1. Ctrl+K opens Command Palette and focuses search box.
+    const std::array<aru::windowing::Event, 2> ctrlKDown{{
+        {.type = aru::windowing::EventType::KeyDown, .key = aru::windowing::KeyCode::LeftControl},
+        {.type = aru::windowing::EventType::KeyDown, .key = aru::windowing::KeyCode::K}
+    }};
+    const std::array<aru::windowing::Event, 2> ctrlKUp{{
+        {.type = aru::windowing::EventType::KeyUp, .key = aru::windowing::KeyCode::K},
+        {.type = aru::windowing::EventType::KeyUp, .key = aru::windowing::KeyCode::LeftControl}
+    }};
+    runFrame(ctrlKDown);
+    runFrame(ctrlKUp);
+    ARU_EXPECT(state.commandPaletteOpen);
+    ARU_EXPECT(hasTextContaining(uiCtx, "Command Palette"));
+
+    // 2. Type "Light Studio" -> filters to "Theme: Light Studio".
+    const std::string_view query = "Light Studio";
+    std::vector<aru::windowing::Event> textEvents{};
+    textEvents.reserve(query.size());
+    for (const char ch : query) {
+        textEvents.push_back({.type = aru::windowing::EventType::TextInput, .codepoint = static_cast<uint32_t>(ch)});
+    }
+    runFrame(textEvents);
+    ARU_EXPECT(hasTextContaining(uiCtx, "Theme: Light Studio"));
+
+    // 3. Press Enter -> executes command, closes palette, switches theme to Light Studio, pushes toast.
+    const std::array<aru::windowing::Event, 1> enterDown{{
+        {.type = aru::windowing::EventType::KeyDown, .key = aru::windowing::KeyCode::Enter}
+    }};
+    const std::array<aru::windowing::Event, 1> enterUp{{
+        {.type = aru::windowing::EventType::KeyUp, .key = aru::windowing::KeyCode::Enter}
+    }};
+    runFrame(enterDown);
+    runFrame(enterUp);
+    ARU_EXPECT(!state.commandPaletteOpen);
+    ARU_EXPECT_EQ(state.themePreset, ed::EditorThemePreset::LightStudio);
+    ARU_EXPECT_EQ(uiCtx.theme().bgCanvas, ui::lightStudioTheme().bgCanvas);
+    ARU_EXPECT(!state.toasts.empty());
+
+    // 4. With UI Animations enabled, switching to Graphite Pro cross-fades and settles cleanly to Idle.
+    state.toasts.clear();
+    state.uiAnimationsEnabled = true;
+    runFrame({});
+    ed::applyThemePreset(state, ed::EditorThemePreset::GraphitePro);
+    runFrame({}, 0.016f);
+    ARU_EXPECT_EQ(uiCtx.refreshHint(), ui::FrameRefreshHint::Continuous);
+    ARU_EXPECT(state.themeCrossFadeActive);
+
+    // Expire toast and finish cross-fade.
+    for (int i = 0; i < 65; ++i) {
+        runFrame({}, 0.05f);
+    }
+    ARU_EXPECT(!state.themeCrossFadeActive);
+    ARU_EXPECT_EQ(uiCtx.theme().bgCanvas, ui::graphiteProTheme().bgCanvas);
+    ARU_EXPECT(state.toasts.empty());
+    ARU_EXPECT_EQ(uiCtx.refreshHint(), ui::FrameRefreshHint::Idle);
+}
+
+ARU_TEST("editor.UX Behavior drag-to-wire, port right-click unlink, canvas context menu, focus camera, and Search button") {
+    constexpr uint64_t viewportTexId = 103u;
+    const math::Rect   viewport{0.0f, 0.0f, 1280.0f, 720.0f};
+
+    ed::EditorWorkspaceState state{};
+    ARU_EXPECT(ed::initEditorWorkspace(state).has_value());
+    ed::applyLayoutPreset(state, ed::EditorLayoutPreset::NodeStudio);
+    state.toasts.clear();
+    state.layerMode      = ed::EditorLayerMode::Creator;
+    state.bottomTabIndex = 0u;
+
+    auto uiOwnerRes = ui::createUiContext(ui::darkDefaultTheme());
+    ARU_EXPECT(uiOwnerRes.has_value());
+    if (!uiOwnerRes.has_value()) {
+        return;
+    }
+    ui::UiContextOwner         uiOwner = std::move(uiOwnerRes.value());
+    ui::handle::UiContext      uiCtx{*uiOwner};
+    const ed::EditorFrameStats stats{.fps = 60.0f};
+
+    const auto runFrame = [&](std::span<const aru::windowing::Event> events) {
+        uiCtx.feedEvents(events);
+        uiCtx.beginFrame(viewport, 1.0f / 60.0f);
+        static_cast<void>(ed::buildEditorWorkspace(uiCtx, state, viewportTexId, stats));
+        uiCtx.endFrame();
+    };
+
+    // Move seeded nodes below the test viewport so our fresh trigger & action pair are isolated and unobstructed.
+    for (const auto& existing : state.scene.behaviorGraph().nodes()) {
+        if (auto* mut = state.scene.behaviorGraph().findNode(existing.id)) {
+            mut->editor_position.y += 500.0f;
+        }
+    }
+
+    // Add a fresh trigger & action pair at known positions inside visible canvas.
+    const auto trigRes = ed::addBehaviorNode(state, engine::BehaviorNodeKind::OnTick);
+    const auto actRes  = ed::addBehaviorNode(state, engine::BehaviorNodeKind::RotateEntity);
+    ARU_EXPECT(trigRes.has_value() && actRes.has_value());
+    if (!trigRes.has_value() || !actRes.has_value()) {
+        return;
+    }
+    const uint32_t trigId = trigRes.value();
+    const uint32_t actId  = actRes.value();
+    if (auto* t = state.scene.behaviorGraph().findNode(trigId)) {
+        t->editor_position = {40.0f, 20.0f};
+    }
+    if (auto* a = state.scene.behaviorGraph().findNode(actId)) {
+        a->editor_position = {320.0f, 20.0f};
+    }
+
+    runFrame({});
+    runFrame({});
+
+    // TopBar displays "Search (Ctrl+K)" quick-command button.
+    ARU_EXPECT(hasTextContaining(uiCtx, "Search (Ctrl+K)"));
+
+    // Compute screen positions of trigger output port and action body via cached node rects.
+    const ui::WidgetId canvasId = ui::makeWidgetId("BehaviorCanvas", ui::makeWidgetId("BottomDock"));
+    const auto         trigRect = uiCtx.findWidgetRect(ui::makeWidgetId(std::format("bnode_{}", trigId), canvasId));
+    const auto         actRect  = uiCtx.findWidgetRect(ui::makeWidgetId(std::format("bnode_{}", actId), canvasId));
+    ARU_EXPECT(trigRect.has_value() && actRect.has_value());
+    if (!trigRect.has_value() || !actRect.has_value()) {
+        return;
+    }
+
+    const size_t edgesBefore = state.scene.behaviorGraph().edges().size();
+    const math::Vec2 outPort{trigRect->right(), trigRect->y + trigRect->height * 0.5f};
+    const math::Vec2 targetCenter = actRect->center();
+
+    // Drag from trigger output port and drop onto action node -> connects directly!
+    const std::array<aru::windowing::Event, 2> pressOut{{
+        {.type = aru::windowing::EventType::MouseMoved, .mouse_x = static_cast<int32_t>(outPort.x), .mouse_y = static_cast<int32_t>(outPort.y)},
+        {.type = aru::windowing::EventType::MouseButtonDown, .mouse_button = aru::windowing::MouseButton::Left}
+    }};
+    runFrame(pressOut);
+    ARU_EXPECT(state.pendingLinkDragActive);
+    ARU_EXPECT_EQ(state.pendingLinkFromNodeId, trigId);
+
+    const std::array<aru::windowing::Event, 2> dropOnAct{{
+        {.type = aru::windowing::EventType::MouseMoved, .mouse_x = static_cast<int32_t>(targetCenter.x), .mouse_y = static_cast<int32_t>(targetCenter.y)},
+        {.type = aru::windowing::EventType::MouseButtonUp, .mouse_button = aru::windowing::MouseButton::Left}
+    }};
+    runFrame(dropOnAct);
+    ARU_EXPECT(!state.pendingLinkDragActive);
+    ARU_EXPECT_EQ(state.pendingLinkFromNodeId, 0u);
+    ARU_EXPECT_EQ(state.scene.behaviorGraph().edges().size(), edgesBefore + 1u);
+
+    // Right-click trigger output port -> removes outgoing edge cleanly.
+    const std::array<aru::windowing::Event, 2> rightOut{{
+        {.type = aru::windowing::EventType::MouseMoved, .mouse_x = static_cast<int32_t>(outPort.x), .mouse_y = static_cast<int32_t>(outPort.y)},
+        {.type = aru::windowing::EventType::MouseButtonDown, .mouse_button = aru::windowing::MouseButton::Right}
+    }};
+    const std::array<aru::windowing::Event, 1> rightUp{{
+        {.type = aru::windowing::EventType::MouseButtonUp, .mouse_button = aru::windowing::MouseButton::Right}
+    }};
+    runFrame(rightOut);
+    runFrame(rightUp);
+    ARU_EXPECT_EQ(state.scene.behaviorGraph().edges().size(), edgesBefore);
+
+    // Right-click empty canvas -> opens GraphContextMenu.
+    const auto canvasRect = uiCtx.findWidgetRect(canvasId);
+    ARU_EXPECT(canvasRect.has_value());
+    if (canvasRect.has_value()) {
+        const int32_t ex = static_cast<int32_t>(canvasRect->right() - 60.0f);
+        const int32_t ey = static_cast<int32_t>(canvasRect->bottom() - 40.0f);
+        const std::array<aru::windowing::Event, 2> rcEmpty{{
+            {.type = aru::windowing::EventType::MouseMoved, .mouse_x = ex, .mouse_y = ey},
+            {.type = aru::windowing::EventType::MouseButtonDown, .mouse_button = aru::windowing::MouseButton::Right}
+        }};
+        runFrame(rcEmpty);
+        runFrame(rightUp);
+        ARU_EXPECT(state.graphContextMenuOpen);
+        runFrame({});
+        ARU_EXPECT(hasTextContaining(uiCtx, "+ OnTick"));
+        ARU_EXPECT(hasTextContaining(uiCtx, "+ Rotate"));
+    }
+
+    // focusCameraOnSelectedEntity aligns camera3D.target to selected entity world position.
+    state.graphContextMenuOpen = false;
+    state.camera3D.target      = {99.0f, 99.0f, 99.0f};
+    ed::focusCameraOnSelectedEntity(state);
+    const math::Vec3 expectedPos = state.scene.worldPosition(state.selectedEntity);
+    ARU_EXPECT(std::abs(state.camera3D.target.x - expectedPos.x) < 1e-4f);
+    ARU_EXPECT(std::abs(state.camera3D.target.y - expectedPos.y) < 1e-4f);
+    ARU_EXPECT(std::abs(state.camera3D.target.z - expectedPos.z) < 1e-4f);
 }
 
 int main() {

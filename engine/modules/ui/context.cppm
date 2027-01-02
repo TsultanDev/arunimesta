@@ -10,6 +10,7 @@ export module aru.ui:Context;
 
 import aru.core;
 import :Types;
+import :Animation;
 import :Theme;
 import :Layout;
 
@@ -34,6 +35,7 @@ namespace aru::ui {
     struct ScrollState {
         WidgetId id{};
         float    scrollY{0.0f};
+        float    visualScrollY{0.0f};
         float    lastContentHeight{0.0f};
         float    lastViewportHeight{0.0f};
         bool     draggingThumb{false};
@@ -51,14 +53,21 @@ namespace aru::ui {
         WidgetId        draggingNodeId{};
         aru::math::Vec2 dragStartMouse{};
         aru::math::Vec2 dragStartNodePos{};
+        bool            rightPressActive{false};
+        aru::math::Vec2 rightPressMouse{};
+        bool            rightDragged{false};
+        float           timeSinceLastEmptyClick{10.0f};
     };
 
     struct ActiveGraphCanvas {
         WidgetId        id{};
         uint32_t        layoutNodeIndex{aru::base::invalid_index};
         aru::math::Vec2 origin{};
+        bool            hovered{false};
         bool            leftPressedInCanvas{false};
         bool            nodeClaimedLeftPress{false};
+        bool            nodeClaimedRightPress{false};
+        bool            resetViewRequested{false};
     };
 
     struct ActiveMenuPopup {
@@ -69,6 +78,7 @@ namespace aru::ui {
         float           itemWidth{220.0f};
         uint32_t        bgOverlayIndex{aru::base::invalid_index};
         uint32_t        borderOverlayIndex{aru::base::invalid_index};
+        float           appearT{1.0f};
     };
 
     struct DeferredDrawItem {
@@ -97,6 +107,7 @@ namespace aru::ui {
         uint32_t              textLength{0u};
         UiIconId              iconId{UiIconId::None};
         UiFontStyle           fontStyle{UiFontStyle::Body};
+        TextAlign             textAlign{TextAlign::Left};
     };
 
     struct UiContextAccess;
@@ -114,12 +125,14 @@ export namespace aru::ui {
 
     class UiContext {
         ThemeTokens                   activeTheme{};
+        AnimationStore                animationStore{};
         UiRefreshMode                 currentRefreshMode{UiRefreshMode::Auto};
         FrameRefreshHint              lastRefreshHint{FrameRefreshHint::RedrawOnce};
         aru::windowing::InputState    inputState{};
         LayoutTree                    layoutTree{};
         std::vector<DeferredDrawItem> deferredDraws{};
         std::vector<DeferredDrawItem> overlayDraws{};
+        std::vector<DeferredDrawItem> popupDraws{};
         std::vector<UiDrawCommand>    frameDrawCommands{};
         std::string                   frameTextBuffer{};
         std::vector<uint32_t>         frameTextCodepoints{};
@@ -169,12 +182,15 @@ export namespace aru::ui {
         aru::math::Vec2 pendingTooltipPos{};
 
         bool     hadEventsThisFrame{false};
+        bool     textInputActiveThisFrame{false};
         bool     themeChangedThisFrame{true};
         bool     viewportChangedThisFrame{false};
         bool     refreshModeChangedThisFrame{false};
         bool     continuousRequestedThisFrame{false};
         bool     hasCursorPosition{false};
         int32_t  pendingTabSteps{0};
+        WidgetId lastLeftClickWidgetId{};
+        float    timeSinceLastLeftClick{10.0f};
 
         explicit UiContext(const ThemeTokens& theme) noexcept;
 
@@ -212,6 +228,12 @@ export namespace aru::ui {
             [[nodiscard]] FrameRefreshHint     refreshHint() const noexcept;
             void                               requestContinuousRefresh() noexcept;
 
+            void                               setReducedMotion(bool enabled) noexcept;
+            [[nodiscard]] bool                 reducedMotion() const noexcept;
+            [[nodiscard]] AnimationStore&      animations() noexcept;
+            [[nodiscard]] const AnimationStore& animations() const noexcept;
+            [[nodiscard]] uint32_t             activeAnimationCount() const noexcept;
+
             void                               feedEvents(std::span<const aru::windowing::Event> events) noexcept;
             [[nodiscard]] const aru::windowing::InputState& input() const noexcept;
             [[nodiscard]] std::span<const uint32_t>         textInputCodepoints() const noexcept;
@@ -227,12 +249,14 @@ export namespace aru::ui {
             [[nodiscard]] WidgetId             activeId() const noexcept;
             [[nodiscard]] WidgetId             focusedId() const noexcept;
             void                               setFocusedId(WidgetId id) noexcept;
+            [[nodiscard]] bool                 wantsTextInput() const noexcept;
 
             [[nodiscard]] std::optional<aru::math::Rect> findWidgetRect(WidgetId id) const noexcept;
             [[nodiscard]] std::span<const UiDrawCommand> drawCommands() const noexcept;
             [[nodiscard]] std::string_view               commandText(const UiDrawCommand& command) const noexcept;
 
             [[nodiscard]] uint64_t             frameCount() const noexcept;
+            [[nodiscard]] float                deltaSeconds() const noexcept;
             [[nodiscard]] uint32_t             layoutNodeCount() const noexcept;
         };
     }
