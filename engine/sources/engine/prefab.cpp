@@ -15,6 +15,7 @@ module aru.engine;
 
 import aru.core;
 import :Behavior;
+import :Components;
 import :Scene;
 import :Collision;
 import :Serializer;
@@ -192,6 +193,39 @@ namespace aru::engine {
             if (const auto* src_col = source_scene.get<ColliderComponent>(src_e)) {
                 static_cast<void>(temp_scene.emplace<ColliderComponent>(dst_e, *src_col));
             }
+            if (const auto* src_pl = source_scene.get<PointLightComponent>(src_e)) {
+                static_cast<void>(temp_scene.emplace<PointLightComponent>(dst_e, *src_pl));
+            }
+            if (const auto* src_mat = source_scene.get<MeshMaterialComponent>(src_e)) {
+                static_cast<void>(temp_scene.emplace<MeshMaterialComponent>(dst_e, *src_mat));
+            }
+            if (const auto* src_mdl = source_scene.get<ModelComponent>(src_e)) {
+                static_cast<void>(temp_scene.emplace<ModelComponent>(dst_e, *src_mdl));
+            }
+            if (const auto* src_anim = source_scene.get<SpriteAnimComponent>(src_e)) {
+                static_cast<void>(temp_scene.emplace<SpriteAnimComponent>(dst_e, *src_anim));
+            }
+            if (const auto* src_tm = source_scene.get<TilemapComponent>(src_e)) {
+                static_cast<void>(temp_scene.emplace<TilemapComponent>(dst_e, *src_tm));
+            }
+            if (const auto* src_pe = source_scene.get<ParticleEmitterComponent>(src_e)) {
+                static_cast<void>(temp_scene.emplace<ParticleEmitterComponent>(dst_e, *src_pe));
+            }
+            if (const auto* src_au = source_scene.get<AudioSourceComponent>(src_e)) {
+                static_cast<void>(temp_scene.emplace<AudioSourceComponent>(dst_e, *src_au));
+            }
+            if (const auto* src_rig = source_scene.get<CameraRigComponent>(src_e)) {
+                static_cast<void>(temp_scene.emplace<CameraRigComponent>(dst_e, *src_rig));
+            }
+        }
+
+        // Remap CameraRigComponent::target_entity_uid to subtree UIDs (or clear if outside subtree).
+        for (const auto dst_e : temp_scene.entities()) {
+            if (auto* dst_rig = temp_scene.get<CameraRigComponent>(dst_e)) {
+                if (dst_rig->target_entity_uid != 0u) {
+                    dst_rig->target_entity_uid = findMappedUid(uid_map, dst_rig->target_entity_uid);
+                }
+            }
         }
 
         // Reconnect internal hierarchy inside temp_scene (root stays parentless).
@@ -354,6 +388,42 @@ namespace aru::engine {
             }
             if (const auto* src_col = temp_scene.get<ColliderComponent>(src_e)) {
                 static_cast<void>(target_scene.emplace<ColliderComponent>(dst_e, *src_col));
+            }
+            if (const auto* src_pl = temp_scene.get<PointLightComponent>(src_e)) {
+                static_cast<void>(target_scene.emplace<PointLightComponent>(dst_e, *src_pl));
+            }
+            if (const auto* src_mat = temp_scene.get<MeshMaterialComponent>(src_e)) {
+                static_cast<void>(target_scene.emplace<MeshMaterialComponent>(dst_e, *src_mat));
+            }
+            if (const auto* src_mdl = temp_scene.get<ModelComponent>(src_e)) {
+                static_cast<void>(target_scene.emplace<ModelComponent>(dst_e, *src_mdl));
+            }
+            if (const auto* src_anim = temp_scene.get<SpriteAnimComponent>(src_e)) {
+                static_cast<void>(target_scene.emplace<SpriteAnimComponent>(dst_e, *src_anim));
+            }
+            if (const auto* src_tm = temp_scene.get<TilemapComponent>(src_e)) {
+                static_cast<void>(target_scene.emplace<TilemapComponent>(dst_e, *src_tm));
+            }
+            if (const auto* src_pe = temp_scene.get<ParticleEmitterComponent>(src_e)) {
+                static_cast<void>(target_scene.emplace<ParticleEmitterComponent>(dst_e, *src_pe));
+            }
+            if (const auto* src_au = temp_scene.get<AudioSourceComponent>(src_e)) {
+                static_cast<void>(target_scene.emplace<AudioSourceComponent>(dst_e, *src_au));
+            }
+            if (const auto* src_rig = temp_scene.get<CameraRigComponent>(src_e)) {
+                static_cast<void>(target_scene.emplace<CameraRigComponent>(dst_e, *src_rig));
+            }
+        }
+
+        // Remap CameraRigComponent::target_entity_uid if the target lives inside this prefab.
+        for (const auto dst_e : out.spawned_entities) {
+            if (auto* dst_rig = target_scene.get<CameraRigComponent>(dst_e)) {
+                if (dst_rig->target_entity_uid != 0u) {
+                    const auto remapped = findMappedUid(uid_map, dst_rig->target_entity_uid);
+                    if (remapped != 0u) {
+                        dst_rig->target_entity_uid = remapped;
+                    }
+                }
             }
         }
 

@@ -170,6 +170,7 @@ target_sources(aru_engine
             "modules/engine/lib.cppm"
             "modules/engine/app.cppm"
             "modules/engine/behavior.cppm"
+            "modules/engine/components.cppm"
             "modules/engine/scene.cppm"
             "modules/engine/collision.cppm"
             "modules/engine/camera_rig.cppm"
@@ -178,9 +179,11 @@ target_sources(aru_engine
             "modules/engine/serializer.cppm"
             "modules/engine/pak.cppm"
             "modules/engine/asset.cppm"
+            "modules/engine/runtime.cppm"
     PRIVATE
         "sources/engine/app.cpp"
         "sources/engine/behavior.cpp"
+        "sources/engine/components.cpp"
         "sources/engine/scene.cpp"
         "sources/engine/collision.cpp"
         "sources/engine/camera_rig.cpp"
@@ -189,6 +192,7 @@ target_sources(aru_engine
         "sources/engine/serializer.cpp"
         "sources/engine/pak.cpp"
         "sources/engine/asset.cpp"
+        "sources/engine/runtime.cpp"
 )
 
 add_library(aru STATIC)

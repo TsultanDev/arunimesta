@@ -14,6 +14,7 @@ module aru.engine;
 
 import aru.core;
 import :Behavior;
+import :Components;
 import :Scene;
 
 namespace {
@@ -189,6 +190,7 @@ namespace aru::engine {
         light_pool.clear();
         custom_pools.clear();
         behavior.clear();
+        scene_environment = SceneEnvironment{};
         alive_order.clear();
         free_indices.clear();
 
@@ -218,6 +220,15 @@ namespace aru::engine {
         light_pool.swap(other.light_pool);
         custom_pools.swap(other.custom_pools);
         behavior.swap(other.behavior);
+        std::swap(scene_environment, other.scene_environment);
+    }
+
+    SceneEnvironment& Scene::environment() noexcept {
+        return scene_environment;
+    }
+
+    const SceneEnvironment& Scene::environment() const noexcept {
+        return scene_environment;
     }
 
     bool Scene::setParent(EntityId child, EntityId parent) noexcept {

@@ -15,6 +15,7 @@ export module aru.engine:Scene;
 
 import aru.core;
 import :Behavior;
+import :Components;
 
 export namespace aru::engine {
     struct EntityTag {};
@@ -290,6 +291,7 @@ export namespace aru::engine {
         ComponentPool<LightComponent>          light_pool{};
         std::vector<ErasedComponentPool>       custom_pools{};
         BehaviorGraph                          behavior{};
+        SceneEnvironment                       scene_environment{};
 
         public:
         Scene()                            = default;
@@ -620,8 +622,10 @@ export namespace aru::engine {
             return matched;
         }
 
-        [[nodiscard]] BehaviorGraph&       behaviorGraph() noexcept;
-        [[nodiscard]] const BehaviorGraph& behaviorGraph() const noexcept;
+        [[nodiscard]] BehaviorGraph&          behaviorGraph() noexcept;
+        [[nodiscard]] const BehaviorGraph&    behaviorGraph() const noexcept;
+        [[nodiscard]] SceneEnvironment&       environment() noexcept;
+        [[nodiscard]] const SceneEnvironment& environment() const noexcept;
     };
 
     uint32_t evaluateBehaviorStep(
@@ -630,6 +634,15 @@ export namespace aru::engine {
         float                     fixed_delta_seconds,
         float                     elapsed_seconds,
         bool                      just_entered_play
+    ) noexcept;
+
+    uint32_t evaluateBehaviorStep(
+        Scene&                      scene,
+        const BehaviorInputState&   input,
+        float                       fixed_delta_seconds,
+        float                       elapsed_seconds,
+        bool                        just_entered_play,
+        const BehaviorRuntimeHooks* hooks
     ) noexcept;
 
     [[nodiscard]] size_t countDanglingBehaviorTargets(const Scene& scene) noexcept;

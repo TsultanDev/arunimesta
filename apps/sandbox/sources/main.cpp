@@ -1630,46 +1630,43 @@ namespace {
         const aru::graphics::Queue*             presentQueue{};
         const aru::graphics::TimelineSemaphore* frameTimeline{};
         FrameSyncState*                         frameState{};
-        SceneRuntimeResources*                  resources{};
-        ArenaMaterialSet*                       materials{};
+        aru::engine::SceneRuntime*              runtime{};
         aru::graphics::SwapchainDesc*           swapchainDesc{};
-        aru::render3d::Camera3D                 camera{};
-        aru::render2d::Camera2D                 camera_2d{};
         SceneRenderMode                         render_mode{SceneRenderMode::Auto};
         aru::engine::BehaviorInputState         latchedInput{};
-        double                                  simElapsed{0.0};
         uint64_t                                totalActionsExecuted{0u};
-        uint32_t                                last_meshes_rendered{0u};
-        uint32_t                                last_sprites_rendered{0u};
         uint32_t                                framesCompleted{0u};
         uint32_t                                recreateCount{0u};
-        bool                                    justEnteredPlay{true};
         bool                                    needsRecreate{false};
         bool                                    smokeMode{false};
     };
 
+    [[nodiscard]] aru::engine::RuntimeRenderMode mapToRuntimeRenderMode(SceneRenderMode mode) noexcept {
+        switch (mode) {
+            case SceneRenderMode::Only3D:
+                return aru::engine::RuntimeRenderMode::Only3D;
+            case SceneRenderMode::Only2D:
+                return aru::engine::RuntimeRenderMode::Only2D;
+            case SceneRenderMode::Auto:
+            default:
+                return aru::engine::RuntimeRenderMode::Auto;
+        }
+    }
+
     [[nodiscard]] aru::engine::StepStatus onSceneRuntimeFixedTick(void* userState, float fixedDeltaSeconds) {
         auto* state = static_cast<SceneRuntimeAppState*>(userState);
-        if (state == nullptr || state->scene == nullptr || state->window == nullptr) {
+        if (state == nullptr || state->scene == nullptr || state->runtime == nullptr || state->window == nullptr) {
             return aru::engine::StepStatus::Exit;
         }
-        state->simElapsed += static_cast<double>(fixedDeltaSeconds);
-        const uint32_t executed = aru::engine::evaluateBehaviorStep(
-            *state->scene,
-            state->latchedInput,
-            fixedDeltaSeconds,
-            static_cast<float>(state->simElapsed),
-            state->justEnteredPlay
-        );
+        const auto executed = state->runtime->fixedStep(*state->scene, state->latchedInput, fixedDeltaSeconds);
         state->latchedInput.clearPressed();
         state->totalActionsExecuted += static_cast<uint64_t>(executed);
-        state->justEnteredPlay       = false;
         return aru::engine::StepStatus::Continue;
     }
 
     [[nodiscard]] aru::engine::StepStatus onSceneRuntimeUpdate(void* userState, const aru::engine::FrameContext&) {
         auto* state = static_cast<SceneRuntimeAppState*>(userState);
-        if (state == nullptr || state->window == nullptr) {
+        if (state == nullptr || state->window == nullptr || state->runtime == nullptr || state->scene == nullptr) {
             return aru::engine::StepStatus::Exit;
         }
         if (state->smokeMode) {
@@ -1681,13 +1678,38 @@ namespace {
             state->window->requestClose();
             return aru::engine::StepStatus::Exit;
         }
+        if (input.isKeyPressed(aru::windowing::KeyCode::O)) {
+            auto& env          = state->scene->environment();
+            env.postfx_enabled = !env.postfx_enabled;
+            aru::base::logInfo("Sandbox", "Runtime PostFX {}", env.postfx_enabled ? "ON" : "OFF");
+        }
+        if (input.isKeyPressed(aru::windowing::KeyCode::K)) {
+            auto& env         = state->scene->environment();
+            env.bloom_enabled = !env.bloom_enabled;
+            aru::base::logInfo("Sandbox", "Runtime Bloom {}", env.bloom_enabled ? "ON" : "OFF");
+        }
+        if (input.isKeyPressed(aru::windowing::KeyCode::F)) {
+            auto& env        = state->scene->environment();
+            env.fxaa_enabled = !env.fxaa_enabled;
+            aru::base::logInfo("Sandbox", "Runtime FXAA {}", env.fxaa_enabled ? "ON" : "OFF");
+        }
+        if (input.isKeyPressed(aru::windowing::KeyCode::B)) {
+            auto& env          = state->scene->environment();
+            env.shadow_enabled = !env.shadow_enabled;
+            aru::base::logInfo("Sandbox", "Runtime Shadows {}", env.shadow_enabled ? "ON" : "OFF");
+        }
+        if (input.isKeyPressed(aru::windowing::KeyCode::M)) {
+            const auto next_muted = !state->runtime->isAudioMuted();
+            state->runtime->setAudioMuted(next_muted);
+            aru::base::logInfo("Sandbox", "Runtime Audio {}", next_muted ? "MUTED" : "UNMUTED");
+        }
         if (input.isMouseButtonDown(aru::windowing::MouseButton::Right)) {
-            const float dx = static_cast<float>(input.mouseDeltaX());
-            const float dy = static_cast<float>(input.mouseDeltaY());
-            state->camera.orbit(-dx * 0.006f, dy * 0.006f);
+            const auto dx = static_cast<float>(input.mouseDeltaX());
+            const auto dy = static_cast<float>(input.mouseDeltaY());
+            state->runtime->camera3D().orbit(-dx * 0.006f, dy * 0.006f);
         }
         if (input.scrollDeltaY() != 0.0f) {
-            state->camera.zoom(std::pow(0.90f, input.scrollDeltaY()));
+            state->runtime->camera3D().zoom(std::pow(0.90f, input.scrollDeltaY()));
         }
         return state->window->shouldClose() ? aru::engine::StepStatus::Exit : aru::engine::StepStatus::Continue;
     }
@@ -1698,7 +1720,7 @@ namespace {
         namespace win  = aru::windowing;
 
         auto* state = static_cast<SceneRuntimeAppState*>(userState);
-        if (state == nullptr) {
+        if (state == nullptr || state->runtime == nullptr || state->scene == nullptr) {
             return base::makeUnexpected(base::ErrorCode::InvalidState, "Runtime app state is null.");
         }
 
@@ -1723,9 +1745,8 @@ namespace {
                     }
                     return std::unexpected(recreateResult.error());
                 }
-                if (!ensureSceneDepthImage(*state->device, state->swapchain->extent(), *state->resources) ||
-                    !ensureSceneRendererFormat(*state->device, state->swapchain->format(), *state->resources)) {
-                    return base::makeUnexpected(base::ErrorCode::GraphicsFailure, "Failed to rebuild runtime depth/renderer resources after swapchain recreate.");
+                if (const auto r = state->runtime->onSwapchainChanged(*state->device, state->swapchain->format(), state->swapchain->extent()); !r.has_value()) {
+                    return std::unexpected(r.error());
                 }
                 ++state->recreateCount;
                 state->needsRecreate = false;
@@ -1737,40 +1758,111 @@ namespace {
             if (!recreateResult.has_value()) {
                 return std::unexpected(recreateResult.error());
             }
-            if (!ensureSceneDepthImage(*state->device, state->swapchain->extent(), *state->resources) ||
-                !ensureSceneRendererFormat(*state->device, state->swapchain->format(), *state->resources)) {
-                return base::makeUnexpected(base::ErrorCode::GraphicsFailure, "Failed to rebuild runtime depth/renderer resources in smoke mode.");
+            if (const auto r = state->runtime->onSwapchainChanged(*state->device, state->swapchain->format(), state->swapchain->extent()); !r.has_value()) {
+                return std::unexpected(r.error());
             }
             ++state->recreateCount;
             state->needsRecreate = false;
         }
 
-        const auto prev_next_timeline = state->frameState->next_timeline_value;
-        auto       meshes_rendered    = uint32_t{0u};
-        auto       sprites_rendered   = uint32_t{0u};
-        const auto outcome            = renderSceneRuntimeFrame(
-            *state->device,
-            *state->swapchain,
-            *state->graphicsQueue,
-            *state->presentQueue,
-            *state->frameTimeline,
-            *state->frameState,
-            *state->resources,
-            *state->scene,
-            state->camera,
-            state->camera_2d,
-            state->render_mode,
-            meshes_rendered,
-            sprites_rendered,
-            state->needsRecreate
-        );
-        if (outcome == FrameOutcome::Failed) {
-            return base::makeUnexpected(base::ErrorCode::GraphicsFailure, "Runtime frame rendering failed.");
+        auto&      frame_state = *state->frameState;
+        const auto slot        = frame_state.slot;
+
+        if (frame_state.slot_timeline_values[slot] > 0u) {
+            if (const auto wait_res = state->frameTimeline->wait(frame_state.slot_timeline_values[slot]); !wait_res.has_value()) {
+                return std::unexpected(wait_res.error());
+            }
         }
-        if (state->frameState->next_timeline_value > prev_next_timeline) {
-            state->last_meshes_rendered  = meshes_rendered;
-            state->last_sprites_rendered = sprites_rendered;
-            ++state->framesCompleted;
+
+        auto acquire_res = state->swapchain->acquireNextImage(*frame_state.acquire_semaphores[slot]);
+        if (!acquire_res.has_value()) {
+            return std::unexpected(acquire_res.error());
+        }
+        const auto acquired = acquire_res.value();
+        if (acquired.status == gfx::SwapchainStatus::OutOfDate) {
+            state->needsRecreate = true;
+            return {};
+        }
+        const auto suboptimal_acquire = (acquired.status == gfx::SwapchainStatus::Suboptimal);
+
+        auto render_finished_res = state->swapchain->renderFinishedSemaphore(acquired.image_index);
+        if (!render_finished_res.has_value()) {
+            return std::unexpected(render_finished_res.error());
+        }
+        const auto& render_finished = render_finished_res.value().get();
+
+        if (const auto reset_res = frame_state.command_pools[slot]->reset(); !reset_res.has_value()) {
+            return std::unexpected(reset_res.error());
+        }
+
+        const auto& cmd = *frame_state.command_buffers[slot];
+        if (const auto begin_res = cmd.begin(gfx::CommandBufferUsageFlag::OneTimeSubmit); !begin_res.has_value()) {
+            return std::unexpected(begin_res.error());
+        }
+
+        if (const auto rec_res = state->runtime->recordFrame(*state->device, cmd, *state->swapchain, acquired.image_index, slot, *state->scene); !rec_res.has_value()) {
+            return std::unexpected(rec_res.error());
+        }
+
+        if (const auto barrier_res = cmd.transitionSwapchainImage(*state->swapchain, acquired.image_index, gfx::ImageLayout::ColorAttachment, gfx::ImageLayout::PresentSrc); !barrier_res.has_value()) {
+            return std::unexpected(barrier_res.error());
+        }
+
+        if (const auto end_res = cmd.end(); !end_res.has_value()) {
+            return std::unexpected(end_res.error());
+        }
+
+        const auto signal_value = frame_state.next_timeline_value;
+        const auto cmd_buffers  = std::array<const gfx::CommandBuffer*, 1>{&cmd};
+        const auto wait_binary  = std::array<gfx::BinarySemaphoreOp, 1>{
+            gfx::BinarySemaphoreOp{
+                .semaphore = frame_state.acquire_semaphores[slot].get(),
+                .stage     = gfx::PipelineStageFlag::ColorAttachmentOutput
+            }
+        };
+        const auto signal_binary = std::array<gfx::BinarySemaphoreOp, 1>{
+            gfx::BinarySemaphoreOp{
+                .semaphore = &render_finished,
+                .stage     = gfx::PipelineStageFlag::AllCommands
+            }
+        };
+        const auto signal_timeline = std::array<gfx::TimelineSemaphoreOp, 1>{
+            gfx::TimelineSemaphoreOp{
+                .semaphore = state->frameTimeline,
+                .value     = signal_value,
+                .stage     = gfx::PipelineStageFlag::AllCommands
+            }
+        };
+
+        const auto submit_desc = gfx::QueueSubmitDesc{
+            .command_buffers            = std::span{cmd_buffers},
+            .wait_binary_semaphores     = std::span{wait_binary},
+            .signal_binary_semaphores   = std::span{signal_binary},
+            .signal_timeline_semaphores = std::span{signal_timeline}
+        };
+        if (const auto submit_res = state->graphicsQueue->submit(submit_desc); !submit_res.has_value()) {
+            return std::unexpected(submit_res.error());
+        }
+
+        const auto present_waits = std::array<const gfx::BinarySemaphore*, 1>{&render_finished};
+        const auto present_desc  = gfx::QueuePresentDesc{
+            .swapchain       = state->swapchain,
+            .image_index     = acquired.image_index,
+            .wait_semaphores = std::span{present_waits}
+        };
+        const auto present_res = state->presentQueue->present(present_desc);
+        if (!present_res.has_value()) {
+            return std::unexpected(present_res.error());
+        }
+
+        frame_state.slot_timeline_values[slot] = signal_value;
+        ++frame_state.next_timeline_value;
+        frame_state.slot = (slot + 1u) % max_frames_in_flight;
+        ++state->framesCompleted;
+
+        const auto present_status = present_res.value();
+        if (suboptimal_acquire || present_status == gfx::SwapchainStatus::OutOfDate || present_status == gfx::SwapchainStatus::Suboptimal) {
+            state->needsRecreate = true;
         }
         return {};
     }
@@ -1790,7 +1882,7 @@ namespace {
         return false;
     }
 
-    [[nodiscard]] int runSceneRuntimeMode(std::string_view scenePath, bool smokeMode, SceneRenderMode render_mode) {
+    [[nodiscard]] int runSceneRuntimeMode(std::string_view scenePath, bool smokeMode, SceneRenderMode render_mode, std::string_view pak_path = {}) {
         namespace base = aru::base;
         namespace win  = aru::windowing;
         namespace gfx  = aru::graphics;
@@ -1805,6 +1897,14 @@ namespace {
         if (smokeMode && scene.entityCount() == 0u) {
             base::logError("Sandbox", "Runtime smoke failed: loaded scene '{}' contains 0 entities", scenePath);
             return 1;
+        }
+
+        auto assets = aru::engine::AssetRegistry{};
+        if (!pak_path.empty()) {
+            if (const auto mount_res = assets.mountPakFile(pak_path); !mount_res.has_value()) {
+                base::logError("Sandbox", "Failed to mount ARUPAK '{}' into AssetRegistry: {}", pak_path, mount_res.error().format());
+                return 1;
+            }
         }
 
         const bool expectTickActions = sceneHasActiveTickBehavior(scene);
@@ -1905,9 +2005,38 @@ namespace {
                 return 1;
             }
 
-            SceneRuntimeResources resources{};
-            if (!initSceneRuntimeResources(device, swapchain.format(), swapchain.extent(), resources)) {
-                destroySceneRuntimeResources(device, resources);
+            auto shader_dir = std::string{"shaders"};
+#if defined(ARU_SHADERS_DIR)
+            shader_dir = std::string{ARU_SHADERS_DIR};
+#endif
+            const auto asset_base_dir = std::filesystem::path{scenePath}.parent_path().generic_string();
+            const auto rt_desc        = aru::engine::SceneRuntimeDesc{
+                .swapchain_format     = swapchain.format(),
+                .extent               = swapchain.extent(),
+                .max_frames_in_flight = max_frames_in_flight,
+                .render_mode          = mapToRuntimeRenderMode(render_mode),
+                .shader_dir           = shader_dir,
+                .asset_base_dir       = asset_base_dir,
+                .enable_audio         = true,
+                .audio_null_backend   = smokeMode,
+                .enable_postfx        = true,
+                .enable_particles     = true,
+                .enable_shadows       = true,
+                .enable_profiler      = false
+            };
+
+            auto runtime_res = aru::engine::createSceneRuntime(device, rt_desc, &assets);
+            if (!runtime_res.has_value()) {
+                base::logError("Sandbox", "Failed to create SceneRuntime: {}", runtime_res.error().format());
+                return 1;
+            }
+            auto runtime_owner = std::move(runtime_res.value());
+
+            if (const auto bind_res = runtime_owner->bindScene(device, scene); !bind_res.has_value()) {
+                base::logError("Sandbox", "Failed to bind scene '{}' to SceneRuntime: {}", scenePath, bind_res.error().format());
+                static_cast<void>(device.waitIdle());
+                runtime_owner->destroy(device);
+                runtime_owner.reset();
                 return 1;
             }
 
@@ -1921,34 +2050,11 @@ namespace {
                 .presentQueue  = &presentQueue,
                 .frameTimeline = &frameTimeline,
                 .frameState    = &frameState,
-                .resources     = &resources,
+                .runtime       = runtime_owner.get(),
                 .swapchainDesc = &swapchainDesc,
                 .render_mode   = render_mode,
                 .smokeMode     = smokeMode
             };
-
-            for (const auto entity : scene.entities()) {
-                const auto* cam = scene.cameras().get(entity);
-                if (cam != nullptr && cam->primary) {
-                    appState.camera.fov_y_radians = cam->fov_y_radians;
-                    appState.camera.near_plane    = cam->near_plane;
-                    appState.camera.far_plane     = cam->far_plane;
-
-                    const auto cam_world_pos = scene.worldPosition(entity);
-                    const auto offset        = cam_world_pos - appState.camera.target;
-                    const auto dist          = aru::math::length(offset);
-                    if (std::isfinite(dist) && dist > aru::math::epsilon) {
-                        appState.camera.distance      = std::clamp(dist, aru::render3d::Camera3D::min_distance, aru::render3d::Camera3D::max_distance);
-                        const auto sin_p              = std::clamp(offset.y / dist, -1.0f, 1.0f);
-                        appState.camera.pitch_radians = std::clamp(std::asin(sin_p), -aru::render3d::Camera3D::max_pitch, aru::render3d::Camera3D::max_pitch);
-                        const auto horiz_sq           = offset.x * offset.x + offset.z * offset.z;
-                        if (horiz_sq > aru::math::epsilon) {
-                            appState.camera.yaw_radians = std::atan2(offset.x, offset.z);
-                        }
-                    }
-                    break;
-                }
-            }
 
             auto step_app = aru::engine::StepApp{
                 aru::engine::AppCallbacks{
@@ -1962,7 +2068,8 @@ namespace {
             if (const auto initRes = step_app.init(); !initRes.has_value()) {
                 base::logError("Sandbox", "Runtime StepApp::init failed: {}", initRes.error().format());
                 static_cast<void>(device.waitIdle());
-                destroySceneRuntimeResources(device, resources);
+                runtime_owner->destroy(device);
+                runtime_owner.reset();
                 return 1;
             }
 
@@ -1980,8 +2087,8 @@ namespace {
                             exitCode = 1;
                             break;
                         }
-                        if (!ensureSceneDepthImage(device, swapchain.extent(), resources) ||
-                            !ensureSceneRendererFormat(device, swapchain.format(), resources)) {
+                        if (const auto r = runtime_owner->onSwapchainChanged(device, swapchain.format(), swapchain.extent()); !r.has_value()) {
+                            base::logError("Sandbox", "Runtime onSwapchainChanged failed in smoke recreate: {}", r.error().format());
                             exitCode = 1;
                             break;
                         }
@@ -2038,20 +2145,41 @@ namespace {
                 exitCode = 1;
             }
 
-            destroySceneRuntimeResources(device, resources);
+            const auto rt_stats = runtime_owner->stats();
+            runtime_owner->destroy(device);
+            runtime_owner.reset();
 
             const gfx::MemoryStats stats       = device.memoryStats();
             const uint64_t         valErrors   = instance.validationErrorCount();
             const uint64_t         valWarnings = instance.validationWarningCount();
 
             if (smokeMode) {
-                const auto expect_meshes  = (render_mode != SceneRenderMode::Only2D) && sceneHasVisibleMeshes(resources, scene);
-                const auto expect_sprites = (render_mode != SceneRenderMode::Only3D) && sceneHasVisibleSprites(scene);
-                if (expect_meshes && appState.last_meshes_rendered == 0u) {
+                auto has_visible_meshes = false;
+                if (render_mode != SceneRenderMode::Only2D) {
+                    for (const auto entity : scene.entities()) {
+                        const auto* mesh = scene.meshRenderers().get(entity);
+                        if (mesh != nullptr && mesh->visible && mesh->mesh_kind != aru::engine::PrimitiveMeshKind::None) {
+                            has_visible_meshes = true;
+                            break;
+                        }
+                    }
+                }
+                auto has_visible_sprites = false;
+                if (render_mode != SceneRenderMode::Only3D) {
+                    for (const auto entity : scene.entities()) {
+                        const auto* sp = scene.spriteRenderers().get(entity);
+                        if (sp != nullptr && sp->visible) {
+                            has_visible_sprites = true;
+                            break;
+                        }
+                    }
+                }
+
+                if (has_visible_meshes && rt_stats.meshes_rendered == 0u) {
                     base::logError("Sandbox", "Runtime smoke expected visible 3D meshes to render, got 0");
                     exitCode = 1;
                 }
-                if (expect_sprites && appState.last_sprites_rendered == 0u) {
+                if (has_visible_sprites && rt_stats.sprites_rendered == 0u) {
                     base::logError("Sandbox", "Runtime smoke expected visible 2D sprites to render, got 0");
                     exitCode = 1;
                 }
@@ -2082,14 +2210,20 @@ namespace {
                 if (exitCode == 0) {
                     base::logInfo(
                         "Sandbox",
-                        "Scene runtime smoke passed (scene='{}', mode={}, entities={}, behaviorNodes={}, actionsExecuted={}, meshesRendered={}, spritesRendered={}, frames={}, recreates={}, images={}, samplers={}, bindless={}, pipelines={}, shaders={}, buffers={}, allocations={}, validationErrors={}, validationWarnings={})",
+                        "Scene runtime smoke passed (scene='{}', mode={}, entities={}, behaviorNodes={}, actionsExecuted={}, meshesRendered={}, modelsRendered={}, spritesRendered={}, tilemapTiles={}, particles3d={}, pointLights={}, postFxDraws={}, cameraRig={}, frames={}, recreates={}, images={}, samplers={}, bindless={}, pipelines={}, shaders={}, buffers={}, allocations={}, validationErrors={}, validationWarnings={})",
                         sceneName,
                         sceneRenderModeName(render_mode),
                         scene.entityCount(),
                         scene.behaviorGraph().nodeCount(),
                         appState.totalActionsExecuted,
-                        appState.last_meshes_rendered,
-                        appState.last_sprites_rendered,
+                        rt_stats.meshes_rendered,
+                        rt_stats.models_rendered,
+                        rt_stats.sprites_rendered,
+                        rt_stats.tilemap_tiles_rendered,
+                        rt_stats.particles_3d_rendered,
+                        rt_stats.point_lights_active,
+                        rt_stats.postfx_draws,
+                        rt_stats.camera_rig_active,
                         appState.framesCompleted,
                         appState.recreateCount,
                         device.imageCount(),
@@ -5479,7 +5613,7 @@ int main(int argc, char* argv[]) {
 
     auto exit_code = 0;
     if (!scene_path.empty()) {
-        exit_code = runSceneRuntimeMode(scene_path, smoke_mode, render_mode);
+        exit_code = runSceneRuntimeMode(scene_path, smoke_mode, render_mode, pak_path);
     }
     else if (demo_2d) {
         exit_code = runDemo2DMode(smoke_mode);

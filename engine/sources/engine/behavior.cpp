@@ -12,7 +12,9 @@ module aru.engine;
 
 import aru.core;
 import :Behavior;
+import :Components;
 import :Scene;
+import :Prefab;
 
 namespace {
     [[nodiscard]] bool containsNodeId(std::span<const uint32_t> ids, uint32_t id) noexcept {
@@ -85,11 +87,106 @@ namespace {
     }
 
     [[nodiscard]] bool executeBehaviorAction(
-        aru::engine::Scene&              scene,
-        const aru::engine::BehaviorNode& action,
-        float                            fixed_delta_seconds,
-        float                            elapsed_seconds
+        aru::engine::Scene&                      scene,
+        const aru::engine::BehaviorNode&         action,
+        float                                    fixed_delta_seconds,
+        float                                    elapsed_seconds,
+        const aru::engine::BehaviorRuntimeHooks* hooks
     ) noexcept {
+        // Phase 12C actions may operate without an entity target (e.g. CameraShake, SpawnPrefab by path, PlayAudio by clip path).
+        switch (action.kind) {
+            case aru::engine::BehaviorNodeKind::PlayAudio: {
+                if (hooks != nullptr && hooks->on_play_audio != nullptr) {
+                    return hooks->on_play_audio(hooks->user_data, scene, action);
+                }
+                const auto target = scene.findEntityByUid(action.target_entity_uid);
+                return (target.isValid() && scene.has<aru::engine::AudioSourceComponent>(target)) || !action.string_param.empty();
+            }
+            case aru::engine::BehaviorNodeKind::EmitParticles: {
+                if (hooks != nullptr && hooks->on_emit_particles != nullptr) {
+                    return hooks->on_emit_particles(hooks->user_data, scene, action);
+                }
+                const auto target = scene.findEntityByUid(action.target_entity_uid);
+                return target.isValid() && scene.has<aru::engine::ParticleEmitterComponent>(target);
+            }
+            case aru::engine::BehaviorNodeKind::SetAnimation: {
+                const auto target = scene.findEntityByUid(action.target_entity_uid);
+                if (!target.isValid()) {
+                    return false;
+                }
+                auto applied = false;
+                if (auto* sprite_anim = scene.get<aru::engine::SpriteAnimComponent>(target)) {
+                    const auto start_val  = std::isfinite(action.scalar_a) ? std::max(0.0f, std::round(action.scalar_a)) : 0.0f;
+                    sprite_anim->start_frame = static_cast<uint32_t>(start_val);
+                    if (std::isfinite(action.scalar_b) && action.scalar_b > 0.0f) {
+                        sprite_anim->speed = action.scalar_b;
+                    }
+                    sprite_anim->playing = (action.vec_param.x >= 0.0f);
+                    if (std::isfinite(action.vec_param.y) && action.vec_param.y >= 1.0f) {
+                        sprite_anim->frame_count = static_cast<uint32_t>(std::round(action.vec_param.y));
+                    }
+                    applied = true;
+                }
+                if (auto* model = scene.get<aru::engine::ModelComponent>(target)) {
+                    const auto clip_val         = std::isfinite(action.scalar_a) ? std::max(0.0f, std::round(action.scalar_a)) : 0.0f;
+                    model->animation_clip_index = static_cast<uint32_t>(clip_val);
+                    if (std::isfinite(action.scalar_b) && action.scalar_b > 0.0f) {
+                        model->animation_speed = action.scalar_b;
+                    }
+                    model->animation_playing = (action.vec_param.x >= 0.0f);
+                    applied                  = true;
+                }
+                if (!applied) {
+                    return false;
+                }
+                if (hooks != nullptr && hooks->on_set_animation != nullptr) {
+                    return hooks->on_set_animation(hooks->user_data, scene, action);
+                }
+                return true;
+            }
+            case aru::engine::BehaviorNodeKind::CameraShake: {
+                const auto trauma = (std::isfinite(action.scalar_a) && action.scalar_a > 0.0f)
+                                        ? std::clamp(action.scalar_a, 0.0f, 1.0f)
+                                        : 0.45f;
+                if (hooks != nullptr && hooks->on_camera_shake != nullptr) {
+                    return hooks->on_camera_shake(hooks->user_data, scene, action);
+                }
+                return trauma > 0.0f;
+            }
+            case aru::engine::BehaviorNodeKind::SpawnPrefab: {
+                if (hooks != nullptr && hooks->on_spawn_prefab != nullptr) {
+                    return hooks->on_spawn_prefab(hooks->user_data, scene, action);
+                }
+                // Safety invariant: always pass include_behavior = false so graph.nodes()/edges() spans remain valid during traversal.
+                if (!action.string_param.empty()) {
+                    const auto prefab_res = aru::engine::loadPrefabFile(action.string_param);
+                    if (!prefab_res.has_value()) {
+                        return false;
+                    }
+                    const auto inst_res = aru::engine::instantiatePrefab(scene, *prefab_res, aru::engine::PrefabInstantiateDesc{
+                        .position_offset  = action.vec_param,
+                        .include_behavior = false
+                    });
+                    return inst_res.has_value();
+                }
+                const auto target = scene.findEntityByUid(action.target_entity_uid);
+                if (!target.isValid()) {
+                    return false;
+                }
+                const auto prefab_res = aru::engine::captureSubtreeAsPrefab(scene, target);
+                if (!prefab_res.has_value()) {
+                    return false;
+                }
+                const auto inst_res = aru::engine::instantiatePrefab(scene, *prefab_res, aru::engine::PrefabInstantiateDesc{
+                    .position_offset  = action.vec_param,
+                    .include_behavior = false
+                });
+                return inst_res.has_value();
+            }
+            default:
+                break;
+        }
+
         const auto target = scene.findEntityByUid(action.target_entity_uid);
         if (!target.isValid()) {
             return false;
@@ -408,6 +505,17 @@ namespace aru::engine {
         float                     elapsed_seconds,
         bool                      just_entered_play
     ) noexcept {
+        return evaluateBehaviorStep(scene, input, fixed_delta_seconds, elapsed_seconds, just_entered_play, nullptr);
+    }
+
+    uint32_t evaluateBehaviorStep(
+        Scene&                      scene,
+        const BehaviorInputState&   input,
+        float                       fixed_delta_seconds,
+        float                       elapsed_seconds,
+        bool                        just_entered_play,
+        const BehaviorRuntimeHooks* hooks
+    ) noexcept {
         const auto safe_dt      = std::isfinite(fixed_delta_seconds) ? fixed_delta_seconds : 0.0f;
         const auto safe_elapsed = std::isfinite(elapsed_seconds) ? elapsed_seconds : 0.0f;
 
@@ -474,7 +582,7 @@ namespace aru::engine {
                     }
 
                     visited.push_back(next_node->id);
-                    if (executeBehaviorAction(scene, *next_node, safe_dt, safe_elapsed)) {
+                    if (executeBehaviorAction(scene, *next_node, safe_dt, safe_elapsed, hooks)) {
                         ++executed_count;
                         queue.push_back(next_node->id);
                     }

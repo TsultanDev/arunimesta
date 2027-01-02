@@ -19,6 +19,7 @@ module aru.engine;
 
 import aru.core;
 import :Behavior;
+import :Components;
 import :Scene;
 import :Collision;
 import :Serializer;
@@ -53,18 +54,34 @@ namespace {
     };
 
     struct PendingEntityData {
-        aru::engine::EntityId                id{};
-        bool                                 has_mesh{false};
-        bool                                 has_sprite{false};
-        bool                                 has_camera{false};
-        bool                                 has_light{false};
-        bool                                 has_collider{false};
-        aru::engine::MeshRendererComponent   mesh{};
-        aru::engine::SpriteRendererComponent sprite{};
-        aru::engine::CameraComponent         camera{};
-        aru::engine::LightComponent          light{};
-        aru::engine::ColliderComponent       collider{};
-        uint64_t                             parent_uid{0u};
+        aru::engine::EntityId                  id{};
+        bool                                   has_mesh{false};
+        bool                                   has_sprite{false};
+        bool                                   has_camera{false};
+        bool                                   has_light{false};
+        bool                                   has_collider{false};
+        bool                                   has_point_light{false};
+        bool                                   has_material{false};
+        bool                                   has_model{false};
+        bool                                   has_sprite_anim{false};
+        bool                                   has_tilemap{false};
+        bool                                   has_particle{false};
+        bool                                   has_audio{false};
+        bool                                   has_camera_rig{false};
+        aru::engine::MeshRendererComponent     mesh{};
+        aru::engine::SpriteRendererComponent   sprite{};
+        aru::engine::CameraComponent           camera{};
+        aru::engine::LightComponent            light{};
+        aru::engine::ColliderComponent         collider{};
+        aru::engine::PointLightComponent       point_light{};
+        aru::engine::MeshMaterialComponent     material{};
+        aru::engine::ModelComponent            model{};
+        aru::engine::SpriteAnimComponent       sprite_anim{};
+        aru::engine::TilemapComponent          tilemap{};
+        aru::engine::ParticleEmitterComponent  particle{};
+        aru::engine::AudioSourceComponent      audio{};
+        aru::engine::CameraRigComponent        camera_rig{};
+        uint64_t                               parent_uid{0u};
     };
 
     [[nodiscard]] constexpr bool isWhitespace(char ch) noexcept {
@@ -130,6 +147,15 @@ namespace {
 
     void appendBool(std::string& out, bool value) {
         out.append(value ? "true" : "false");
+    }
+
+    void appendUint32List(std::string& out, const std::vector<uint32_t>& values) {
+        for (auto i = size_t{0u}; i < values.size(); ++i) {
+            if (i > 0u) {
+                out.append(", ");
+            }
+            out.append(std::to_string(values[i]));
+        }
     }
 
     [[nodiscard]] aru::base::Result<uint64_t> parseUint64(std::string_view raw) {
@@ -231,13 +257,46 @@ namespace {
         return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "ARUCSN mesh.kind value is unknown.");
     }
 
-    void commitPendingEntity(
+    [[nodiscard]] aru::base::Result<std::vector<uint32_t>> parseUint32List(std::string_view raw, size_t max_count) {
+        auto       out       = std::vector<uint32_t>{};
+        auto       remaining = trimView(raw);
+        if (remaining.empty()) {
+            return out;
+        }
+        while (true) {
+            const auto comma_pos = remaining.find(',');
+            const auto part      = (comma_pos == std::string_view::npos) ? remaining : remaining.substr(0u, comma_pos);
+            auto       parsed    = parseUint32(part);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            if (out.size() >= max_count) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "ARUCSN integer list exceeds maximum allowed count.");
+            }
+            out.push_back(*parsed);
+            if (comma_pos == std::string_view::npos) {
+                break;
+            }
+            remaining.remove_prefix(comma_pos + 1u);
+        }
+        return out;
+    }
+
+    [[nodiscard]] aru::base::Result<void> commitPendingEntity(
         aru::engine::Scene&             scene,
         PendingEntityData&              pending,
         std::vector<PendingParentLink>& parent_links
     ) {
         if (!pending.id.isValid()) {
-            return;
+            return {};
+        }
+        if (pending.has_tilemap) {
+            if (pending.tilemap.width > aru::engine::max_tilemap_dimension ||
+                pending.tilemap.height > aru::engine::max_tilemap_dimension ||
+                static_cast<uint64_t>(pending.tilemap.width) * static_cast<uint64_t>(pending.tilemap.height) > aru::engine::max_tilemap_cells ||
+                pending.tilemap.tiles.size() > aru::engine::max_tilemap_cells) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "ARUCSN tilemap dimensions or tile count exceed safety limits.");
+            }
         }
         if (pending.has_mesh) {
             static_cast<void>(scene.addMeshRenderer(pending.id, pending.mesh));
@@ -254,6 +313,30 @@ namespace {
         if (pending.has_collider) {
             static_cast<void>(scene.emplace<aru::engine::ColliderComponent>(pending.id, pending.collider));
         }
+        if (pending.has_point_light) {
+            static_cast<void>(scene.emplace<aru::engine::PointLightComponent>(pending.id, pending.point_light));
+        }
+        if (pending.has_material) {
+            static_cast<void>(scene.emplace<aru::engine::MeshMaterialComponent>(pending.id, std::move(pending.material)));
+        }
+        if (pending.has_model) {
+            static_cast<void>(scene.emplace<aru::engine::ModelComponent>(pending.id, std::move(pending.model)));
+        }
+        if (pending.has_sprite_anim) {
+            static_cast<void>(scene.emplace<aru::engine::SpriteAnimComponent>(pending.id, std::move(pending.sprite_anim)));
+        }
+        if (pending.has_tilemap) {
+            static_cast<void>(scene.emplace<aru::engine::TilemapComponent>(pending.id, std::move(pending.tilemap)));
+        }
+        if (pending.has_particle) {
+            static_cast<void>(scene.emplace<aru::engine::ParticleEmitterComponent>(pending.id, std::move(pending.particle)));
+        }
+        if (pending.has_audio) {
+            static_cast<void>(scene.emplace<aru::engine::AudioSourceComponent>(pending.id, std::move(pending.audio)));
+        }
+        if (pending.has_camera_rig) {
+            static_cast<void>(scene.emplace<aru::engine::CameraRigComponent>(pending.id, pending.camera_rig));
+        }
         if (pending.parent_uid != 0u) {
             parent_links.push_back(PendingParentLink{
                 .child      = pending.id,
@@ -261,6 +344,143 @@ namespace {
             });
         }
         pending = PendingEntityData{};
+        return {};
+    }
+
+    [[nodiscard]] aru::base::Result<void> applySceneEnvironmentProperty(
+        aru::engine::SceneEnvironment& env,
+        std::string_view               key,
+        std::string_view               value
+    ) {
+        if (key == "env.clearColor") {
+            auto parsed = parseFloatTuple<4>(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            env.clear_color = {(*parsed)[0], (*parsed)[1], (*parsed)[2], (*parsed)[3]};
+            return {};
+        }
+        if (key == "env.shadowEnabled") {
+            auto parsed = parseBool(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            env.shadow_enabled = *parsed;
+            return {};
+        }
+        if (key == "env.shadowExtent") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            env.shadow_ortho_half_extent = *parsed;
+            return {};
+        }
+        if (key == "env.shadowNear") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            env.shadow_near_plane = *parsed;
+            return {};
+        }
+        if (key == "env.shadowFar") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            env.shadow_far_plane = *parsed;
+            return {};
+        }
+        if (key == "env.shadowBias") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            env.shadow_depth_bias = *parsed;
+            return {};
+        }
+        if (key == "env.shadowStrength") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            env.shadow_strength = *parsed;
+            return {};
+        }
+        if (key == "env.shadowFocus") {
+            auto parsed = parseFloatTuple<3>(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            env.shadow_focus_center = {(*parsed)[0], (*parsed)[1], (*parsed)[2]};
+            return {};
+        }
+        if (key == "env.postfxEnabled") {
+            auto parsed = parseBool(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            env.postfx_enabled = *parsed;
+            return {};
+        }
+        if (key == "env.bloomEnabled") {
+            auto parsed = parseBool(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            env.bloom_enabled = *parsed;
+            return {};
+        }
+        if (key == "env.fxaaEnabled") {
+            auto parsed = parseBool(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            env.fxaa_enabled = *parsed;
+            return {};
+        }
+        if (key == "env.bloomThreshold") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            env.bloom_threshold = *parsed;
+            return {};
+        }
+        if (key == "env.bloomKnee") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            env.bloom_knee = *parsed;
+            return {};
+        }
+        if (key == "env.bloomIntensity") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            env.bloom_intensity = *parsed;
+            return {};
+        }
+        if (key == "env.exposure") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            env.exposure = *parsed;
+            return {};
+        }
+        if (key == "env.fxaaSpanMax") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            env.fxaa_span_max = *parsed;
+            return {};
+        }
+        return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Unknown ARUCSN [scene] property key.");
     }
 
     [[nodiscard]] aru::base::Result<void> applyEntityProperty(
@@ -573,6 +793,851 @@ namespace {
             return {};
         }
 
+        // PointLightComponent
+        if (key == "pointLight.color") {
+            auto parsed = parseFloatTuple<3>(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_point_light   = true;
+            pending.point_light.color = {(*parsed)[0], (*parsed)[1], (*parsed)[2]};
+            return {};
+        }
+        if (key == "pointLight.intensity") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_point_light       = true;
+            pending.point_light.intensity = *parsed;
+            return {};
+        }
+        if (key == "pointLight.radius") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_point_light    = true;
+            pending.point_light.radius = *parsed;
+            return {};
+        }
+        if (key == "pointLight.enabled") {
+            auto parsed = parseBool(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_point_light     = true;
+            pending.point_light.enabled = *parsed;
+            return {};
+        }
+
+        // MeshMaterialComponent
+        if (key == "material.albedo") {
+            pending.has_material                 = true;
+            pending.material.albedo_texture_path = sanitizeSingleLine(value);
+            return {};
+        }
+        if (key == "material.normal") {
+            pending.has_material                 = true;
+            pending.material.normal_texture_path = sanitizeSingleLine(value);
+            return {};
+        }
+        if (key == "material.roughnessTex") {
+            pending.has_material                    = true;
+            pending.material.roughness_texture_path = sanitizeSingleLine(value);
+            return {};
+        }
+        if (key == "material.roughness") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_material       = true;
+            pending.material.roughness = *parsed;
+            return {};
+        }
+        if (key == "material.metallic") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_material      = true;
+            pending.material.metallic = *parsed;
+            return {};
+        }
+        if (key == "material.normalStrength") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_material             = true;
+            pending.material.normal_strength = *parsed;
+            return {};
+        }
+        if (key == "material.uvScale") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_material      = true;
+            pending.material.uv_scale = *parsed;
+            return {};
+        }
+        if (key == "material.castShadow") {
+            auto parsed = parseBool(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_material         = true;
+            pending.material.cast_shadow = *parsed;
+            return {};
+        }
+
+        // ModelComponent
+        if (key == "model.path") {
+            pending.has_model        = true;
+            pending.model.asset_path = sanitizeSingleLine(value);
+            return {};
+        }
+        if (key == "model.albedo") {
+            pending.has_model                 = true;
+            pending.model.albedo_texture_path = sanitizeSingleLine(value);
+            return {};
+        }
+        if (key == "model.normal") {
+            pending.has_model                 = true;
+            pending.model.normal_texture_path = sanitizeSingleLine(value);
+            return {};
+        }
+        if (key == "model.roughnessTex") {
+            pending.has_model                    = true;
+            pending.model.roughness_texture_path = sanitizeSingleLine(value);
+            return {};
+        }
+        if (key == "model.color") {
+            auto parsed = parseFloatTuple<4>(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_model        = true;
+            pending.model.base_color = {(*parsed)[0], (*parsed)[1], (*parsed)[2], (*parsed)[3]};
+            return {};
+        }
+        if (key == "model.roughness") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_model       = true;
+            pending.model.roughness = *parsed;
+            return {};
+        }
+        if (key == "model.metallic") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_model      = true;
+            pending.model.metallic = *parsed;
+            return {};
+        }
+        if (key == "model.normalStrength") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_model             = true;
+            pending.model.normal_strength = *parsed;
+            return {};
+        }
+        if (key == "model.uvScale") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_model      = true;
+            pending.model.uv_scale = *parsed;
+            return {};
+        }
+        if (key == "model.animClip") {
+            auto parsed = parseUint32(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_model                  = true;
+            pending.model.animation_clip_index = *parsed;
+            return {};
+        }
+        if (key == "model.animSpeed") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_model             = true;
+            pending.model.animation_speed = *parsed;
+            return {};
+        }
+        if (key == "model.animLoop") {
+            auto parsed = parseBool(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_model            = true;
+            pending.model.animation_loop = *parsed;
+            return {};
+        }
+        if (key == "model.animPlaying") {
+            auto parsed = parseBool(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_model               = true;
+            pending.model.animation_playing = *parsed;
+            return {};
+        }
+        if (key == "model.castShadow") {
+            auto parsed = parseBool(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_model         = true;
+            pending.model.cast_shadow = *parsed;
+            return {};
+        }
+        if (key == "model.visible") {
+            auto parsed = parseBool(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_model     = true;
+            pending.model.visible = *parsed;
+            return {};
+        }
+
+        // SpriteAnimComponent
+        if (key == "spriteAnim.texture") {
+            pending.has_sprite_anim          = true;
+            pending.sprite_anim.texture_path = sanitizeSingleLine(value);
+            return {};
+        }
+        if (key == "spriteAnim.columns") {
+            auto parsed = parseUint32(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_sprite_anim     = true;
+            pending.sprite_anim.columns = *parsed;
+            return {};
+        }
+        if (key == "spriteAnim.rows") {
+            auto parsed = parseUint32(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_sprite_anim  = true;
+            pending.sprite_anim.rows = *parsed;
+            return {};
+        }
+        if (key == "spriteAnim.insetUv") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_sprite_anim      = true;
+            pending.sprite_anim.inset_uv = *parsed;
+            return {};
+        }
+        if (key == "spriteAnim.startFrame") {
+            auto parsed = parseUint32(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_sprite_anim         = true;
+            pending.sprite_anim.start_frame = *parsed;
+            return {};
+        }
+        if (key == "spriteAnim.frameCount") {
+            auto parsed = parseUint32(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_sprite_anim         = true;
+            pending.sprite_anim.frame_count = *parsed;
+            return {};
+        }
+        if (key == "spriteAnim.fps") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_sprite_anim = true;
+            pending.sprite_anim.fps = *parsed;
+            return {};
+        }
+        if (key == "spriteAnim.playback") {
+            auto mode = aru::engine::SpritePlaybackMode::Loop;
+            if (!aru::engine::tryParseSpritePlaybackMode(trimView(value), mode)) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "ARUCSN spriteAnim.playback value is unknown.");
+            }
+            pending.has_sprite_anim      = true;
+            pending.sprite_anim.playback = mode;
+            return {};
+        }
+        if (key == "spriteAnim.speed") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_sprite_anim   = true;
+            pending.sprite_anim.speed = *parsed;
+            return {};
+        }
+        if (key == "spriteAnim.flipX") {
+            auto parsed = parseBool(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_sprite_anim    = true;
+            pending.sprite_anim.flip_x = *parsed;
+            return {};
+        }
+        if (key == "spriteAnim.flipY") {
+            auto parsed = parseBool(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_sprite_anim    = true;
+            pending.sprite_anim.flip_y = *parsed;
+            return {};
+        }
+        if (key == "spriteAnim.playing") {
+            auto parsed = parseBool(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_sprite_anim     = true;
+            pending.sprite_anim.playing = *parsed;
+            return {};
+        }
+
+        // TilemapComponent
+        if (key == "tilemap.texture") {
+            pending.has_tilemap          = true;
+            pending.tilemap.texture_path = sanitizeSingleLine(value);
+            return {};
+        }
+        if (key == "tilemap.width") {
+            auto parsed = parseUint32(value);
+            if (!parsed || *parsed > aru::engine::max_tilemap_dimension) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "ARUCSN tilemap.width exceeds limit or is invalid.");
+            }
+            pending.has_tilemap   = true;
+            pending.tilemap.width = *parsed;
+            return {};
+        }
+        if (key == "tilemap.height") {
+            auto parsed = parseUint32(value);
+            if (!parsed || *parsed > aru::engine::max_tilemap_dimension) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "ARUCSN tilemap.height exceeds limit or is invalid.");
+            }
+            pending.has_tilemap    = true;
+            pending.tilemap.height = *parsed;
+            return {};
+        }
+        if (key == "tilemap.tileSize") {
+            auto parsed = parseFloatTuple<2>(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_tilemap       = true;
+            pending.tilemap.tile_size = {(*parsed)[0], (*parsed)[1]};
+            return {};
+        }
+        if (key == "tilemap.origin") {
+            auto parsed = parseFloatTuple<2>(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_tilemap    = true;
+            pending.tilemap.origin = {(*parsed)[0], (*parsed)[1]};
+            return {};
+        }
+        if (key == "tilemap.atlasCols") {
+            auto parsed = parseUint32(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_tilemap           = true;
+            pending.tilemap.atlas_columns = *parsed;
+            return {};
+        }
+        if (key == "tilemap.atlasRows") {
+            auto parsed = parseUint32(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_tilemap        = true;
+            pending.tilemap.atlas_rows = *parsed;
+            return {};
+        }
+        if (key == "tilemap.insetUv") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_tilemap      = true;
+            pending.tilemap.inset_uv = *parsed;
+            return {};
+        }
+        if (key == "tilemap.sortLayer") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_tilemap        = true;
+            pending.tilemap.sort_layer = *parsed;
+            return {};
+        }
+        if (key == "tilemap.tint") {
+            auto parsed = parseFloatTuple<4>(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_tilemap  = true;
+            pending.tilemap.tint = {(*parsed)[0], (*parsed)[1], (*parsed)[2], (*parsed)[3]};
+            return {};
+        }
+        if (key == "tilemap.visible") {
+            auto parsed = parseBool(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_tilemap     = true;
+            pending.tilemap.visible = *parsed;
+            return {};
+        }
+        if (key == "tilemap.cull") {
+            auto parsed = parseBool(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_tilemap          = true;
+            pending.tilemap.frustum_cull = *parsed;
+            return {};
+        }
+        if (key == "tilemap.tiles") {
+            auto parsed = parseUint32List(value, aru::engine::max_tilemap_cells);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_tilemap   = true;
+            pending.tilemap.tiles = std::move(*parsed);
+            return {};
+        }
+
+        // ParticleEmitterComponent
+        if (key == "particle.texture") {
+            pending.has_particle          = true;
+            pending.particle.texture_path = sanitizeSingleLine(value);
+            return {};
+        }
+        if (key == "particle.jitter") {
+            auto parsed = parseFloatTuple<3>(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_particle             = true;
+            pending.particle.position_jitter = {(*parsed)[0], (*parsed)[1], (*parsed)[2]};
+            return {};
+        }
+        if (key == "particle.velMin") {
+            auto parsed = parseFloatTuple<3>(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_particle          = true;
+            pending.particle.velocity_min = {(*parsed)[0], (*parsed)[1], (*parsed)[2]};
+            return {};
+        }
+        if (key == "particle.velMax") {
+            auto parsed = parseFloatTuple<3>(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_particle          = true;
+            pending.particle.velocity_max = {(*parsed)[0], (*parsed)[1], (*parsed)[2]};
+            return {};
+        }
+        if (key == "particle.gravity") {
+            auto parsed = parseFloatTuple<3>(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_particle     = true;
+            pending.particle.gravity = {(*parsed)[0], (*parsed)[1], (*parsed)[2]};
+            return {};
+        }
+        if (key == "particle.drag") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_particle  = true;
+            pending.particle.drag = *parsed;
+            return {};
+        }
+        if (key == "particle.colorStart") {
+            auto parsed = parseFloatTuple<4>(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_particle         = true;
+            pending.particle.color_start = {(*parsed)[0], (*parsed)[1], (*parsed)[2], (*parsed)[3]};
+            return {};
+        }
+        if (key == "particle.colorEnd") {
+            auto parsed = parseFloatTuple<4>(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_particle       = true;
+            pending.particle.color_end = {(*parsed)[0], (*parsed)[1], (*parsed)[2], (*parsed)[3]};
+            return {};
+        }
+        if (key == "particle.sizeStart") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_particle        = true;
+            pending.particle.size_start = *parsed;
+            return {};
+        }
+        if (key == "particle.sizeEnd") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_particle      = true;
+            pending.particle.size_end = *parsed;
+            return {};
+        }
+        if (key == "particle.aspect") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_particle    = true;
+            pending.particle.aspect = *parsed;
+            return {};
+        }
+        if (key == "particle.softness") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_particle      = true;
+            pending.particle.softness = *parsed;
+            return {};
+        }
+        if (key == "particle.lifeMin") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_particle          = true;
+            pending.particle.lifetime_min = *parsed;
+            return {};
+        }
+        if (key == "particle.lifeMax") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_particle          = true;
+            pending.particle.lifetime_max = *parsed;
+            return {};
+        }
+        if (key == "particle.rate") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_particle       = true;
+            pending.particle.emit_rate = *parsed;
+            return {};
+        }
+        if (key == "particle.burst") {
+            auto parsed = parseUint32(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_particle         = true;
+            pending.particle.burst_count = *parsed;
+            return {};
+        }
+        if (key == "particle.shape") {
+            auto shape = aru::engine::ParticleShapeKind::SoftCircle;
+            if (!aru::engine::tryParseParticleShapeKind(trimView(value), shape)) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "ARUCSN particle.shape value is unknown.");
+            }
+            pending.has_particle   = true;
+            pending.particle.shape = shape;
+            return {};
+        }
+        if (key == "particle.additive") {
+            auto parsed = parseBool(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_particle      = true;
+            pending.particle.additive = *parsed;
+            return {};
+        }
+        if (key == "particle.emitting") {
+            auto parsed = parseBool(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_particle      = true;
+            pending.particle.emitting = *parsed;
+            return {};
+        }
+        if (key == "particle.is2d") {
+            auto parsed = parseBool(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_particle   = true;
+            pending.particle.is_2d = *parsed;
+            return {};
+        }
+
+        // AudioSourceComponent
+        if (key == "audio.clip") {
+            pending.has_audio       = true;
+            pending.audio.clip_path = sanitizeSingleLine(value);
+            return {};
+        }
+        if (key == "audio.volume") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_audio    = true;
+            pending.audio.volume = *parsed;
+            return {};
+        }
+        if (key == "audio.pitch") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_audio   = true;
+            pending.audio.pitch = *parsed;
+            return {};
+        }
+        if (key == "audio.pan") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_audio = true;
+            pending.audio.pan = *parsed;
+            return {};
+        }
+        if (key == "audio.loop") {
+            auto parsed = parseBool(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_audio  = true;
+            pending.audio.loop = *parsed;
+            return {};
+        }
+        if (key == "audio.spatial") {
+            auto parsed = parseBool(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_audio     = true;
+            pending.audio.spatial = *parsed;
+            return {};
+        }
+        if (key == "audio.playOnStart") {
+            auto parsed = parseBool(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_audio           = true;
+            pending.audio.play_on_start = *parsed;
+            return {};
+        }
+        if (key == "audio.bgm") {
+            auto parsed = parseBool(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_audio           = true;
+            pending.audio.streaming_bgm = *parsed;
+            return {};
+        }
+        if (key == "audio.minDist") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_audio          = true;
+            pending.audio.min_distance = *parsed;
+            return {};
+        }
+        if (key == "audio.maxDist") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_audio          = true;
+            pending.audio.max_distance = *parsed;
+            return {};
+        }
+        if (key == "audio.rolloff") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_audio     = true;
+            pending.audio.rolloff = *parsed;
+            return {};
+        }
+        if (key == "audio.attenuation") {
+            auto model = aru::audio::AttenuationModel::Inverse;
+            if (!aru::engine::tryParseAudioAttenuation(trimView(value), model)) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "ARUCSN audio.attenuation value is unknown.");
+            }
+            pending.has_audio         = true;
+            pending.audio.attenuation = model;
+            return {};
+        }
+
+        // CameraRigComponent
+        if (key == "cameraRig.mode") {
+            auto mode = aru::engine::CameraRigMode::Follow3D;
+            if (!aru::engine::tryParseCameraRigMode(trimView(value), mode)) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "ARUCSN cameraRig.mode value is unknown.");
+            }
+            pending.has_camera_rig  = true;
+            pending.camera_rig.mode = mode;
+            return {};
+        }
+        if (key == "cameraRig.target") {
+            auto parsed = parseUint64(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_camera_rig               = true;
+            pending.camera_rig.target_entity_uid = *parsed;
+            return {};
+        }
+        if (key == "cameraRig.offset") {
+            auto parsed = parseFloatTuple<3>(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_camera_rig           = true;
+            pending.camera_rig.target_offset = {(*parsed)[0], (*parsed)[1], (*parsed)[2]};
+            return {};
+        }
+        if (key == "cameraRig.smoothTime") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_camera_rig         = true;
+            pending.camera_rig.smooth_time = *parsed;
+            return {};
+        }
+        if (key == "cameraRig.lookAhead") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_camera_rig                 = true;
+            pending.camera_rig.look_ahead_distance = *parsed;
+            return {};
+        }
+        if (key == "cameraRig.distance") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_camera_rig            = true;
+            pending.camera_rig.orbit_distance = *parsed;
+            return {};
+        }
+        if (key == "cameraRig.yaw") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_camera_rig       = true;
+            pending.camera_rig.orbit_yaw = *parsed;
+            return {};
+        }
+        if (key == "cameraRig.pitch") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_camera_rig         = true;
+            pending.camera_rig.orbit_pitch = *parsed;
+            return {};
+        }
+        if (key == "cameraRig.shakeDecay") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_camera_rig         = true;
+            pending.camera_rig.shake_decay = *parsed;
+            return {};
+        }
+        if (key == "cameraRig.shakeMaxOffset") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_camera_rig              = true;
+            pending.camera_rig.shake_max_offset = *parsed;
+            return {};
+        }
+        if (key == "cameraRig.shakeMaxAngle") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_camera_rig             = true;
+            pending.camera_rig.shake_max_angle = *parsed;
+            return {};
+        }
+        if (key == "cameraRig.shakeFreq") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_camera_rig             = true;
+            pending.camera_rig.shake_frequency = *parsed;
+            return {};
+        }
+        if (key == "cameraRig.enabled") {
+            auto parsed = parseBool(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_camera_rig     = true;
+            pending.camera_rig.enabled = *parsed;
+            return {};
+        }
+
         return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Unknown ARUCSN entity property key.");
     }
 
@@ -686,6 +1751,10 @@ namespace {
             pending.node.enabled = *parsed;
             return {};
         }
+        if (key == "text") {
+            pending.node.string_param = sanitizeSingleLine(value);
+            return {};
+        }
         return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Unknown ARUCSN behavior node property key.");
     }
 
@@ -727,6 +1796,58 @@ namespace aru::engine {
         out.append("name = ");
         out.append(sanitizeSingleLine(scene_name));
         out.push_back('\n');
+
+        const auto& env = scene.environment();
+        if (env != SceneEnvironment{}) {
+            out.append("env.clearColor = ");
+            appendVec4(out, env.clear_color);
+            out.push_back('\n');
+            out.append("env.shadowEnabled = ");
+            appendBool(out, env.shadow_enabled);
+            out.push_back('\n');
+            out.append("env.shadowExtent = ");
+            appendFloat(out, env.shadow_ortho_half_extent);
+            out.push_back('\n');
+            out.append("env.shadowNear = ");
+            appendFloat(out, env.shadow_near_plane);
+            out.push_back('\n');
+            out.append("env.shadowFar = ");
+            appendFloat(out, env.shadow_far_plane);
+            out.push_back('\n');
+            out.append("env.shadowBias = ");
+            appendFloat(out, env.shadow_depth_bias);
+            out.push_back('\n');
+            out.append("env.shadowStrength = ");
+            appendFloat(out, env.shadow_strength);
+            out.push_back('\n');
+            out.append("env.shadowFocus = ");
+            appendVec3(out, env.shadow_focus_center);
+            out.push_back('\n');
+            out.append("env.postfxEnabled = ");
+            appendBool(out, env.postfx_enabled);
+            out.push_back('\n');
+            out.append("env.bloomEnabled = ");
+            appendBool(out, env.bloom_enabled);
+            out.push_back('\n');
+            out.append("env.fxaaEnabled = ");
+            appendBool(out, env.fxaa_enabled);
+            out.push_back('\n');
+            out.append("env.bloomThreshold = ");
+            appendFloat(out, env.bloom_threshold);
+            out.push_back('\n');
+            out.append("env.bloomKnee = ");
+            appendFloat(out, env.bloom_knee);
+            out.push_back('\n');
+            out.append("env.bloomIntensity = ");
+            appendFloat(out, env.bloom_intensity);
+            out.push_back('\n');
+            out.append("env.exposure = ");
+            appendFloat(out, env.exposure);
+            out.push_back('\n');
+            out.append("env.fxaaSpanMax = ");
+            appendFloat(out, env.fxaa_span_max);
+            out.push_back('\n');
+        }
 
         for (const auto id : scene.entities()) {
             const auto uid = scene.entityUid(id);
@@ -887,6 +2008,323 @@ namespace aru::engine {
                 appendBool(out, col->enabled);
                 out.push_back('\n');
             }
+
+            if (const auto* pl = scene.get<PointLightComponent>(id)) {
+                out.append("pointLight.color = ");
+                appendVec3(out, pl->color);
+                out.push_back('\n');
+                out.append("pointLight.intensity = ");
+                appendFloat(out, pl->intensity);
+                out.push_back('\n');
+                out.append("pointLight.radius = ");
+                appendFloat(out, pl->radius);
+                out.push_back('\n');
+                out.append("pointLight.enabled = ");
+                appendBool(out, pl->enabled);
+                out.push_back('\n');
+            }
+
+            if (const auto* mat = scene.get<MeshMaterialComponent>(id)) {
+                out.append("material.albedo = ");
+                out.append(sanitizeSingleLine(mat->albedo_texture_path));
+                out.push_back('\n');
+                out.append("material.normal = ");
+                out.append(sanitizeSingleLine(mat->normal_texture_path));
+                out.push_back('\n');
+                out.append("material.roughnessTex = ");
+                out.append(sanitizeSingleLine(mat->roughness_texture_path));
+                out.push_back('\n');
+                out.append("material.roughness = ");
+                appendFloat(out, mat->roughness);
+                out.push_back('\n');
+                out.append("material.metallic = ");
+                appendFloat(out, mat->metallic);
+                out.push_back('\n');
+                out.append("material.normalStrength = ");
+                appendFloat(out, mat->normal_strength);
+                out.push_back('\n');
+                out.append("material.uvScale = ");
+                appendFloat(out, mat->uv_scale);
+                out.push_back('\n');
+                out.append("material.castShadow = ");
+                appendBool(out, mat->cast_shadow);
+                out.push_back('\n');
+            }
+
+            if (const auto* mdl = scene.get<ModelComponent>(id)) {
+                out.append("model.path = ");
+                out.append(sanitizeSingleLine(mdl->asset_path));
+                out.push_back('\n');
+                out.append("model.albedo = ");
+                out.append(sanitizeSingleLine(mdl->albedo_texture_path));
+                out.push_back('\n');
+                out.append("model.normal = ");
+                out.append(sanitizeSingleLine(mdl->normal_texture_path));
+                out.push_back('\n');
+                out.append("model.roughnessTex = ");
+                out.append(sanitizeSingleLine(mdl->roughness_texture_path));
+                out.push_back('\n');
+                out.append("model.color = ");
+                appendVec4(out, mdl->base_color);
+                out.push_back('\n');
+                out.append("model.roughness = ");
+                appendFloat(out, mdl->roughness);
+                out.push_back('\n');
+                out.append("model.metallic = ");
+                appendFloat(out, mdl->metallic);
+                out.push_back('\n');
+                out.append("model.normalStrength = ");
+                appendFloat(out, mdl->normal_strength);
+                out.push_back('\n');
+                out.append("model.uvScale = ");
+                appendFloat(out, mdl->uv_scale);
+                out.push_back('\n');
+                out.append("model.animClip = ");
+                out.append(std::to_string(mdl->animation_clip_index));
+                out.push_back('\n');
+                out.append("model.animSpeed = ");
+                appendFloat(out, mdl->animation_speed);
+                out.push_back('\n');
+                out.append("model.animLoop = ");
+                appendBool(out, mdl->animation_loop);
+                out.push_back('\n');
+                out.append("model.animPlaying = ");
+                appendBool(out, mdl->animation_playing);
+                out.push_back('\n');
+                out.append("model.castShadow = ");
+                appendBool(out, mdl->cast_shadow);
+                out.push_back('\n');
+                out.append("model.visible = ");
+                appendBool(out, mdl->visible);
+                out.push_back('\n');
+            }
+
+            if (const auto* anim = scene.get<SpriteAnimComponent>(id)) {
+                out.append("spriteAnim.texture = ");
+                out.append(sanitizeSingleLine(anim->texture_path));
+                out.push_back('\n');
+                out.append("spriteAnim.columns = ");
+                out.append(std::to_string(anim->columns));
+                out.push_back('\n');
+                out.append("spriteAnim.rows = ");
+                out.append(std::to_string(anim->rows));
+                out.push_back('\n');
+                out.append("spriteAnim.insetUv = ");
+                appendFloat(out, anim->inset_uv);
+                out.push_back('\n');
+                out.append("spriteAnim.startFrame = ");
+                out.append(std::to_string(anim->start_frame));
+                out.push_back('\n');
+                out.append("spriteAnim.frameCount = ");
+                out.append(std::to_string(anim->frame_count));
+                out.push_back('\n');
+                out.append("spriteAnim.fps = ");
+                appendFloat(out, anim->fps);
+                out.push_back('\n');
+                out.append("spriteAnim.playback = ");
+                out.append(spritePlaybackModeName(anim->playback));
+                out.push_back('\n');
+                out.append("spriteAnim.speed = ");
+                appendFloat(out, anim->speed);
+                out.push_back('\n');
+                out.append("spriteAnim.flipX = ");
+                appendBool(out, anim->flip_x);
+                out.push_back('\n');
+                out.append("spriteAnim.flipY = ");
+                appendBool(out, anim->flip_y);
+                out.push_back('\n');
+                out.append("spriteAnim.playing = ");
+                appendBool(out, anim->playing);
+                out.push_back('\n');
+            }
+
+            if (const auto* tm = scene.get<TilemapComponent>(id)) {
+                out.append("tilemap.texture = ");
+                out.append(sanitizeSingleLine(tm->texture_path));
+                out.push_back('\n');
+                out.append("tilemap.width = ");
+                out.append(std::to_string(tm->width));
+                out.push_back('\n');
+                out.append("tilemap.height = ");
+                out.append(std::to_string(tm->height));
+                out.push_back('\n');
+                out.append("tilemap.tileSize = ");
+                appendVec2(out, tm->tile_size);
+                out.push_back('\n');
+                out.append("tilemap.origin = ");
+                appendVec2(out, tm->origin);
+                out.push_back('\n');
+                out.append("tilemap.atlasCols = ");
+                out.append(std::to_string(tm->atlas_columns));
+                out.push_back('\n');
+                out.append("tilemap.atlasRows = ");
+                out.append(std::to_string(tm->atlas_rows));
+                out.push_back('\n');
+                out.append("tilemap.insetUv = ");
+                appendFloat(out, tm->inset_uv);
+                out.push_back('\n');
+                out.append("tilemap.sortLayer = ");
+                appendFloat(out, tm->sort_layer);
+                out.push_back('\n');
+                out.append("tilemap.tint = ");
+                appendVec4(out, tm->tint);
+                out.push_back('\n');
+                out.append("tilemap.visible = ");
+                appendBool(out, tm->visible);
+                out.push_back('\n');
+                out.append("tilemap.cull = ");
+                appendBool(out, tm->frustum_cull);
+                out.push_back('\n');
+                if (!tm->tiles.empty()) {
+                    out.append("tilemap.tiles = ");
+                    appendUint32List(out, tm->tiles);
+                    out.push_back('\n');
+                }
+            }
+
+            if (const auto* pe = scene.get<ParticleEmitterComponent>(id)) {
+                out.append("particle.texture = ");
+                out.append(sanitizeSingleLine(pe->texture_path));
+                out.push_back('\n');
+                out.append("particle.jitter = ");
+                appendVec3(out, pe->position_jitter);
+                out.push_back('\n');
+                out.append("particle.velMin = ");
+                appendVec3(out, pe->velocity_min);
+                out.push_back('\n');
+                out.append("particle.velMax = ");
+                appendVec3(out, pe->velocity_max);
+                out.push_back('\n');
+                out.append("particle.gravity = ");
+                appendVec3(out, pe->gravity);
+                out.push_back('\n');
+                out.append("particle.drag = ");
+                appendFloat(out, pe->drag);
+                out.push_back('\n');
+                out.append("particle.colorStart = ");
+                appendVec4(out, pe->color_start);
+                out.push_back('\n');
+                out.append("particle.colorEnd = ");
+                appendVec4(out, pe->color_end);
+                out.push_back('\n');
+                out.append("particle.sizeStart = ");
+                appendFloat(out, pe->size_start);
+                out.push_back('\n');
+                out.append("particle.sizeEnd = ");
+                appendFloat(out, pe->size_end);
+                out.push_back('\n');
+                out.append("particle.aspect = ");
+                appendFloat(out, pe->aspect);
+                out.push_back('\n');
+                out.append("particle.softness = ");
+                appendFloat(out, pe->softness);
+                out.push_back('\n');
+                out.append("particle.lifeMin = ");
+                appendFloat(out, pe->lifetime_min);
+                out.push_back('\n');
+                out.append("particle.lifeMax = ");
+                appendFloat(out, pe->lifetime_max);
+                out.push_back('\n');
+                out.append("particle.rate = ");
+                appendFloat(out, pe->emit_rate);
+                out.push_back('\n');
+                out.append("particle.burst = ");
+                out.append(std::to_string(pe->burst_count));
+                out.push_back('\n');
+                out.append("particle.shape = ");
+                out.append(particleShapeKindName(pe->shape));
+                out.push_back('\n');
+                out.append("particle.additive = ");
+                appendBool(out, pe->additive);
+                out.push_back('\n');
+                out.append("particle.emitting = ");
+                appendBool(out, pe->emitting);
+                out.push_back('\n');
+                out.append("particle.is2d = ");
+                appendBool(out, pe->is_2d);
+                out.push_back('\n');
+            }
+
+            if (const auto* au = scene.get<AudioSourceComponent>(id)) {
+                out.append("audio.clip = ");
+                out.append(sanitizeSingleLine(au->clip_path));
+                out.push_back('\n');
+                out.append("audio.volume = ");
+                appendFloat(out, au->volume);
+                out.push_back('\n');
+                out.append("audio.pitch = ");
+                appendFloat(out, au->pitch);
+                out.push_back('\n');
+                out.append("audio.pan = ");
+                appendFloat(out, au->pan);
+                out.push_back('\n');
+                out.append("audio.loop = ");
+                appendBool(out, au->loop);
+                out.push_back('\n');
+                out.append("audio.spatial = ");
+                appendBool(out, au->spatial);
+                out.push_back('\n');
+                out.append("audio.playOnStart = ");
+                appendBool(out, au->play_on_start);
+                out.push_back('\n');
+                out.append("audio.bgm = ");
+                appendBool(out, au->streaming_bgm);
+                out.push_back('\n');
+                out.append("audio.minDist = ");
+                appendFloat(out, au->min_distance);
+                out.push_back('\n');
+                out.append("audio.maxDist = ");
+                appendFloat(out, au->max_distance);
+                out.push_back('\n');
+                out.append("audio.rolloff = ");
+                appendFloat(out, au->rolloff);
+                out.push_back('\n');
+                out.append("audio.attenuation = ");
+                out.append(audioAttenuationName(au->attenuation));
+                out.push_back('\n');
+            }
+
+            if (const auto* rig = scene.get<CameraRigComponent>(id)) {
+                out.append("cameraRig.mode = ");
+                out.append(cameraRigModeName(rig->mode));
+                out.push_back('\n');
+                out.append("cameraRig.target = ");
+                out.append(std::to_string(rig->target_entity_uid));
+                out.push_back('\n');
+                out.append("cameraRig.offset = ");
+                appendVec3(out, rig->target_offset);
+                out.push_back('\n');
+                out.append("cameraRig.smoothTime = ");
+                appendFloat(out, rig->smooth_time);
+                out.push_back('\n');
+                out.append("cameraRig.lookAhead = ");
+                appendFloat(out, rig->look_ahead_distance);
+                out.push_back('\n');
+                out.append("cameraRig.distance = ");
+                appendFloat(out, rig->orbit_distance);
+                out.push_back('\n');
+                out.append("cameraRig.yaw = ");
+                appendFloat(out, rig->orbit_yaw);
+                out.push_back('\n');
+                out.append("cameraRig.pitch = ");
+                appendFloat(out, rig->orbit_pitch);
+                out.push_back('\n');
+                out.append("cameraRig.shakeDecay = ");
+                appendFloat(out, rig->shake_decay);
+                out.push_back('\n');
+                out.append("cameraRig.shakeMaxOffset = ");
+                appendFloat(out, rig->shake_max_offset);
+                out.push_back('\n');
+                out.append("cameraRig.shakeMaxAngle = ");
+                appendFloat(out, rig->shake_max_angle);
+                out.push_back('\n');
+                out.append("cameraRig.shakeFreq = ");
+                appendFloat(out, rig->shake_frequency);
+                out.push_back('\n');
+                out.append("cameraRig.enabled = ");
+                appendBool(out, rig->enabled);
+                out.push_back('\n');
+            }
         }
 
         const auto& behavior = scene.behaviorGraph();
@@ -933,6 +2371,12 @@ namespace aru::engine {
             out.append("enabled = ");
             appendBool(out, node.enabled);
             out.push_back('\n');
+
+            if (!node.string_param.empty()) {
+                out.append("text = ");
+                out.append(sanitizeSingleLine(node.string_param));
+                out.push_back('\n');
+            }
         }
 
         for (const auto& edge : behavior.edges()) {
@@ -966,7 +2410,10 @@ namespace aru::engine {
         auto cursor                = size_t{0u};
 
         const auto commit_pending_section = [&]() -> aru::base::Result<void> {
-            commitPendingEntity(temp_scene, pending_entity, parent_links);
+            auto entity_res = commitPendingEntity(temp_scene, pending_entity, parent_links);
+            if (!entity_res) {
+                return entity_res;
+            }
             auto node_res = commitPendingBehaviorNode(temp_scene, pending_behavior_node);
             if (!node_res) {
                 return node_res;
@@ -1062,7 +2509,10 @@ namespace aru::engine {
                     parsed_scene_name = sanitizeSingleLine(value);
                 }
                 else {
-                    return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Unknown ARUCSN [scene] property key.");
+                    auto env_res = applySceneEnvironmentProperty(temp_scene.environment(), key, value);
+                    if (!env_res) {
+                        return env_res;
+                    }
                 }
             }
             else if (section == SectionKind::Entity) {

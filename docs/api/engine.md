@@ -14,7 +14,7 @@ Dokumen ini adalah referensi API resmi untuk primary module **`aru.engine`** (ta
 
 | Modul / Partisi | File Interface (`.cppm`) | File Implementasi (`.cpp`) | Namespace | Isi Utama |
 | :--- | :--- | :--- | :--- | :--- |
-| `aru.engine` | [engine/modules/engine/lib.cppm](../../engine/modules/engine/lib.cppm) | — (*facade*) | — | Me-re-export `:App`, `:Behavior`, `:Scene`, `:Collision`, `:CameraRig`, `:EventBus`, `:Prefab`, `:Serializer`, `:Pak`, dan `:Asset` |
+| `aru.engine` | [engine/modules/engine/lib.cppm](../../engine/modules/engine/lib.cppm) | — (*facade*) | — | Me-re-export `:App`, `:Behavior`, `:Scene`, `:Collision`, `:CameraRig`, `:EventBus`, `:Prefab`, `:Serializer`, `:Pak`, `:Asset`, `:Components`, dan `:Runtime` |
 | `aru.engine:App` | [app.cppm](../../engine/modules/engine/app.cppm) | [app.cpp](../../engine/sources/engine/app.cpp) | `aru::engine` | `StepStatus`, `FrameContext`, `FixedStepClock`, `AppCallbacks`, `StepApp` |
 | `aru.engine:Behavior` | [behavior.cppm](../../engine/modules/engine/behavior.cppm) | [behavior.cpp](../../engine/sources/engine/behavior.cpp) | `aru::engine` | `BehaviorNodeKind` + helper, `behaviorKeyName()`/`tryParseBehaviorKey()`, `BehaviorNode`, `BehaviorEdge`, `BehaviorInputState`, `BehaviorGraph` |
 | `aru.engine:Scene` | [scene.cppm](../../engine/modules/engine/scene.cppm) | [scene.cpp](../../engine/sources/engine/scene.cpp) | `aru::engine` | `EntityTag`, `EntityId`, `ComponentPool<T>`, 6 tipe komponen, `PrimitiveMeshKind` + helper, `Scene`, `evaluateBehaviorStep()`, `seedDefaultShowcaseScene()` |
@@ -24,6 +24,8 @@ Dokumen ini adalah referensi API resmi untuk primary module **`aru.engine`** (ta
 | `aru.engine:Prefab` | [prefab.cppm](../../engine/modules/engine/prefab.cppm) | [prefab.cpp](../../engine/sources/engine/prefab.cpp) | `aru::engine` | `Prefab`, `PrefabInstantiateDesc`, `PrefabInstance`, `makePrefabFromText()`, `loadPrefabFile()`, `savePrefabFile()`, `captureSubtreeAsPrefab()`, `instantiatePrefab()` |
 | `aru.engine:Serializer` | [serializer.cppm](../../engine/modules/engine/serializer.cppm) | [serializer.cpp](../../engine/sources/engine/serializer.cpp) | `aru::engine` | `serializeSceneToArucsn()`, `deserializeSceneFromArucsn()`, `saveSceneFile()`, `loadSceneFile()` |
 | `aru.engine:Asset` | [asset.cppm](../../engine/modules/engine/asset.cppm) | [asset.cpp](../../engine/sources/engine/asset.cpp) | `aru::engine` | `AssetTag`, `AssetId`, `AssetKind`, `AssetStatus`, `AssetRecord`, `AssetRegistry` |
+| `aru.engine:Components` | [components.cppm](../../engine/modules/engine/components.cppm) | [components.cpp](../../engine/sources/engine/components.cpp) | `aru::engine` | `SceneEnvironment`, 8 komponen ECS data-driven (`PointLightComponent`, `MeshMaterialComponent`, `ModelComponent`, `SpriteAnimComponent`, `TilemapComponent`, `ParticleEmitterComponent`, `AudioSourceComponent`, `CameraRigComponent`) |
+| `aru.engine:Runtime` | [runtime.cppm](../../engine/modules/engine/runtime.cppm) | [runtime.cpp](../../engine/sources/engine/runtime.cpp) | `aru::engine` | `RuntimeRenderMode`, `SceneRuntimeDesc`, `SceneRuntimeStats`, *pinned* `SceneRuntime` / `SceneRuntimeHandle`, `createSceneRuntime()` |
 
 ### Cara Mengimpor
 
@@ -102,11 +104,12 @@ Sumber: [behavior.cppm](../../engine/modules/engine/behavior.cppm) · Implementa
 
 ```cpp
 enum class BehaviorNodeKind : uint32_t {
-    OnPlay            = 0,  OnTick        = 1,  OnKeyHeld   = 2,  OnKeyPressed = 3,
-    RotateEntity      = 4,  MoveEntity    = 5,  OrbitAround = 6,  PulseScale   = 7,
-    SetColor          = 8,  ToggleVisible = 9,  OnTimer     = 10, SetPosition  = 11,
-    SetRotation       = 12, SetScale      = 13, SetVisible  = 14,
-    SetLightIntensity = 15
+    OnPlay            = 0,  OnTick        = 1,  OnKeyHeld     = 2,  OnKeyPressed  = 3,
+    RotateEntity      = 4,  MoveEntity    = 5,  OrbitAround   = 6,  PulseScale    = 7,
+    SetColor          = 8,  ToggleVisible = 9,  OnTimer       = 10, SetPosition   = 11,
+    SetRotation       = 12, SetScale      = 13, SetVisible    = 14,
+    SetLightIntensity = 15, PlayAudio     = 16, EmitParticles = 17, SetAnimation  = 18,
+    CameraShake       = 19, SpawnPrefab   = 20
 };
 
 [[nodiscard]] constexpr bool             isBehaviorTrigger(BehaviorNodeKind kind) noexcept;
@@ -128,6 +131,16 @@ struct BehaviorNode {
     float                   scalar_b{0.25f};
     aru::math::Vec2         editor_position{24.0f, 24.0f};
     bool                    enabled{true};
+    std::string             string_param{}; // Phase 12C: serialized as optional `text = ...` in ARUCSN 1
+};
+
+struct BehaviorRuntimeHooks {
+    void* user_data{nullptr};
+    bool  (*on_play_audio)(void* user_data, Scene& scene, const BehaviorNode& node) noexcept{nullptr};
+    bool  (*on_emit_particles)(void* user_data, Scene& scene, const BehaviorNode& node) noexcept{nullptr};
+    bool  (*on_set_animation)(void* user_data, Scene& scene, const BehaviorNode& node) noexcept{nullptr};
+    bool  (*on_camera_shake)(void* user_data, Scene& scene, const BehaviorNode& node) noexcept{nullptr};
+    bool  (*on_spawn_prefab)(void* user_data, Scene& scene, const BehaviorNode& node) noexcept{nullptr};
 };
 
 struct BehaviorEdge {
@@ -264,11 +277,12 @@ struct LightComponent {
 };
 
 uint32_t evaluateBehaviorStep(
-    Scene&                    scene,
-    const BehaviorInputState& input,
-    float                     fixed_delta_seconds,
-    float                     elapsed_seconds,
-    bool                      just_entered_play
+    Scene&                      scene,
+    const BehaviorInputState&   input,
+    float                       fixed_delta_seconds,
+    float                       elapsed_seconds,
+    bool                        just_entered_play,
+    const BehaviorRuntimeHooks* hooks = nullptr
 ) noexcept;
 
 [[nodiscard]] size_t countDanglingBehaviorTargets(const Scene& scene) noexcept;
@@ -307,9 +321,9 @@ Sumber: [serializer.cppm](../../engine/modules/engine/serializer.cppm) · Implem
 
 Baris pertama non-komentar wajib tepat `ARUCSN 1`. Parsing bersifat transaksional (commit `out_scene.swap(temp_scene)` hanya jika 100% baris valid) dan *locale-independent* (`std::to_chars` / `std::from_chars`).
 
-- **`[scene]`:** `name`
-- **`[entity <uid>]`:** `name`, `parent`, `transform.pos`, `transform.rot`, `transform.scale`, `mesh.kind`, `mesh.color`, `mesh.rimColor`, `mesh.rimPower`, `mesh.visible`, `mesh.spinSpeed`, `sprite.size`, `sprite.origin`, `sprite.color`, `sprite.sortLayer`, `sprite.useIcon`, `sprite.visible`, `camera.fovY`, `camera.near`, `camera.far`, `camera.primary`, `light.dir`, `light.intensity`, `light.sky`, `light.ground`, `light.enabled`, `collider.shape`, `collider.offset`, `collider.extents`, `collider.radius`, `collider.layer`, `collider.mask`, `collider.trigger`, `collider.enabled`
-- **`[behavior_node <id>]`:** `kind`, `target`, `key`, `vec`, `color`, `scalarA`, `scalarB`, `pos`, `enabled`
+- **`[scene]`:** `name`, plus opsional `env.clearColor`, `env.shadowEnabled`, `env.shadowExtent`, `env.shadowNear`, `env.shadowFar`, `env.shadowBias`, `env.shadowStrength`, `env.shadowFocus`, `env.postfxEnabled`, `env.bloomEnabled`, `env.fxaaEnabled`, `env.bloomThreshold`, `env.bloomKnee`, `env.bloomIntensity`, `env.exposure`, `env.fxaaSpanMax` *(hanya ditulis bila `scene.environment() != SceneEnvironment{}`)*
+- **`[entity <uid>]`:** `name`, `parent`, `transform.pos`, `transform.rot`, `transform.scale`, `mesh.kind`, `mesh.color`, `mesh.rimColor`, `mesh.rimPower`, `mesh.visible`, `mesh.spinSpeed`, `sprite.size`, `sprite.origin`, `sprite.color`, `sprite.sortLayer`, `sprite.useIcon`, `sprite.visible`, `camera.fovY`, `camera.near`, `camera.far`, `camera.primary`, `light.dir`, `light.intensity`, `light.sky`, `light.ground`, `light.enabled`, `collider.shape`, `collider.offset`, `collider.extents`, `collider.radius`, `collider.layer`, `collider.mask`, `collider.trigger`, `collider.enabled`, `pointLight.*`, `material.*`, `model.*`, `spriteAnim.*`, `tilemap.*`, `particle.*`, `audio.*`, `cameraRig.*`
+- **`[behavior_node <id>]`:** `kind`, `target`, `key`, `vec`, `color`, `scalarA`, `scalarB`, `pos`, `enabled`, plus opsional `text` *(hanya ditulis bila `string_param` tidak kosong)*
 - **`[behavior_edge]`:** `from`, `to`
 
 > **Catatan:** Key *on-disk* seperti `mesh.rimColor`, `mesh.rimPower`, `mesh.spinSpeed`, `sprite.sortLayer`, `sprite.useIcon`, `camera.fovY`, `scalarA`, dan `scalarB` dipertahankan persis apa adanya demi kompatibilitas file `.arucsn`.
@@ -617,6 +631,101 @@ Sumber: [pak.cppm](../../engine/modules/engine/pak.cppm) · Implementasi: [pak.c
 
 ---
 
+## 7E. `aru.engine:Components` (Phase 12A)
+
+Sumber: [components.cppm](../../engine/modules/engine/components.cppm) · Implementasi: [components.cpp](../../engine/sources/engine/components.cpp) · Namespace: `aru::engine`
+
+- **`SceneEnvironment`** (disimpan di `Scene::environment()` — di-reset saat `clear()` dan ikut ditukar pada `swap()`): `clear_color`, parameter directional shadow (`shadow_*`), serta parameter post-processing (`postfx_enabled`, `bloom_*`, `exposure`, `fxaa_*`). Hanya diserialisasi ke `ARUCSN 1` (`env.*`) bila berbeda dari nilai default agar kompatibel penuh dengan scene lama.
+- **8 Komponen ECS Data-Driven Baru** (semuanya memakai storage custom ECS 2.0 `emplace<T>()`/`get<T>()`/`forEach<Ts...>()`, diserialisasi ke `ARUCSN 1`, serta disalin otomatis oleh `Prefab`):
+  1. `PointLightComponent` (`pointLight.{color,intensity,radius,enabled}`)
+  2. `MeshMaterialComponent` (`material.{albedo,normal,roughnessTex,roughness,metallic,normalStrength,uvScale,castShadow}`)
+  3. `ModelComponent` (`model.{path,albedo,normal,roughnessTex,color,roughness,metallic,normalStrength,uvScale,animClip,animSpeed,animLoop,animPlaying,castShadow,visible}`)
+  4. `SpriteAnimComponent` (`spriteAnim.{texture,columns,rows,insetUv,startFrame,frameCount,fps,playback,speed,flipX,flipY,playing}`) + `SpritePlaybackMode`
+  5. `TilemapComponent` (`tilemap.{texture,width,height,tileSize,origin,atlasCols,atlasRows,insetUv,sortLayer,tint,visible,cull,tiles}`) — dibatasi `max_tilemap_dimension = 1024u` & `max_tilemap_cells = 65536u`
+  6. `ParticleEmitterComponent` (`particle.{texture,jitter,velMin,velMax,gravity,drag,colorStart,colorEnd,sizeStart,sizeEnd,aspect,softness,lifeMin,lifeMax,rate,burst,shape,additive,emitting,is2d}`) + `ParticleShapeKind`
+  7. `AudioSourceComponent` (`audio.{clip,volume,pitch,pan,loop,spatial,playOnStart,bgm,minDist,maxDist,rolloff,attenuation}`) memakai `aru::audio::AttenuationModel`
+  8. `CameraRigComponent` (`cameraRig.{mode,target,offset,smoothTime,lookAhead,distance,yaw,pitch,shakeDecay,shakeMaxOffset,shakeMaxAngle,shakeFreq,enabled}`) + `CameraRigMode` (UID `target_entity_uid` di-remap otomatis oleh `Prefab`)
+
+---
+
+## 7F. `aru.engine:Runtime` (Phase 12B)
+
+Sumber: [runtime.cppm](../../engine/modules/engine/runtime.cppm) · Implementasi: [runtime.cpp](../../engine/sources/engine/runtime.cpp) · Namespace: `aru::engine`
+
+`SceneRuntime` adalah *runner* scene terpadu (*pinned object*, `aru::base::Handle<SceneRuntime>`) yang membangun dan mengelola seluruh resource GPU, renderer 3D/2D, animasi skeletal/sprite, tilemap, partikel, PostFX, rig kamera, dan audio langsung dari komponen ECS `.arucsn` tanpa logika *hardcode* di aplikasi host. Seluruh state internal disimpan di balik pointer *opaque* (`native_state`) di `runtime.cpp` sehingga GMF `runtime.cppm` bebas dari header backend OS/Vulkan maupun STL berat.
+
+```cpp
+enum class RuntimeRenderMode : uint32_t {
+    Auto   = 0,
+    Only3D = 1,
+    Only2D = 2
+};
+
+struct SceneRuntimeDesc {
+    aru::graphics::Format   swapchain_format{aru::graphics::Format::B8G8R8A8Srgb};
+    aru::graphics::Extent2D extent{1280u, 720u};
+    uint32_t                max_frames_in_flight{2u};
+    RuntimeRenderMode       render_mode{RuntimeRenderMode::Auto};
+    std::string             shader_dir{};
+    std::string             asset_base_dir{};
+    bool                    enable_audio{true};
+    bool                    audio_null_backend{false};
+    bool                    enable_postfx{true};
+    bool                    enable_particles{true};
+    bool                    enable_shadows{true};
+    bool                    enable_profiler{false};
+};
+
+struct SceneRuntimeStats {
+    uint32_t meshes_rendered{0u};
+    uint32_t shadow_draws{0u};
+    uint32_t models_rendered{0u};
+    uint32_t sprites_rendered{0u};
+    uint32_t tilemap_tiles_rendered{0u};
+    uint32_t particles_3d_rendered{0u};
+    uint32_t particles_2d_rendered{0u};
+    uint32_t point_lights_active{0u};
+    uint32_t postfx_draws{0u};
+    uint32_t loaded_textures{0u};
+    uint32_t loaded_models{0u};
+    uint32_t loaded_audio_clips{0u};
+    uint32_t active_audio_voices{0u};
+    uint64_t behavior_actions_executed{0u};
+    bool     postfx_active{false};
+    bool     camera_rig_active{false};
+};
+
+class SceneRuntime;
+using SceneRuntimeHandle = aru::base::Handle<SceneRuntime>;
+static_assert(aru::base::PinnedObject<SceneRuntime>);
+
+[[nodiscard]] aru::base::Result<SceneRuntimeHandle> createSceneRuntime(
+    aru::graphics::Device&  device,
+    const SceneRuntimeDesc& desc,
+    AssetRegistry*          assets = nullptr
+);
+```
+
+### Method Publik `SceneRuntime`
+
+| Method | Signature & Perilaku |
+| :--- | :--- |
+| `bindScene` | `[[nodiscard]] aru::base::Result<void> bindScene(aru::graphics::Device& device, Scene& scene)` — membangun resource GPU & audio dari `SceneEnvironment`, `CameraComponent`, `LightComponent`, `MeshRendererComponent`, `SpriteRendererComponent`, serta seluruh 8 komponen Phase 12A (`PointLightComponent`, `MeshMaterialComponent`, `ModelComponent` beserta *skinning* dinamis, `SpriteAnimComponent`, `TilemapComponent`, `ParticleEmitterComponent`, `AudioSourceComponent`, dan `CameraRigComponent`). |
+| `unbindScene` | `void unbindScene(aru::graphics::Device& device) noexcept` — melepaskan seluruh resource khusus scene yang sedang terikat dan menghentikan suara aktif tanpa menghancurkan pipeline inti runtime. |
+| `onSwapchainChanged` | `[[nodiscard]] aru::base::Result<void> onSwapchainChanged(aru::graphics::Device& device, aru::graphics::Format new_format, aru::graphics::Extent2D new_extent)` — memperbarui target depth/PostFX dan ukuran proyeksi kamera saat swapchain berubah ukuran atau format. |
+| `fixedStep` | `uint32_t fixedStep(Scene& scene, const BehaviorInputState& input, float fixed_dt)` — menjalankan `evaluateBehaviorStep()`, memajukan `SpriteAnimator`, mengevaluasi *skinning* skeletal, memperbarui sistem partikel 3D/2D, memperbarui `CameraFollowRig3D`/`CameraFollowRig2D`, dan menyinkronkan listener/voice spasial audio. Mengembalikan jumlah aksi behavior yang dieksekusi. |
+| `recordFrame` | `[[nodiscard]] aru::base::Result<void> recordFrame(aru::graphics::Device& device, const aru::graphics::CommandBuffer& cmd, const aru::graphics::Swapchain& swapchain, uint32_t image_index, uint32_t frame_slot, const Scene& scene)` — merekam shadow pass, 3D pass (mesh, model, partikel 3D), PostFX pass (jika aktif & `scene.environment().postfx_enabled`), dan 2D pass (tilemap, sprite statis/animasi, partikel 2D) ke image swapchain. Caller tetap bertanggung jawab atas `acquireNextImage()`, transisi akhir `ColorAttachment -> PresentSrc`, `cmd.end()`, `submit()`, dan `present()`. |
+| `camera3D` | `[[nodiscard]] aru::render3d::Camera3D& camera3D() noexcept` & versi `const` — akses langsung kamera orbit 3D aktif. |
+| `camera2D` | `[[nodiscard]] aru::render2d::Camera2D& camera2D() noexcept` & versi `const` — akses langsung kamera ortografis 2D aktif. |
+| `addCameraShake` | `void addCameraShake(float trauma) noexcept` — menambahkan trauma *screen shake* ke rig kamera aktif (3D maupun 2D). |
+| `setAudioMuted` / `isAudioMuted` | `void setAudioMuted(bool muted) noexcept` & `[[nodiscard]] bool isAudioMuted() const noexcept` — mengatur/membaca status mute backend audio runtime. |
+| `stats` | `[[nodiscard]] SceneRuntimeStats stats() const noexcept` — mengembalikan statistik frame terakhir dan jumlah resource aktif. |
+| `destroy` | `void destroy(aru::graphics::Device& device) noexcept` — melepaskan seluruh resource GPU (model, tekstur, depth image, `PostProcessor`, `ParticleRenderer`, `SpriteBatch`, `Renderer3D`, primitive mesh, sampler) dan menghentikan/menghancurkan `AudioEngine` secara deterministik. Destruktor juga aman membersihkan state non-GPU bila caller lupa memanggil `destroy()`. |
+
+- **Resolusi Shader & Aset:** Shader SPIR-V (`mesh3d.spv`, `shadow3d.spv`, `grid3d.spv`, `gizmo3d.spv`, `sprite2d.spv`, `particle.spv`, `postfx.spv`) dicari berurutan melalui `AssetRegistry` (bundle `.arupak` yang di-mount bila tersedia) → `desc.shader_dir` → fallback `shaders/`. Aset scene diselesaikan melalui `desc.asset_base_dir` dan fallback `AssetRegistry`.
+
+---
+
 ## 8. Status Verifikasi
 
 Unit test *headless* [tests/engine_tests.cpp](../../tests/engine_tests.cpp) (`aru_engine_tests`) mencakup:
@@ -639,6 +748,9 @@ Unit test *headless* [tests/engine_tests.cpp](../../tests/engine_tests.cpp) (`ar
 16. `engine.CameraRig shake trauma decay and 2D/3D smooth follow`
 17. `engine.Pak .arupak build, CRC32 integrity, corruption rejection, and AssetRegistry LIFO mount`
 18. `engine.StressTest long-run ECS, SpatialGrid, Prefab, EventBus, and CameraRig stability`
+19. `engine.Components Phase 12A SceneEnvironment, ECS components, ARUCSN 1 round-trip, and Prefab remap`
+20. `engine.Runtime Phase 12B SceneRuntime bind, fixedStep, recordFrame, resize, and clean GPU teardown`
+21. `engine.BehaviorGraph Phase 12C PlayAudio, EmitParticles, SetAnimation, CameraShake, SpawnPrefab, ARUCSN text, and SceneRuntime hooks`
 
 ---
 

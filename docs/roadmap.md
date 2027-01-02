@@ -1,10 +1,10 @@
 # Roadmap Pengembangan — Arunimesta Engine
 
-Roadmap ini disusun untuk membangun **Arunimesta Engine** (2D/3D ringan/*stylized*, Vulkan 1.3/1.4 Modern, **C++26 Named Modules (GCC)**) secara bertahap dan terukur — dimulai dari fondasi RHI *graphics-first* hingga **Phase 4B**, arsitektur tooling `aru.ui` & `aru.editor` (**Phase 5A–7C**), konsolidasi **Refaktor C++26 GCC & Phase 7D** (*ECS 2.0*, *Collision 2D+3D*, dan *Arena interaktif*), lalu dilanjutkan ke **Roadmap Baru Engine Runtime (`Phase 8 – Phase 12`)**. Jalur pengembangan UI/Editor paralel (`UI-0`–`UI-6`, branch kolaborasi `interface`) didokumentasikan terpisah di [ui-roadmap.md](ui-roadmap.md). Setiap perpindahan fase dan penambahan dependensi eksternal **wajib mendapat persetujuan pemilik proyek** sesuai [AGENTS.md](../AGENTS.md).
+Roadmap ini disusun untuk membangun **Arunimesta Engine** (2D/3D ringan/*stylized*, Vulkan 1.3/1.4 Modern, **C++26 Named Modules (GCC)**) secara bertahap dan terukur — dimulai dari fondasi RHI *graphics-first* hingga **Phase 4B**, arsitektur tooling `aru.ui` & `aru.editor` (**Phase 5A–7C**), konsolidasi **Refaktor C++26 GCC & Phase 7D**, **Roadmap Baru Engine Runtime (`Phase 8 – Phase 11`)**, serta **Roadmap Tahap II (`Phase 12 – Phase 16`)**. Jalur pengembangan UI/Editor paralel (`UI-0`–`UI-6`, branch kolaborasi `interface`) didokumentasikan terpisah di [ui-roadmap.md](ui-roadmap.md). Setiap perpindahan fase dan penambahan dependensi eksternal **wajib mendapat persetujuan pemilik proyek** sesuai [AGENTS.md](../AGENTS.md).
 
 ---
 
-## Ringkasan Fase (Phase 0 – Phase 12)
+## Ringkasan Fase (Phase 0 – Phase 16)
 
 | Fase | Fokus Utama | Primary Module / Partisi Baru | Milestone Verifikasi | Status |
 | :--- | :--- | :--- | :--- | :--- |
@@ -31,7 +31,11 @@ Roadmap ini disusun untuk membangun **Arunimesta Engine** (2D/3D ringan/*stylize
 | **Phase 9** | **Gameplay Systems, Kinematics & Audio**: **9A** `shapeCast` sweep, `moveAndSlide` 2D/3D, *Collision Enter/Stay/Exit*, broadphase grid/BVH; **9B** Typed Event Bus (*zero-virtualism*) & Prefab Instancing `.arucsn`; **9C** Audio Runtime (`aru.core:audio`, SFX polyphonic, BGM streaming, spatial 2D/3D) | `aru.engine:{Collision,Events,Prefab}`, `aru.core:audio` | Gerakan karakter *move-and-slide* mulus, ratusan collider ringan, & SFX/BGM nyata di `aru_sandbox.exe` | Selesai |
 | **Phase 10** | **Particles, Animation & Post-Processing**: **10A** Instanced Particle System 2D/3D (1 draw call); **10B** Keyframe/Skeletal Animation (glTF skinning) & Camera Follow/Shake; **10C** RenderGraph Post-Processing (HDR offscreen, Bloom ringan, ACES Tonemapping, FXAA) | `aru.renderer:{particles,postfx}`, perluasan `aru.renderer:render3d` | Visual *stylized* lengkap: bayangan + partikel + animasi + bloom/tonemap di `aru_sandbox.exe` | Selesai |
 | **Phase 11** | **Profiling, Asset Packaging & Showcase Game**: **11A** GPU Timestamp Queries, CPU/GPU Pass Profiler & `PipelineCache`; **11B** Asset Bundle (`.arupak`) & cache biner; **11C** Showcase Mini-Game 2D/3D (*long-run stress test*) | Perluasan `aru.core:graphics`, `aru.renderer:graph`, `aru.engine:Asset`, `apps/sandbox` | Rilis standalone ramping + metrik waktu GPU per-pass aktif + uji stabilitas memori jangka panjang | Selesai |
-| **Phase 12** | **Multi-Target Portability** *(Disampingkan Sementara)*: Backend Linux (`windowing/linux/` Wayland/X11) & Profil Web/WASM + WebGPU (Slang → `WGSL`) | `engine/sources/core/windowing/linux/`, profil CMake Web/WebGPU | Build & smoke lintas target saat dijadwalkan | Disampingkan Sementara |
+| **Phase 12** | **Data-Driven Scene & Runtime Unification**: **12A** Komponen ECS & ekstensi `ARUCSN 1` (PointLight, Material, Model, SpriteAnim, Tilemap, Particle, Audio, CameraRig, `SceneEnvironment`); **12B** `SceneRuntime` generik; **12C** Ekspansi `BehaviorGraph` | `aru.engine:Components`, `aru.engine:Runtime`, perluasan `Serializer`/`Prefab`/`Behavior` | Fitur Phase 8–11 dimuat murni dari `.arucsn` tanpa hardcode di `main.cpp` | Selesai |
+| **Phase 13** | **In-Game Runtime UI / HUD & Text Rendering**: **13A** Font & text rendering ringan di runtime; **13B** `aru.engine:Hud` (anchor, `Text`/`Panel`/`ProgressBar`/`Image`/`Button`); **13C** Terapkan di *Crystal Sentinel* & `--demo-2d` | Perluasan `aru.renderer`, `aru.engine:Hud` | Title screen, HUD skor/HP/Wave/Timer, pause & game over interaktif (**0 byte** kode Editor) | Terencana |
+| **Phase 14** | **Project Manifest (`.aruproj`) & Modular Game Export**: **14A** Feature flags CMake (`ARU_ENABLE_2D/3D/AUDIO/PARTICLES/POSTFX`); **14B** `.aruproj` + CLI export (`.arupak` + `.spv` minimal); **14C** Benchmark 2D-only vs 3D-only vs Full | Build CMake modular, CLI export, `aru.engine:Project` | Export game 2D dengan **0 byte** kode/shader 3D (dan sebaliknya) | Terencana |
+| **Phase 15** | **Gameplay Physics, Input Action & Save System**: **15A** Input Action Map & Gamepad (XInput); **15B** RigidBody 2D/3D ringan; **15C** Save/Load game state (CRC-32) & A* Pathfinding 2D | `aru.core:windowing`, `aru.engine:{Physics,Save,Pathfinding}` | Fisika responsif, dukungan controller, AI pathfinding, & save progress | Terencana |
+| **Phase 16** | **Multi-Target Portability** *(Disampingkan Sementara)*: Backend Linux (`windowing/linux/` Wayland/X11) & Profil Web/WASM + WebGPU (Slang → `WGSL`) | `engine/sources/core/windowing/linux/`, profil CMake Web/WebGPU | Build & smoke lintas target saat dijadwalkan | Disampingkan Sementara |
 
 ---
 
@@ -368,6 +372,28 @@ Roadmap ini disusun untuk membangun **Arunimesta Engine** (2D/3D ringan/*stylize
 
 ---
 
-### Phase 12 — Multi-Target Portability — Disampingkan Sementara
+## Roadmap Tahap II (`Phase 12 – Phase 16`)
+
+### Phase 12 — Data-Driven Scene & Runtime Unification — Selesai
+- **12A — Komponen ECS & Ekstensi `ARUCSN 1` (Selesai):** Partisi **`aru.engine:Components`** (`SceneEnvironment` pada `Scene::environment()`, plus 8 komponen data-driven: `PointLightComponent`, `MeshMaterialComponent`, `ModelComponent`, `SpriteAnimComponent`, `TilemapComponent`, `ParticleEmitterComponent`, `AudioSourceComponent`, `CameraRigComponent`), ekstensi transaksional `ARUCSN 1` (100% kompatibel mundur; `env.*` hanya ditulis bila non-default), dukungan copy & remap UID `CameraRigComponent` di `Prefab`, serta unit test #19 (`aru_engine_tests`).
+- **12B — `SceneRuntime` Generik (Selesai):** Runner scene terpadu **`aru.engine:Runtime`** (`RuntimeRenderMode`, `SceneRuntimeDesc`, `SceneRuntimeStats`, *pinned* `SceneRuntime` / `SceneRuntimeHandle`, `createSceneRuntime()`) yang membangun resource GPU, renderer 3D/2D, animasi skeletal/sprite, tilemap, partikel, PostFX, rig kamera, dan audio langsung dari komponen ECS `.arucsn`, termasuk showcase data-driven `scene_showcase_12b.arucsn`, refactor `runSceneRuntimeMode()` di `aru_sandbox.exe`, serta unit test #20 (`aru_engine_tests`).
+- **12C — Ekspansi `BehaviorGraph` (Selesai):** 5 node aksi baru (`PlayAudio`, `EmitParticles`, `SetAnimation`, `CameraShake`, `SpawnPrefab`), `BehaviorNode::string_param` (`text` opsional di `ARUCSN 1`), *zero-virtualism* `BehaviorRuntimeHooks` terintegrasi di `SceneRuntime::fixedStep()` (invarian aman `include_behavior = false` untuk `SpawnPrefab`), aksi live di `scene_showcase_12b.arucsn` (`OnPlay`, `E`, `P`, `G`, `Q`), serta unit test #21 (`aru_engine_tests`).
+
+### Phase 13 — In-Game Runtime UI / HUD & Text Rendering — Terencana
+- **13A:** Font & text rendering ringan di runtime (atlas 2D minimal draw call, **0 byte** kode Editor).
+- **13B:** `aru.engine:Hud` (anchor responsif, `Text`, `Panel`, `ProgressBar`, `Image`, `Button` mouse/keyboard).
+- **13C:** Terapkan di *Crystal Sentinel* & `--demo-2d` (title screen, HUD nyata, pause menu, victory/game over).
+
+### Phase 14 — Project Manifest (`.aruproj`) & Modular Game Export — Terencana
+- **14A:** Pemisahan fitur CMake (`ARU_ENABLE_2D`, `ARU_ENABLE_3D`, `ARU_ENABLE_AUDIO`, `ARU_ENABLE_PARTICLES`, `ARU_ENABLE_POSTFX`) tanpa mematahkan facade `aru` & `aru_editor`.
+- **14B:** Format `.aruproj` + CLI export (`.arupak`, salin hanya `.spv` yang dipakai, build biner standalone ramping).
+- **14C:** Benchmark ukuran biner, shader, & RAM untuk profil **2D-only vs 3D-only vs Full**.
+
+### Phase 15 — Gameplay Physics, Input Action & Save System — Terencana
+- **15A:** Input Action Mapping (`"Jump"`, `"Move"`, `"Dash"`) + dukungan Gamepad (Win32 XInput).
+- **15B:** RigidBody 2D/3D ringan (gravitasi, impuls, gesekan, pantulan, *one-way platform*) di atas `Collision` + `SpatialGrid`.
+- **15C:** Save/Load game state (CRC-32) & Grid A* Pathfinding 2D.
+
+### Phase 16 — Multi-Target Portability — Disampingkan Sementara
 - **Cakupan:** Backend **Linux** (`engine/sources/core/windowing/linux/` — Wayland/X11) dan **profil Web/WASM + WebGPU** terpisah lewat CMake *compile/link-time* + target shader Slang `WGSL`.
 - **Verifikasi:** Build & smoke lintas target ketika fase ini resmi dijadwalkan oleh pemilik proyek.

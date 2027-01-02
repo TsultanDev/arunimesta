@@ -1,0 +1,444 @@
+ARUCSN 1
+[scene]
+name = Phase 12B Showcase
+env.clearColor = 0.04, 0.055, 0.09, 1
+env.shadowEnabled = true
+env.shadowExtent = 12
+env.shadowNear = 0.5
+env.shadowFar = 40
+env.shadowBias = 0.0015
+env.shadowStrength = 0.72
+env.shadowFocus = 0, 0.5, 0
+env.postfxEnabled = true
+env.bloomEnabled = true
+env.fxaaEnabled = true
+env.bloomThreshold = 0.75
+env.bloomKnee = 0.45
+env.bloomIntensity = 0.55
+env.exposure = 1.05
+env.fxaaSpanMax = 8
+
+[entity 1]
+name = FloorPlane
+parent = 0
+transform.pos = 0, 0, 0
+transform.rot = 0, 0, 0
+transform.scale = 12, 1, 12
+mesh.kind = Plane
+mesh.color = 0.85, 0.88, 0.94, 1
+mesh.rimColor = 0.2, 0.35, 0.55, 0.2
+mesh.rimPower = 2
+mesh.visible = true
+mesh.spinSpeed = 0
+material.albedo = assets/icon.png
+material.roughness = 0.55
+material.metallic = 0.1
+material.normalStrength = 1
+material.uvScale = 4
+material.castShadow = false
+
+[entity 2]
+name = CentralPyramid
+parent = 0
+transform.pos = 0, 0.75, 0
+transform.rot = 0, 0, 0
+transform.scale = 1.2, 1.5, 1.2
+mesh.kind = Pyramid
+mesh.color = 0.95, 0.97, 1, 1
+mesh.rimColor = 0.35, 0.78, 1, 0.6
+mesh.rimPower = 3
+mesh.visible = true
+mesh.spinSpeed = 0.75
+material.roughness = 0.35
+material.metallic = 0.4
+material.normalStrength = 1
+material.uvScale = 1
+material.castShadow = true
+
+[entity 3]
+name = OrbitSphere
+parent = 0
+transform.pos = 2, 1.2, 0
+transform.rot = 0, 0, 0
+transform.scale = 0.65, 0.65, 0.65
+mesh.kind = Sphere
+mesh.color = 1, 0.85, 0.45, 1
+mesh.rimColor = 1, 0.68, 0.25, 0.65
+mesh.rimPower = 3.2
+mesh.visible = true
+mesh.spinSpeed = 0.9
+
+[entity 4]
+name = CyanPointLight
+parent = 0
+transform.pos = -2.4, 1.8, 1.8
+transform.rot = 0, 0, 0
+transform.scale = 1, 1, 1
+pointLight.color = 0.2, 0.85, 1
+pointLight.intensity = 5.5
+pointLight.radius = 9
+pointLight.enabled = true
+
+[entity 5]
+name = WarmPointLight
+parent = 0
+transform.pos = 2.6, 1.6, -1.6
+transform.rot = 0, 0, 0
+transform.scale = 1, 1, 1
+pointLight.color = 1, 0.45, 0.2
+pointLight.intensity = 5
+pointLight.radius = 9
+pointLight.enabled = true
+
+[entity 6]
+name = MainCamera
+parent = 0
+transform.pos = 0, 3.2, 7.2
+transform.rot = 0, 0, 0
+transform.scale = 1, 1, 1
+camera.fovY = 0.78539816
+camera.near = 0.1
+camera.far = 200
+camera.primary = true
+cameraRig.mode = Orbit3D
+cameraRig.target = 2
+cameraRig.offset = 0, 0.6, 0
+cameraRig.smoothTime = 0.18
+cameraRig.lookAhead = 0.5
+cameraRig.distance = 7.5
+cameraRig.yaw = 0.52
+cameraRig.pitch = 0.36
+cameraRig.shakeDecay = 1.8
+cameraRig.shakeMaxOffset = 0.4
+cameraRig.shakeMaxAngle = 0.04
+cameraRig.shakeFreq = 26
+cameraRig.enabled = true
+
+[entity 7]
+name = SunLight
+parent = 0
+transform.pos = 0, 6, 0
+transform.rot = 0, 0, 0
+transform.scale = 1, 1, 1
+light.dir = -0.45, -0.82, -0.35
+light.intensity = 1.25
+light.sky = 0.36, 0.46, 0.66, 1
+light.ground = 0.1, 0.09, 0.13, 1
+light.enabled = true
+
+[entity 8]
+name = SparkEmitter3D
+parent = 0
+transform.pos = 0, 1.35, 0
+transform.rot = 0, 0, 0
+transform.scale = 1, 1, 1
+particle.jitter = 0.2, 0.1, 0.2
+particle.velMin = -1.2, 1.4, -1.2
+particle.velMax = 1.2, 3.6, 1.2
+particle.gravity = 0, -4.5, 0
+particle.drag = 0.4
+particle.colorStart = 1, 0.85, 0.3, 1
+particle.colorEnd = 1, 0.25, 0.05, 0
+particle.sizeStart = 0.22
+particle.sizeEnd = 0.04
+particle.aspect = 1.8
+particle.softness = 0.6
+particle.lifeMin = 0.45
+particle.lifeMax = 1.1
+particle.rate = 32
+particle.burst = 24
+particle.shape = Spark
+particle.additive = true
+particle.emitting = true
+particle.is2d = false
+
+[entity 9]
+name = HeroAnimatedSprite
+parent = 0
+transform.pos = -160, 80, 0
+transform.rot = 0, 0, 0
+transform.scale = 1, 1, 1
+sprite.size = 96, 96
+sprite.origin = 0.5, 0.5
+sprite.color = 1, 1, 1, 1
+sprite.sortLayer = 2
+sprite.useIcon = true
+sprite.visible = true
+spriteAnim.texture = assets/icon.png
+spriteAnim.columns = 2
+spriteAnim.rows = 2
+spriteAnim.insetUv = 0.002
+spriteAnim.startFrame = 0
+spriteAnim.frameCount = 4
+spriteAnim.fps = 6
+spriteAnim.playback = Loop
+spriteAnim.speed = 1
+spriteAnim.flipX = false
+spriteAnim.flipY = false
+spriteAnim.playing = true
+
+[entity 10]
+name = DecorativeTileStrip
+parent = 0
+transform.pos = 0, -210, 0
+transform.rot = 0, 0, 0
+transform.scale = 1, 1, 1
+tilemap.texture = assets/icon.png
+tilemap.width = 4
+tilemap.height = 2
+tilemap.tileSize = 48, 48
+tilemap.origin = -96, -48
+tilemap.atlasCols = 1
+tilemap.atlasRows = 1
+tilemap.insetUv = 0.002
+tilemap.sortLayer = 1
+tilemap.tint = 1, 1, 1, 0.9
+tilemap.visible = true
+tilemap.cull = false
+tilemap.tiles = 1, 1, 1, 1, 1, 1, 1, 1
+
+[entity 11]
+name = BackgroundMusic
+parent = 0
+transform.pos = 0, 0, 0
+transform.rot = 0, 0, 0
+transform.scale = 1, 1, 1
+audio.clip = assets/T-KT.mp3
+audio.volume = 0.5
+audio.pitch = 1
+audio.pan = 0
+audio.loop = true
+audio.spatial = false
+audio.playOnStart = true
+audio.bgm = true
+audio.minDist = 1.5
+audio.maxDist = 24
+audio.rolloff = 1
+audio.attenuation = Inverse
+
+[behavior_node 1]
+kind = OnTick
+target = 0
+key = Space
+vec = 0, 1, 0
+color = 1, 0.55, 0.2, 1
+scalarA = 1
+scalarB = 0.25
+pos = 20, 12
+enabled = true
+
+[behavior_node 2]
+kind = RotateEntity
+target = 2
+key = Space
+vec = 0, 1, 0
+color = 1, 0.55, 0.2, 1
+scalarA = 0.85
+scalarB = 0.25
+pos = 220, 12
+enabled = true
+
+[behavior_node 3]
+kind = OrbitAround
+target = 3
+key = Space
+vec = 0, 1.2, 0
+color = 1, 0.55, 0.2, 1
+scalarA = 2
+scalarB = 0.9
+pos = 220, 94
+enabled = true
+
+[behavior_node 4]
+kind = OnKeyPressed
+target = 0
+key = Space
+vec = 0, 1, 0
+color = 1, 0.55, 0.2, 1
+scalarA = 1
+scalarB = 0.25
+pos = 440, 12
+enabled = true
+
+[behavior_node 5]
+kind = ToggleVisible
+target = 3
+key = Space
+vec = 0, 1, 0
+color = 1, 0.55, 0.2, 1
+scalarA = 1
+scalarB = 0.25
+pos = 640, 94
+enabled = true
+
+[behavior_node 6]
+kind = OnPlay
+target = 0
+key = Space
+vec = 0, 0, 0
+color = 1, 0.55, 0.2, 1
+scalarA = 1
+scalarB = 0
+pos = 20, 190
+enabled = true
+
+[behavior_node 7]
+kind = EmitParticles
+target = 8
+key = Space
+vec = 0, 0.2, 0
+color = 1, 0.85, 0.3, 1
+scalarA = 24
+scalarB = 0
+pos = 220, 190
+enabled = true
+
+[behavior_node 8]
+kind = CameraShake
+target = 0
+key = Space
+vec = 0, 0, 0
+color = 1, 0.45, 0.2, 1
+scalarA = 0.35
+scalarB = 0
+pos = 440, 190
+enabled = true
+
+[behavior_node 9]
+kind = OnKeyPressed
+target = 0
+key = E
+vec = 0, 0, 0
+color = 1, 0.55, 0.2, 1
+scalarA = 1
+scalarB = 0
+pos = 20, 280
+enabled = true
+
+[behavior_node 10]
+kind = EmitParticles
+target = 8
+key = Space
+vec = 0, 0.3, 0
+color = 1, 0.75, 0.25, 1
+scalarA = 28
+scalarB = 0
+pos = 220, 280
+enabled = true
+
+[behavior_node 11]
+kind = CameraShake
+target = 0
+key = Space
+vec = 0, 0, 0
+color = 1, 0.45, 0.2, 1
+scalarA = 0.55
+scalarB = 0
+pos = 440, 280
+enabled = true
+
+[behavior_node 12]
+kind = OnKeyPressed
+target = 0
+key = P
+vec = 0, 0, 0
+color = 1, 0.55, 0.2, 1
+scalarA = 1
+scalarB = 0
+pos = 20, 370
+enabled = true
+
+[behavior_node 13]
+kind = SpawnPrefab
+target = 3
+key = Space
+vec = 0, 1.2, 0
+color = 1, 0.85, 0.45, 1
+scalarA = 1
+scalarB = 0
+pos = 220, 370
+enabled = true
+
+[behavior_node 14]
+kind = OnKeyPressed
+target = 0
+key = G
+vec = 0, 0, 0
+color = 1, 0.55, 0.2, 1
+scalarA = 1
+scalarB = 0
+pos = 20, 460
+enabled = true
+
+[behavior_node 15]
+kind = SetAnimation
+target = 9
+key = Space
+vec = 1, 4, 0
+color = 0.4, 0.85, 1, 1
+scalarA = 0
+scalarB = 2
+pos = 220, 460
+enabled = true
+
+[behavior_node 16]
+kind = OnKeyPressed
+target = 0
+key = Q
+vec = 0, 0, 0
+color = 1, 0.55, 0.2, 1
+scalarA = 1
+scalarB = 0
+pos = 20, 550
+enabled = true
+
+[behavior_node 17]
+kind = PlayAudio
+target = 11
+key = Space
+vec = 0, 0, 0
+color = 0.4, 0.9, 0.5, 1
+scalarA = 0.7
+scalarB = 1
+pos = 220, 550
+enabled = true
+
+[behavior_edge]
+from = 1
+to = 2
+
+[behavior_edge]
+from = 1
+to = 3
+
+[behavior_edge]
+from = 4
+to = 5
+
+[behavior_edge]
+from = 6
+to = 7
+
+[behavior_edge]
+from = 7
+to = 8
+
+[behavior_edge]
+from = 9
+to = 10
+
+[behavior_edge]
+from = 10
+to = 11
+
+[behavior_edge]
+from = 12
+to = 13
+
+[behavior_edge]
+from = 14
+to = 15
+
+[behavior_edge]
+from = 16
+to = 17

@@ -1,5 +1,6 @@
 #include "test_harness.hpp"
 
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -9,10 +10,12 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 import aru;
 
@@ -142,6 +145,8 @@ static_assert(!std::is_polymorphic_v<engine::BehaviorNode>);
 static_assert(!std::is_polymorphic_v<engine::BehaviorEdge>);
 static_assert(!std::is_polymorphic_v<engine::BehaviorInputState>);
 static_assert(!std::is_polymorphic_v<engine::BehaviorGraph>);
+static_assert(!std::is_polymorphic_v<engine::SceneRuntime>);
+static_assert(base::PinnedObject<engine::SceneRuntime>);
 
 ARU_TEST("engine.FixedStepClock and StepApp lifecycle") {
     auto clock = engine::FixedStepClock{};
@@ -2592,6 +2597,1170 @@ ARU_TEST("engine.StressTest long-run ECS, SpatialGrid, Prefab, EventBus, and Cam
 
     ARU_EXPECT(scene.entityCount() <= static_cast<size_t>(10u));
     ARU_EXPECT_EQ(handled, uint32_t{20u});
+}
+
+ARU_TEST("engine.Components Phase 12A SceneEnvironment, ECS components, ARUCSN 1 round-trip, and Prefab remap") {
+    // 1. Default SceneEnvironment emits no env.* lines (backwards-compatible).
+    {
+        auto default_scene = engine::Scene{};
+        static_cast<void>(default_scene.createEntity("Plain"));
+        const auto text = engine::serializeSceneToArucsn(default_scene, "DefaultEnv");
+        ARU_EXPECT(text.find("env.") == std::string::npos);
+    }
+
+    // 2. Custom SceneEnvironment + all 8 Phase 12A components round-trip.
+    auto src = engine::Scene{};
+    src.environment() = engine::SceneEnvironment{
+        .clear_color              = {0.12f, 0.16f, 0.24f, 1.0f},
+        .shadow_enabled           = false,
+        .shadow_ortho_half_extent = 16.5f,
+        .shadow_near_plane        = 1.25f,
+        .shadow_far_plane         = 64.0f,
+        .shadow_depth_bias        = 0.0025f,
+        .shadow_strength          = 0.52f,
+        .shadow_focus_center      = {2.0f, -1.0f, 3.5f},
+        .postfx_enabled           = true,
+        .bloom_enabled            = false,
+        .fxaa_enabled             = true,
+        .bloom_threshold          = 0.90f,
+        .bloom_knee               = 0.35f,
+        .bloom_intensity          = 0.72f,
+        .exposure                 = 1.35f,
+        .fxaa_span_max            = 6.0f
+    };
+
+    const auto root = src.createEntityWithUid(10u, "Root");
+    const auto cam  = src.createEntityWithUid(11u, "Cam");
+    static_cast<void>(src.setParent(cam, root));
+
+    static_cast<void>(src.emplace<engine::PointLightComponent>(root, engine::PointLightComponent{
+        .color     = {0.2f, 0.8f, 1.0f},
+        .intensity = 3.5f,
+        .radius    = 12.0f,
+        .enabled   = true
+    }));
+    static_cast<void>(src.emplace<engine::MeshMaterialComponent>(root, engine::MeshMaterialComponent{
+        .albedo_texture_path    = "assets/albedo.png",
+        .normal_texture_path    = "assets/normal.png",
+        .roughness_texture_path = "assets/rough.png",
+        .roughness              = 0.42f,
+        .metallic               = 0.85f,
+        .normal_strength        = 1.25f,
+        .uv_scale               = 2.5f,
+        .cast_shadow            = false
+    }));
+    static_cast<void>(src.emplace<engine::ModelComponent>(root, engine::ModelComponent{
+        .asset_path             = "assets/hero.glb",
+        .albedo_texture_path    = "assets/hero_d.png",
+        .normal_texture_path    = "assets/hero_n.png",
+        .roughness_texture_path = "assets/hero_r.png",
+        .base_color             = {0.9f, 0.8f, 0.7f, 1.0f},
+        .roughness              = 0.5f,
+        .metallic               = 0.3f,
+        .normal_strength        = 0.8f,
+        .uv_scale               = 1.5f,
+        .animation_clip_index   = 2u,
+        .animation_speed        = 1.4f,
+        .animation_loop         = false,
+        .animation_playing      = true,
+        .cast_shadow            = true,
+        .visible                = false
+    }));
+    static_cast<void>(src.emplace<engine::SpriteAnimComponent>(root, engine::SpriteAnimComponent{
+        .texture_path = "assets/sheet.png",
+        .columns      = 4u,
+        .rows         = 2u,
+        .inset_uv     = 0.01f,
+        .start_frame  = 1u,
+        .frame_count  = 6u,
+        .fps          = 15.0f,
+        .playback     = engine::SpritePlaybackMode::PingPong,
+        .speed        = 1.25f,
+        .flip_x       = true,
+        .flip_y       = false,
+        .playing      = true
+    }));
+    static_cast<void>(src.emplace<engine::TilemapComponent>(root, engine::TilemapComponent{
+        .texture_path  = "assets/tiles.png",
+        .width         = 3u,
+        .height        = 2u,
+        .tile_size     = {16.0f, 24.0f},
+        .origin        = {-8.0f, 4.0f},
+        .atlas_columns = 8u,
+        .atlas_rows    = 4u,
+        .inset_uv      = 0.005f,
+        .sort_layer    = -1.5f,
+        .tint          = {0.9f, 1.0f, 0.95f, 0.85f},
+        .visible       = true,
+        .frustum_cull  = false,
+        .tiles         = {1u, 2u, 0u, 4u, 5u, 6u}
+    }));
+    static_cast<void>(src.emplace<engine::ParticleEmitterComponent>(root, engine::ParticleEmitterComponent{
+        .texture_path    = "assets/spark.png",
+        .position_jitter = {0.2f, 0.3f, 0.4f},
+        .velocity_min    = {-2.0f, 0.5f, -1.5f},
+        .velocity_max    = {2.0f, 4.5f, 1.5f},
+        .gravity         = {0.0f, -9.8f, 0.0f},
+        .drag            = 0.25f,
+        .color_start     = {1.0f, 0.9f, 0.2f, 1.0f},
+        .color_end       = {1.0f, 0.1f, 0.0f, 0.0f},
+        .size_start      = 0.4f,
+        .size_end        = 0.02f,
+        .aspect          = 2.2f,
+        .softness        = 0.6f,
+        .lifetime_min    = 0.2f,
+        .lifetime_max    = 0.9f,
+        .emit_rate       = 48.0f,
+        .burst_count     = 16u,
+        .shape           = engine::ParticleShapeKind::Spark,
+        .additive        = true,
+        .emitting        = false,
+        .is_2d           = true
+    }));
+    static_cast<void>(src.emplace<engine::AudioSourceComponent>(root, engine::AudioSourceComponent{
+        .clip_path     = "assets/T-KT.mp3",
+        .volume        = 0.65f,
+        .pitch         = 1.1f,
+        .pan           = -0.25f,
+        .loop          = true,
+        .spatial       = true,
+        .play_on_start = true,
+        .streaming_bgm = true,
+        .min_distance  = 2.0f,
+        .max_distance  = 40.0f,
+        .rolloff       = 1.5f,
+        .attenuation   = aru::audio::AttenuationModel::Exponential
+    }));
+    static_cast<void>(src.emplace<engine::CameraRigComponent>(cam, engine::CameraRigComponent{
+        .mode                = engine::CameraRigMode::Follow2D,
+        .target_entity_uid   = src.entityUid(root),
+        .target_offset       = {0.5f, 1.5f, -0.5f},
+        .smooth_time         = 0.22f,
+        .look_ahead_distance = 24.0f,
+        .orbit_distance      = 14.0f,
+        .orbit_yaw           = 0.75f,
+        .orbit_pitch         = 0.32f,
+        .shake_decay         = 2.5f,
+        .shake_max_offset    = 0.65f,
+        .shake_max_angle     = 0.07f,
+        .shake_frequency     = 32.0f,
+        .enabled             = false
+    }));
+
+    const auto text = engine::serializeSceneToArucsn(src, "Phase12ART");
+    ARU_EXPECT(text.find("env.clearColor") != std::string::npos);
+    ARU_EXPECT(text.find("tilemap.tiles = 1, 2, 0, 4, 5, 6") != std::string::npos);
+
+    auto       dst      = engine::Scene{};
+    auto       dst_name = std::string{};
+    const auto rt_res   = engine::deserializeSceneFromArucsn(text, dst, &dst_name);
+    ARU_EXPECT(rt_res.has_value());
+    if (rt_res.has_value()) {
+        ARU_EXPECT_EQ(dst_name, std::string{"Phase12ART"});
+        ARU_EXPECT(dst.environment() == src.environment());
+
+        const auto dst_root = dst.findEntityByUid(10u);
+        const auto dst_cam  = dst.findEntityByUid(11u);
+        ARU_EXPECT(dst_root.isValid());
+        ARU_EXPECT(dst_cam.isValid());
+
+        const auto* pl = dst.get<engine::PointLightComponent>(dst_root);
+        ARU_EXPECT(pl != nullptr);
+        if (pl != nullptr) {
+            ARU_EXPECT(approxEq(pl->color.y, 0.8f));
+            ARU_EXPECT(approxEq(pl->intensity, 3.5f));
+            ARU_EXPECT(approxEq(pl->radius, 12.0f));
+            ARU_EXPECT(pl->enabled);
+        }
+
+        const auto* mat = dst.get<engine::MeshMaterialComponent>(dst_root);
+        ARU_EXPECT(mat != nullptr);
+        if (mat != nullptr) {
+            ARU_EXPECT_EQ(mat->albedo_texture_path, std::string{"assets/albedo.png"});
+            ARU_EXPECT_EQ(mat->normal_texture_path, std::string{"assets/normal.png"});
+            ARU_EXPECT_EQ(mat->roughness_texture_path, std::string{"assets/rough.png"});
+            ARU_EXPECT(approxEq(mat->roughness, 0.42f));
+            ARU_EXPECT(approxEq(mat->metallic, 0.85f));
+            ARU_EXPECT(approxEq(mat->normal_strength, 1.25f));
+            ARU_EXPECT(approxEq(mat->uv_scale, 2.5f));
+            ARU_EXPECT(!mat->cast_shadow);
+        }
+
+        const auto* mdl = dst.get<engine::ModelComponent>(dst_root);
+        ARU_EXPECT(mdl != nullptr);
+        if (mdl != nullptr) {
+            ARU_EXPECT_EQ(mdl->asset_path, std::string{"assets/hero.glb"});
+            ARU_EXPECT_EQ(mdl->animation_clip_index, uint32_t{2u});
+            ARU_EXPECT(approxEq(mdl->animation_speed, 1.4f));
+            ARU_EXPECT(!mdl->animation_loop);
+            ARU_EXPECT(mdl->animation_playing);
+            ARU_EXPECT(!mdl->visible);
+        }
+
+        const auto* anim = dst.get<engine::SpriteAnimComponent>(dst_root);
+        ARU_EXPECT(anim != nullptr);
+        if (anim != nullptr) {
+            ARU_EXPECT_EQ(anim->texture_path, std::string{"assets/sheet.png"});
+            ARU_EXPECT_EQ(anim->columns, uint32_t{4u});
+            ARU_EXPECT_EQ(anim->rows, uint32_t{2u});
+            ARU_EXPECT_EQ(anim->frame_count, uint32_t{6u});
+            ARU_EXPECT_EQ(anim->playback, engine::SpritePlaybackMode::PingPong);
+            ARU_EXPECT(anim->flip_x);
+            ARU_EXPECT(!anim->flip_y);
+        }
+
+        const auto* tm = dst.get<engine::TilemapComponent>(dst_root);
+        ARU_EXPECT(tm != nullptr);
+        if (tm != nullptr) {
+            ARU_EXPECT_EQ(tm->texture_path, std::string{"assets/tiles.png"});
+            ARU_EXPECT_EQ(tm->width, uint32_t{3u});
+            ARU_EXPECT_EQ(tm->height, uint32_t{2u});
+            ARU_EXPECT(approxEq(tm->tile_size.y, 24.0f));
+            ARU_EXPECT(approxEq(tm->origin.x, -8.0f));
+            ARU_EXPECT(!tm->frustum_cull);
+            ARU_EXPECT_EQ(tm->tiles.size(), static_cast<size_t>(6u));
+            ARU_EXPECT_EQ(tm->tiles[3], uint32_t{4u});
+            ARU_EXPECT_EQ(tm->tiles[5], uint32_t{6u});
+        }
+
+        const auto* pe = dst.get<engine::ParticleEmitterComponent>(dst_root);
+        ARU_EXPECT(pe != nullptr);
+        if (pe != nullptr) {
+            ARU_EXPECT_EQ(pe->texture_path, std::string{"assets/spark.png"});
+            ARU_EXPECT_EQ(pe->burst_count, uint32_t{16u});
+            ARU_EXPECT_EQ(pe->shape, engine::ParticleShapeKind::Spark);
+            ARU_EXPECT(pe->additive);
+            ARU_EXPECT(!pe->emitting);
+            ARU_EXPECT(pe->is_2d);
+        }
+
+        const auto* au = dst.get<engine::AudioSourceComponent>(dst_root);
+        ARU_EXPECT(au != nullptr);
+        if (au != nullptr) {
+            ARU_EXPECT_EQ(au->clip_path, std::string{"assets/T-KT.mp3"});
+            ARU_EXPECT(approxEq(au->volume, 0.65f));
+            ARU_EXPECT(au->spatial);
+            ARU_EXPECT(au->streaming_bgm);
+            ARU_EXPECT_EQ(au->attenuation, aru::audio::AttenuationModel::Exponential);
+        }
+
+        const auto* rig = dst.get<engine::CameraRigComponent>(dst_cam);
+        ARU_EXPECT(rig != nullptr);
+        if (rig != nullptr) {
+            ARU_EXPECT_EQ(rig->mode, engine::CameraRigMode::Follow2D);
+            ARU_EXPECT_EQ(rig->target_entity_uid, uint64_t{10u});
+            ARU_EXPECT(approxEq(rig->smooth_time, 0.22f));
+            ARU_EXPECT(approxEq(rig->shake_frequency, 32.0f));
+            ARU_EXPECT(!rig->enabled);
+        }
+    }
+
+    // 3. Prefab capture + instantiate copies all 8 components & remaps CameraRig target UID.
+    const auto prefab_res = engine::captureSubtreeAsPrefab(src, root, "RiggedProp");
+    ARU_EXPECT(prefab_res.has_value());
+    if (prefab_res.has_value()) {
+        auto world = engine::Scene{};
+        static_cast<void>(world.createEntityWithUid(500u, "Existing"));
+        const auto inst_res = engine::instantiatePrefab(world, *prefab_res, engine::PrefabInstantiateDesc{
+            .position_offset  = {5.0f, 0.0f, 0.0f},
+            .include_behavior = false
+        });
+        ARU_EXPECT(inst_res.has_value());
+        if (inst_res.has_value()) {
+            ARU_EXPECT_EQ(inst_res->spawned_entities.size(), static_cast<size_t>(2u));
+            const auto spawned_root    = inst_res->root_entity;
+            const auto spawned_root_uid = world.entityUid(spawned_root);
+            ARU_EXPECT(spawned_root_uid != 10u);
+            ARU_EXPECT(world.has<engine::PointLightComponent>(spawned_root));
+            ARU_EXPECT(world.has<engine::MeshMaterialComponent>(spawned_root));
+            ARU_EXPECT(world.has<engine::ModelComponent>(spawned_root));
+            ARU_EXPECT(world.has<engine::SpriteAnimComponent>(spawned_root));
+            ARU_EXPECT(world.has<engine::TilemapComponent>(spawned_root));
+            ARU_EXPECT(world.has<engine::ParticleEmitterComponent>(spawned_root));
+            ARU_EXPECT(world.has<engine::AudioSourceComponent>(spawned_root));
+
+            auto found_rig = false;
+            for (const auto e : inst_res->spawned_entities) {
+                if (const auto* rig = world.get<engine::CameraRigComponent>(e)) {
+                    found_rig = true;
+                    ARU_EXPECT_EQ(rig->target_entity_uid, spawned_root_uid);
+                }
+            }
+            ARU_EXPECT(found_rig);
+        }
+    }
+
+    // 4. Scene::swap() and Scene::clear() handle SceneEnvironment.
+    {
+        auto swapped = engine::Scene{};
+        swapped.swap(dst);
+        ARU_EXPECT(swapped.environment() == src.environment());
+        ARU_EXPECT(dst.environment() == engine::SceneEnvironment{});
+        swapped.clear();
+        ARU_EXPECT(swapped.environment() == engine::SceneEnvironment{});
+    }
+
+    // 5. Transactional rejection of invalid enums, oversized tilemaps, and bad env.* values.
+    {
+        auto guarded = engine::Scene{};
+        static_cast<void>(guarded.createEntityWithUid(77u, "Keep"));
+        guarded.environment().exposure = 2.0f;
+
+        const auto expect_rejected = [&aruTestCtx, &guarded](std::string_view bad_text) {
+            const auto res = engine::deserializeSceneFromArucsn(bad_text, guarded, nullptr);
+            ARU_EXPECT(!res.has_value());
+            ARU_EXPECT_EQ(guarded.entityCount(), static_cast<size_t>(1u));
+            ARU_EXPECT(approxEq(guarded.environment().exposure, 2.0f));
+        };
+
+        expect_rejected("ARUCSN 1\n[entity 1]\nname = Bad\nspriteAnim.playback = Bounce\n");
+        expect_rejected("ARUCSN 1\n[entity 1]\nname = Bad\nparticle.shape = Star\n");
+        expect_rejected("ARUCSN 1\n[entity 1]\nname = Bad\naudio.attenuation = Cubic\n");
+        expect_rejected("ARUCSN 1\n[entity 1]\nname = Bad\ncameraRig.mode = FreeCam\n");
+        expect_rejected("ARUCSN 1\n[entity 1]\nname = Bad\ntilemap.width = 2000\n");
+        expect_rejected("ARUCSN 1\n[entity 1]\nname = Bad\ntilemap.width = 300\ntilemap.height = 300\n");
+        expect_rejected("ARUCSN 1\n[scene]\nname = Bad\nenv.exposure = nan\n");
+        expect_rejected("ARUCSN 1\n[scene]\nname = Bad\nenv.shadowEnabled = maybe\n");
+        expect_rejected("ARUCSN 1\n[scene]\nname = Bad\nenv.unknownKey = 1\n");
+    }
+}
+
+ARU_TEST("engine.Runtime Phase 12B SceneRuntime bind, fixedStep, recordFrame, resize, and clean GPU teardown") {
+    namespace win = aru::windowing;
+    namespace gfx = aru::graphics;
+
+    const auto resolve_shader_dir = []() -> std::string {
+        const auto candidates = std::array<std::string_view, 5>{
+            "shaders",
+            "../shaders",
+            "../../shaders",
+            "build/gcc-x64-debug/shaders",
+            "build/gcc-x64-release/shaders"
+        };
+        for (const auto cand : candidates) {
+            auto ec = std::error_code{};
+            if (std::filesystem::exists(std::filesystem::path{cand} / "mesh3d.spv", ec) && !ec) {
+                return std::string{cand};
+            }
+        }
+        return std::string{"shaders"};
+    };
+
+    const auto resolve_asset_base_dir = []() -> std::string {
+        const auto candidates = std::array<std::string_view, 4>{
+            ".",
+            "..",
+            "../..",
+            "../../.."
+        };
+        for (const auto cand : candidates) {
+            auto ec = std::error_code{};
+            if (std::filesystem::exists(std::filesystem::path{cand} / "assets" / "icon.png", ec) && !ec) {
+                return std::string{cand};
+            }
+        }
+        return {};
+    };
+
+    const auto shader_dir     = resolve_shader_dir();
+    const auto asset_base_dir = resolve_asset_base_dir();
+
+    // Build data-driven Phase 12A/12B scene covering all core components.
+    auto scene = engine::Scene{};
+    scene.environment() = engine::SceneEnvironment{
+        .clear_color              = {0.06f, 0.08f, 0.14f, 1.0f},
+        .shadow_enabled           = true,
+        .shadow_ortho_half_extent = 12.0f,
+        .shadow_near_plane        = 0.5f,
+        .shadow_far_plane         = 40.0f,
+        .shadow_depth_bias        = 0.002f,
+        .shadow_strength          = 0.65f,
+        .shadow_focus_center      = {0.0f, 0.0f, 0.0f},
+        .postfx_enabled           = true,
+        .bloom_enabled            = true,
+        .fxaa_enabled             = true,
+        .bloom_threshold          = 0.85f,
+        .bloom_knee               = 0.35f,
+        .bloom_intensity          = 0.5f,
+        .exposure                 = 1.1f,
+        .fxaa_span_max            = 8.0f
+    };
+
+    const auto floor_ent = scene.createEntityWithUid(100u, "Floor");
+    if (auto* tr = scene.transforms().get(floor_ent)) {
+        tr->position = {0.0f, -1.0f, 0.0f};
+        tr->scale    = {8.0f, 1.0f, 8.0f};
+    }
+    ARU_EXPECT(scene.addMeshRenderer(floor_ent, engine::MeshRendererComponent{
+        .mesh_kind = engine::PrimitiveMeshKind::Plane,
+        .color     = {0.45f, 0.52f, 0.64f, 1.0f},
+        .visible   = true
+    }));
+    static_cast<void>(scene.emplace<engine::MeshMaterialComponent>(floor_ent, engine::MeshMaterialComponent{
+        .albedo_texture_path = "assets/icon.png",
+        .roughness           = 0.65f,
+        .metallic            = 0.1f,
+        .normal_strength     = 1.0f,
+        .uv_scale            = 2.0f,
+        .cast_shadow         = true
+    }));
+
+    const auto hero_ent = scene.createEntityWithUid(101u, "HeroCube");
+    if (auto* tr = scene.transforms().get(hero_ent)) {
+        tr->position = {0.0f, 0.5f, 0.0f};
+    }
+    ARU_EXPECT(scene.addMeshRenderer(hero_ent, engine::MeshRendererComponent{
+        .mesh_kind  = engine::PrimitiveMeshKind::Cube,
+        .color      = {0.9f, 0.55f, 0.25f, 1.0f},
+        .visible    = true,
+        .spin_speed = 1.0f
+    }));
+
+    const auto cam_ent = scene.createEntityWithUid(102u, "MainCamera");
+    if (auto* tr = scene.transforms().get(cam_ent)) {
+        tr->position = {0.0f, 3.0f, 7.0f};
+    }
+    ARU_EXPECT(scene.addCamera(cam_ent, engine::CameraComponent{
+        .fov_y_radians = 0.78539816f,
+        .near_plane    = 0.1f,
+        .far_plane     = 120.0f,
+        .primary       = true
+    }));
+    static_cast<void>(scene.emplace<engine::CameraRigComponent>(cam_ent, engine::CameraRigComponent{
+        .mode                = engine::CameraRigMode::Follow3D,
+        .target_entity_uid   = scene.entityUid(hero_ent),
+        .target_offset       = {0.0f, 0.5f, 0.0f},
+        .smooth_time         = 0.12f,
+        .look_ahead_distance = 0.5f,
+        .orbit_distance      = 7.0f,
+        .orbit_yaw           = 0.35f,
+        .orbit_pitch         = 0.30f,
+        .shake_decay         = 2.0f,
+        .shake_max_offset    = 0.25f,
+        .shake_max_angle     = 0.04f,
+        .shake_frequency     = 24.0f,
+        .enabled             = true
+    }));
+
+    const auto sun_ent = scene.createEntityWithUid(103u, "SunLight");
+    ARU_EXPECT(scene.addLight(sun_ent, engine::LightComponent{
+        .direction    = {-0.45f, -0.82f, -0.35f},
+        .intensity    = 1.25f,
+        .sky_color    = {0.34f, 0.44f, 0.62f, 1.0f},
+        .ground_color = {0.11f, 0.10f, 0.14f, 1.0f},
+        .enabled      = true
+    }));
+
+    const auto pt_ent = scene.createEntityWithUid(104u, "WarmPointLight");
+    if (auto* tr = scene.transforms().get(pt_ent)) {
+        tr->position = {2.0f, 2.0f, 1.5f};
+    }
+    static_cast<void>(scene.emplace<engine::PointLightComponent>(pt_ent, engine::PointLightComponent{
+        .color     = {1.0f, 0.65f, 0.25f},
+        .intensity = 4.0f,
+        .radius    = 10.0f,
+        .enabled   = true
+    }));
+
+    const auto sprite_ent = scene.createEntityWithUid(105u, "AnimatedSprite");
+    if (auto* tr = scene.transforms().get(sprite_ent)) {
+        tr->position = {0.0f, 0.0f, 0.0f};
+    }
+    ARU_EXPECT(scene.addSpriteRenderer(sprite_ent, engine::SpriteRendererComponent{
+        .size             = {64.0f, 64.0f},
+        .origin           = {0.5f, 0.5f},
+        .color            = {1.0f, 1.0f, 1.0f, 1.0f},
+        .sort_layer       = 1.0f,
+        .use_icon_texture = true,
+        .visible          = true
+    }));
+    static_cast<void>(scene.emplace<engine::SpriteAnimComponent>(sprite_ent, engine::SpriteAnimComponent{
+        .texture_path = "assets/icon.png",
+        .columns      = 2u,
+        .rows         = 2u,
+        .inset_uv     = 0.01f,
+        .start_frame  = 0u,
+        .frame_count  = 4u,
+        .fps          = 8.0f,
+        .playback     = engine::SpritePlaybackMode::Loop,
+        .speed        = 1.0f,
+        .flip_x       = false,
+        .flip_y       = false,
+        .playing      = true
+    }));
+
+    const auto tilemap_ent = scene.createEntityWithUid(106u, "TileStrip");
+    static_cast<void>(scene.emplace<engine::TilemapComponent>(tilemap_ent, engine::TilemapComponent{
+        .texture_path  = "assets/icon.png",
+        .width         = 4u,
+        .height        = 2u,
+        .tile_size     = {32.0f, 32.0f},
+        .origin        = {-64.0f, -32.0f},
+        .atlas_columns = 2u,
+        .atlas_rows    = 2u,
+        .inset_uv      = 0.01f,
+        .sort_layer    = -1.0f,
+        .tint          = {1.0f, 1.0f, 1.0f, 1.0f},
+        .visible       = true,
+        .frustum_cull  = true,
+        .tiles         = {1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u}
+    }));
+
+    const auto emitter_ent = scene.createEntityWithUid(107u, "Sparks");
+    if (auto* tr = scene.transforms().get(emitter_ent)) {
+        tr->position = {0.0f, 1.0f, 0.0f};
+    }
+    static_cast<void>(scene.emplace<engine::ParticleEmitterComponent>(emitter_ent, engine::ParticleEmitterComponent{
+        .texture_path    = "",
+        .position_jitter = {0.2f, 0.2f, 0.2f},
+        .velocity_min    = {-1.0f, 0.5f, -1.0f},
+        .velocity_max    = {1.0f, 2.5f, 1.0f},
+        .gravity         = {0.0f, -4.0f, 0.0f},
+        .drag            = 0.1f,
+        .color_start     = {1.0f, 0.9f, 0.4f, 1.0f},
+        .color_end       = {1.0f, 0.2f, 0.0f, 0.0f},
+        .size_start      = 0.25f,
+        .size_end        = 0.05f,
+        .aspect          = 1.5f,
+        .softness        = 0.5f,
+        .lifetime_min    = 0.4f,
+        .lifetime_max    = 1.2f,
+        .emit_rate       = 20.0f,
+        .burst_count     = 8u,
+        .shape           = engine::ParticleShapeKind::Spark,
+        .additive        = true,
+        .emitting        = true,
+        .is_2d           = false
+    }));
+
+    const auto audio_ent = scene.createEntityWithUid(108u, "Music");
+    static_cast<void>(scene.emplace<engine::AudioSourceComponent>(audio_ent, engine::AudioSourceComponent{
+        .clip_path     = "assets/T-KT.mp3",
+        .volume        = 0.5f,
+        .pitch         = 1.0f,
+        .pan           = 0.0f,
+        .loop          = true,
+        .spatial       = false,
+        .play_on_start = true,
+        .streaming_bgm = true,
+        .min_distance  = 1.0f,
+        .max_distance  = 50.0f,
+        .rolloff       = 1.0f,
+        .attenuation   = aru::audio::AttenuationModel::Inverse
+    }));
+
+    constexpr auto max_frames_in_flight = uint32_t{2u};
+
+    auto ctx_res = win::createContext();
+    ARU_EXPECT(ctx_res.has_value());
+    if (!ctx_res.has_value()) {
+        return;
+    }
+    auto  ctx_owner = std::move(ctx_res.value());
+    auto& ctx       = *ctx_owner;
+
+    auto win_res = ctx.createWindow(win::WindowDesc{
+        .title  = "ArunimestaRuntimeTestHidden",
+        .extent = win::WindowExtent{640u, 360u},
+        .flags  = base::Flags<win::WindowFlag>{win::WindowFlag::Resizable}
+    });
+    ARU_EXPECT(win_res.has_value());
+    if (!win_res.has_value()) {
+        return;
+    }
+    auto  win_owner = std::move(win_res.value());
+    auto& window    = *win_owner;
+
+    // Inner scope guarantees Vulkan objects are destroyed before Context.
+    {
+        auto inst_res = gfx::createInstance(gfx::InstanceDesc{
+            .application_name          = "ArunimestaRuntimeTests",
+            .validation                = gfx::ValidationMode::Enabled,
+            .require_validation        = false,
+            .enable_surface_extensions = true
+        });
+        ARU_EXPECT(inst_res.has_value());
+        if (!inst_res.has_value()) {
+            return;
+        }
+        auto  inst_owner = std::move(inst_res.value());
+        auto& inst       = *inst_owner;
+
+        auto surface_res = inst.createSurface(window.nativeSurfaceHandle());
+        ARU_EXPECT(surface_res.has_value());
+        if (!surface_res.has_value()) {
+            return;
+        }
+        auto  surface_owner = std::move(surface_res.value());
+        auto& surface       = *surface_owner;
+
+        const auto adapter_res = inst.selectBestAdapter(gfx::AdapterPreference::HighPerformance, &surface);
+        ARU_EXPECT(adapter_res.has_value());
+        if (!adapter_res.has_value()) {
+            return;
+        }
+
+        auto dev_res = inst.createDevice(gfx::DeviceDesc{
+            .adapter_index                    = adapter_res.value().get().info().adapter_index,
+            .enable_api_14_if_supported       = true,
+            .request_dedicated_transfer_queue = true,
+            .request_dedicated_compute_queue  = true
+        }, &surface);
+        ARU_EXPECT(dev_res.has_value());
+        if (!dev_res.has_value()) {
+            return;
+        }
+        auto  dev_owner = std::move(dev_res.value());
+        auto& device    = *dev_owner;
+
+        const auto gfx_q_res     = device.graphicsQueue();
+        const auto present_q_res = device.presentQueue();
+        ARU_EXPECT(gfx_q_res.has_value() && present_q_res.has_value());
+        if (!gfx_q_res.has_value() || !present_q_res.has_value()) {
+            return;
+        }
+        const auto& graphics_queue = gfx_q_res.value().get();
+        const auto& present_queue  = present_q_res.value().get();
+
+        auto swapchain_desc = gfx::SwapchainDesc{
+            .desired_extent         = gfx::Extent2D{640u, 360u},
+            .preferred_present_mode = gfx::PresentMode::Fifo
+        };
+        auto swapchain_res = device.createSwapchain(surface, swapchain_desc);
+        ARU_EXPECT(swapchain_res.has_value());
+        if (!swapchain_res.has_value()) {
+            return;
+        }
+        auto  swapchain_owner = std::move(swapchain_res.value());
+        auto& swapchain       = *swapchain_owner;
+
+        auto assets      = engine::AssetRegistry{};
+        auto runtime_res = engine::createSceneRuntime(
+            device,
+            engine::SceneRuntimeDesc{
+                .swapchain_format     = swapchain.format(),
+                .extent               = swapchain.extent(),
+                .max_frames_in_flight = max_frames_in_flight,
+                .render_mode          = engine::RuntimeRenderMode::Auto,
+                .shader_dir           = shader_dir,
+                .asset_base_dir       = asset_base_dir,
+                .enable_audio         = true,
+                .audio_null_backend   = true,
+                .enable_postfx        = true,
+                .enable_particles     = true,
+                .enable_shadows       = true,
+                .enable_profiler      = false
+            },
+            &assets
+        );
+        ARU_EXPECT(runtime_res.has_value());
+        if (!runtime_res.has_value()) {
+            return;
+        }
+        auto  runtime_owner = std::move(runtime_res.value());
+        auto& runtime       = *runtime_owner;
+
+        const auto bind_res = runtime.bindScene(device, scene);
+        ARU_EXPECT(bind_res.has_value());
+        if (!bind_res.has_value()) {
+            static_cast<void>(device.waitIdle());
+            runtime.destroy(device);
+            return;
+        }
+
+        runtime.setAudioMuted(true);
+        ARU_EXPECT(runtime.isAudioMuted());
+        runtime.setAudioMuted(false);
+        ARU_EXPECT(!runtime.isAudioMuted());
+
+        auto timeline_res = device.createTimelineSemaphore(0u);
+        ARU_EXPECT(timeline_res.has_value());
+        if (!timeline_res.has_value()) {
+            static_cast<void>(device.waitIdle());
+            runtime.destroy(device);
+            return;
+        }
+        auto  timeline_owner = std::move(timeline_res.value());
+        auto& frame_timeline = *timeline_owner;
+
+        auto command_pools      = std::vector<gfx::CommandPoolHandle>{};
+        auto command_buffers    = std::vector<gfx::CommandBufferHandle>{};
+        auto acquire_semaphores = std::vector<gfx::BinarySemaphoreHandle>{};
+        command_pools.reserve(max_frames_in_flight);
+        command_buffers.reserve(max_frames_in_flight);
+        acquire_semaphores.reserve(max_frames_in_flight);
+
+        for (auto i = uint32_t{0u}; i < max_frames_in_flight; ++i) {
+            auto pool_res = device.createCommandPool();
+            ARU_EXPECT(pool_res.has_value());
+            if (!pool_res.has_value()) {
+                static_cast<void>(device.waitIdle());
+                runtime.destroy(device);
+                return;
+            }
+            command_pools.push_back(std::move(pool_res.value()));
+
+            auto cmd_res = command_pools.back()->allocateCommandBuffer();
+            ARU_EXPECT(cmd_res.has_value());
+            if (!cmd_res.has_value()) {
+                static_cast<void>(device.waitIdle());
+                runtime.destroy(device);
+                return;
+            }
+            command_buffers.push_back(std::move(cmd_res.value()));
+
+            auto sem_res = device.createBinarySemaphore();
+            ARU_EXPECT(sem_res.has_value());
+            if (!sem_res.has_value()) {
+                static_cast<void>(device.waitIdle());
+                runtime.destroy(device);
+                return;
+            }
+            acquire_semaphores.push_back(std::move(sem_res.value()));
+        }
+
+        auto slot_timeline_values = std::array<uint64_t, max_frames_in_flight>{0u, 0u};
+        auto next_timeline_value  = uint64_t{1u};
+        auto slot                 = uint32_t{0u};
+        auto input                = engine::BehaviorInputState{};
+
+        const auto render_frames = [&](uint32_t count) -> bool {
+            auto completed = uint32_t{0u};
+            auto retries   = uint32_t{0u};
+            while (completed < count) {
+                ctx.pollEvents();
+
+                if (slot_timeline_values[slot] > 0u) {
+                    const auto wait_res = frame_timeline.wait(slot_timeline_values[slot]);
+                    ARU_EXPECT(wait_res.has_value() && wait_res.value());
+                    if (!wait_res.has_value() || !wait_res.value()) {
+                        return false;
+                    }
+                }
+
+                const auto acquire_res = swapchain.acquireNextImage(*acquire_semaphores[slot]);
+                ARU_EXPECT(acquire_res.has_value());
+                if (!acquire_res.has_value()) {
+                    return false;
+                }
+
+                const auto acquired = acquire_res.value();
+                if (acquired.status == gfx::SwapchainStatus::OutOfDate) {
+                    if (++retries > 4u) {
+                        ARU_EXPECT(false);
+                        return false;
+                    }
+                    static_cast<void>(device.waitIdle());
+                    const auto rec_res = swapchain.recreate(swapchain_desc);
+                    ARU_EXPECT(rec_res.has_value());
+                    if (!rec_res.has_value()) {
+                        return false;
+                    }
+                    const auto notify_res = runtime.onSwapchainChanged(device, swapchain.format(), swapchain.extent());
+                    ARU_EXPECT(notify_res.has_value());
+                    if (!notify_res.has_value()) {
+                        return false;
+                    }
+                    continue;
+                }
+
+                if (completed == 0u) {
+                    runtime.addCameraShake(0.25f);
+                }
+                static_cast<void>(runtime.fixedStep(scene, input, 1.0f / 60.0f));
+
+                const auto render_finished_res = swapchain.renderFinishedSemaphore(acquired.image_index);
+                ARU_EXPECT(render_finished_res.has_value());
+                if (!render_finished_res.has_value()) {
+                    return false;
+                }
+                const auto& render_finished = render_finished_res.value().get();
+
+                const auto pool_reset = command_pools[slot]->reset();
+                ARU_EXPECT(pool_reset.has_value());
+                if (!pool_reset.has_value()) {
+                    return false;
+                }
+
+                const auto& cmd = *command_buffers[slot];
+                ARU_EXPECT(cmd.begin(gfx::CommandBufferUsageFlag::OneTimeSubmit).has_value());
+                const auto rec_frame_res = runtime.recordFrame(device, cmd, swapchain, acquired.image_index, slot, scene);
+                ARU_EXPECT(rec_frame_res.has_value());
+                if (!rec_frame_res.has_value()) {
+                    return false;
+                }
+                ARU_EXPECT(cmd.transitionSwapchainImage(swapchain, acquired.image_index, gfx::ImageLayout::ColorAttachment, gfx::ImageLayout::PresentSrc).has_value());
+                ARU_EXPECT(cmd.end().has_value());
+
+                const auto signal_value  = next_timeline_value;
+                const auto cmd_span      = std::array<const gfx::CommandBuffer*, 1>{&cmd};
+                const auto wait_binary   = std::array<gfx::BinarySemaphoreOp, 1>{
+                    gfx::BinarySemaphoreOp{
+                        .semaphore = acquire_semaphores[slot].get(),
+                        .stage     = gfx::PipelineStageFlag::ColorAttachmentOutput
+                    }
+                };
+                const auto signal_binary = std::array<gfx::BinarySemaphoreOp, 1>{
+                    gfx::BinarySemaphoreOp{
+                        .semaphore = &render_finished,
+                        .stage     = gfx::PipelineStageFlag::AllCommands
+                    }
+                };
+                const auto signal_timeline = std::array<gfx::TimelineSemaphoreOp, 1>{
+                    gfx::TimelineSemaphoreOp{
+                        .semaphore = &frame_timeline,
+                        .value     = signal_value,
+                        .stage     = gfx::PipelineStageFlag::AllCommands
+                    }
+                };
+
+                const auto submit_res = graphics_queue.submit(gfx::QueueSubmitDesc{
+                    .command_buffers            = std::span{cmd_span},
+                    .wait_binary_semaphores     = std::span{wait_binary},
+                    .signal_binary_semaphores   = std::span{signal_binary},
+                    .signal_timeline_semaphores = std::span{signal_timeline}
+                });
+                ARU_EXPECT(submit_res.has_value());
+                if (!submit_res.has_value()) {
+                    return false;
+                }
+
+                const auto present_waits = std::array<const gfx::BinarySemaphore*, 1>{&render_finished};
+                const auto present_res   = present_queue.present(gfx::QueuePresentDesc{
+                    .swapchain       = &swapchain,
+                    .image_index     = acquired.image_index,
+                    .wait_semaphores = std::span{present_waits}
+                });
+                ARU_EXPECT(present_res.has_value());
+                if (!present_res.has_value()) {
+                    return false;
+                }
+
+                slot_timeline_values[slot] = signal_value;
+                ++next_timeline_value;
+                slot = (slot + 1u) % max_frames_in_flight;
+                ++completed;
+            }
+            return true;
+        };
+
+        // 1. Render 3 frames at initial swapchain size.
+        ARU_EXPECT(render_frames(3u));
+        ARU_EXPECT(device.waitIdle().has_value());
+
+        // 2. Recreate swapchain at new size and notify SceneRuntime.
+        swapchain_desc.desired_extent = gfx::Extent2D{800u, 450u};
+        const auto recreate_res       = swapchain.recreate(swapchain_desc);
+        ARU_EXPECT(recreate_res.has_value());
+        if (recreate_res.has_value()) {
+            const auto resize_res = runtime.onSwapchainChanged(device, swapchain.format(), swapchain.extent());
+            ARU_EXPECT(resize_res.has_value());
+            if (resize_res.has_value()) {
+                // 3. Render 1 more frame after resize.
+                ARU_EXPECT(render_frames(1u));
+            }
+        }
+        ARU_EXPECT(device.waitIdle().has_value());
+
+        // 4. Verify runtime statistics from last rendered frame.
+        const auto rt_stats = runtime.stats();
+        ARU_EXPECT(rt_stats.meshes_rendered > 0u);
+        ARU_EXPECT(rt_stats.sprites_rendered > 0u);
+        ARU_EXPECT(rt_stats.point_lights_active > 0u);
+        ARU_EXPECT(rt_stats.tilemap_tiles_rendered > 0u);
+        ARU_EXPECT(rt_stats.postfx_active);
+        ARU_EXPECT(rt_stats.camera_rig_active);
+
+        // 5. Clean deterministic GPU teardown and zero-leak verification.
+        runtime.destroy(device);
+        runtime_owner.reset();
+        command_buffers.clear();
+        command_pools.clear();
+        acquire_semaphores.clear();
+        timeline_owner.reset();
+        swapchain_owner.reset();
+
+        ARU_EXPECT_EQ(device.imageCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.bufferCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.pipelineCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.shaderCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.samplerCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.bindlessTextureCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.memoryStats().allocation_count, uint64_t{0u});
+        ARU_EXPECT_EQ(inst.validationErrorCount(), uint64_t{0u});
+        ARU_EXPECT_EQ(inst.validationWarningCount(), uint64_t{0u});
+    }
+}
+
+ARU_TEST("engine.BehaviorGraph Phase 12C PlayAudio, EmitParticles, SetAnimation, CameraShake, SpawnPrefab, ARUCSN text, and SceneRuntime hooks") {
+    namespace win = aru::windowing;
+    namespace gfx = aru::graphics;
+
+    // 1. Enum helpers & ARUCSN 1 text round-trip.
+    {
+        auto kind = engine::BehaviorNodeKind::OnTick;
+        ARU_EXPECT(engine::tryParseBehaviorNodeKind("PlayAudio", kind) && kind == engine::BehaviorNodeKind::PlayAudio);
+        ARU_EXPECT(engine::tryParseBehaviorNodeKind("EmitParticles", kind) && kind == engine::BehaviorNodeKind::EmitParticles);
+        ARU_EXPECT(engine::tryParseBehaviorNodeKind("SetAnimation", kind) && kind == engine::BehaviorNodeKind::SetAnimation);
+        ARU_EXPECT(engine::tryParseBehaviorNodeKind("CameraShake", kind) && kind == engine::BehaviorNodeKind::CameraShake);
+        ARU_EXPECT(engine::tryParseBehaviorNodeKind("SpawnPrefab", kind) && kind == engine::BehaviorNodeKind::SpawnPrefab);
+        ARU_EXPECT(!engine::isBehaviorTrigger(engine::BehaviorNodeKind::PlayAudio));
+        ARU_EXPECT(!engine::isBehaviorTrigger(engine::BehaviorNodeKind::EmitParticles));
+        ARU_EXPECT(!engine::isBehaviorTrigger(engine::BehaviorNodeKind::SetAnimation));
+        ARU_EXPECT(!engine::isBehaviorTrigger(engine::BehaviorNodeKind::CameraShake));
+        ARU_EXPECT(!engine::isBehaviorTrigger(engine::BehaviorNodeKind::SpawnPrefab));
+        ARU_EXPECT_EQ(engine::behaviorNodeKindName(engine::BehaviorNodeKind::PlayAudio), std::string_view{"PlayAudio"});
+        ARU_EXPECT_EQ(engine::behaviorNodeKindName(engine::BehaviorNodeKind::SpawnPrefab), std::string_view{"SpawnPrefab"});
+
+        auto  src   = engine::Scene{};
+        auto& graph = src.behaviorGraph();
+        const auto n_plain = graph.addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::CameraShake, .scalar_a = 0.6f});
+        const auto n_audio = graph.addNode(engine::BehaviorNode{
+            .kind              = engine::BehaviorNodeKind::PlayAudio,
+            .target_entity_uid = 10u,
+            .scalar_a          = 0.8f,
+            .scalar_b          = 1.2f,
+            .string_param      = "assets/sfx/boom.wav"
+        });
+        ARU_EXPECT(graph.connect(n_plain, n_audio)); // action chaining is valid in BehaviorGraph DAG
+        const auto text = engine::serializeSceneToArucsn(src, "Phase12C");
+        ARU_EXPECT(text.find("text = assets/sfx/boom.wav") != std::string::npos);
+
+        auto       dst = engine::Scene{};
+        const auto res = engine::deserializeSceneFromArucsn(text, dst, nullptr);
+        ARU_EXPECT(res.has_value());
+        if (res.has_value()) {
+            const auto* loaded_plain = dst.behaviorGraph().findNode(n_plain);
+            const auto* loaded_audio = dst.behaviorGraph().findNode(n_audio);
+            ARU_EXPECT(loaded_plain != nullptr && loaded_plain->string_param.empty());
+            ARU_EXPECT(loaded_audio != nullptr && loaded_audio->string_param == "assets/sfx/boom.wav");
+            ARU_EXPECT(approxEq(loaded_audio->scalar_a, 0.8f));
+            ARU_EXPECT(approxEq(loaded_audio->scalar_b, 1.2f));
+        }
+    }
+
+    // 2. Headless evaluation with custom BehaviorRuntimeHooks & fallback behavior.
+    {
+        auto scene = engine::Scene{};
+        const auto ent = scene.createEntityWithUid(50u, "Actor");
+        static_cast<void>(scene.emplace<engine::AudioSourceComponent>(ent, engine::AudioSourceComponent{.clip_path = "assets/T-KT.mp3"}));
+        static_cast<void>(scene.emplace<engine::ParticleEmitterComponent>(ent, engine::ParticleEmitterComponent{.burst_count = 12u}));
+        static_cast<void>(scene.emplace<engine::SpriteAnimComponent>(ent, engine::SpriteAnimComponent{.start_frame = 0u, .frame_count = 2u, .speed = 1.0f, .playing = false}));
+        static_cast<void>(scene.emplace<engine::ModelComponent>(ent, engine::ModelComponent{.animation_clip_index = 0u, .animation_speed = 1.0f, .animation_playing = false}));
+
+        auto&      graph    = scene.behaviorGraph();
+        const auto n_play   = graph.addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::OnPlay});
+        const auto n_audio  = graph.addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::PlayAudio, .target_entity_uid = 50u});
+        const auto n_part   = graph.addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::EmitParticles, .target_entity_uid = 50u, .scalar_a = 16.0f});
+        const auto n_anim   = graph.addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::SetAnimation, .target_entity_uid = 50u, .vec_param = {1.0f, 6.0f, 0.0f}, .scalar_a = 2.0f, .scalar_b = 1.75f});
+        const auto n_shake  = graph.addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::CameraShake, .scalar_a = 0.5f});
+        const auto n_spawn  = graph.addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::SpawnPrefab, .target_entity_uid = 50u, .vec_param = {3.0f, 0.0f, 0.0f}});
+        ARU_EXPECT(graph.connect(n_play, n_audio));
+        ARU_EXPECT(graph.connect(n_play, n_part));
+        ARU_EXPECT(graph.connect(n_play, n_anim));
+        ARU_EXPECT(graph.connect(n_play, n_shake));
+        ARU_EXPECT(graph.connect(n_play, n_spawn));
+
+        struct HookCounters {
+            uint32_t audio{0u};
+            uint32_t particles{0u};
+            uint32_t anim{0u};
+            uint32_t shake{0u};
+            uint32_t spawn{0u};
+        } counters{};
+
+        const auto hooks = engine::BehaviorRuntimeHooks{
+            .user_data         = &counters,
+            .on_play_audio     = [](void* ud, engine::Scene&, const engine::BehaviorNode&) noexcept { ++static_cast<HookCounters*>(ud)->audio; return true; },
+            .on_emit_particles = [](void* ud, engine::Scene&, const engine::BehaviorNode&) noexcept { ++static_cast<HookCounters*>(ud)->particles; return true; },
+            .on_set_animation  = [](void* ud, engine::Scene&, const engine::BehaviorNode&) noexcept { ++static_cast<HookCounters*>(ud)->anim; return true; },
+            .on_camera_shake   = [](void* ud, engine::Scene&, const engine::BehaviorNode&) noexcept { ++static_cast<HookCounters*>(ud)->shake; return true; },
+            .on_spawn_prefab   = [](void* ud, engine::Scene&, const engine::BehaviorNode&) noexcept { ++static_cast<HookCounters*>(ud)->spawn; return true; }
+        };
+
+        const auto input = engine::BehaviorInputState{};
+        const auto fired = engine::evaluateBehaviorStep(scene, input, 1.0f / 60.0f, 1.0f / 60.0f, true, &hooks);
+        ARU_EXPECT_EQ(fired, uint32_t{5u});
+        ARU_EXPECT_EQ(counters.audio, uint32_t{1u});
+        ARU_EXPECT_EQ(counters.particles, uint32_t{1u});
+        ARU_EXPECT_EQ(counters.anim, uint32_t{1u});
+        ARU_EXPECT_EQ(counters.shake, uint32_t{1u});
+        ARU_EXPECT_EQ(counters.spawn, uint32_t{1u});
+
+        const auto* sa = scene.get<engine::SpriteAnimComponent>(ent);
+        ARU_EXPECT(sa != nullptr && sa->start_frame == 2u && sa->frame_count == 6u && approxEq(sa->speed, 1.75f) && sa->playing);
+        const auto* md = scene.get<engine::ModelComponent>(ent);
+        ARU_EXPECT(md != nullptr && md->animation_clip_index == 2u && approxEq(md->animation_speed, 1.75f) && md->animation_playing);
+
+        // Headless fallback SpawnPrefab clones subtree without mutating BehaviorGraph.
+        const auto nodes_before = scene.behaviorGraph().nodeCount();
+        const auto fired_no_hook = engine::evaluateBehaviorStep(scene, input, 1.0f / 60.0f, 2.0f / 60.0f, true, nullptr);
+        ARU_EXPECT_EQ(fired_no_hook, uint32_t{5u});
+        ARU_EXPECT_EQ(scene.entityCount(), static_cast<size_t>(2u));
+        ARU_EXPECT_EQ(scene.behaviorGraph().nodeCount(), nodes_before);
+    }
+
+    // 3. Live SceneRuntime::fixedStep hook integration on Vulkan + clean teardown.
+    {
+        const auto resolve_shader_dir = []() -> std::string {
+            const auto candidates = std::array<std::string_view, 5>{
+                "shaders", "../shaders", "../../shaders", "build/gcc-x64-debug/shaders", "build/gcc-x64-release/shaders"
+            };
+            for (const auto cand : candidates) {
+                auto ec = std::error_code{};
+                if (std::filesystem::exists(std::filesystem::path{cand} / "mesh3d.spv", ec) && !ec) {
+                    return std::string{cand};
+                }
+            }
+            return std::string{"shaders"};
+        };
+
+        auto scene = engine::Scene{};
+        const auto prop = scene.createEntityWithUid(200u, "SphereProp");
+        ARU_EXPECT(scene.addMeshRenderer(prop, engine::MeshRendererComponent{.mesh_kind = engine::PrimitiveMeshKind::Sphere}));
+        const auto em = scene.createEntityWithUid(201u, "BurstEmitter");
+        static_cast<void>(scene.emplace<engine::ParticleEmitterComponent>(em, engine::ParticleEmitterComponent{.burst_count = 0u, .shape = engine::ParticleShapeKind::Spark, .additive = true, .emitting = false}));
+        const auto cam = scene.createEntityWithUid(202u, "MainCam");
+        ARU_EXPECT(scene.addCamera(cam, engine::CameraComponent{.primary = true}));
+        static_cast<void>(scene.emplace<engine::CameraRigComponent>(cam, engine::CameraRigComponent{.mode = engine::CameraRigMode::Follow3D, .target_entity_uid = 200u, .enabled = true}));
+        const auto au = scene.createEntityWithUid(203u, "AudioSrc");
+        static_cast<void>(scene.emplace<engine::AudioSourceComponent>(au, engine::AudioSourceComponent{.clip_path = "assets/T-KT.mp3", .play_on_start = false}));
+        const auto sp = scene.createEntityWithUid(204u, "AnimSp");
+        ARU_EXPECT(scene.addSpriteRenderer(sp, engine::SpriteRendererComponent{}));
+        static_cast<void>(scene.emplace<engine::SpriteAnimComponent>(sp, engine::SpriteAnimComponent{.columns = 2u, .rows = 2u, .frame_count = 2u, .playing = false}));
+
+        auto&      g    = scene.behaviorGraph();
+        const auto trig = g.addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::OnPlay});
+        ARU_EXPECT(g.connect(trig, g.addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::EmitParticles, .target_entity_uid = 201u, .scalar_a = 20.0f})));
+        ARU_EXPECT(g.connect(trig, g.addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::CameraShake, .scalar_a = 0.5f})));
+        ARU_EXPECT(g.connect(trig, g.addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::SetAnimation, .target_entity_uid = 204u, .vec_param = {1.0f, 4.0f, 0.0f}, .scalar_a = 1.0f, .scalar_b = 2.0f})));
+        ARU_EXPECT(g.connect(trig, g.addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::SpawnPrefab, .target_entity_uid = 200u, .vec_param = {2.0f, 0.0f, 0.0f}})));
+        ARU_EXPECT(g.connect(trig, g.addNode(engine::BehaviorNode{.kind = engine::BehaviorNodeKind::PlayAudio, .target_entity_uid = 203u})));
+
+        auto ctx_res = win::createContext();
+        ARU_EXPECT(ctx_res.has_value());
+        if (!ctx_res.has_value()) {
+            return;
+        }
+        auto  ctx_owner = std::move(ctx_res.value());
+        auto& ctx       = *ctx_owner;
+        auto  win_res   = ctx.createWindow(win::WindowDesc{.title = "Phase 12C Test", .extent = {320u, 180u}, .flags = win::WindowFlag::Resizable});
+        ARU_EXPECT(win_res.has_value());
+        if (!win_res.has_value()) {
+            return;
+        }
+        auto  win_owner = std::move(win_res.value());
+        auto& window    = *win_owner;
+
+        auto inst_res = gfx::createInstance(gfx::InstanceDesc{.application_name = "Phase 12C Runtime Test"});
+        ARU_EXPECT(inst_res.has_value());
+        if (!inst_res.has_value()) {
+            return;
+        }
+        auto  inst_owner = std::move(inst_res.value());
+        auto& inst       = *inst_owner;
+        auto  surf_res   = inst.createSurface(window.nativeSurfaceHandle());
+        ARU_EXPECT(surf_res.has_value());
+        if (!surf_res.has_value()) {
+            return;
+        }
+        auto  surf_owner    = std::move(surf_res.value());
+        auto& surface       = *surf_owner;
+        auto  adapter_res   = inst.selectBestAdapter(gfx::AdapterPreference::HighPerformance, &surface);
+        ARU_EXPECT(adapter_res.has_value());
+        if (!adapter_res.has_value()) {
+            return;
+        }
+        auto dev_res = inst.createDevice(gfx::DeviceDesc{.adapter_index = adapter_res->get().info().adapter_index}, &surface);
+        ARU_EXPECT(dev_res.has_value());
+        if (!dev_res.has_value()) {
+            return;
+        }
+        auto  dev_owner = std::move(dev_res.value());
+        auto& device    = *dev_owner;
+
+        auto gq_res = device.graphicsQueue();
+        auto pq_res = device.presentQueue();
+        ARU_EXPECT(gq_res.has_value() && pq_res.has_value());
+        auto swap_res = device.createSwapchain(surface, gfx::SwapchainDesc{.desired_extent = {320u, 180u}});
+        ARU_EXPECT(swap_res.has_value());
+        auto  swap_owner = std::move(swap_res.value());
+        auto& swapchain  = *swap_owner;
+        auto  tl_res     = device.createTimelineSemaphore(0u);
+        auto  pool_res   = device.createCommandPool();
+        auto  sem_res    = device.createBinarySemaphore();
+        ARU_EXPECT(tl_res.has_value() && pool_res.has_value() && sem_res.has_value());
+        auto  tl_owner   = std::move(tl_res.value());
+        auto  pool_owner = std::move(pool_res.value());
+        auto  sem_owner  = std::move(sem_res.value());
+        auto  cmd_res    = pool_owner->allocateCommandBuffer();
+        ARU_EXPECT(cmd_res.has_value());
+        auto  cmd_owner  = std::move(cmd_res.value());
+
+        auto rt_res = engine::createSceneRuntime(device, engine::SceneRuntimeDesc{
+            .swapchain_format   = swapchain.format(),
+            .extent             = swapchain.extent(),
+            .max_frames_in_flight = 1u,
+            .render_mode        = engine::RuntimeRenderMode::Auto,
+            .shader_dir         = resolve_shader_dir(),
+            .asset_base_dir     = ".",
+            .enable_audio       = true,
+            .audio_null_backend = true,
+            .enable_postfx      = true,
+            .enable_particles   = true,
+            .enable_shadows     = true
+        });
+        ARU_EXPECT(rt_res.has_value());
+        if (!rt_res.has_value()) {
+            return;
+        }
+        auto  rt_owner = std::move(rt_res.value());
+        auto& runtime  = *rt_owner;
+        ARU_EXPECT(runtime.bindScene(device, scene).has_value());
+
+        const auto initial_entities = scene.entityCount();
+        const auto input            = engine::BehaviorInputState{};
+        const auto actions          = runtime.fixedStep(scene, input, 1.0f / 60.0f);
+        ARU_EXPECT(actions >= 4u);
+        ARU_EXPECT_EQ(scene.entityCount(), initial_entities + 1u);
+
+        // Record one frame to verify burst particles rendered cleanly.
+        const auto acq = swapchain.acquireNextImage(*sem_owner);
+        ARU_EXPECT(acq.has_value());
+        if (acq.has_value()) {
+            const auto rf_res = swapchain.renderFinishedSemaphore(acq->image_index);
+            ARU_EXPECT(rf_res.has_value());
+            ARU_EXPECT(pool_owner->reset().has_value());
+            ARU_EXPECT(cmd_owner->begin(gfx::CommandBufferUsageFlag::OneTimeSubmit).has_value());
+            ARU_EXPECT(runtime.recordFrame(device, *cmd_owner, swapchain, acq->image_index, 0u, scene).has_value());
+            ARU_EXPECT(cmd_owner->transitionSwapchainImage(swapchain, acq->image_index, gfx::ImageLayout::ColorAttachment, gfx::ImageLayout::PresentSrc).has_value());
+            ARU_EXPECT(cmd_owner->end().has_value());
+
+            const auto cmds = std::array<const gfx::CommandBuffer*, 1>{cmd_owner.get()};
+            const auto waits = std::array<gfx::BinarySemaphoreOp, 1>{gfx::BinarySemaphoreOp{.semaphore = sem_owner.get(), .stage = gfx::PipelineStageFlag::ColorAttachmentOutput}};
+            const auto sigs = std::array<gfx::BinarySemaphoreOp, 1>{gfx::BinarySemaphoreOp{.semaphore = &rf_res->get(), .stage = gfx::PipelineStageFlag::AllCommands}};
+            const auto tsigs = std::array<gfx::TimelineSemaphoreOp, 1>{gfx::TimelineSemaphoreOp{.semaphore = tl_owner.get(), .value = 1u, .stage = gfx::PipelineStageFlag::AllCommands}};
+            ARU_EXPECT(gq_res->get().submit(gfx::QueueSubmitDesc{.command_buffers = cmds, .wait_binary_semaphores = waits, .signal_binary_semaphores = sigs, .signal_timeline_semaphores = tsigs}).has_value());
+            const auto pwaits = std::array<const gfx::BinarySemaphore*, 1>{&rf_res->get()};
+            ARU_EXPECT(pq_res->get().present(gfx::QueuePresentDesc{.swapchain = &swapchain, .image_index = acq->image_index, .wait_semaphores = pwaits}).has_value());
+            ARU_EXPECT(device.waitIdle().has_value());
+        }
+
+        ARU_EXPECT(runtime.stats().particles_3d_rendered >= 20u);
+        runtime.destroy(device);
+        rt_owner.reset();
+        cmd_owner.reset();
+        pool_owner.reset();
+        sem_owner.reset();
+        tl_owner.reset();
+        swap_owner.reset();
+
+        ARU_EXPECT_EQ(device.imageCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.bufferCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.memoryStats().allocation_count, uint64_t{0u});
+        ARU_EXPECT_EQ(inst.validationErrorCount(), uint64_t{0u});
+        ARU_EXPECT_EQ(inst.validationWarningCount(), uint64_t{0u});
+    }
 }
 
 int main() {
