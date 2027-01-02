@@ -19,6 +19,7 @@ import :graphics.Swapchain;
 import :graphics.Buffer;
 import :graphics.Image;
 import :graphics.Pipeline;
+import :graphics.Query;
 import :graphics.Command;
 import :graphics.Device;
 
@@ -986,6 +987,59 @@ namespace aru::graphics {
                 first_instance
             );
         }
+    }
+
+    aru::base::Result<void> CommandBuffer::resetQueryPool(QueryPoolHandle pool, uint32_t first_query, uint32_t query_count) const {
+        if (!isValid()) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandBuffer is not valid");
+        }
+        auto* device_state = static_cast<detail::DeviceNativeState*>(owner_device_state);
+        if (device_state->ownerDevicePtr == nullptr || device_state->dispatch.cmdResetQueryPool == nullptr) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "vkCmdResetQueryPool is not resolved");
+        }
+        auto*       owner_device = static_cast<Device*>(device_state->ownerDevicePtr);
+        const auto* record       = owner_device->query_pool_storage.get(pool);
+        if (record == nullptr || record->native_pool == 0u) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "QueryPool handle is invalid or expired");
+        }
+        if (query_count == 0u) {
+            return {};
+        }
+        if (first_query >= record->info.query_count || query_count > (record->info.query_count - first_query)) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "resetQueryPool range exceeds pool size");
+        }
+        device_state->dispatch.cmdResetQueryPool(
+            static_cast<VkCommandBuffer>(native_handle),
+            detail::uint64ToHandle<VkQueryPool>(record->native_pool),
+            first_query,
+            query_count
+        );
+        return {};
+    }
+
+    aru::base::Result<void> CommandBuffer::writeTimestamp(QueryPoolHandle pool, uint32_t query_index, PipelineStageFlag stage) const {
+        if (!isValid()) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandBuffer is not valid");
+        }
+        auto* device_state = static_cast<detail::DeviceNativeState*>(owner_device_state);
+        if (device_state->ownerDevicePtr == nullptr || device_state->dispatch.cmdWriteTimestamp2 == nullptr) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "vkCmdWriteTimestamp2 is not resolved");
+        }
+        auto*       owner_device = static_cast<Device*>(device_state->ownerDevicePtr);
+        const auto* record       = owner_device->query_pool_storage.get(pool);
+        if (record == nullptr || record->native_pool == 0u) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "QueryPool handle is invalid or expired");
+        }
+        if (query_index >= record->info.query_count) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "writeTimestamp query index exceeds pool size");
+        }
+        device_state->dispatch.cmdWriteTimestamp2(
+            static_cast<VkCommandBuffer>(native_handle),
+            detail::toVkPipelineStageFlags2(static_cast<uint32_t>(stage)),
+            detail::uint64ToHandle<VkQueryPool>(record->native_pool),
+            query_index
+        );
+        return {};
     }
 
     uint32_t CommandPool::id() const noexcept {

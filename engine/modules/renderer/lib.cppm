@@ -1,6 +1,7 @@
 export module aru.renderer;
 
 export import :graph.RenderGraph;
+export import :graph.FrameProfiler;
 export import :particles.ParticleSystem;
 export import :postfx.PostProcessor;
 export import :render2d.Camera2D;

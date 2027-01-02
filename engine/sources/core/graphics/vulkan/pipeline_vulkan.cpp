@@ -415,7 +415,7 @@ namespace aru::graphics {
         auto       vk_pipeline     = VkPipeline{VK_NULL_HANDLE};
         const auto pipeline_result = state->dispatch.createGraphicsPipelines(
             state->device,
-            VK_NULL_HANDLE,
+            state->pipelineCache,
             1u,
             &pipeline_create_info,
             nullptr,

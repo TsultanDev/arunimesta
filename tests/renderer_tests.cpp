@@ -2966,6 +2966,92 @@ ARU_TEST("renderer.PostProcessor HDR offscreen, Bloom, ACES, FXAA, and resize") 
     ARU_EXPECT_EQ(inst.validationWarningCount(), uint64_t{0u});
 }
 
+ARU_TEST("renderer.FrameProfiler CPU/GPU pass timings and RenderGraph sync") {
+    auto inst_res = gfx::createInstance(gfx::InstanceDesc{
+        .application_name          = "ArunimestaFrameProfilerTest",
+        .validation                = gfx::ValidationMode::Enabled,
+        .require_validation        = false,
+        .enable_surface_extensions = true
+    });
+    ARU_EXPECT(inst_res.has_value());
+    if (!inst_res.has_value()) {
+        return;
+    }
+    auto  inst_owner = std::move(*inst_res);
+    auto& inst       = *inst_owner;
+    auto  adp_res    = inst.selectBestAdapter(gfx::AdapterPreference::HighPerformance, nullptr);
+    ARU_EXPECT(adp_res.has_value());
+    if (!adp_res.has_value()) {
+        return;
+    }
+    auto dev_res = inst.createDevice(gfx::DeviceDesc{.adapter_index = adp_res.value().get().info().adapter_index}, nullptr);
+    ARU_EXPECT(dev_res.has_value());
+    if (!dev_res.has_value()) {
+        return;
+    }
+    auto  dev_owner = std::move(*dev_res);
+    auto& device    = *dev_owner;
+
+    auto prof_res = renderer::createFrameProfiler(device, renderer::FrameProfilerDesc{.max_frames_in_flight = 2u, .max_passes_per_frame = 8u});
+    ARU_EXPECT(prof_res.has_value());
+    if (!prof_res.has_value()) {
+        return;
+    }
+    auto  prof_owner = std::move(*prof_res);
+    auto& profiler   = *prof_owner;
+
+    auto gfx_q_res = device.graphicsQueue();
+    auto pool_res  = device.createCommandPool();
+    auto sem_res   = device.createTimelineSemaphore(0u);
+    ARU_EXPECT(gfx_q_res.has_value() && pool_res.has_value() && sem_res.has_value());
+    if (gfx_q_res.has_value() && pool_res.has_value() && sem_res.has_value()) {
+        auto  pool_owner = std::move(*pool_res);
+        auto  sem_owner  = std::move(*sem_res);
+        auto  cmd_res    = pool_owner->allocateCommandBuffer();
+        ARU_EXPECT(cmd_res.has_value());
+        if (cmd_res.has_value()) {
+            auto  cmd_owner = std::move(*cmd_res);
+            auto& cmd       = *cmd_owner;
+            ARU_EXPECT(cmd.begin(gfx::CommandBufferUsageFlag::OneTimeSubmit).has_value());
+            ARU_EXPECT(profiler.beginFrame(device, cmd, 0u).has_value());
+            const auto p0 = profiler.beginPass(cmd, 0u, "Scene3D", renderer::RenderPassKind::Scene3D);
+            profiler.endPass(cmd, 0u, p0, 5u);
+            const auto p1 = profiler.beginPass(cmd, 0u, "PostFX", renderer::RenderPassKind::PostProcess);
+            profiler.endPass(cmd, 0u, p1, 4u);
+            profiler.endFrame(0u);
+            ARU_EXPECT(cmd.end().has_value());
+
+            const auto cmds = std::array<const gfx::CommandBuffer*, 1>{&cmd};
+            const auto sig  = std::array<gfx::TimelineSemaphoreOp, 1>{
+                gfx::TimelineSemaphoreOp{.semaphore = sem_owner.get(), .value = 1u, .stage = gfx::PipelineStageFlag::AllCommands}
+            };
+            ARU_EXPECT(gfx_q_res.value().get().submit(gfx::QueueSubmitDesc{.command_buffers = cmds, .signal_timeline_semaphores = sig}).has_value());
+            ARU_EXPECT(sem_owner->wait(1u).has_value());
+            cmd_owner.reset();
+        }
+
+        const auto resolved = profiler.resolveSlot(device, 0u, true);
+        ARU_EXPECT(resolved.has_value());
+        const auto& snap = profiler.lastSnapshot();
+        ARU_EXPECT_EQ(snap.passes.size(), static_cast<size_t>(2u));
+        ARU_EXPECT(snap.total_cpu_ms >= 0.0 && snap.total_gpu_ms >= 0.0);
+        ARU_EXPECT_EQ(snap.gpu_timing_valid, device.isTimestampQuerySupported());
+
+        auto graph = renderer::RenderGraph{};
+        const auto id0 = graph.addPass(renderer::RenderPassDesc{.name = "Scene3D", .kind = renderer::RenderPassKind::Scene3D});
+        const auto id1 = graph.addPass(renderer::RenderPassDesc{.name = "PostFX", .kind = renderer::RenderPassKind::PostProcess});
+        profiler.syncToRenderGraph(graph);
+        ARU_EXPECT(graph.findPass(id0) != nullptr && graph.findPass(id1) != nullptr);
+        ARU_EXPECT(graph.totalCpuTimeMs() >= 0.0 && graph.totalGpuTimeMs() >= 0.0);
+    }
+
+    ARU_EXPECT(device.waitIdle().has_value());
+    profiler.destroy(device);
+    ARU_EXPECT_EQ(device.queryPoolCount(), static_cast<size_t>(0u));
+    ARU_EXPECT_EQ(inst.validationErrorCount(), uint64_t{0u});
+    ARU_EXPECT_EQ(inst.validationWarningCount(), uint64_t{0u});
+}
+
 int main() {
     return aru::test::runAllTests();
 }

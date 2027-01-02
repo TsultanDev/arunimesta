@@ -93,8 +93,10 @@ namespace aru::renderer {
 
     void RenderGraph::beginFrameStats() noexcept {
         for (auto& pass : pass_list) {
-            pass.draw_calls = 0u;
-            pass.primitives = 0u;
+            pass.draw_calls  = 0u;
+            pass.primitives  = 0u;
+            pass.cpu_time_ms = 0.0;
+            pass.gpu_time_ms = 0.0;
         }
     }
 
@@ -106,6 +108,20 @@ namespace aru::renderer {
             if (pass.id == id) {
                 pass.draw_calls = draw_calls;
                 pass.primitives = primitives;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool RenderGraph::recordPassTimings(RenderPassId id, double cpu_time_ms, double gpu_time_ms) noexcept {
+        if (id == invalid_render_pass_id) {
+            return false;
+        }
+        for (auto& pass : pass_list) {
+            if (pass.id == id) {
+                pass.cpu_time_ms = (cpu_time_ms >= 0.0) ? cpu_time_ms : 0.0;
+                pass.gpu_time_ms = (gpu_time_ms >= 0.0) ? gpu_time_ms : 0.0;
                 return true;
             }
         }
@@ -127,6 +143,26 @@ namespace aru::renderer {
         for (const auto& pass : pass_list) {
             if (pass.enabled) {
                 total += pass.primitives;
+            }
+        }
+        return total;
+    }
+
+    double RenderGraph::totalCpuTimeMs() const noexcept {
+        auto total = 0.0;
+        for (const auto& pass : pass_list) {
+            if (pass.enabled) {
+                total += pass.cpu_time_ms;
+            }
+        }
+        return total;
+    }
+
+    double RenderGraph::totalGpuTimeMs() const noexcept {
+        auto total = 0.0;
+        for (const auto& pass : pass_list) {
+            if (pass.enabled) {
+                total += pass.gpu_time_ms;
             }
         }
         return total;

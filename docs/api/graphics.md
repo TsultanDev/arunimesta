@@ -807,6 +807,16 @@ Contoh lengkap interaktif, `--smoke`, dan `--scene` tersedia di [apps/sandbox/so
 
 ---
 
+## 14A. `aru.core:graphics.Query` & `PipelineCache` (`Phase 11A`)
+
+Sumber: [query.cppm](../../engine/modules/core/graphics/query.cppm) · Implementasi: [query_vulkan.cpp](../../engine/sources/core/graphics/vulkan/query_vulkan.cpp) · Namespace: `aru::graphics`
+
+- **`PipelineCache` pada `Device`:** dibuat otomatis di `createDevice()` dan diteruskan ke setiap `vkCreateGraphicsPipelines()`. API: `hasPipelineCache()`, `loadPipelineCacheData()`, `savePipelineCacheData()`, `loadPipelineCacheFile()` (*cold-start no-op* bila file belum ada), dan `savePipelineCacheFile()`.
+- **Timestamp Query Pool:** `QueryPoolTag`, `QueryPoolHandle`, `TimestampQueryPoolDesc`, `TimestampQueryPoolInfo`, `Device::isTimestampQuerySupported()`, `timestampPeriodNs()`, `createTimestampQueryPool()`, `isQueryPoolAlive()`, `queryPoolInfo()`, `readTimestampQueryResults()`, `destroyQueryPool()`, `queryPoolCount()`.
+- **`CommandBuffer`:** `resetQueryPool(pool, first_query, query_count)` dan `writeTimestamp(pool, query_index, stage)`.
+
+---
+
 ## 15. Referensi Terkait
 
 - [AGENTS.md](../../AGENTS.md) — Konvensi modul C++26, hybrid ownership, Zero Exceptions / Zero Virtualism

@@ -15,8 +15,9 @@ Dokumen ini adalah referensi API resmi untuk primary module **`aru.renderer`** (
 
 | Modul / Partisi | File Interface (`.cppm`) | File Implementasi (`.cpp`) | Namespace | Isi Utama |
 | :--- | :--- | :--- | :--- | :--- |
-| `aru.renderer` | [engine/modules/renderer/lib.cppm](../../engine/modules/renderer/lib.cppm) | — (*facade*) | — | Me-re-export `:graph.RenderGraph`, `:particles.ParticleSystem`, `:postfx.PostProcessor`, `:render2d.{Camera2D,Texture2D,SpriteBatch,SpriteAnim,Tilemap}`, `:render3d.{Camera3D,Mesh,Animation,Gltf,Renderer3D}` |
-| `aru.renderer:graph.RenderGraph` | [render_graph.cppm](../../engine/modules/renderer/graph/render_graph.cppm) | [render_graph.cpp](../../engine/sources/renderer/graph/render_graph.cpp) | `aru::renderer` | `RenderPassId`, `invalid_render_pass_id`, `RenderPassKind`, `renderPassKindName()`, `RenderPassDesc`, `RenderPassInfo`, `RenderGraph` |
+| `aru.renderer` | [engine/modules/renderer/lib.cppm](../../engine/modules/renderer/lib.cppm) | — (*facade*) | — | Me-re-export `:graph.{RenderGraph,FrameProfiler}`, `:particles.ParticleSystem`, `:postfx.PostProcessor`, `:render2d.{Camera2D,Texture2D,SpriteBatch,SpriteAnim,Tilemap}`, `:render3d.{Camera3D,Mesh,Animation,Gltf,Renderer3D}` |
+| `aru.renderer:graph.RenderGraph` | [render_graph.cppm](../../engine/modules/renderer/graph/render_graph.cppm) | [render_graph.cpp](../../engine/sources/renderer/graph/render_graph.cpp) | `aru::renderer` | `RenderPassId`, `invalid_render_pass_id`, `RenderPassKind`, `renderPassKindName()`, `RenderPassDesc`, `RenderPassInfo` (+ `cpu_time_ms`/`gpu_time_ms`), `RenderGraph` |
+| `aru.renderer:graph.FrameProfiler` | [frame_profiler.cppm](../../engine/modules/renderer/graph/frame_profiler.cppm) | [frame_profiler.cpp](../../engine/sources/renderer/graph/frame_profiler.cpp) | `aru::renderer` | `PassTimingResult`, `FrameProfileSnapshot`, `FrameProfilerDesc`, *single pinned class* `FrameProfiler`, `FrameProfilerHandle`, `createFrameProfiler()` |
 | `aru.renderer:particles.ParticleSystem` | [particle_system.cppm](../../engine/modules/renderer/particles/particle_system.cppm) | [particle_system.cpp](../../engine/sources/renderer/particles/particle_system.cpp) | `aru::renderer` | `ParticleShape`, `ParticleEmitterDesc`, `Particle`, `ParticleSystem` (*xorshift32*, *swap-and-pop*), *single pinned class* `ParticleRenderer`, `createParticleRenderer()` (`shaders/particle.slang`) |
 | `aru.renderer:postfx.PostProcessor` | [post_processor.cppm](../../engine/modules/renderer/postfx/post_processor.cppm) | [post_processor.cpp](../../engine/sources/renderer/postfx/post_processor.cpp) | `aru::renderer` | `PostFxSettings`, `PostProcessorDesc`, *single pinned class* `PostProcessor`, `PostProcessorHandle`, `createPostProcessor()` (`shaders/postfx.slang`) |
 | `aru.renderer:render2d.Camera2D` | [camera2d.cppm](../../engine/modules/renderer/render2d/camera2d.cppm) | — (*interface-only*) | `aru::render2d` | Value type trivially copyable `Camera2D` |
@@ -688,9 +689,18 @@ Sumber: [post_processor.cppm](../../engine/modules/renderer/postfx/post_processo
 
 ---
 
+## 2C. `aru.renderer:graph.FrameProfiler`
+
+Sumber: [frame_profiler.cppm](../../engine/modules/renderer/graph/frame_profiler.cppm) · Implementasi: [frame_profiler.cpp](../../engine/sources/renderer/graph/frame_profiler.cpp) · Namespace: `aru::renderer`
+
+- Mengukur waktu CPU (`std::chrono::steady_clock`) dan GPU (*Vulkan Timestamp Queries*) per render pass secara *multi-buffered* (`max_frames_in_flight`) tanpa memblokir GPU.
+- Menyediakan `beginFrame()`, `beginPass()`, `endPass()`, `endFrame()`, `resolveSlot()`, `syncToRenderGraph()`, dan `lastSnapshot()` (`total_cpu_ms`, `total_gpu_ms`, `smoothed_cpu_ms`, `smoothed_gpu_ms`, `gpu_timing_valid`, `passes`).
+
+---
+
 ## 10. Status Verifikasi
 
-Unit test [tests/renderer_tests.cpp](../../tests/renderer_tests.cpp) (`aru_renderer_tests`) memiliki **18 test**:
+Unit test [tests/renderer_tests.cpp](../../tests/renderer_tests.cpp) (`aru_renderer_tests`) memiliki **19 test**:
 
 1. `renderer.RenderGraph lifecycle and pass stats`
 2. `renderer.Camera2D ortho, screenToWorld, worldToScreen, pan, and zoomAt`
@@ -710,6 +720,7 @@ Unit test [tests/renderer_tests.cpp](../../tests/renderer_tests.cpp) (`aru_rende
 16. `renderer.Animation skeleton pose, LBS skinning, and skinned GLB round-trip`
 17. `renderer.Dynamic mesh upload and vertex update GPU draw`
 18. `renderer.PostProcessor HDR offscreen, Bloom, ACES, FXAA, and resize`
+19. `renderer.FrameProfiler CPU/GPU pass timings and RenderGraph sync`
 
 ---
 

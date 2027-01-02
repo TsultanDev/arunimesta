@@ -152,6 +152,14 @@ namespace aru::graphics::detail {
         PFN_vkCmdBindIndexBuffer              cmdBindIndexBuffer{};
         PFN_vkCmdDraw                         cmdDraw{};
         PFN_vkCmdDrawIndexed                  cmdDrawIndexed{};
+        PFN_vkCreatePipelineCache             createPipelineCache{};
+        PFN_vkDestroyPipelineCache            destroyPipelineCache{};
+        PFN_vkGetPipelineCacheData            getPipelineCacheData{};
+        PFN_vkCreateQueryPool                 createQueryPool{};
+        PFN_vkDestroyQueryPool                destroyQueryPool{};
+        PFN_vkGetQueryPoolResults             getQueryPoolResults{};
+        PFN_vkCmdResetQueryPool               cmdResetQueryPool{};
+        PFN_vkCmdWriteTimestamp2              cmdWriteTimestamp2{};
     };
 
     struct LoaderNativeState {
@@ -180,6 +188,9 @@ namespace aru::graphics::detail {
         VkDescriptorPool      bindlessPool{VK_NULL_HANDLE};
         VkDescriptorSet       bindlessSet{VK_NULL_HANDLE};
         bool                  bindlessUpdateAfterBind{false};
+        VkPipelineCache       pipelineCache{VK_NULL_HANDLE};
+        float                 timestampPeriodNs{0.0f};
+        bool                  timestampSupported{false};
         DeviceDispatch        dispatch{};
     };
 

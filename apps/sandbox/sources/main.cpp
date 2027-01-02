@@ -7,6 +7,7 @@
 #include <cstring>
 #include <expected>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <span>
 #include <string>
@@ -341,6 +342,7 @@ namespace {
         aru::renderer::PostProcessorHandle   post_processor_owner{};
         aru::graphics::Format                postfx_output_format{aru::graphics::Format::Unknown};
         std::vector<uint32_t>                postfx_spirv{};
+        aru::renderer::FrameProfilerHandle   frame_profiler_owner{};
         bool                                 use_hdr_postfx{false};
     };
 
@@ -611,6 +613,17 @@ namespace {
         if (!ensureSceneRendererFormat(device, colorFormat, resources)) {
             return false;
         }
+        if (enable_hdr_postfx && !resources.frame_profiler_owner) {
+            auto prof_res = aru::renderer::createFrameProfiler(device, aru::renderer::FrameProfilerDesc{
+                .max_frames_in_flight = max_frames_in_flight,
+                .max_passes_per_frame = 16u
+            });
+            if (!prof_res.has_value()) {
+                aru::base::logError("Sandbox", "Failed to create FrameProfiler: {}", prof_res.error().format());
+                return false;
+            }
+            resources.frame_profiler_owner = std::move(prof_res.value());
+        }
 
         const auto uploadOne = [&](const aru::render3d::MeshData& data, aru::render3d::GpuMesh& outMesh, std::string_view label) -> bool {
             auto result = aru::render3d::uploadMesh(device, data);
@@ -653,6 +666,10 @@ namespace {
             resources.particle_renderer_owner.reset();
         }
         resources.particle_color_format = aru::graphics::Format::Unknown;
+        if (resources.frame_profiler_owner) {
+            resources.frame_profiler_owner->destroy(device);
+            resources.frame_profiler_owner.reset();
+        }
         if (resources.post_processor_owner) {
             resources.post_processor_owner->destroy(device);
             resources.post_processor_owner.reset();
@@ -1239,6 +1256,14 @@ namespace {
             return FrameOutcome::Failed;
         }
 
+        auto* profiler = resources.frame_profiler_owner.get();
+        if (profiler != nullptr) {
+            if (const auto pf_res = profiler->beginFrame(device, cmd, slot); !pf_res.has_value()) {
+                base::logError("Sandbox", "Runtime FrameProfiler::beginFrame failed: {}", pf_res.error().format());
+                return FrameOutcome::Failed;
+            }
+        }
+
         if (const auto barrierResult = cmd.transitionSwapchainImage(swapchain, acquired.image_index, gfx::ImageLayout::Undefined, gfx::ImageLayout::ColorAttachment); !barrierResult.has_value()) {
             base::logError("Sandbox", "Runtime color transition Undefined -> ColorAttachment failed: {}", barrierResult.error().format());
             return FrameOutcome::Failed;
@@ -1324,10 +1349,16 @@ namespace {
                 return FrameOutcome::Failed;
             }
             if (renderer3d.isShadowMapSupported()) {
+                const auto p_shadow = (profiler != nullptr)
+                                          ? profiler->beginPass(cmd, slot, "ShadowMap", aru::renderer::RenderPassKind::Scene3D)
+                                          : 0u;
                 const auto shadow_res = renderer3d.flushShadowMap(device, cmd, slot);
                 if (!shadow_res.has_value()) {
                     base::logError("Sandbox", "Runtime Renderer3D::flushShadowMap failed: {}", shadow_res.error().format());
                     return FrameOutcome::Failed;
+                }
+                if (profiler != nullptr) {
+                    profiler->endPass(cmd, slot, p_shadow, shadow_res.value());
                 }
                 if (out_shadow_draws != nullptr) {
                     *out_shadow_draws = shadow_res.value();
@@ -1349,6 +1380,9 @@ namespace {
                 .store_op    = gfx::StoreOp::DontCare,
                 .clear_value = gfx::ClearDepthStencil{.depth = 1.0f, .stencil = 0u}
             };
+            const auto p_scene3d = (profiler != nullptr)
+                                       ? profiler->beginPass(cmd, slot, "Scene3D", aru::renderer::RenderPassKind::Scene3D)
+                                       : 0u;
             const auto use_postfx = resources.use_hdr_postfx && static_cast<bool>(resources.post_processor_owner);
             if (use_postfx) {
                 if (const auto renderResult = resources.post_processor_owner->beginHdrScenePass(cmd, resources.depth_image, color_attachment, depth_attachment); !renderResult.has_value()) {
@@ -1378,12 +1412,21 @@ namespace {
             }
 
             cmd.endRendering();
+            if (profiler != nullptr) {
+                profiler->endPass(cmd, slot, p_scene3d, renderer3d.lastMeshDrawCalls());
+            }
             if (use_postfx) {
+                const auto p_postfx = (profiler != nullptr)
+                                          ? profiler->beginPass(cmd, slot, "PostFX", aru::renderer::RenderPassKind::PostProcess)
+                                          : 0u;
                 const auto active_settings = (postfx_settings != nullptr) ? *postfx_settings : aru::renderer::PostFxSettings{};
                 const auto pf_res = resources.post_processor_owner->executeToSwapchain(cmd, swapchain, acquired.image_index, active_settings);
                 if (!pf_res.has_value()) {
                     base::logError("Sandbox", "Runtime PostProcessor::executeToSwapchain failed: {}", pf_res.error().format());
                     return FrameOutcome::Failed;
+                }
+                if (profiler != nullptr) {
+                    profiler->endPass(cmd, slot, p_postfx, *pf_res);
                 }
                 if (out_postfx_draws != nullptr) {
                     *out_postfx_draws = *pf_res;
@@ -1400,6 +1443,9 @@ namespace {
                 }
             }
 
+            const auto p_hud2d = (profiler != nullptr)
+                                     ? profiler->beginPass(cmd, slot, "Hud2D", aru::renderer::RenderPassKind::Scene2D)
+                                     : 0u;
             const auto color_attachment = gfx::ColorAttachmentDesc{
                 .load_op     = color_cleared ? gfx::LoadOp::Load : gfx::LoadOp::Clear,
                 .store_op    = gfx::StoreOp::Store,
@@ -1446,13 +1492,17 @@ namespace {
             sprite_batch.end();
             out_sprites_rendered = sprite_batch.spriteCount();
 
-            if (const auto flush_res = sprite_batch.flush(device, cmd, slot, extent); !flush_res.has_value()) {
+            const auto flush_res = sprite_batch.flush(device, cmd, slot, extent);
+            if (!flush_res.has_value()) {
                 base::logError("Sandbox", "Runtime SpriteBatch::flush failed: {}", flush_res.error().format());
                 cmd.endRendering();
                 return FrameOutcome::Failed;
             }
 
             cmd.endRendering();
+            if (profiler != nullptr) {
+                profiler->endPass(cmd, slot, p_hud2d, flush_res.value());
+            }
             color_cleared = true;
         }
 
@@ -1472,6 +1522,10 @@ namespace {
         if (const auto barrierResult = cmd.transitionSwapchainImage(swapchain, acquired.image_index, gfx::ImageLayout::ColorAttachment, gfx::ImageLayout::PresentSrc); !barrierResult.has_value()) {
             base::logError("Sandbox", "Runtime color transition ColorAttachment -> PresentSrc failed: {}", barrierResult.error().format());
             return FrameOutcome::Failed;
+        }
+
+        if (profiler != nullptr) {
+            profiler->endFrame(slot);
         }
 
         if (const auto endResult = cmd.end(); !endResult.has_value()) {
@@ -2266,6 +2320,7 @@ namespace {
         aru::math::Vec3                         orbit_base_target{0.0f, 0.4f, 0.0f};
         bool                                    camera_follow_enabled{true};
         double                                  sim_elapsed{0.0};
+        double                                  last_title_elapsed{-1.0};
         uint32_t                                score{0u};
         uint32_t                                hazard_hits{0u};
         uint32_t                                raycast_hits{0u};
@@ -2346,11 +2401,18 @@ namespace {
         }
         const auto muted  = state.audio_engine && state.audio_engine->isMuted();
         const auto bgm_st = !state.bgm_loaded ? "None" : (state.bgm_paused ? "Paused" : "Playing");
-        auto title = std::string{"Arunimesta Phase 10C Arena | Score: "} + std::to_string(state.score) +
+        auto perf_str = std::string{};
+        if (state.resources != nullptr && state.resources->frame_profiler_owner) {
+            const auto& snap = state.resources->frame_profiler_owner->lastSnapshot();
+            perf_str = std::format(" | CPU:{:.2f}ms GPU:{:.2f}ms", snap.smoothed_cpu_ms, snap.smoothed_gpu_ms);
+        }
+        auto title = std::string{"Arunimesta Phase 11A Arena | Score: "} + std::to_string(state.score) +
+                     perf_str +
                      " | [V]Cam:" + (state.camera_follow_enabled ? "Follow" : "Orbit") +
                      " | [O]PostFX:" + (state.postfx_settings.enabled ? "On" : "Off") +
                      " [K]Bloom:" + (state.postfx_settings.bloom_enabled ? "On" : "Off") +
                      " [F]FXAA:" + (state.postfx_settings.fxaa_enabled ? "On" : "Off") +
+                     " [F3]Prof" +
                      " | BGM:" + bgm_st +
                      " | [M]Mute:" + (muted ? "On" : "Off") +
                      " [N]BGM [P]Prefab:" + std::to_string(state.prefabs_spawned) +
@@ -3070,6 +3132,17 @@ namespace {
             state->postfx_settings.fxaa_enabled = !state->postfx_settings.fxaa_enabled;
             updateArenaWindowTitle(*state);
         }
+        if (input.isKeyPressed(aru::windowing::KeyCode::F3) && state->resources != nullptr && state->resources->frame_profiler_owner) {
+            const auto& snap = state->resources->frame_profiler_owner->lastSnapshot();
+            aru::base::logInfo("Profiler", "Frame total CPU={:.3f}ms GPU={:.3f}ms (gpuValid={})", snap.total_cpu_ms, snap.total_gpu_ms, snap.gpu_timing_valid);
+            for (const auto& p : snap.passes) {
+                aru::base::logInfo("Profiler", "  Pass '{}': CPU={:.3f}ms GPU={:.3f}ms draws={}", p.name, p.cpu_time_ms, p.gpu_time_ms, p.draw_calls);
+            }
+        }
+        if (state->sim_elapsed - state->last_title_elapsed >= 0.25) {
+            state->last_title_elapsed = state->sim_elapsed;
+            updateArenaWindowTitle(*state);
+        }
         if (input.isKeyPressed(aru::windowing::KeyCode::G)) {
             toggleArenaStressColliders(*state);
         }
@@ -3497,6 +3570,13 @@ namespace {
                 return 1;
             }
 
+            const auto cache_path = (std::filesystem::temp_directory_path() / "arunimesta_pipeline_cache.bin").string();
+            if (!smoke_mode) {
+                if (const auto c_res = device.loadPipelineCacheFile(cache_path); !c_res.has_value()) {
+                    base::logWarn("Sandbox", "Failed to load pipeline cache '{}': {}", cache_path, c_res.error().format());
+                }
+            }
+
             auto resources = SceneRuntimeResources{};
             if (!initSceneRuntimeResources(device, swapchain.format(), swapchain.extent(), resources, true)) {
                 destroySceneRuntimeResources(device, resources);
@@ -3861,6 +3941,32 @@ namespace {
                 base::logError("Sandbox", "Arena waitIdle failed: {}", wait_res.error().format());
                 exit_code = 1;
             }
+            if (!smoke_mode) {
+                if (const auto s_res = device.savePipelineCacheFile(cache_path); !s_res.has_value()) {
+                    base::logWarn("Sandbox", "Failed to save pipeline cache '{}': {}", cache_path, s_res.error().format());
+                }
+            }
+            auto smoke_cache_ok    = false;
+            auto smoke_profiler_ok = false;
+            auto smoke_gpu_ms      = 0.0;
+            if (smoke_mode) {
+                if (device.hasPipelineCache()) {
+                    if (auto bytes = device.savePipelineCacheData(); bytes.has_value() && !bytes->empty()) {
+                        smoke_cache_ok = device.loadPipelineCacheData(*bytes).has_value();
+                    }
+                }
+                if (resources.frame_profiler_owner) {
+                    const auto prev_slot = (frame_state.slot + max_frames_in_flight - 1u) % max_frames_in_flight;
+                    const auto res_ok    = resources.frame_profiler_owner->resolveSlot(device, prev_slot, true);
+                    const auto& snap     = resources.frame_profiler_owner->lastSnapshot();
+                    smoke_gpu_ms         = snap.total_gpu_ms;
+                    smoke_profiler_ok    = res_ok.has_value() &&
+                                           (snap.passes.size() == 4u) &&
+                                           std::isfinite(snap.total_cpu_ms) && snap.total_cpu_ms >= 0.0 &&
+                                           std::isfinite(snap.total_gpu_ms) && snap.total_gpu_ms >= 0.0 &&
+                                           (snap.gpu_timing_valid == device.isTimestampQuerySupported());
+                }
+            }
             const auto shadow_supported = resources.renderer3d_owner && resources.renderer3d_owner->isShadowMapSupported();
             const auto gltf_prim_count  = materials.artifact_gltf.primitives.size();
             destroyArenaMaterials(device, materials);
@@ -3919,18 +4025,23 @@ namespace {
                 }
                 if (device.imageCount() != 0u || device.samplerCount() != 0u || device.bindlessTextureCount() != 0u ||
                     device.pipelineCount() != 0u || device.shaderCount() != 0u || device.bufferCount() != 0u ||
-                    stats.allocation_count != 0u) {
+                    device.queryPoolCount() != 0u || stats.allocation_count != 0u) {
                     base::logError(
                         "Sandbox",
-                        "Arena smoke leak detected (images={}, samplers={}, bindless={}, pipelines={}, shaders={}, buffers={}, allocations={})",
+                        "Arena smoke leak detected (images={}, samplers={}, bindless={}, pipelines={}, shaders={}, buffers={}, queryPools={}, allocations={})",
                         device.imageCount(),
                         device.samplerCount(),
                         device.bindlessTextureCount(),
                         device.pipelineCount(),
                         device.shaderCount(),
                         device.bufferCount(),
+                        device.queryPoolCount(),
                         stats.allocation_count
                     );
+                    exit_code = 1;
+                }
+                if (!smoke_cache_ok || !smoke_profiler_ok) {
+                    base::logError("Sandbox", "Arena smoke cache/profiler check failed (cacheOk={}, profilerOk={})", smoke_cache_ok, smoke_profiler_ok);
                     exit_code = 1;
                 }
                 if (val_errors > 0u || val_warnings > 0u) {
@@ -3940,7 +4051,7 @@ namespace {
                 if (exit_code == 0) {
                     base::logInfo(
                         "Sandbox",
-                        "ECS 2.0 + Collision Arena smoke passed (mode={}, entities={}, customPools={}, raycastOk={}, hud2dOk={}, solidOk={}, slideOk={}, broadphaseOk={}, contactOk={}, eventBusOk={}, prefabOk={}, audioOk={}, animOk={}, camRigOk={}, postFxOk={}, postFxDraws={}, meshesRendered={}, shadowDraws={}, particlesRendered={}, pointLights={}, gltfPrimitives={}, texturedMaterials=true, spritesRendered={}, frames={}, recreates={}, images={}, samplers={}, bindless={}, pipelines={}, shaders={}, buffers={}, allocations={}, validationErrors={}, validationWarnings={})",
+                        "ECS 2.0 + Collision Arena smoke passed (mode={}, entities={}, customPools={}, raycastOk={}, hud2dOk={}, solidOk={}, slideOk={}, broadphaseOk={}, contactOk={}, eventBusOk={}, prefabOk={}, audioOk={}, animOk={}, camRigOk={}, postFxOk={}, postFxDraws={}, cacheOk={}, profilerOk={}, gpuMs={:.3f}, meshesRendered={}, shadowDraws={}, particlesRendered={}, pointLights={}, gltfPrimitives={}, texturedMaterials=true, spritesRendered={}, frames={}, recreates={}, images={}, samplers={}, bindless={}, pipelines={}, shaders={}, buffers={}, queryPools={}, allocations={}, validationErrors={}, validationWarnings={})",
                         sceneRenderModeName(render_mode),
                         scene.entityCount(),
                         scene.customPoolCount(),
@@ -3957,6 +4068,9 @@ namespace {
                         smoke_camrig_ok,
                         smoke_postfx_ok,
                         app_state.last_postfx_draws,
+                        smoke_cache_ok,
+                        smoke_profiler_ok,
+                        smoke_gpu_ms,
                         app_state.last_meshes_rendered,
                         app_state.last_shadow_draws,
                         app_state.last_particles_rendered,
@@ -3971,6 +4085,7 @@ namespace {
                         device.pipelineCount(),
                         device.shaderCount(),
                         device.bufferCount(),
+                        device.queryPoolCount(),
                         stats.allocation_count,
                         val_errors,
                         val_warnings

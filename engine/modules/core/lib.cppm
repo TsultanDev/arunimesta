@@ -26,6 +26,7 @@ export import :graphics.Buffer;
 export import :graphics.Image;
 export import :graphics.Shader;
 export import :graphics.Pipeline;
+export import :graphics.Query;
 export import :graphics.Command;
 export import :graphics.Queue;
 export import :graphics.Device;

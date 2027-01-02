@@ -68,6 +68,7 @@ target_sources(aru_core
             "modules/core/graphics/image.cppm"
             "modules/core/graphics/shader.cppm"
             "modules/core/graphics/pipeline.cppm"
+            "modules/core/graphics/query.cppm"
             "modules/core/graphics/command.cppm"
             "modules/core/graphics/queue.cppm"
             "modules/core/graphics/device.cppm"
@@ -90,6 +91,7 @@ target_sources(aru_core
         "sources/core/graphics/vulkan/image_vulkan.cpp"
         "sources/core/graphics/vulkan/shader_vulkan.cpp"
         "sources/core/graphics/vulkan/pipeline_vulkan.cpp"
+        "sources/core/graphics/vulkan/query_vulkan.cpp"
         "sources/core/graphics/vulkan/command_vulkan.cpp"
         "sources/core/graphics/vulkan/queue_vulkan.cpp"
         "sources/core/graphics/vulkan/device_vulkan.cpp"
@@ -126,6 +128,7 @@ target_sources(aru_renderer
         FILES
             "modules/renderer/lib.cppm"
             "modules/renderer/graph/render_graph.cppm"
+            "modules/renderer/graph/frame_profiler.cppm"
             "modules/renderer/particles/particle_system.cppm"
             "modules/renderer/postfx/post_processor.cppm"
             "modules/renderer/render2d/camera2d.cppm"
@@ -140,6 +143,7 @@ target_sources(aru_renderer
             "modules/renderer/render3d/renderer3d.cppm"
     PRIVATE
         "sources/renderer/graph/render_graph.cpp"
+        "sources/renderer/graph/frame_profiler.cpp"
         "sources/renderer/particles/particle_system.cpp"
         "sources/renderer/postfx/post_processor.cpp"
         "sources/renderer/stb_image_impl.cpp"

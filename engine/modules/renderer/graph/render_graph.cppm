@@ -56,6 +56,8 @@ export namespace aru::renderer {
         aru::graphics::ClearColor clear_color{0.08f, 0.10f, 0.14f, 1.0f};
         uint32_t                  draw_calls{0u};
         uint32_t                  primitives{0u};
+        double                    cpu_time_ms{0.0};
+        double                    gpu_time_ms{0.0};
     };
 
     class RenderGraph {
@@ -73,8 +75,11 @@ export namespace aru::renderer {
         bool                                          setPassClearColor(RenderPassId id, const aru::graphics::ClearColor& clear_color) noexcept;
         void                                          beginFrameStats() noexcept;
         bool                                          recordPassStats(RenderPassId id, uint32_t draw_calls, uint32_t primitives) noexcept;
+        bool                                          recordPassTimings(RenderPassId id, double cpu_time_ms, double gpu_time_ms) noexcept;
         [[nodiscard]] uint32_t                        totalDrawCalls() const noexcept;
         [[nodiscard]] uint32_t                        totalPrimitives() const noexcept;
+        [[nodiscard]] double                          totalCpuTimeMs() const noexcept;
+        [[nodiscard]] double                          totalGpuTimeMs() const noexcept;
         [[nodiscard]] size_t                          enabledPassCount() const noexcept;
     };
 }
