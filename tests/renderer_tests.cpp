@@ -2254,6 +2254,195 @@ ARU_TEST("renderer.SpriteAtlasGrid and SpriteAnimator") {
         ARU_EXPECT_EQ(inst.validationWarningCount(), uint64_t{0u});
     }
 
+ARU_TEST("renderer.ParticleSystem simulation, PRNG determinism, and swap-and-pop") {
+    auto sys_a = renderer::ParticleSystem{10u, 12345u};
+    auto sys_b = renderer::ParticleSystem{10u, 12345u};
+
+    const auto desc = renderer::ParticleEmitterDesc{
+        .position     = {0.0f, 1.0f, 0.0f},
+        .velocity_min = {1.0f, 2.0f, -1.0f},
+        .velocity_max = {1.0f, 2.0f, -1.0f},
+        .gravity      = {0.0f, -4.0f, 0.0f},
+        .drag         = 0.5f,
+        .lifetime_min = 0.5f,
+        .lifetime_max = 0.5f,
+        .emit_rate    = 20.0f,
+        .shape        = renderer::ParticleShape::Spark,
+        .additive     = true
+    };
+
+    // Capacity cap + PRNG determinism.
+    ARU_EXPECT_EQ(sys_a.emitBurst(desc, 15u), uint32_t{10u});
+    ARU_EXPECT_EQ(sys_a.activeCount(), size_t{10u});
+    ARU_EXPECT_EQ(sys_b.emitBurst(desc, 15u), uint32_t{10u});
+    ARU_EXPECT(approxEq(sys_a.activeParticles()[0].position.x, sys_b.activeParticles()[0].position.x));
+
+    // Guard non-positive / NaN dt.
+    sys_a.update(0.0f);
+    sys_a.update(-1.0f);
+    sys_a.update(std::numeric_limits<float>::quiet_NaN());
+    ARU_EXPECT_EQ(sys_a.activeCount(), size_t{10u});
+
+    // Gravity/drag integration + expiration via swap-and-pop.
+    const auto y0 = sys_a.activeParticles()[0].position.y;
+    sys_a.update(0.25f);
+    ARU_EXPECT_EQ(sys_a.activeCount(), size_t{10u});
+    ARU_EXPECT(sys_a.activeParticles()[0].position.y > y0);
+    sys_a.update(0.30f);
+    ARU_EXPECT_EQ(sys_a.activeCount(), size_t{0u});
+
+    // emitStream rate accumulation.
+    sys_a.clear();
+    ARU_EXPECT_EQ(sys_a.emitStream(desc, 0.12f), uint32_t{2u});
+    ARU_EXPECT_EQ(sys_a.emitStream(desc, 0.04f), uint32_t{1u});
+    ARU_EXPECT_EQ(sys_a.activeCount(), size_t{3u});
+}
+
+ARU_TEST("renderer.ParticleRenderer 3D and 2D instanced billboard draw calls") {
+    const auto particle_spirv = loadShaderSpirv("particle.spv");
+    ARU_EXPECT(!particle_spirv.empty());
+    if (particle_spirv.empty()) {
+        return;
+    }
+
+    auto ctx_res = win::createContext();
+    ARU_EXPECT(ctx_res.has_value());
+    if (!ctx_res.has_value()) {
+        return;
+    }
+    auto ctx_owner = std::move(*ctx_res);
+    auto inst_res  = gfx::createInstance(gfx::InstanceDesc{
+        .application_name          = "Arunimesta Particle Test",
+        .validation                = gfx::ValidationMode::Enabled,
+        .require_validation        = false,
+        .enable_surface_extensions = true
+    });
+    ARU_EXPECT(inst_res.has_value());
+    if (!inst_res.has_value()) {
+        return;
+    }
+    auto  inst_owner = std::move(*inst_res);
+    auto& inst       = *inst_owner;
+    auto  adp_res    = inst.selectBestAdapter(gfx::AdapterPreference::HighPerformance, nullptr);
+    ARU_EXPECT(adp_res.has_value());
+    if (!adp_res.has_value()) {
+        return;
+    }
+    auto dev_res = inst.createDevice(gfx::DeviceDesc{.adapter_index = adp_res.value().get().info().adapter_index}, nullptr);
+    ARU_EXPECT(dev_res.has_value());
+    if (!dev_res.has_value()) {
+        return;
+    }
+    auto  dev_owner = std::move(*dev_res);
+    auto& device    = *dev_owner;
+    auto  gfx_q_res = device.graphicsQueue();
+    ARU_EXPECT(gfx_q_res.has_value());
+    if (!gfx_q_res.has_value()) {
+        return;
+    }
+    const auto& gfx_q = gfx_q_res.value().get();
+
+    auto color_res = device.createImage(gfx::ImageDesc{
+        .extent = {256u, 256u},
+        .format = gfx::Format::R8G8B8A8Unorm,
+        .usage  = base::Flags<gfx::ImageUsageFlag>{gfx::ImageUsageFlag::ColorAttachment}
+    });
+    auto depth_res = device.createImage(gfx::ImageDesc{
+        .extent = {256u, 256u},
+        .format = gfx::Format::D32Sfloat,
+        .usage  = base::Flags<gfx::ImageUsageFlag>{gfx::ImageUsageFlag::DepthStencilAttachment}
+    });
+    auto pool_res = device.createCommandPool();
+    auto sem_res  = device.createTimelineSemaphore(0u);
+    auto r3d_res  = renderer::createParticleRenderer(device, renderer::ParticleRendererDesc{
+        .color_format              = gfx::Format::R8G8B8A8Unorm,
+        .depth_format              = gfx::Format::D32Sfloat,
+        .shader_spirv_words        = std::span{particle_spirv},
+        .max_frames_in_flight      = 1u,
+        .initial_particle_capacity = 64u
+    });
+    auto r2d_res = renderer::createParticleRenderer(device, renderer::ParticleRendererDesc{
+        .color_format              = gfx::Format::R8G8B8A8Unorm,
+        .depth_format              = gfx::Format::Unknown,
+        .shader_spirv_words        = std::span{particle_spirv},
+        .max_frames_in_flight      = 1u,
+        .initial_particle_capacity = 64u
+    });
+    ARU_EXPECT(color_res.has_value() && depth_res.has_value() && pool_res.has_value() && sem_res.has_value() && r3d_res.has_value() && r2d_res.has_value());
+    if (!color_res.has_value() || !depth_res.has_value() || !pool_res.has_value() || !sem_res.has_value() || !r3d_res.has_value() || !r2d_res.has_value()) {
+        return;
+    }
+
+    auto  pool_owner = std::move(*pool_res);
+    auto  sem_owner  = std::move(*sem_res);
+    auto  r3d_owner  = std::move(*r3d_res);
+    auto  r2d_owner  = std::move(*r2d_res);
+    auto& r3d        = *r3d_owner;
+    auto& r2d        = *r2d_owner;
+
+    auto mixed_sys = renderer::ParticleSystem{128u};
+    static_cast<void>(mixed_sys.emitBurst(renderer::ParticleEmitterDesc{.shape = renderer::ParticleShape::SoftCircle, .additive = false}, 12u));
+    static_cast<void>(mixed_sys.emitBurst(renderer::ParticleEmitterDesc{.shape = renderer::ParticleShape::Spark, .additive = true}, 16u));
+
+    auto alpha_sys = renderer::ParticleSystem{64u};
+    static_cast<void>(alpha_sys.emitBurst(renderer::ParticleEmitterDesc{.shape = renderer::ParticleShape::Quad, .additive = false}, 10u));
+
+    auto cmd_res = pool_owner->allocateCommandBuffer();
+    ARU_EXPECT(cmd_res.has_value());
+    if (cmd_res.has_value()) {
+        auto  cmd_owner = std::move(*cmd_res);
+        auto& cmd       = *cmd_owner;
+        ARU_EXPECT(cmd.begin(gfx::CommandBufferUsageFlag::OneTimeSubmit).has_value());
+        ARU_EXPECT(cmd.transitionImage(*color_res, gfx::ImageLayout::Undefined, gfx::ImageLayout::ColorAttachment).has_value());
+        ARU_EXPECT(cmd.transitionImage(*depth_res, gfx::ImageLayout::Undefined, gfx::ImageLayout::DepthStencilAttachment).has_value());
+
+        // 3D mixed alpha + additive -> 2 draw calls.
+        auto cam3d = render3d::Camera3D{};
+        ARU_EXPECT(cmd.beginRendering(
+            *color_res,
+            gfx::ColorAttachmentDesc{.load_op = gfx::LoadOp::Clear, .store_op = gfx::StoreOp::Store, .clear_color = {0.0f, 0.0f, 0.0f, 1.0f}},
+            *depth_res,
+            gfx::DepthAttachmentDesc{.load_op = gfx::LoadOp::Clear, .store_op = gfx::StoreOp::DontCare, .clear_value = {.depth = 1.0f, .stencil = 0u}}
+        ).has_value());
+        const auto d_mixed = r3d.flush3D(device, cmd, 0u, {256u, 256u}, cam3d, mixed_sys);
+        ARU_EXPECT(d_mixed.has_value() && d_mixed.value() == 2u);
+        ARU_EXPECT_EQ(r3d.lastRenderedParticleCount(), uint32_t{28u});
+        cmd.endRendering();
+
+        // 2D alpha-only -> 1 draw call.
+        auto cam2d = render2d::Camera2D{};
+        ARU_EXPECT(cmd.beginRendering(*color_res, gfx::ColorAttachmentDesc{.load_op = gfx::LoadOp::Load, .store_op = gfx::StoreOp::Store}).has_value());
+        const auto d_alpha = r2d.flush2D(device, cmd, 0u, {256u, 256u}, cam2d, alpha_sys);
+        ARU_EXPECT(d_alpha.has_value() && d_alpha.value() == 1u);
+        ARU_EXPECT_EQ(r2d.lastRenderedParticleCount(), uint32_t{10u});
+        cmd.endRendering();
+
+        ARU_EXPECT(cmd.end().has_value());
+        const auto cmds = std::array<const gfx::CommandBuffer*, 1>{&cmd};
+        const auto sig  = std::array<gfx::TimelineSemaphoreOp, 1>{
+            gfx::TimelineSemaphoreOp{.semaphore = sem_owner.get(), .value = 1u, .stage = gfx::PipelineStageFlag::AllCommands}
+        };
+        ARU_EXPECT(gfx_q.submit(gfx::QueueSubmitDesc{.command_buffers = cmds, .signal_timeline_semaphores = sig}).has_value());
+        ARU_EXPECT(sem_owner->wait(1u).has_value());
+        cmd_owner.reset();
+    }
+
+    ARU_EXPECT(device.waitIdle().has_value());
+    r2d.destroy(device);
+    r3d.destroy(device);
+    sem_owner.reset();
+    pool_owner.reset();
+    static_cast<void>(device.destroyImage(*depth_res));
+    static_cast<void>(device.destroyImage(*color_res));
+
+    ARU_EXPECT_EQ(device.imageCount(), static_cast<size_t>(0u));
+    ARU_EXPECT_EQ(device.pipelineCount(), static_cast<size_t>(0u));
+    ARU_EXPECT_EQ(device.shaderCount(), static_cast<size_t>(0u));
+    ARU_EXPECT_EQ(device.bufferCount(), static_cast<size_t>(0u));
+    ARU_EXPECT_EQ(inst.validationErrorCount(), uint64_t{0u});
+    ARU_EXPECT_EQ(inst.validationWarningCount(), uint64_t{0u});
+}
+
 int main() {
     return aru::test::runAllTests();
 }

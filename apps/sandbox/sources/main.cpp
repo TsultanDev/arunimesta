@@ -333,8 +333,11 @@ namespace {
         aru::render2d::SpriteBatchHandle sprite_batch_owner{};
         aru::graphics::Format            sprite_color_format{aru::graphics::Format::Unknown};
         aru::graphics::SamplerHandle     sprite_sampler{};
-        aru::render2d::Texture2D         icon_texture{};
-        std::vector<uint32_t>            sprite_spirv{};
+        aru::render2d::Texture2D             icon_texture{};
+        std::vector<uint32_t>                sprite_spirv{};
+        aru::renderer::ParticleRendererHandle particle_renderer_owner{};
+        aru::graphics::Format                particle_color_format{aru::graphics::Format::Unknown};
+        std::vector<uint32_t>                particle_spirv{};
     };
 
     enum class SceneRenderMode : uint32_t {
@@ -433,13 +436,14 @@ namespace {
         namespace base = aru::base;
         namespace gfx  = aru::graphics;
 
-        const auto need_3d = !resources.renderer3d_owner || resources.renderer_color_format != colorFormat;
-        const auto need_2d = !resources.sprite_batch_owner || resources.sprite_color_format != colorFormat;
-        if (!need_3d && !need_2d) {
+        const auto need_3d   = !resources.renderer3d_owner || resources.renderer_color_format != colorFormat;
+        const auto need_2d   = !resources.sprite_batch_owner || resources.sprite_color_format != colorFormat;
+        const auto need_part = !resources.particle_renderer_owner || resources.particle_color_format != colorFormat;
+        if (!need_3d && !need_2d && !need_part) {
             return true;
         }
 
-        if (resources.renderer3d_owner || resources.sprite_batch_owner) {
+        if (resources.renderer3d_owner || resources.sprite_batch_owner || resources.particle_renderer_owner) {
             if (const auto waitResult = device.waitIdle(); !waitResult.has_value()) {
                 base::logError("Sandbox", "device.waitIdle failed before runtime renderer recreate: {}", waitResult.error().format());
                 return false;
@@ -495,6 +499,29 @@ namespace {
             resources.sprite_color_format = colorFormat;
         }
 
+        if (need_part && !resources.particle_spirv.empty()) {
+            if (resources.particle_renderer_owner) {
+                resources.particle_renderer_owner->destroy(device);
+                resources.particle_renderer_owner.reset();
+                resources.particle_color_format = gfx::Format::Unknown;
+            }
+
+            auto part_res = aru::renderer::createParticleRenderer(device, aru::renderer::ParticleRendererDesc{
+                .color_format              = colorFormat,
+                .depth_format              = gfx::Format::D32Sfloat,
+                .shader_spirv_words        = std::span{resources.particle_spirv},
+                .max_frames_in_flight      = max_frames_in_flight,
+                .initial_particle_capacity = 2048u
+            });
+            if (!part_res.has_value()) {
+                base::logError("Sandbox", "Failed to create runtime ParticleRenderer: {}", part_res.error().format());
+                return false;
+            }
+
+            resources.particle_renderer_owner = std::move(part_res.value());
+            resources.particle_color_format   = colorFormat;
+        }
+
         return true;
     }
 
@@ -510,9 +537,10 @@ namespace {
         resources.shadow_spirv = loadShaderSpirv("shadow3d.spv");
         resources.grid_spirv   = loadShaderSpirv("grid3d.spv");
         resources.gizmo_spirv  = loadShaderSpirv("gizmo3d.spv");
-        resources.sprite_spirv = loadShaderSpirv("sprite2d.spv");
-        if (resources.mesh_spirv.empty() || resources.shadow_spirv.empty() || resources.grid_spirv.empty() || resources.gizmo_spirv.empty() || resources.sprite_spirv.empty()) {
-            aru::base::logError("Sandbox", "Failed to load mesh3d/shadow3d/grid3d/gizmo3d/sprite2d SPIR-V shaders for runtime mode");
+        resources.sprite_spirv   = loadShaderSpirv("sprite2d.spv");
+        resources.particle_spirv = loadShaderSpirv("particle.spv");
+        if (resources.mesh_spirv.empty() || resources.shadow_spirv.empty() || resources.grid_spirv.empty() || resources.gizmo_spirv.empty() || resources.sprite_spirv.empty() || resources.particle_spirv.empty()) {
+            aru::base::logError("Sandbox", "Failed to load mesh3d/shadow3d/grid3d/gizmo3d/sprite2d/particle SPIR-V shaders for runtime mode");
             return false;
         }
 
@@ -578,6 +606,11 @@ namespace {
             resources.renderer3d_owner.reset();
         }
         resources.renderer_color_format = aru::graphics::Format::Unknown;
+        if (resources.particle_renderer_owner) {
+            resources.particle_renderer_owner->destroy(device);
+            resources.particle_renderer_owner.reset();
+        }
+        resources.particle_color_format = aru::graphics::Format::Unknown;
         destroySceneDepthImage(device, resources);
     }
 
@@ -978,8 +1011,10 @@ namespace {
         bool                                    shadows_enabled   = true,
         uint32_t*                               out_shadow_draws  = nullptr,
         bool                                        textures_enabled  = true,
-        std::span<const ArenaExtraDraw>             extra_draws       = {},
-        std::span<const aru::render2d::SpriteDesc>  extra_sprites     = {}
+        std::span<const ArenaExtraDraw>             extra_draws            = {},
+        std::span<const aru::render2d::SpriteDesc>  extra_sprites          = {},
+        const aru::renderer::ParticleSystem*        particles_3d           = nullptr,
+        uint32_t*                                   out_particles_rendered = nullptr
     ) {
         namespace base = aru::base;
         namespace gfx  = aru::graphics;
@@ -988,6 +1023,9 @@ namespace {
         out_sprites_rendered = 0u;
         if (out_shadow_draws != nullptr) {
             *out_shadow_draws = 0u;
+        }
+        if (out_particles_rendered != nullptr) {
+            *out_particles_rendered = 0u;
         }
 
         const auto slot = frameState.slot;
@@ -1150,6 +1188,17 @@ namespace {
                 base::logError("Sandbox", "Runtime Renderer3D::flushMeshes failed: {}", flushRes.error().format());
                 cmd.endRendering();
                 return FrameOutcome::Failed;
+            }
+            if (particles_3d != nullptr && resources.particle_renderer_owner && particles_3d->activeCount() > 0u) {
+                const auto p_res = resources.particle_renderer_owner->flush3D(device, cmd, slot, extent, camera, *particles_3d);
+                if (!p_res.has_value()) {
+                    base::logError("Sandbox", "Runtime ParticleRenderer::flush3D failed: {}", p_res.error().format());
+                    cmd.endRendering();
+                    return FrameOutcome::Failed;
+                }
+                if (out_particles_rendered != nullptr) {
+                    *out_particles_rendered = resources.particle_renderer_owner->lastRenderedParticleCount();
+                }
             }
 
             cmd.endRendering();
@@ -2019,6 +2068,7 @@ namespace {
         aru::audio::AudioClipHandle             sfx_prefab_clip{};
         aru::audio::AudioClipHandle             bgm_clip{};
         aru::audio::AudioVoiceHandle            bgm_voice{};
+        aru::renderer::ParticleSystem           particles{2048u};
         double                                  sim_elapsed{0.0};
         uint32_t                                score{0u};
         uint32_t                                hazard_hits{0u};
@@ -2032,6 +2082,7 @@ namespace {
         uint32_t                                last_slide_iterations{0u};
         uint32_t                                last_meshes_rendered{0u};
         uint32_t                                last_shadow_draws{0u};
+        uint32_t                                last_particles_rendered{0u};
         uint32_t                                last_sprites_rendered{0u};
         uint32_t                                frames_completed{0u};
         uint32_t                                recreate_count{0u};
@@ -2117,14 +2168,32 @@ namespace {
         auto* state = static_cast<ArenaAppState*>(user_data);
         if (state != nullptr) {
             ++state->events_handled;
-            if (state->audio_engine && state->sfx_orb_clip.isValid() && state->scene != nullptr && !state->smoke_mode) {
+            if (state->scene != nullptr) {
                 const auto pos = state->scene->worldPosition(ev.orb_entity);
-                static_cast<void>(state->audio_engine->play(state->sfx_orb_clip, aru::audio::AudioPlayDesc{
-                    .volume   = 0.75f,
-                    .pitch    = 1.0f,
-                    .spatial  = true,
-                    .position = pos
-                }));
+                static_cast<void>(state->particles.emitBurst(aru::renderer::ParticleEmitterDesc{
+                    .position        = pos,
+                    .position_jitter = {0.2f, 0.2f, 0.2f},
+                    .velocity_min    = {-3.0f, 1.5f, -3.0f},
+                    .velocity_max    = {3.0f, 5.2f, 3.0f},
+                    .gravity         = {0.0f, -8.5f, 0.0f},
+                    .drag            = 0.8f,
+                    .color_start     = {1.0f, 0.92f, 0.35f, 1.0f},
+                    .color_end       = {1.0f, 0.55f, 0.08f, 0.0f},
+                    .size_start      = 0.42f,
+                    .size_end        = 0.06f,
+                    .lifetime_min    = 0.35f,
+                    .lifetime_max    = 0.72f,
+                    .shape           = aru::renderer::ParticleShape::Spark,
+                    .additive        = true
+                }, 28u));
+                if (state->audio_engine && state->sfx_orb_clip.isValid() && !state->smoke_mode) {
+                    static_cast<void>(state->audio_engine->play(state->sfx_orb_clip, aru::audio::AudioPlayDesc{
+                        .volume   = 0.75f,
+                        .pitch    = 1.0f,
+                        .spatial  = true,
+                        .position = pos
+                    }));
+                }
             }
         }
     }
@@ -2133,14 +2202,32 @@ namespace {
         auto* state = static_cast<ArenaAppState*>(user_data);
         if (state != nullptr) {
             ++state->events_handled;
-            if (state->audio_engine && state->sfx_hazard_clip.isValid() && state->scene != nullptr && !state->smoke_mode) {
+            if (state->scene != nullptr) {
                 const auto pos = state->scene->worldPosition(ev.hazard_entity);
-                static_cast<void>(state->audio_engine->play(state->sfx_hazard_clip, aru::audio::AudioPlayDesc{
-                    .volume   = 0.85f,
-                    .pitch    = 1.0f,
-                    .spatial  = true,
-                    .position = pos
-                }));
+                static_cast<void>(state->particles.emitBurst(aru::renderer::ParticleEmitterDesc{
+                    .position        = pos,
+                    .position_jitter = {0.25f, 0.2f, 0.25f},
+                    .velocity_min    = {-4.2f, 1.8f, -4.2f},
+                    .velocity_max    = {4.2f, 5.6f, 4.2f},
+                    .gravity         = {0.0f, -9.5f, 0.0f},
+                    .drag            = 0.6f,
+                    .color_start     = {1.0f, 0.36f, 0.18f, 1.0f},
+                    .color_end       = {0.85f, 0.08f, 0.04f, 0.0f},
+                    .size_start      = 0.48f,
+                    .size_end        = 0.08f,
+                    .lifetime_min    = 0.32f,
+                    .lifetime_max    = 0.68f,
+                    .shape           = aru::renderer::ParticleShape::Spark,
+                    .additive        = true
+                }, 32u));
+                if (state->audio_engine && state->sfx_hazard_clip.isValid() && !state->smoke_mode) {
+                    static_cast<void>(state->audio_engine->play(state->sfx_hazard_clip, aru::audio::AudioPlayDesc{
+                        .volume   = 0.85f,
+                        .pitch    = 1.0f,
+                        .spatial  = true,
+                        .position = pos
+                    }));
+                }
             }
         }
     }
@@ -2149,14 +2236,32 @@ namespace {
         auto* state = static_cast<ArenaAppState*>(user_data);
         if (state != nullptr) {
             ++state->events_handled;
-            if (state->audio_engine && state->sfx_prefab_clip.isValid() && state->scene != nullptr && !state->smoke_mode) {
+            if (state->scene != nullptr) {
                 const auto pos = state->scene->worldPosition(ev.root_entity);
-                static_cast<void>(state->audio_engine->play(state->sfx_prefab_clip, aru::audio::AudioPlayDesc{
-                    .volume   = 0.75f,
-                    .pitch    = 1.0f,
-                    .spatial  = true,
-                    .position = pos
-                }));
+                static_cast<void>(state->particles.emitBurst(aru::renderer::ParticleEmitterDesc{
+                    .position        = {pos.x, pos.y + 0.7f, pos.z},
+                    .position_jitter = {0.35f, 0.3f, 0.35f},
+                    .velocity_min    = {-2.6f, 1.2f, -2.6f},
+                    .velocity_max    = {2.6f, 4.4f, 2.6f},
+                    .gravity         = {0.0f, -4.0f, 0.0f},
+                    .drag            = 1.0f,
+                    .color_start     = {0.35f, 0.96f, 1.0f, 1.0f},
+                    .color_end       = {0.15f, 0.45f, 1.0f, 0.0f},
+                    .size_start      = 0.40f,
+                    .size_end        = 0.05f,
+                    .lifetime_min    = 0.40f,
+                    .lifetime_max    = 0.85f,
+                    .shape           = aru::renderer::ParticleShape::SoftCircle,
+                    .additive        = true
+                }, 24u));
+                if (state->audio_engine && state->sfx_prefab_clip.isValid() && !state->smoke_mode) {
+                    static_cast<void>(state->audio_engine->play(state->sfx_prefab_clip, aru::audio::AudioPlayDesc{
+                        .volume   = 0.75f,
+                        .pitch    = 1.0f,
+                        .spatial  = true,
+                        .position = pos
+                    }));
+                }
             }
         }
     }
@@ -2503,6 +2608,7 @@ namespace {
         state.spawned_prefab_entities.clear();
         state.contact_tracker.clear();
         state.event_bus.clearAll();
+        state.particles.clear();
         state.broadphase.rebuild(scene);
         state.sim_elapsed = 0.0;
         state.hud_coin_animator.play(demo2d_coin_clip, true);
@@ -2566,7 +2672,49 @@ namespace {
                 ++state->solid_resolutions;
             }
             player_tr->position.y = 0.50f;
+            if (aru::math::lengthSquared(wish_dir) > 0.1f) {
+                if (dash) {
+                    static_cast<void>(state->particles.emitStream(aru::renderer::ParticleEmitterDesc{
+                        .position        = {player_tr->position.x, 0.28f, player_tr->position.z},
+                        .position_jitter = {0.16f, 0.12f, 0.16f},
+                        .velocity_min    = {-wish_dir.x * 2.5f - 0.8f, 0.4f, -wish_dir.z * 2.5f - 0.8f},
+                        .velocity_max    = {-wish_dir.x * 1.2f + 0.8f, 1.8f, -wish_dir.z * 1.2f + 0.8f},
+                        .gravity         = {0.0f, -2.5f, 0.0f},
+                        .drag            = 1.2f,
+                        .color_start     = {0.45f, 0.96f, 1.0f, 0.95f},
+                        .color_end       = {0.20f, 0.55f, 1.0f, 0.0f},
+                        .size_start      = 0.30f,
+                        .size_end        = 0.04f,
+                        .lifetime_min    = 0.18f,
+                        .lifetime_max    = 0.38f,
+                        .emit_rate       = 45.0f,
+                        .shape           = aru::renderer::ParticleShape::Spark,
+                        .additive        = true
+                    }, fixed_dt));
+                }
+                else {
+                    static_cast<void>(state->particles.emitStream(aru::renderer::ParticleEmitterDesc{
+                        .position        = {player_tr->position.x, 0.14f, player_tr->position.z},
+                        .position_jitter = {0.18f, 0.04f, 0.18f},
+                        .velocity_min    = {-0.6f, 0.25f, -0.6f},
+                        .velocity_max    = {0.6f, 0.85f, 0.6f},
+                        .gravity         = {0.0f, 0.2f, 0.0f},
+                        .drag            = 1.8f,
+                        .color_start     = {0.82f, 0.80f, 0.74f, 0.42f},
+                        .color_end       = {0.72f, 0.72f, 0.70f, 0.0f},
+                        .size_start      = 0.20f,
+                        .size_end        = 0.42f,
+                        .softness        = 0.85f,
+                        .lifetime_min    = 0.28f,
+                        .lifetime_max    = 0.52f,
+                        .emit_rate       = 14.0f,
+                        .shape           = aru::renderer::ParticleShape::SoftCircle,
+                        .additive        = false
+                    }, fixed_dt));
+                }
+            }
         }
+        state->particles.update(fixed_dt);
 
         // 2. Orbiting hazards & bobbing orbs via ECS 2.0 forEach.
         scene.forEach<aru::engine::TransformComponent, ArenaHazardComponent>(
@@ -2926,6 +3074,7 @@ namespace {
         const auto prev_next_timeline = state->frameState->next_timeline_value;
         auto       meshes_rendered    = uint32_t{0u};
         auto       shadow_draws       = uint32_t{0u};
+        auto       particles_rendered = uint32_t{0u};
         auto       sprites_rendered   = uint32_t{0u};
         const auto outcome            = renderSceneRuntimeFrame(
             *state->device,
@@ -2948,15 +3097,18 @@ namespace {
             &shadow_draws,
             state->textures_enabled,
             extra_draws,
-            extra_sp_span
+            extra_sp_span,
+            &state->particles,
+            &particles_rendered
         );
         if (outcome == FrameOutcome::Failed) {
             return base::makeUnexpected(base::ErrorCode::GraphicsFailure, "Arena frame rendering failed.");
         }
         if (state->frameState->next_timeline_value > prev_next_timeline) {
-            state->last_meshes_rendered  = meshes_rendered;
-            state->last_shadow_draws     = shadow_draws;
-            state->last_sprites_rendered = sprites_rendered;
+            state->last_meshes_rendered    = meshes_rendered;
+            state->last_shadow_draws       = shadow_draws;
+            state->last_particles_rendered = particles_rendered;
+            state->last_sprites_rendered   = sprites_rendered;
             ++state->frames_completed;
         }
         return {};
@@ -3285,6 +3437,30 @@ namespace {
                                      (app_state.audio_engine->stats().active_voice_count == 0u);
                 }
 
+                // Emit smoke particles (mixed alpha + additive) so 3D ParticleRenderer executes during smoke frames.
+                static_cast<void>(app_state.particles.emitBurst(aru::renderer::ParticleEmitterDesc{
+                    .position     = {0.0f, 1.2f, 0.0f},
+                    .color_start  = {1.0f, 0.9f, 0.35f, 1.0f},
+                    .color_end    = {1.0f, 0.3f, 0.1f, 0.0f},
+                    .size_start   = 0.35f,
+                    .size_end     = 0.05f,
+                    .lifetime_min = 0.8f,
+                    .lifetime_max = 1.2f,
+                    .shape        = aru::renderer::ParticleShape::Spark,
+                    .additive     = true
+                }, 16u));
+                static_cast<void>(app_state.particles.emitBurst(aru::renderer::ParticleEmitterDesc{
+                    .position     = {0.0f, 0.6f, 0.0f},
+                    .color_start  = {0.8f, 0.8f, 0.78f, 0.5f},
+                    .color_end    = {0.7f, 0.7f, 0.7f, 0.0f},
+                    .size_start   = 0.25f,
+                    .size_end     = 0.45f,
+                    .lifetime_min = 0.8f,
+                    .lifetime_max = 1.2f,
+                    .shape        = aru::renderer::ParticleShape::SoftCircle,
+                    .additive     = false
+                }, 8u));
+
                 auto retries = uint32_t{0u};
                 while (app_state.frames_completed < 8u) {
                     context.pollEvents();
@@ -3393,6 +3569,10 @@ namespace {
                     base::logError("Sandbox", "Arena smoke expected directional shadow map pass to execute");
                     exit_code = 1;
                 }
+                if (render_mode != SceneRenderMode::Only2D && app_state.last_particles_rendered == 0u) {
+                    base::logError("Sandbox", "Arena smoke expected 3D particles rendered, got 0");
+                    exit_code = 1;
+                }
                 if (render_mode != SceneRenderMode::Only3D && app_state.last_sprites_rendered == 0u) {
                     base::logError("Sandbox", "Arena smoke expected 2D HUD sprites rendered, got 0");
                     exit_code = 1;
@@ -3424,7 +3604,7 @@ namespace {
                 if (exit_code == 0) {
                     base::logInfo(
                         "Sandbox",
-                        "ECS 2.0 + Collision Arena smoke passed (mode={}, entities={}, customPools={}, raycastOk={}, hud2dOk={}, solidOk={}, slideOk={}, broadphaseOk={}, contactOk={}, eventBusOk={}, prefabOk={}, audioOk={}, meshesRendered={}, shadowDraws={}, pointLights={}, gltfPrimitives={}, texturedMaterials=true, spritesRendered={}, frames={}, recreates={}, images={}, samplers={}, bindless={}, pipelines={}, shaders={}, buffers={}, allocations={}, validationErrors={}, validationWarnings={})",
+                        "ECS 2.0 + Collision Arena smoke passed (mode={}, entities={}, customPools={}, raycastOk={}, hud2dOk={}, solidOk={}, slideOk={}, broadphaseOk={}, contactOk={}, eventBusOk={}, prefabOk={}, audioOk={}, meshesRendered={}, shadowDraws={}, particlesRendered={}, pointLights={}, gltfPrimitives={}, texturedMaterials=true, spritesRendered={}, frames={}, recreates={}, images={}, samplers={}, bindless={}, pipelines={}, shaders={}, buffers={}, allocations={}, validationErrors={}, validationWarnings={})",
                         sceneRenderModeName(render_mode),
                         scene.entityCount(),
                         scene.customPoolCount(),
@@ -3439,6 +3619,7 @@ namespace {
                         smoke_audio_ok,
                         app_state.last_meshes_rendered,
                         app_state.last_shadow_draws,
+                        app_state.last_particles_rendered,
                         aru::render3d::max_point_lights,
                         gltf_prim_count,
                         app_state.last_sprites_rendered,
@@ -3567,9 +3748,10 @@ namespace {
                 return 1;
             }
 
-            const auto sprite_spirv = loadShaderSpirv("sprite2d.spv");
-            if (sprite_spirv.empty()) {
-                base::logError("Sandbox", "Failed to load sprite2d.spv for 2D demo");
+            const auto sprite_spirv   = loadShaderSpirv("sprite2d.spv");
+            const auto particle_spirv = loadShaderSpirv("particle.spv");
+            if (sprite_spirv.empty() || particle_spirv.empty()) {
+                base::logError("Sandbox", "Failed to load sprite2d.spv / particle.spv for 2D demo");
                 return 1;
             }
 
@@ -3585,6 +3767,22 @@ namespace {
             }
             auto  batch_owner  = std::move(batch_res.value());
             auto& sprite_batch = *batch_owner;
+
+            auto part2d_res = aru::renderer::createParticleRenderer(device, aru::renderer::ParticleRendererDesc{
+                .color_format              = swapchain.format(),
+                .depth_format              = gfx::Format::Unknown,
+                .shader_spirv_words        = std::span{particle_spirv},
+                .max_frames_in_flight      = max_frames_in_flight,
+                .initial_particle_capacity = 512u
+            });
+            if (!part2d_res.has_value()) {
+                sprite_batch.destroy(device);
+                base::logError("Sandbox", "Failed to create 2D ParticleRenderer: {}", part2d_res.error().format());
+                return 1;
+            }
+            auto  part2d_owner = std::move(part2d_res.value());
+            auto& particle_r2d = *part2d_owner;
+            auto  particles_2d = aru::renderer::ParticleSystem{512u};
 
             auto sampler_res = device.createSampler(gfx::SamplerDesc{
                 .min_filter = gfx::FilterMode::Nearest,
@@ -3870,6 +4068,9 @@ namespace {
                 sprite_batch.end();
 
                 const auto flush_res = sprite_batch.flush(device, cmd, slot, extent);
+                if (flush_res.has_value() && particles_2d.activeCount() > 0u) {
+                    static_cast<void>(particle_r2d.flush2D(device, cmd, slot, extent, camera, particles_2d));
+                }
                 cmd.endRendering();
                 if (!flush_res.has_value()) {
                     base::logError("Sandbox", "2D demo SpriteBatch::flush failed: {}", flush_res.error().format());
@@ -4089,8 +4290,25 @@ namespace {
                         if (diff.x * diff.x + diff.y * diff.y <= 32.0f * 32.0f) {
                             coin.collected = true;
                             ++coins_got;
+                            static_cast<void>(particles_2d.emitBurst(aru::renderer::ParticleEmitterDesc{
+                                .position        = {coin.position.x, coin.position.y, 0.0f},
+                                .position_jitter = {6.0f, 6.0f, 0.0f},
+                                .velocity_min    = {-140.0f, -140.0f, 0.0f},
+                                .velocity_max    = {140.0f, 140.0f, 0.0f},
+                                .gravity         = {0.0f, -180.0f, 0.0f},
+                                .drag            = 1.5f,
+                                .color_start     = {1.0f, 0.94f, 0.35f, 1.0f},
+                                .color_end       = {1.0f, 0.55f, 0.05f, 0.0f},
+                                .size_start      = 18.0f,
+                                .size_end        = 4.0f,
+                                .lifetime_min    = 0.35f,
+                                .lifetime_max    = 0.65f,
+                                .shape           = aru::renderer::ParticleShape::Spark,
+                                .additive        = true
+                            }, 18u));
                         }
                     }
+                    particles_2d.update(dt);
 
                     const auto follow = std::min(1.0f, dt * 8.0f);
                     camera.position += (hero_pos - camera.position) * follow;
@@ -4126,6 +4344,7 @@ namespace {
             }
             render2d::destroyTexture2D(device, sprite_sheet);
             static_cast<void>(device.destroySampler(pixel_sampler));
+            particle_r2d.destroy(device);
             sprite_batch.destroy(device);
 
             const auto stats        = device.memoryStats();

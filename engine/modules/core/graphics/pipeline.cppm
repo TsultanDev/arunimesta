@@ -40,7 +40,8 @@ export namespace aru::graphics {
 
     enum class BlendMode : uint32_t {
         Opaque     = 0,
-        AlphaBlend = 1
+        AlphaBlend = 1,
+        Additive   = 2
     };
 
     struct PushConstantRange {

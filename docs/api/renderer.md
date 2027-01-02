@@ -15,8 +15,9 @@ Dokumen ini adalah referensi API resmi untuk primary module **`aru.renderer`** (
 
 | Modul / Partisi | File Interface (`.cppm`) | File Implementasi (`.cpp`) | Namespace | Isi Utama |
 | :--- | :--- | :--- | :--- | :--- |
-| `aru.renderer` | [engine/modules/renderer/lib.cppm](../../engine/modules/renderer/lib.cppm) | — (*facade*) | — | Me-re-export `:graph.RenderGraph`, `:render2d.{Camera2D,Texture2D,SpriteBatch,SpriteAnim,Tilemap}`, `:render3d.{Camera3D,Mesh,Gltf,Renderer3D}` |
+| `aru.renderer` | [engine/modules/renderer/lib.cppm](../../engine/modules/renderer/lib.cppm) | — (*facade*) | — | Me-re-export `:graph.RenderGraph`, `:particles.ParticleSystem`, `:render2d.{Camera2D,Texture2D,SpriteBatch,SpriteAnim,Tilemap}`, `:render3d.{Camera3D,Mesh,Gltf,Renderer3D}` |
 | `aru.renderer:graph.RenderGraph` | [render_graph.cppm](../../engine/modules/renderer/graph/render_graph.cppm) | [render_graph.cpp](../../engine/sources/renderer/graph/render_graph.cpp) | `aru::renderer` | `RenderPassId`, `invalid_render_pass_id`, `RenderPassKind`, `renderPassKindName()`, `RenderPassDesc`, `RenderPassInfo`, `RenderGraph` |
+| `aru.renderer:particles.ParticleSystem` | [particle_system.cppm](../../engine/modules/renderer/particles/particle_system.cppm) | [particle_system.cpp](../../engine/sources/renderer/particles/particle_system.cpp) | `aru::renderer` | `ParticleShape`, `ParticleEmitterDesc`, `Particle`, `ParticleSystem` (*xorshift32*, *swap-and-pop*), *single pinned class* `ParticleRenderer`, `createParticleRenderer()` (`shaders/particle.slang`) |
 | `aru.renderer:render2d.Camera2D` | [camera2d.cppm](../../engine/modules/renderer/render2d/camera2d.cppm) | — (*interface-only*) | `aru::render2d` | Value type trivially copyable `Camera2D` |
 | `aru.renderer:render2d.Texture2D` | [texture2d.cppm](../../engine/modules/renderer/render2d/texture2d.cppm) | [texture2d.cpp](../../engine/sources/renderer/render2d/texture2d.cpp), [stb_image_impl.cpp](../../engine/sources/renderer/stb_image_impl.cpp) | `aru::render2d` | `DecodedImage`, `Texture2D`, `decodeImageFile()`, `decodeImageMemory()`, `makeCheckerboardImage()`, `createTexture2D()`, `loadTexture2D()`, `destroyTexture2D()` |
 | `aru.renderer:render2d.SpriteBatch` | [sprite_batch.cppm](../../engine/modules/renderer/render2d/sprite_batch.cppm) | [sprite_batch.cpp](../../engine/sources/renderer/render2d/sprite_batch.cpp) | `aru::render2d` | `SpriteDesc`, `SpriteBatchDesc`, *single pinned class* `SpriteBatch`, `SpriteBatchHandle`, `createSpriteBatch()` |
@@ -651,9 +652,21 @@ aru::base::Result<uint32_t> render1024Sprites(
 
 ---
 
+---
+
+## 2A. `aru.renderer:particles.ParticleSystem`
+
+Sumber: [particle_system.cppm](../../engine/modules/renderer/particles/particle_system.cppm) · Implementasi: [particle_system.cpp](../../engine/sources/renderer/particles/particle_system.cpp) · Shader: [shaders/particle.slang](../../shaders/particle.slang) · Namespace: `aru::renderer`
+
+- **`ParticleSystem`:** simulasi *fixed-capacity* (*swap-and-pop*, PRNG deterministik *xorshift32*, 0 alokasi per frame) dengan `emitBurst()`, `emitStream()`, `update(dt)`, `activeCount()`, dan `activeParticles()`.
+- **`ParticleRenderer`:** *single pinned class* + `ParticleRendererHandle` yang merender *instanced billboard* 3D (`flush3D()`) maupun 2D (`flush2D()`) lewat BDA vertex pulling (**1 draw call** `AlphaBlend` + **1 draw call** `Additive`; `depth_write_enable = false`).
+- Mendukung bentuk prosedural `SoftCircle`, `Spark`, dan `Quad`, serta tekstur bindless opsional (`GpuParticleInstance` `64B`, `ParticlePushConstants` `112B`).
+
+---
+
 ## 10. Status Verifikasi
 
-Unit test [tests/renderer_tests.cpp](../../tests/renderer_tests.cpp) (`aru_renderer_tests`) memiliki **13 test**:
+Unit test [tests/renderer_tests.cpp](../../tests/renderer_tests.cpp) (`aru_renderer_tests`) memiliki **15 test**:
 
 1. `renderer.RenderGraph lifecycle and pass stats`
 2. `renderer.Camera2D ortho, screenToWorld, worldToScreen, pan, and zoomAt`
@@ -668,6 +681,8 @@ Unit test [tests/renderer_tests.cpp](../../tests/renderer_tests.cpp) (`aru_rende
 11. `renderer.Textured 3D materials and native glTF 2.0 GLB loader`
 12. `renderer.SpriteAtlasGrid and SpriteAnimator`
 13. `renderer.TilemapLayer and Frustum Culling`
+14. `renderer.ParticleSystem simulation, PRNG determinism, and swap-and-pop`
+15. `renderer.ParticleRenderer 3D and 2D instanced billboard draw calls`
 
 ---
 

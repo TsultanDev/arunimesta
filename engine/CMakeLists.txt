@@ -126,6 +126,7 @@ target_sources(aru_renderer
         FILES
             "modules/renderer/lib.cppm"
             "modules/renderer/graph/render_graph.cppm"
+            "modules/renderer/particles/particle_system.cppm"
             "modules/renderer/render2d/camera2d.cppm"
             "modules/renderer/render2d/texture2d.cppm"
             "modules/renderer/render2d/sprite_batch.cppm"
@@ -137,6 +138,7 @@ target_sources(aru_renderer
             "modules/renderer/render3d/renderer3d.cppm"
     PRIVATE
         "sources/renderer/graph/render_graph.cpp"
+        "sources/renderer/particles/particle_system.cpp"
         "sources/renderer/stb_image_impl.cpp"
         "sources/renderer/render2d/texture2d.cpp"
         "sources/renderer/render2d/sprite_batch.cpp"

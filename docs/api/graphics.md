@@ -441,7 +441,7 @@ enum class PrimitiveTopology : uint32_t { TriangleList = 0, TriangleStrip = 1, L
 enum class PolygonMode : uint32_t { Fill = 0, Line = 1 };
 enum class CullMode : uint32_t { None = 0, Front = 1, Back = 2 };
 enum class FrontFace : uint32_t { CounterClockwise = 0, Clockwise = 1 };
-enum class BlendMode : uint32_t { Opaque = 0, AlphaBlend = 1 };
+enum class BlendMode : uint32_t { Opaque = 0, AlphaBlend = 1, Additive = 2 };
 
 struct PushConstantRange {
     aru::base::Flags<ShaderStageFlag> stages{ShaderStageFlag::AllGraphics};
