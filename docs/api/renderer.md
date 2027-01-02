@@ -15,13 +15,16 @@ Dokumen ini adalah referensi API resmi untuk primary module **`aru.renderer`** (
 
 | Modul / Partisi | File Interface (`.cppm`) | File Implementasi (`.cpp`) | Namespace | Isi Utama |
 | :--- | :--- | :--- | :--- | :--- |
-| `aru.renderer` | [engine/modules/renderer/lib.cppm](../../engine/modules/renderer/lib.cppm) | — (*facade*) | — | Me-re-export `:graph.RenderGraph`, `:render2d.{Camera2D,Texture2D,SpriteBatch}`, `:render3d.{Camera3D,Mesh,Renderer3D}` |
+| `aru.renderer` | [engine/modules/renderer/lib.cppm](../../engine/modules/renderer/lib.cppm) | — (*facade*) | — | Me-re-export `:graph.RenderGraph`, `:render2d.{Camera2D,Texture2D,SpriteBatch,SpriteAnim,Tilemap}`, `:render3d.{Camera3D,Mesh,Gltf,Renderer3D}` |
 | `aru.renderer:graph.RenderGraph` | [render_graph.cppm](../../engine/modules/renderer/graph/render_graph.cppm) | [render_graph.cpp](../../engine/sources/renderer/graph/render_graph.cpp) | `aru::renderer` | `RenderPassId`, `invalid_render_pass_id`, `RenderPassKind`, `renderPassKindName()`, `RenderPassDesc`, `RenderPassInfo`, `RenderGraph` |
 | `aru.renderer:render2d.Camera2D` | [camera2d.cppm](../../engine/modules/renderer/render2d/camera2d.cppm) | — (*interface-only*) | `aru::render2d` | Value type trivially copyable `Camera2D` |
 | `aru.renderer:render2d.Texture2D` | [texture2d.cppm](../../engine/modules/renderer/render2d/texture2d.cppm) | [texture2d.cpp](../../engine/sources/renderer/render2d/texture2d.cpp), [stb_image_impl.cpp](../../engine/sources/renderer/stb_image_impl.cpp) | `aru::render2d` | `DecodedImage`, `Texture2D`, `decodeImageFile()`, `decodeImageMemory()`, `makeCheckerboardImage()`, `createTexture2D()`, `loadTexture2D()`, `destroyTexture2D()` |
 | `aru.renderer:render2d.SpriteBatch` | [sprite_batch.cppm](../../engine/modules/renderer/render2d/sprite_batch.cppm) | [sprite_batch.cpp](../../engine/sources/renderer/render2d/sprite_batch.cpp) | `aru::render2d` | `SpriteDesc`, `SpriteBatchDesc`, *single pinned class* `SpriteBatch`, `SpriteBatchHandle`, `createSpriteBatch()` |
+| `aru.renderer:render2d.SpriteAnim` | [sprite_anim.cppm](../../engine/modules/renderer/render2d/sprite_anim.cppm) | [sprite_anim.cpp](../../engine/sources/renderer/render2d/sprite_anim.cpp) | `aru::render2d` | `SpriteUvRect`, `SpriteAtlasGrid`, `SpriteAnimPlayback`, `SpriteAnimClip`, `SpriteAnimator` (*trivially copyable*, siap sebagai komponen ECS 2.0) |
+| `aru.renderer:render2d.Tilemap` | [tilemap.cppm](../../engine/modules/renderer/render2d/tilemap.cppm) | [tilemap.cpp](../../engine/sources/renderer/render2d/tilemap.cpp) | `aru::render2d` | `empty_tile_id`, `TileCoord`, `TilemapVisibleBounds`, `TilemapLayer`, `computeTilemapVisibleBounds()`, `submitTilemapToBatch()` |
 | `aru.renderer:render3d.Camera3D` | [camera3d.cppm](../../engine/modules/renderer/render3d/camera3d.cppm) | — (*interface-only*) | `aru::render3d` | Value types trivially copyable `Ray3D` & `Camera3D` |
 | `aru.renderer:render3d.Mesh` | [mesh.cppm](../../engine/modules/renderer/render3d/mesh.cppm) | [mesh.cpp](../../engine/sources/renderer/render3d/mesh.cpp) | `aru::render3d` | `Vertex3D` (48B, `alignas(16)`), `MeshData`, `GpuMesh`, builder prosedural, `uploadMesh()`, `destroyMesh()` |
+| `aru.renderer:render3d.Gltf` | [gltf.cppm](../../engine/modules/renderer/render3d/gltf.cppm) | [gltf.cpp](../../engine/sources/renderer/render3d/gltf.cpp) | `aru::render3d` | Native zero-dependency `.gltf`/`.glb` parser, `uploadGltfAsset()`, `destroyGltfAsset()` |
 | `aru.renderer:render3d.Renderer3D` | [renderer3d.cppm](../../engine/modules/renderer/render3d/renderer3d.cppm) | [renderer3d.cpp](../../engine/sources/renderer/render3d/renderer3d.cpp) | `aru::render3d` | `SceneLighting3D`, `MeshDrawDesc`, `Grid3DDesc`, `Gizmo3DDesc`, `Renderer3DDesc`, `Renderer3DReloadDesc`, *single pinned class* `Renderer3D`, `Renderer3DHandle`, `createRenderer3D()` |
 
 ### Cara Mengimpor
@@ -206,6 +209,114 @@ static_assert(aru::base::PinnedObject<SpriteBatch>);
 - **1 GPU draw call** untuk seluruh sprite dalam batch (dengan pertumbuhan dinamis buffer hingga `UINT32_MAX / 6`).
 - **`reloadPipeline()`:** mengompilasi pipeline baru terlebih dahulu; bila gagal, pipeline aktif tetap utuh; bila sukses, pipeline lama dijadwalkan untuk dihancurkan via `deferDestroyPipeline()`.
 - Pastikan memanggil `sprite_batch->destroy(device)` setelah `device.waitIdle()` sebelum `DeviceHandle` dihancurkan.
+
+---
+
+### 5A. `aru.renderer:render2d.SpriteAnim`
+
+Sumber: [sprite_anim.cppm](../../engine/modules/renderer/render2d/sprite_anim.cppm) · Implementasi: [sprite_anim.cpp](../../engine/sources/renderer/render2d/sprite_anim.cpp) · Namespace: `aru::render2d`
+
+```cpp
+struct SpriteUvRect {
+    aru::math::Vec2 uv_min{0.0f, 0.0f};
+    aru::math::Vec2 uv_max{1.0f, 1.0f};
+};
+
+struct SpriteAtlasGrid {
+    uint32_t columns{1u};
+    uint32_t rows{1u};
+    float    inset_uv{0.0f};
+
+    [[nodiscard]] constexpr uint32_t frameCount() const noexcept;
+    [[nodiscard]] SpriteUvRect       frameUv(uint32_t frame_index, bool flip_x = false, bool flip_y = false) const noexcept;
+};
+
+enum class SpriteAnimPlayback : uint32_t {
+    Loop     = 0,
+    Once     = 1,
+    PingPong = 2
+};
+
+struct SpriteAnimClip {
+    uint32_t           start_frame{0u};
+    uint32_t           frame_count{1u};
+    float              fps{12.0f};
+    SpriteAnimPlayback playback{SpriteAnimPlayback::Loop};
+
+    [[nodiscard]] constexpr bool operator==(const SpriteAnimClip&) const noexcept = default;
+};
+
+struct SpriteAnimator {
+    SpriteAnimClip clip{};
+    float          elapsed_seconds{0.0f};
+    float          speed{1.0f};
+    uint32_t       current_frame{0u};
+    bool           playing{true};
+    bool           finished{false};
+
+    void                       play(const SpriteAnimClip& next_clip, bool restart = true) noexcept;
+    void                       reset() noexcept;
+    uint32_t                   update(float delta_seconds) noexcept;
+    [[nodiscard]] SpriteUvRect currentUv(const SpriteAtlasGrid& atlas, bool flip_x = false, bool flip_y = false) const noexcept;
+};
+```
+
+- Seluruh tipe di atas bersifat `std::is_trivially_copyable_v` sehingga `SpriteAnimator` dapat langsung dipakai sebagai komponen custom **ECS 2.0**.
+- `frameUv()` membatasi `columns`/`rows` minimum `1`, memotong `frame_index` di luar rentang, mengamankan `inset_uv` terhadap `NaN`/nilai berlebih (maks `0.49 * min(1/cols, 1/rows)`), dan mendukung `flip_x`/`flip_y`.
+- `update()` aman terhadap `delta_seconds <= 0`, `NaN`, `fps <= 0`, serta `speed <= 0`; mode `Once` otomatis menetapkan `finished = true` dan `playing = false` di frame terakhir.
+
+---
+
+### 5B. `aru.renderer:render2d.Tilemap`
+
+Sumber: [tilemap.cppm](../../engine/modules/renderer/render2d/tilemap.cppm) · Implementasi: [tilemap.cpp](../../engine/sources/renderer/render2d/tilemap.cpp) · Namespace: `aru::render2d`
+
+```cpp
+inline constexpr auto empty_tile_id = uint32_t{0u};
+
+struct TileCoord {
+    int32_t x{0};
+    int32_t y{0};
+
+    [[nodiscard]] constexpr bool operator==(const TileCoord&) const noexcept = default;
+};
+
+struct TilemapVisibleBounds {
+    uint32_t min_x{0u};
+    uint32_t max_x{0u};
+    uint32_t min_y{0u};
+    uint32_t max_y{0u};
+    bool     empty{true};
+};
+
+struct TilemapLayer {
+    uint32_t              width{0u};
+    uint32_t              height{0u};
+    aru::math::Vec2       tile_size{32.0f, 32.0f};
+    aru::math::Vec2       origin{0.0f, 0.0f};
+    SpriteAtlasGrid       atlas{};
+    uint32_t              bindless_texture_index{0u};
+    float                 sort_layer{0.0f};
+    aru::math::Vec4       tint{1.0f, 1.0f, 1.0f, 1.0f};
+    bool                  visible{true};
+    std::vector<uint32_t> tiles{};
+
+    void                                   resize(uint32_t new_width, uint32_t new_height, uint32_t fill_tile_id = empty_tile_id);
+    void                                   fill(uint32_t tile_id) noexcept;
+    [[nodiscard]] constexpr bool           inBounds(int32_t x, int32_t y) const noexcept;
+    bool                                   setTile(uint32_t x, uint32_t y, uint32_t tile_id) noexcept;
+    [[nodiscard]] uint32_t                 tileAt(int32_t x, int32_t y) const noexcept;
+    [[nodiscard]] std::optional<TileCoord> worldToCell(aru::math::Vec2 world_pos) const noexcept;
+    [[nodiscard]] aru::math::Vec2          cellToWorldCenter(uint32_t x, uint32_t y) const noexcept;
+};
+
+[[nodiscard]] TilemapVisibleBounds computeTilemapVisibleBounds(const TilemapLayer& layer, const Camera2D& camera) noexcept;
+uint32_t                           submitTilemapToBatch(SpriteBatch& batch, const TilemapLayer& layer, const Camera2D& camera, bool frustum_cull = true);
+```
+
+- ID tile bersifat **1-indexed**: `0` (`empty_tile_id`) berarti kosong, sedangkan `tile_id - 1` memetakan ke indeks sel pada `SpriteAtlasGrid`.
+- `computeTilemapVisibleBounds()` memproyeksikan keempat sudut viewport lewat `Camera2D::screenToWorld()` sehingga *frustum culling* akurat untuk pan, zoom, maupun rotasi kamera.
+- `submitTilemapToBatch()` mendorong seluruh tile terlihat ke `SpriteBatch` sehingga beberapa layer tilemap + sprite teranimasi tetap dirender dalam **1 GPU draw call**.
 
 ---
 
@@ -542,7 +653,7 @@ aru::base::Result<uint32_t> render1024Sprites(
 
 ## 10. Status Verifikasi
 
-Unit test [tests/renderer_tests.cpp](../../tests/renderer_tests.cpp) (`aru_renderer_tests`) memiliki **9 test**:
+Unit test [tests/renderer_tests.cpp](../../tests/renderer_tests.cpp) (`aru_renderer_tests`) memiliki **13 test**:
 
 1. `renderer.RenderGraph lifecycle and pass stats`
 2. `renderer.Camera2D ortho, screenToWorld, worldToScreen, pan, and zoomAt`
@@ -553,6 +664,10 @@ Unit test [tests/renderer_tests.cpp](../../tests/renderer_tests.cpp) (`aru_rende
 7. `renderer.Procedural 3D meshes winding, indices, and normals`
 8. `renderer.Renderer3D meshes, grid, gizmo with D32Sfloat depth buffer`
 9. `renderer.Pipeline hot-reload and deferred destruction`
+10. `renderer.Renderer3D shadow mapping, 2 point lights, and shadow reload`
+11. `renderer.Textured 3D materials and native glTF 2.0 GLB loader`
+12. `renderer.SpriteAtlasGrid and SpriteAnimator`
+13. `renderer.TilemapLayer and Frustum Culling`
 
 ---
 

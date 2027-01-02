@@ -1963,6 +1963,297 @@ ARU_TEST("renderer.Textured 3D materials and native glTF 2.0 GLB loader") {
     }
 }
 
+ARU_TEST("renderer.SpriteAtlasGrid and SpriteAnimator") {
+        // Guard zero columns/rows and NaN inset.
+        const auto safe_atlas = render2d::SpriteAtlasGrid{.columns = 0u, .rows = 0u, .inset_uv = std::numeric_limits<float>::quiet_NaN()};
+        ARU_EXPECT_EQ(safe_atlas.frameCount(), uint32_t{1u});
+        const auto safe_uv = safe_atlas.frameUv(99u, false, false);
+        ARU_EXPECT(approxEq(safe_uv.uv_min.x, 0.0f) && approxEq(safe_uv.uv_min.y, 0.0f));
+        ARU_EXPECT(approxEq(safe_uv.uv_max.x, 1.0f) && approxEq(safe_uv.uv_max.y, 1.0f));
+
+        // 4x2 atlas cell UV, inset clamping, and flips.
+        const auto atlas = render2d::SpriteAtlasGrid{.columns = 4u, .rows = 2u, .inset_uv = 0.01f};
+        ARU_EXPECT_EQ(atlas.frameCount(), uint32_t{8u});
+        const auto f5 = atlas.frameUv(5u, false, false); // col=1, row=1
+        ARU_EXPECT(approxEq(f5.uv_min.x, 0.26f) && approxEq(f5.uv_max.x, 0.49f));
+        ARU_EXPECT(approxEq(f5.uv_min.y, 0.51f) && approxEq(f5.uv_max.y, 0.99f));
+
+        const auto f5_flip = atlas.frameUv(5u, true, true);
+        ARU_EXPECT(approxEq(f5_flip.uv_min.x, f5.uv_max.x) && approxEq(f5_flip.uv_max.x, f5.uv_min.x));
+        ARU_EXPECT(approxEq(f5_flip.uv_min.y, f5.uv_max.y) && approxEq(f5_flip.uv_max.y, f5.uv_min.y));
+
+        const auto clamped_last = atlas.frameUv(999u);
+        const auto last_exact   = atlas.frameUv(7u);
+        ARU_EXPECT(approxEq(clamped_last.uv_min.x, last_exact.uv_min.x) && approxEq(clamped_last.uv_min.y, last_exact.uv_min.y));
+
+        const auto huge_inset = render2d::SpriteAtlasGrid{.columns = 4u, .rows = 2u, .inset_uv = 10.0f}.frameUv(0u);
+        ARU_EXPECT(huge_inset.uv_min.x < huge_inset.uv_max.x && huge_inset.uv_min.y < huge_inset.uv_max.y);
+
+        // Loop playback + wrap-around + restart=false keeps progress.
+        auto anim = render2d::SpriteAnimator{};
+        const auto loop_clip = render2d::SpriteAnimClip{.start_frame = 4u, .frame_count = 4u, .fps = 10.0f, .playback = render2d::SpriteAnimPlayback::Loop};
+        anim.play(loop_clip, true);
+        ARU_EXPECT_EQ(anim.current_frame, uint32_t{4u});
+        ARU_EXPECT_EQ(anim.update(0.11f), uint32_t{5u});
+        anim.play(loop_clip, false);
+        ARU_EXPECT_EQ(anim.current_frame, uint32_t{5u});
+        // Guard non-finite and non-positive dt.
+        ARU_EXPECT_EQ(anim.update(0.0f), uint32_t{5u});
+        ARU_EXPECT_EQ(anim.update(-1.0f), uint32_t{5u});
+        ARU_EXPECT_EQ(anim.update(std::numeric_limits<float>::quiet_NaN()), uint32_t{5u});
+        // Wrap around.
+        ARU_EXPECT_EQ(anim.update(0.30f), uint32_t{4u});
+        ARU_EXPECT(!anim.finished && anim.playing);
+        // Zero fps guard.
+        auto bad_fps = render2d::SpriteAnimator{};
+        bad_fps.play(render2d::SpriteAnimClip{.start_frame = 2u, .frame_count = 3u, .fps = 0.0f, .playback = render2d::SpriteAnimPlayback::Loop}, true);
+        ARU_EXPECT_EQ(bad_fps.update(1.0f), uint32_t{2u});
+
+        // Once playback stops at final frame.
+        auto once_anim = render2d::SpriteAnimator{};
+        once_anim.play(render2d::SpriteAnimClip{.start_frame = 1u, .frame_count = 3u, .fps = 10.0f, .playback = render2d::SpriteAnimPlayback::Once}, true);
+        ARU_EXPECT_EQ(once_anim.update(0.11f), uint32_t{2u});
+        ARU_EXPECT(!once_anim.finished && once_anim.playing);
+        ARU_EXPECT_EQ(once_anim.update(0.20f), uint32_t{3u});
+        ARU_EXPECT(once_anim.finished && !once_anim.playing);
+        ARU_EXPECT_EQ(once_anim.update(5.0f), uint32_t{3u});
+        once_anim.reset();
+        ARU_EXPECT_EQ(once_anim.current_frame, uint32_t{1u});
+        ARU_EXPECT(!once_anim.finished);
+
+        // PingPong sequence: 0, 1, 2, 3, 2, 1, 0
+        auto pp = render2d::SpriteAnimator{};
+        pp.play(render2d::SpriteAnimClip{.start_frame = 0u, .frame_count = 4u, .fps = 10.0f, .playback = render2d::SpriteAnimPlayback::PingPong}, true);
+        const auto expected_pp = std::array<uint32_t, 7>{0u, 1u, 2u, 3u, 2u, 1u, 0u};
+        ARU_EXPECT_EQ(pp.current_frame, expected_pp[0]);
+        for (auto i = size_t{1u}; i < expected_pp.size(); ++i) {
+            ARU_EXPECT_EQ(pp.update(0.10f), expected_pp[i]);
+        }
+
+        // Verify currentUv helper and ECS 2.0 custom component compatibility.
+        const auto active_uv = anim.currentUv(atlas);
+        const auto expect_uv = atlas.frameUv(anim.current_frame);
+        ARU_EXPECT(approxEq(active_uv.uv_min.x, expect_uv.uv_min.x) && approxEq(active_uv.uv_min.y, expect_uv.uv_min.y));
+
+        auto scene   = aru::engine::Scene{};
+        const auto e = scene.createEntity("AnimatedSprite");
+        ARU_EXPECT(scene.emplace<render2d::SpriteAnimator>(e, anim) != nullptr);
+        ARU_EXPECT(scene.has<render2d::SpriteAnimator>(e));
+        ARU_EXPECT_EQ(scene.get<render2d::SpriteAnimator>(e)->current_frame, anim.current_frame);
+    }
+
+    ARU_TEST("renderer.TilemapLayer and Frustum Culling") {
+        auto layer = render2d::TilemapLayer{
+            .width      = 0u,
+            .height     = 0u,
+            .tile_size  = {32.0f, 32.0f},
+            .origin     = {-512.0f, -384.0f},
+            .atlas      = {.columns = 4u, .rows = 2u, .inset_uv = 0.0f},
+            .sort_layer = 0.0f
+        };
+        layer.resize(32u, 24u, 1u);
+        ARU_EXPECT_EQ(layer.tileAt(0, 0), uint32_t{1u});
+        ARU_EXPECT_EQ(layer.tileAt(-1, 0), render2d::empty_tile_id);
+        ARU_EXPECT_EQ(layer.tileAt(32, 0), render2d::empty_tile_id);
+        ARU_EXPECT_EQ(layer.tileAt(0, 24), render2d::empty_tile_id);
+        ARU_EXPECT(layer.setTile(5u, 7u, 4u));
+        ARU_EXPECT(!layer.setTile(32u, 0u, 4u));
+        ARU_EXPECT_EQ(layer.tileAt(5, 7), uint32_t{4u});
+
+        const auto center = layer.cellToWorldCenter(5u, 7u);
+        const auto round  = layer.worldToCell(center);
+        ARU_EXPECT(round.has_value() && round->x == 5 && round->y == 7);
+        ARU_EXPECT(!layer.worldToCell({-1000.0f, 0.0f}).has_value());
+
+        // Headless frustum culling bounds tests.
+        auto cam          = render2d::Camera2D{.position = {0.0f, 0.0f}, .rotation_radians = 0.0f, .zoom = 1.0f, .viewport_size = {1280.0f, 960.0f}};
+        const auto full_b = render2d::computeTilemapVisibleBounds(layer, cam);
+        ARU_EXPECT(!full_b.empty && full_b.min_x == 0u && full_b.max_x == 31u && full_b.min_y == 0u && full_b.max_y == 23u);
+
+        cam.zoom            = 4.0f;
+        const auto zoomed_b = render2d::computeTilemapVisibleBounds(layer, cam);
+        ARU_EXPECT(!zoomed_b.empty);
+        const auto zoomed_count = (zoomed_b.max_x - zoomed_b.min_x + 1u) * (zoomed_b.max_y - zoomed_b.min_y + 1u);
+        ARU_EXPECT(zoomed_count > 0u && zoomed_count < (32u * 24u));
+
+        cam.position     = {5000.0f, 5000.0f};
+        const auto off_b = render2d::computeTilemapVisibleBounds(layer, cam);
+        ARU_EXPECT(off_b.empty);
+
+        cam.position         = {0.0f, 0.0f};
+        cam.zoom             = 3.0f;
+        cam.rotation_radians = 0.78539816f;
+        const auto rot_b     = render2d::computeTilemapVisibleBounds(layer, cam);
+        ARU_EXPECT(!rot_b.empty);
+        const auto corner_corners = std::array<math::Vec2, 4>{{
+            cam.screenToWorld({0.0f, 0.0f}),
+            cam.screenToWorld({cam.viewport_size.x, 0.0f}),
+            cam.screenToWorld({cam.viewport_size.x, cam.viewport_size.y}),
+            cam.screenToWorld({0.0f, cam.viewport_size.y})
+        }};
+        for (const auto& c : corner_corners) {
+            const auto cell = layer.worldToCell(c);
+            ARU_EXPECT(cell.has_value());
+            if (cell.has_value()) {
+                ARU_EXPECT(static_cast<uint32_t>(cell->x) >= rot_b.min_x && static_cast<uint32_t>(cell->x) <= rot_b.max_x);
+                ARU_EXPECT(static_cast<uint32_t>(cell->y) >= rot_b.min_y && static_cast<uint32_t>(cell->y) <= rot_b.max_y);
+            }
+        }
+
+        // GPU 1-draw-call batch test: 2 tilemap layers + 4 animated sprites.
+        const auto sprite_spirv = loadShaderSpirv("sprite2d.spv");
+        ARU_EXPECT(!sprite_spirv.empty());
+        if (sprite_spirv.empty()) {
+            return;
+        }
+
+        auto ctx_res = win::createContext();
+        ARU_EXPECT(ctx_res.has_value());
+        if (!ctx_res.has_value()) {
+            return;
+        }
+        auto ctx_owner = std::move(*ctx_res);
+        auto inst_res  = gfx::createInstance(gfx::InstanceDesc{
+            .application_name          = "Arunimesta Tilemap Test",
+            .validation                = gfx::ValidationMode::Enabled,
+            .require_validation        = false,
+            .enable_surface_extensions = true
+        });
+        ARU_EXPECT(inst_res.has_value());
+        if (!inst_res.has_value()) {
+            return;
+        }
+        auto  inst_owner = std::move(*inst_res);
+        auto& inst       = *inst_owner;
+        auto  adp_res    = inst.selectBestAdapter(gfx::AdapterPreference::HighPerformance, nullptr);
+        ARU_EXPECT(adp_res.has_value());
+        if (!adp_res.has_value()) {
+            return;
+        }
+        auto dev_res = inst.createDevice(gfx::DeviceDesc{.adapter_index = adp_res.value().get().info().adapter_index}, nullptr);
+        ARU_EXPECT(dev_res.has_value());
+        if (!dev_res.has_value()) {
+            return;
+        }
+        auto  dev_owner = std::move(*dev_res);
+        auto& device    = *dev_owner;
+        auto  gfx_q_res = device.graphicsQueue();
+        ARU_EXPECT(gfx_q_res.has_value());
+        if (!gfx_q_res.has_value()) {
+            return;
+        }
+        const auto& gfx_q = gfx_q_res.value().get();
+
+        auto sampler_res = device.createSampler(gfx::SamplerDesc{.min_filter = gfx::FilterMode::Nearest, .mag_filter = gfx::FilterMode::Nearest});
+        auto color_res   = device.createImage(gfx::ImageDesc{
+            .extent = {256u, 256u},
+            .format = gfx::Format::R8G8B8A8Unorm,
+            .usage  = base::Flags<gfx::ImageUsageFlag>{gfx::ImageUsageFlag::ColorAttachment}
+        });
+        auto pool_res    = device.createCommandPool();
+        auto sem_res     = device.createTimelineSemaphore(0u);
+        auto batch_res   = render2d::createSpriteBatch(device, render2d::SpriteBatchDesc{
+            .color_format            = gfx::Format::R8G8B8A8Unorm,
+            .shader_spirv_words      = std::span{sprite_spirv},
+            .max_frames_in_flight    = 1u,
+            .initial_sprite_capacity = 256u
+        });
+        ARU_EXPECT(sampler_res.has_value() && color_res.has_value() && pool_res.has_value() && sem_res.has_value() && batch_res.has_value());
+        if (!sampler_res.has_value() || !color_res.has_value() || !pool_res.has_value() || !sem_res.has_value() || !batch_res.has_value()) {
+            return;
+        }
+
+        auto tex_res = render2d::createTexture2D(device, *sampler_res, render2d::makeCheckerboardImage(64u, 32u, 8u));
+        ARU_EXPECT(tex_res.has_value());
+        auto  tex         = *tex_res;
+        auto  pool_owner  = std::move(*pool_res);
+        auto  sem_owner   = std::move(*sem_res);
+        auto  batch_owner = std::move(*batch_res);
+        auto& batch       = *batch_owner;
+
+        layer.bindless_texture_index = tex.bindless_index;
+        auto decor                   = render2d::TilemapLayer{
+            .width                  = 32u,
+            .height                 = 24u,
+            .tile_size              = {32.0f, 32.0f},
+            .origin                 = {-512.0f, -384.0f},
+            .atlas                  = layer.atlas,
+            .bindless_texture_index = tex.bindless_index,
+            .sort_layer             = 1.0f
+        };
+        decor.resize(32u, 24u, render2d::empty_tile_id);
+        decor.setTile(15u, 11u, 2u);
+        decor.setTile(16u, 11u, 3u);
+        decor.setTile(15u, 12u, 5u);
+        decor.setTile(16u, 12u, 6u);
+
+        auto render_cam = render2d::Camera2D{.position = {0.0f, 0.0f}, .rotation_radians = 0.0f, .zoom = 2.0f, .viewport_size = {256.0f, 256.0f}};
+        auto cmd_res    = pool_owner->allocateCommandBuffer();
+        ARU_EXPECT(cmd_res.has_value());
+        if (cmd_res.has_value()) {
+            auto  cmd_owner = std::move(*cmd_res);
+            auto& cmd       = *cmd_owner;
+            ARU_EXPECT(cmd.begin(gfx::CommandBufferUsageFlag::OneTimeSubmit).has_value());
+            ARU_EXPECT(cmd.transitionImage(*color_res, gfx::ImageLayout::Undefined, gfx::ImageLayout::ColorAttachment).has_value());
+            ARU_EXPECT(cmd.beginRendering(*color_res, gfx::ColorAttachmentDesc{.load_op = gfx::LoadOp::Clear, .store_op = gfx::StoreOp::Store, .clear_color = {0.0f, 0.0f, 0.0f, 1.0f}}).has_value());
+
+            batch.begin(render_cam);
+            const auto ground_cnt = render2d::submitTilemapToBatch(batch, layer, render_cam, true);
+            const auto decor_cnt  = render2d::submitTilemapToBatch(batch, decor, render_cam, true);
+            ARU_EXPECT(ground_cnt > 0u && ground_cnt < (32u * 24u));
+            ARU_EXPECT(decor_cnt == 4u);
+
+            auto sp_anim = render2d::SpriteAnimator{};
+            sp_anim.play(render2d::SpriteAnimClip{.start_frame = 0u, .frame_count = 4u, .fps = 12.0f, .playback = render2d::SpriteAnimPlayback::Loop}, true);
+            for (auto i = uint32_t{0u}; i < 4u; ++i) {
+                static_cast<void>(sp_anim.update(0.10f));
+                const auto uv = sp_anim.currentUv(layer.atlas);
+                batch.drawSprite(render2d::SpriteDesc{
+                    .position               = {static_cast<float>(i) * 16.0f, 0.0f},
+                    .size                   = {24.0f, 24.0f},
+                    .uv_min                 = uv.uv_min,
+                    .uv_max                 = uv.uv_max,
+                    .bindless_texture_index = tex.bindless_index,
+                    .sort_layer             = 2.0f
+                });
+            }
+            batch.end();
+
+            const auto expected_sprites = ground_cnt + decor_cnt + 4u;
+            ARU_EXPECT_EQ(batch.spriteCount(), expected_sprites);
+            const auto draws = batch.flush(device, cmd, 0u, {256u, 256u});
+            cmd.endRendering();
+            ARU_EXPECT(draws.has_value() && draws.value() == 1u);
+            ARU_EXPECT_EQ(batch.lastDrawCallCount(), uint32_t{1u});
+            ARU_EXPECT(cmd.end().has_value());
+
+            const auto cmds = std::array<const gfx::CommandBuffer*, 1>{&cmd};
+            const auto sig  = std::array<gfx::TimelineSemaphoreOp, 1>{
+                gfx::TimelineSemaphoreOp{.semaphore = sem_owner.get(), .value = 1u, .stage = gfx::PipelineStageFlag::AllCommands}
+            };
+            ARU_EXPECT(gfx_q.submit(gfx::QueueSubmitDesc{.command_buffers = cmds, .signal_timeline_semaphores = sig}).has_value());
+            ARU_EXPECT(sem_owner->wait(1u).has_value());
+            cmd_owner.reset();
+        }
+
+        ARU_EXPECT(device.waitIdle().has_value());
+        render2d::destroyTexture2D(device, tex);
+        batch.destroy(device);
+        sem_owner.reset();
+        pool_owner.reset();
+        static_cast<void>(device.destroyImage(*color_res));
+        static_cast<void>(device.destroySampler(*sampler_res));
+
+        ARU_EXPECT_EQ(device.imageCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.samplerCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.bindlessTextureCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.pipelineCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.shaderCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.bufferCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(inst.validationErrorCount(), uint64_t{0u});
+        ARU_EXPECT_EQ(inst.validationWarningCount(), uint64_t{0u});
+    }
+
 int main() {
     return aru::test::runAllTests();
 }

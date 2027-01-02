@@ -4,6 +4,8 @@ export import :graph.RenderGraph;
 export import :render2d.Camera2D;
 export import :render2d.Texture2D;
 export import :render2d.SpriteBatch;
+export import :render2d.SpriteAnim;
+export import :render2d.Tilemap;
 export import :render3d.Camera3D;
 export import :render3d.Mesh;
 export import :render3d.Gltf;

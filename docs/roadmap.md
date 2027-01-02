@@ -336,16 +336,15 @@ Roadmap ini disusun untuk membangun **Arunimesta Engine** (2D/3D ringan/*stylize
 
 > Seluruh fase berikut berfokus pada wilayah runtime (`aru.core`, `aru.renderer`, `aru.engine`, `apps/sandbox`, shader non-UI) dan **setiap fase wajib menyertakan demo visual/interaktif langsung di `aru_sandbox.exe`**. Jalur UI/Editor (`UI-0`–`UI-6`, termasuk *Project Hub*) berjalan paralel pada branch `interface` sesuai [ui-roadmap.md](ui-roadmap.md).
 
-### Phase 8 — Rendering 3D & 2D Next-Level (*Graphics-First*) — Berikutnya
-- **8A — Directional Shadow Mapping & Point Lights:** Shadow pass offscreen (`D32Sfloat`) + *PCF soft shadow* dan dukungan lampu titik (*point lights*) pada `Renderer3D` (`shaders/mesh3d.slang`).
-- **8B — Textured 3D Materials & glTF 2.0 Loader Minimal:** Material berbasis tekstur bindless (*albedo*/*normal*/*roughness*) dan loader model `.glb`/`.gltf` statis minimal (*tanpa* dependensi berat tanpa persetujuan eksplisit).
-- **8C — 2D Sprite Sheet Animation & Tilemap Batching:** Frame UV animation & layer *tilemap* ter-batch di `aru.renderer:render2d`.
-- **Demo & Verifikasi:** Arena 3D menampilkan bayangan real-time, lampu titik, model `.glb`/`.gltf` bertekstur, serta animasi sprite 2D di `aru_sandbox.exe` dengan `0` validation errors/warnings & `0` leaks.
-- **Kebijakan Dependensi:** Evaluasi & persetujuan user wajib sebelum menambah library eksternal (mis. parser glTF bila diperlukan).
+### Phase 8 — Rendering 3D & 2D Next-Level (*Graphics-First*) — Selesai
+- **8A — Directional Shadow Mapping & Point Lights:** Shadow pass offscreen (`D32Sfloat`) + *3×3 PCF soft shadow* dan dukungan **2 lampu titik (`max_point_lights = 2u`)** pada `Renderer3D` (`shaders/shadow3d.slang`, `shaders/mesh3d.slang`), toggle live `B` & `L` di Arena.
+- **8B — Textured 3D Materials & glTF 2.0 Loader Minimal:** Material berbasis tekstur bindless (*albedo*/*normal*/*roughness* dengan *cotangent normal mapping*) dan loader native C++26 *zero-dependency* `.glb`/`.gltf` (`aru.renderer:render3d.Gltf`), toggle live `T` & CLI `--gltf <path>` di Arena.
+- **8C — 2D Sprite Sheet Animation & Tilemap Batching:** Partisi **`aru.renderer:render2d.SpriteAnim`** (`SpriteAtlasGrid`, `SpriteAnimClip`, `SpriteAnimator` kompatibel ECS 2.0) dan **`aru.renderer:render2d.Tilemap`** (`TilemapLayer`, `computeTilemapVisibleBounds()` tahan pan/zoom/rotasi, `submitTilemapToBatch()` **1 GPU draw call**), tanpa perubahan shader maupun dependensi baru.
+- **Demo & Verifikasi:** Arena default menampilkan bayangan real-time, 2 point light, model `.glb`/`.gltf` bertekstur, dan emblem koin 2D teranimasi; `--demo-2d` menampilkan showcase 2-layer `32×24` tilemap + karakter & koin teranimasi (toggle culling `C`) dalam **1 GPU draw call**. Diverifikasi bersih di Debug, Release, dan cross-check `build/gcc-x64-ui-debug` (`0` validation errors/warnings & `0` leaks).
 
 ---
 
-### Phase 9 — Gameplay Systems, Kinematics & Audio — Terencana
+### Phase 9 — Gameplay Systems, Kinematics & Audio — Berikutnya
 - **9A — Collision & Broadphase Lanjut:** `shapeCast` (*sphere/box sweep*), `moveAndSlide` 2D/3D yang mulus pada dinding/sudut, event *Enter/Stay/Exit*, dan broadphase (*uniform grid* atau BVH ringan).
 - **9B — Typed Event Bus & Prefab Instancing:** Event bus *zero-virtualism* lintas sistem ECS serta *prefab instancing* berbasis `.arucsn`.
 - **9C — Audio Runtime (`aru.core:audio`):** SFX *polyphonic*, BGM *streaming*, kontrol volume/pitch, dan attenuasi spasial 2D/3D.
