@@ -106,8 +106,12 @@ namespace {
         uint64_t primitivesAddress{0u};
         float    viewportWidth{0.0f};
         float    viewportHeight{0.0f};
+        uint32_t outputIsSrgb{0u};
+        uint32_t pad0{0u};
+        uint32_t pad1{0u};
+        uint32_t pad2{0u};
     };
-    static_assert(sizeof(UiPushConstants) == 16u);
+    static_assert(sizeof(UiPushConstants) == 32u);
 }
 
 static_assert(base::PinnedObject<gfx::Loader>);
