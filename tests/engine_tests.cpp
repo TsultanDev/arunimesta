@@ -11,6 +11,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 
 import aru;
 
@@ -1423,6 +1424,250 @@ ARU_TEST("engine.BehaviorGraph Paket C nodes, chaining, and dangling targets") {
         ARU_EXPECT_EQ(graph.findNode(act_a)->target_entity_uid, uint64_t{0u});
         ARU_EXPECT_EQ(graph.findNode(act_b)->target_entity_uid, uint64_t{20u});
         ARU_EXPECT_EQ(engine::countDanglingBehaviorTargets(scene), static_cast<size_t>(0u));
+    }
+}
+
+ARU_TEST("engine.Scene ECS 2.0 custom components, lifecycle, and multi-component forEach") {
+    struct TestHealth {
+        int32_t hp{100};
+        int32_t max_hp{100};
+    };
+
+    struct TestVelocity {
+        float vx{0.0f};
+        float vy{0.0f};
+    };
+
+    struct TestUnregisteredTag {};
+
+    struct TestTrackedResource {
+        int32_t* live_count{nullptr};
+
+        explicit TestTrackedResource(int32_t* in_live_count) noexcept
+            : live_count(in_live_count) {
+            if (live_count != nullptr) {
+                ++(*live_count);
+            }
+        }
+        TestTrackedResource(const TestTrackedResource& other) noexcept
+            : live_count(other.live_count) {
+            if (live_count != nullptr) {
+                ++(*live_count);
+            }
+        }
+        TestTrackedResource& operator=(const TestTrackedResource& other) noexcept {
+            if (this != &other) {
+                if (live_count != nullptr) {
+                    --(*live_count);
+                }
+                live_count = other.live_count;
+                if (live_count != nullptr) {
+                    ++(*live_count);
+                }
+            }
+            return *this;
+        }
+        TestTrackedResource(TestTrackedResource&& other) noexcept
+            : live_count(std::exchange(other.live_count, nullptr)) {}
+        TestTrackedResource& operator=(TestTrackedResource&& other) noexcept {
+            if (this != &other) {
+                if (live_count != nullptr) {
+                    --(*live_count);
+                }
+                live_count = std::exchange(other.live_count, nullptr);
+            }
+            return *this;
+        }
+        ~TestTrackedResource() noexcept {
+            if (live_count != nullptr) {
+                --(*live_count);
+            }
+        }
+    };
+
+    // 1. Custom component CRUD & non-allocating queries before registration.
+    {
+        auto       scene = engine::Scene{};
+        const auto ent   = scene.createEntity("Hero");
+
+        ARU_EXPECT_EQ(scene.customPoolCount(), static_cast<size_t>(0u));
+        ARU_EXPECT(scene.tryPool<TestHealth>() == nullptr);
+        ARU_EXPECT(!scene.has<TestHealth>(ent));
+        ARU_EXPECT(scene.get<TestHealth>(ent) == nullptr);
+        ARU_EXPECT(!scene.remove<TestHealth>(ent));
+        ARU_EXPECT_EQ(scene.customPoolCount(), static_cast<size_t>(0u));
+
+        auto* health = scene.emplace<TestHealth>(ent, TestHealth{.hp = 75, .max_hp = 100});
+        ARU_EXPECT(health != nullptr);
+        ARU_EXPECT_EQ(scene.customPoolCount(), static_cast<size_t>(1u));
+        ARU_EXPECT(scene.has<TestHealth>(ent));
+        ARU_EXPECT_EQ(scene.get<TestHealth>(ent)->hp, int32_t{75});
+
+        // Overwrite via second emplace.
+        health = scene.emplace<TestHealth>(ent, TestHealth{.hp = 40, .max_hp = 120});
+        ARU_EXPECT(health != nullptr && health->hp == 40 && health->max_hp == 120);
+
+        // Multi-arg in-place emplace.
+        auto* vel = scene.emplace<TestVelocity>(ent, 1.5f, -2.0f);
+        ARU_EXPECT(vel != nullptr && approxEq(vel->vx, 1.5f) && approxEq(vel->vy, -2.0f));
+        ARU_EXPECT_EQ(scene.customPoolCount(), static_cast<size_t>(2u));
+
+        // Const get check.
+        const auto& const_scene = scene;
+        ARU_EXPECT(const_scene.get<TestHealth>(ent) != nullptr);
+        ARU_EXPECT_EQ(const_scene.get<TestHealth>(ent)->max_hp, int32_t{120});
+
+        // Remove custom component.
+        ARU_EXPECT(scene.remove<TestHealth>(ent));
+        ARU_EXPECT(!scene.has<TestHealth>(ent));
+        ARU_EXPECT(scene.get<TestHealth>(ent) == nullptr);
+        ARU_EXPECT(!scene.remove<TestHealth>(ent));
+
+        // Rejection on invalid and stale EntityId.
+        const auto invalid_id = engine::EntityId{};
+        ARU_EXPECT(scene.emplace<TestHealth>(invalid_id, TestHealth{.hp = 1, .max_hp = 1}) == nullptr);
+        ARU_EXPECT(!scene.has<TestVelocity>(invalid_id));
+        ARU_EXPECT(scene.get<TestVelocity>(invalid_id) == nullptr);
+        ARU_EXPECT(!scene.remove<TestVelocity>(invalid_id));
+
+        ARU_EXPECT(scene.destroyEntity(ent));
+        ARU_EXPECT(scene.emplace<TestHealth>(ent, TestHealth{.hp = 1, .max_hp = 1}) == nullptr);
+        ARU_EXPECT(!scene.has<TestVelocity>(ent));
+        ARU_EXPECT(scene.get<TestVelocity>(ent) == nullptr);
+        ARU_EXPECT(!scene.remove<TestVelocity>(ent));
+    }
+
+    // 2. Lifecycle & zero-leak verification (destroyEntity, swap, move ctor/assign, clear).
+    auto live_count = int32_t{0};
+    {
+        auto       scene_a = engine::Scene{};
+        const auto ea1     = scene_a.createEntity("A1");
+        const auto ea2     = scene_a.createEntity("A2");
+        ARU_EXPECT(scene_a.emplace<TestTrackedResource>(ea1, &live_count) != nullptr);
+        ARU_EXPECT(scene_a.emplace<TestTrackedResource>(ea2, &live_count) != nullptr);
+        ARU_EXPECT_EQ(live_count, int32_t{2});
+
+        ARU_EXPECT(scene_a.destroyEntity(ea1));
+        ARU_EXPECT_EQ(live_count, int32_t{1});
+
+        auto       scene_b = engine::Scene{};
+        const auto eb1     = scene_b.createEntity("B1");
+        ARU_EXPECT(scene_b.emplace<TestTrackedResource>(eb1, &live_count) != nullptr);
+        ARU_EXPECT_EQ(live_count, int32_t{2});
+
+        scene_a.swap(scene_b);
+        ARU_EXPECT(scene_a.has<TestTrackedResource>(eb1));
+        ARU_EXPECT(scene_b.has<TestTrackedResource>(ea2));
+        ARU_EXPECT_EQ(live_count, int32_t{2});
+
+        auto scene_c = engine::Scene{std::move(scene_a)};
+        ARU_EXPECT(scene_c.has<TestTrackedResource>(eb1));
+        ARU_EXPECT_EQ(live_count, int32_t{2});
+
+        auto scene_d = engine::Scene{};
+        scene_d      = std::move(scene_c);
+        ARU_EXPECT(scene_d.has<TestTrackedResource>(eb1));
+        ARU_EXPECT_EQ(live_count, int32_t{2});
+
+        scene_d.clear();
+        ARU_EXPECT_EQ(live_count, int32_t{1});
+        ARU_EXPECT_EQ(scene_d.customPoolCount(), static_cast<size_t>(0u));
+
+        // Emplace after clear works cleanly.
+        const auto ed1 = scene_d.createEntity("D1");
+        ARU_EXPECT(scene_d.emplace<TestTrackedResource>(ed1, &live_count) != nullptr);
+        ARU_EXPECT_EQ(live_count, int32_t{2});
+
+        scene_b.clear();
+        scene_d.clear();
+        ARU_EXPECT_EQ(live_count, int32_t{0});
+        ARU_EXPECT_EQ(scene_b.customPoolCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(scene_d.customPoolCount(), static_cast<size_t>(0u));
+    }
+    ARU_EXPECT_EQ(live_count, int32_t{0});
+
+    // 3. Uniform generic API on built-in components (0 custom pools allocated).
+    {
+        auto       scene = engine::Scene{};
+        const auto ent   = scene.createEntity("BuiltInActor");
+
+        ARU_EXPECT(scene.has<engine::TransformComponent>(ent));
+        ARU_EXPECT(scene.get<engine::NameComponent>(ent) != nullptr);
+        ARU_EXPECT_EQ(scene.get<engine::NameComponent>(ent)->name, std::string{"BuiltInActor"});
+
+        auto* mesh = scene.emplace<engine::MeshRendererComponent>(ent, engine::MeshRendererComponent{
+            .mesh_kind = engine::PrimitiveMeshKind::Sphere,
+            .visible   = true
+        });
+        ARU_EXPECT(mesh != nullptr);
+        ARU_EXPECT(scene.has<engine::MeshRendererComponent>(ent));
+        ARU_EXPECT(scene.meshRenderers().has(ent));
+        ARU_EXPECT_EQ(scene.get<engine::MeshRendererComponent>(ent)->mesh_kind, engine::PrimitiveMeshKind::Sphere);
+        ARU_EXPECT_EQ(scene.customPoolCount(), static_cast<size_t>(0u));
+
+        ARU_EXPECT(scene.remove<engine::MeshRendererComponent>(ent));
+        ARU_EXPECT(!scene.meshRenderers().has(ent));
+        ARU_EXPECT_EQ(scene.customPoolCount(), static_cast<size_t>(0u));
+    }
+
+    // 4. Multi-component forEach (mutable & const) and count.
+    {
+        auto       scene = engine::Scene{};
+        const auto e1    = scene.createEntity("E1"); // Transform + Velocity + Health
+        const auto e2    = scene.createEntity("E2"); // Transform + Velocity + Health
+        const auto e3    = scene.createEntity("E3"); // Transform + Velocity
+        const auto e4    = scene.createEntity("E4"); // Transform + Health
+        const auto e5    = scene.createEntity("E5"); // Transform only
+
+        scene.transforms().get(e1)->position = {1.0f, 0.0f, 0.0f};
+        scene.transforms().get(e2)->position = {2.0f, 0.0f, 0.0f};
+        scene.transforms().get(e3)->position = {3.0f, 0.0f, 0.0f};
+        scene.transforms().get(e4)->position = {4.0f, 0.0f, 0.0f};
+        scene.transforms().get(e5)->position = {5.0f, 0.0f, 0.0f};
+
+        ARU_EXPECT(scene.emplace<TestVelocity>(e1, 10.0f, 0.0f) != nullptr);
+        ARU_EXPECT(scene.emplace<TestVelocity>(e2, 20.0f, 0.0f) != nullptr);
+        ARU_EXPECT(scene.emplace<TestVelocity>(e3, 30.0f, 0.0f) != nullptr);
+
+        ARU_EXPECT(scene.emplace<TestHealth>(e1, TestHealth{.hp = 10, .max_hp = 100}) != nullptr);
+        ARU_EXPECT(scene.emplace<TestHealth>(e2, TestHealth{.hp = 20, .max_hp = 100}) != nullptr);
+        ARU_EXPECT(scene.emplace<TestHealth>(e4, TestHealth{.hp = 40, .max_hp = 100}) != nullptr);
+
+        const auto pools_before = scene.customPoolCount();
+        ARU_EXPECT_EQ((scene.count<engine::TransformComponent, TestVelocity>()), static_cast<size_t>(3u));
+        ARU_EXPECT_EQ((scene.count<engine::TransformComponent, TestVelocity, TestHealth>()), static_cast<size_t>(2u));
+        ARU_EXPECT_EQ((scene.count<TestHealth, TestUnregisteredTag>()), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(scene.customPoolCount(), pools_before);
+
+        auto mutated_count = uint32_t{0u};
+        scene.forEach<engine::TransformComponent, TestVelocity>([&mutated_count](engine::EntityId, engine::TransformComponent& tr, TestVelocity& vel) {
+            tr.position.x += vel.vx;
+            ++mutated_count;
+        });
+        ARU_EXPECT_EQ(mutated_count, uint32_t{3u});
+        ARU_EXPECT(approxEq(scene.transforms().get(e1)->position.x, 11.0f));
+        ARU_EXPECT(approxEq(scene.transforms().get(e2)->position.x, 22.0f));
+        ARU_EXPECT(approxEq(scene.transforms().get(e3)->position.x, 33.0f));
+        ARU_EXPECT(approxEq(scene.transforms().get(e4)->position.x, 4.0f));
+        ARU_EXPECT(approxEq(scene.transforms().get(e5)->position.x, 5.0f));
+
+        const auto& const_scene = scene;
+        auto        hp_sum      = int32_t{0};
+        auto        const_hits  = uint32_t{0u};
+        const_scene.forEach<engine::TransformComponent, TestVelocity, TestHealth>([&](engine::EntityId, const engine::TransformComponent&, const TestVelocity&, const TestHealth& h) {
+            hp_sum += h.hp;
+            ++const_hits;
+        });
+        ARU_EXPECT_EQ(const_hits, uint32_t{2u});
+        ARU_EXPECT_EQ(hp_sum, int32_t{30});
+
+        // Querying an unregistered component type executes 0 times and allocates no pool.
+        auto unreg_hits = uint32_t{0u};
+        scene.forEach<TestHealth, TestUnregisteredTag>([&unreg_hits](engine::EntityId, TestHealth&, TestUnregisteredTag&) {
+            ++unreg_hits;
+        });
+        ARU_EXPECT_EQ(unreg_hits, uint32_t{0u});
+        ARU_EXPECT_EQ(scene.customPoolCount(), pools_before);
     }
 }
 

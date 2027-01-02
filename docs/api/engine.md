@@ -273,6 +273,15 @@ size_t               clearDanglingBehaviorTargets(Scene& scene) noexcept;
 void seedDefaultShowcaseScene(Scene& scene);
 ```
 
+- **Semantik Kepemilikan `Scene` (ECS 2.0):** `Scene` bersifat *move-only* (`copy = delete`, `move = default`, `swap()` $O(1)$) untuk mencegah *accidental deep-copy* atas pool komponen.
+- **Custom Component Storage (*Zero-Virtualism*, *Zero-RTTI*):** `Scene` menyimpan `ErasedComponentPool` berbasis *function pointer* `noexcept` + ID tipe monotonik (`std::atomic<uint32_t>` tanpa `virtual`, `typeid`, maupun `std::function`). Seluruh custom pool dibersihkan otomatis pada `destroyEntity()`, `clear()`, `swap()`, dan destruktor `Scene`.
+- **API Generik Seragam & Multi-Component Query (berlaku untuk 6 komponen bawaan & custom component `T`):**
+  - `pool<T>()` — mengambil/membuat `ComponentPool<T>&` (alokasi custom pool lazily saat pertama diakses).
+  - `tryPool<T>()` *(mutable & `const`)* — mengambil pointer pool tanpa mengalokasikan pool baru.
+  - `emplace<T>(entity, value)` / `emplace<T>(entity, args...)` — menyisipkan atau menimpa komponen pada entitas hidup.
+  - `has<T>(entity)`, `get<T>(entity)` *(mutable & `const`)*, `remove<T>(entity)` — akses CRUD komponen tanpa alokasi pool saat komponen belum terdaftar.
+  - `customPoolCount()` — mengembalikan jumlah custom component pool yang sedang aktif.
+  - `forEach<Ts...>(fn)` *(mutable & `const`)* & `count<Ts...>()` — memilih pool dengan `size()` terkecil sebagai *driver loop* dan langsung *early-out* bila ada pool yang belum terdaftar/kosong. Hindari mutasi struktural pada pool komponen (mis. `destroyEntity()`, `emplace()`, atau `remove()`) di dalam callback `forEach`.
 - **Hierarki Transform ([scene.cpp](../../engine/sources/engine/scene.cpp)):** `max_parent_cycle_check_depth = 64u` dan `max_world_matrix_depth = 64u` (selaras sehingga tidak ada pemotongan diam-diam pada kedalaman 33–64).
 - **Target Behavior Usang (*Dangling Targets*):** `Scene::destroyEntity()` bersifat non-destruktif terhadap `BehaviorNode::target_entity_uid` agar aman bagi Undo/Redo. Gunakan `countDanglingBehaviorTargets(scene)` untuk inspeksi dan `clearDanglingBehaviorTargets(scene)` untuk me-reset UID aksi usang ke `0u` secara eksplisit.
 - **`seedDefaultShowcaseScene()`:** mengisi **6 entitas default** (`Pyramid3D`, `PedestalCube`, `OrbitSphere`, `MainCamera`, `SunLight`, `HeroSprite`), **7 behavior nodes**, dan **4 behavior edges**.

@@ -1,5 +1,6 @@
 module;
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -26,6 +27,21 @@ namespace {
 }
 
 namespace aru::engine {
+    uint32_t Scene::nextCustomComponentTypeId() noexcept {
+        static auto counter = std::atomic<uint32_t>{0u};
+        return counter.fetch_add(1u, std::memory_order_relaxed);
+    }
+
+    size_t Scene::customPoolCount() const noexcept {
+        auto count = size_t{0u};
+        for (const auto& entry : custom_pools) {
+            if (entry.ptr != nullptr) {
+                ++count;
+            }
+        }
+        return count;
+    }
+
     aru::math::Mat4 TransformComponent::localMatrix() const noexcept {
         const auto t = aru::math::Mat4::translate(position);
         const auto r = aru::math::Quat::fromEuler(rotation_euler.x, rotation_euler.y, rotation_euler.z).toMat4();
@@ -94,6 +110,11 @@ namespace aru::engine {
         sprite_pool.remove(entity);
         camera_pool.remove(entity);
         light_pool.remove(entity);
+        for (auto& entry : custom_pools) {
+            if (entry.ptr != nullptr && entry.remove_fn != nullptr) {
+                entry.remove_fn(entry.ptr, entity);
+            }
+        }
 
         for (auto& transform : transform_pool.data()) {
             if (transform.parent == entity) {
@@ -166,6 +187,7 @@ namespace aru::engine {
         sprite_pool.clear();
         camera_pool.clear();
         light_pool.clear();
+        custom_pools.clear();
         behavior.clear();
         alive_order.clear();
         free_indices.clear();
@@ -194,6 +216,7 @@ namespace aru::engine {
         sprite_pool.swap(other.sprite_pool);
         camera_pool.swap(other.camera_pool);
         light_pool.swap(other.light_pool);
+        custom_pools.swap(other.custom_pools);
         behavior.swap(other.behavior);
     }
 
