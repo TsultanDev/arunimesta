@@ -24,8 +24,9 @@ Dokumen ini adalah referensi API resmi untuk primary module **`aru.renderer`** (
 | `aru.renderer:render2d.SpriteAnim` | [sprite_anim.cppm](../../engine/modules/renderer/render2d/sprite_anim.cppm) | [sprite_anim.cpp](../../engine/sources/renderer/render2d/sprite_anim.cpp) | `aru::render2d` | `SpriteUvRect`, `SpriteAtlasGrid`, `SpriteAnimPlayback`, `SpriteAnimClip`, `SpriteAnimator` (*trivially copyable*, siap sebagai komponen ECS 2.0) |
 | `aru.renderer:render2d.Tilemap` | [tilemap.cppm](../../engine/modules/renderer/render2d/tilemap.cppm) | [tilemap.cpp](../../engine/sources/renderer/render2d/tilemap.cpp) | `aru::render2d` | `empty_tile_id`, `TileCoord`, `TilemapVisibleBounds`, `TilemapLayer`, `computeTilemapVisibleBounds()`, `submitTilemapToBatch()` |
 | `aru.renderer:render3d.Camera3D` | [camera3d.cppm](../../engine/modules/renderer/render3d/camera3d.cppm) | — (*interface-only*) | `aru::render3d` | Value types trivially copyable `Ray3D` & `Camera3D` |
-| `aru.renderer:render3d.Mesh` | [mesh.cppm](../../engine/modules/renderer/render3d/mesh.cppm) | [mesh.cpp](../../engine/sources/renderer/render3d/mesh.cpp) | `aru::render3d` | `Vertex3D` (48B, `alignas(16)`), `MeshData`, `GpuMesh`, builder prosedural, `uploadMesh()`, `destroyMesh()` |
-| `aru.renderer:render3d.Gltf` | [gltf.cppm](../../engine/modules/renderer/render3d/gltf.cppm) | [gltf.cpp](../../engine/sources/renderer/render3d/gltf.cpp) | `aru::render3d` | Native zero-dependency `.gltf`/`.glb` parser, `uploadGltfAsset()`, `destroyGltfAsset()` |
+| `aru.renderer:render3d.Mesh` | [mesh.cppm](../../engine/modules/renderer/render3d/mesh.cppm) | [mesh.cpp](../../engine/sources/renderer/render3d/mesh.cpp) | `aru::render3d` | `Vertex3D` (48B, `alignas(16)`), `MeshData`, `GpuMesh`, builder prosedural, `uploadMesh()`, `uploadDynamicMesh()`, `updateDynamicMeshVertices()`, `destroyMesh()` |
+| `aru.renderer:render3d.Animation` | [animation.cppm](../../engine/modules/renderer/render3d/animation.cppm) | [animation.cpp](../../engine/sources/renderer/render3d/animation.cpp) | `aru::render3d` | `max_skin_joints`, `AnimInterpolation`, `AnimTargetPath`, `JointInfo`, `SkeletonData`, `SkinVertexWeights`, `AnimChannel`, `AnimationClip`, `AnimationPlayer`, `evaluateSkeletonPose()`, `applySkinningToMesh()` |
+| `aru.renderer:render3d.Gltf` | [gltf.cppm](../../engine/modules/renderer/render3d/gltf.cppm) | [gltf.cpp](../../engine/sources/renderer/render3d/gltf.cpp) | `aru::render3d` | Native zero-dependency `.gltf`/`.glb` parser (incl. `skins`, `JOINTS_0`/`WEIGHTS_0`, `animations`), `uploadGltfAsset()`, `destroyGltfAsset()` |
 | `aru.renderer:render3d.Renderer3D` | [renderer3d.cppm](../../engine/modules/renderer/render3d/renderer3d.cppm) | [renderer3d.cpp](../../engine/sources/renderer/render3d/renderer3d.cpp) | `aru::render3d` | `SceneLighting3D`, `MeshDrawDesc`, `Grid3DDesc`, `Gizmo3DDesc`, `Renderer3DDesc`, `Renderer3DReloadDesc`, *single pinned class* `Renderer3D`, `Renderer3DHandle`, `createRenderer3D()` |
 
 ### Cara Mengimpor
@@ -591,7 +592,18 @@ void                                          destroyGltfAsset(aru::graphics::De
 ```
 
 - Parser **glTF 2.0 / `.glb` native C++26** (*zero-exceptions*, *zero-virtualism*, **0 dependensi baru**; decoding gambar memakai `aru::render2d::decodeImageMemory` / `decodeImageFile`).
-- Mendukung `POSITION`, `NORMAL` (otomatis *flat-normal* bila absen), `TEXCOORD_0`, `COLOR_0` (`FLOAT`/`U8`/`U16` normalized), indeks `U8`/`U16`/`U32`, `byteStride`, hierarki transform node (`matrix` atau TRS), `pbrMetallicRoughness`, serta `normalTexture`.
+- Mendukung `POSITION`, `NORMAL` (otomatis *flat-normal* bila absen), `TEXCOORD_0`, `COLOR_0` (`FLOAT`/`U8`/`U16` normalized), `JOINTS_0` (`U8`/`U16`), `WEIGHTS_0` (`FLOAT`/`U8`/`U16` normalized), indeks `U8`/`U16`/`U32`, `byteStride`, hierarki transform node (`matrix` atau TRS), `pbrMetallicRoughness`, `normalTexture`, `skins` (`joints` + `inverseBindMatrices`), serta `animations` (`STEP`/`LINEAR` TRS & Quaternion).
+
+---
+
+## 9A. `aru.renderer:render3d.Animation`
+
+Sumber: [animation.cppm](../../engine/modules/renderer/render3d/animation.cppm) · Implementasi: [animation.cpp](../../engine/sources/renderer/render3d/animation.cpp) · Namespace: `aru::render3d`
+
+- **`max_skin_joints = 64u`**, `AnimInterpolation` (`Step`/`Linear`), `AnimTargetPath` (`Translation`/`Rotation`/`Scale`), `JointInfo`, `SkeletonData`, `SkinVertexWeights`, `AnimChannel`, `AnimationClip`.
+- **`AnimationPlayer`:** value type *trivially copyable* (kompatibel ECS 2.0) dengan `play()`, `reset()`, `update(dt, duration)`.
+- **`evaluateSkeletonPose()`:** evaluasi pose hierarkis (`Quat::slerp`, dukungan urutan joint acak + *cycle guard*) dan matriks skinning `global * inverse_bind_matrix`.
+- **`applySkinningToMesh()`:** *4-bone linear blend skinning* untuk posisi & normal (menjaga `Vertex3D` tetap **48B** tanpa perubahan shader); dipakai bersama `uploadDynamicMesh()` & `updateDynamicMeshVertices()`.
 
 ---
 
@@ -666,7 +678,7 @@ Sumber: [particle_system.cppm](../../engine/modules/renderer/particles/particle_
 
 ## 10. Status Verifikasi
 
-Unit test [tests/renderer_tests.cpp](../../tests/renderer_tests.cpp) (`aru_renderer_tests`) memiliki **15 test**:
+Unit test [tests/renderer_tests.cpp](../../tests/renderer_tests.cpp) (`aru_renderer_tests`) memiliki **17 test**:
 
 1. `renderer.RenderGraph lifecycle and pass stats`
 2. `renderer.Camera2D ortho, screenToWorld, worldToScreen, pan, and zoomAt`
@@ -683,6 +695,8 @@ Unit test [tests/renderer_tests.cpp](../../tests/renderer_tests.cpp) (`aru_rende
 13. `renderer.TilemapLayer and Frustum Culling`
 14. `renderer.ParticleSystem simulation, PRNG determinism, and swap-and-pop`
 15. `renderer.ParticleRenderer 3D and 2D instanced billboard draw calls`
+16. `renderer.Animation skeleton pose, LBS skinning, and skinned GLB round-trip`
+17. `renderer.Dynamic mesh upload and vertex update GPU draw`
 
 ---
 

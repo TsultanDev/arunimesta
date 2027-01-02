@@ -9,5 +9,6 @@ export import :render2d.SpriteAnim;
 export import :render2d.Tilemap;
 export import :render3d.Camera3D;
 export import :render3d.Mesh;
+export import :render3d.Animation;
 export import :render3d.Gltf;
 export import :render3d.Renderer3D;

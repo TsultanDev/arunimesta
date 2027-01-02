@@ -134,6 +134,7 @@ target_sources(aru_renderer
             "modules/renderer/render2d/tilemap.cppm"
             "modules/renderer/render3d/camera3d.cppm"
             "modules/renderer/render3d/mesh.cppm"
+            "modules/renderer/render3d/animation.cppm"
             "modules/renderer/render3d/gltf.cppm"
             "modules/renderer/render3d/renderer3d.cppm"
     PRIVATE
@@ -145,6 +146,7 @@ target_sources(aru_renderer
         "sources/renderer/render2d/sprite_anim.cpp"
         "sources/renderer/render2d/tilemap.cpp"
         "sources/renderer/render3d/mesh.cpp"
+        "sources/renderer/render3d/animation.cpp"
         "sources/renderer/render3d/gltf.cpp"
         "sources/renderer/render3d/renderer3d.cpp"
 )
@@ -164,6 +166,7 @@ target_sources(aru_engine
             "modules/engine/behavior.cppm"
             "modules/engine/scene.cppm"
             "modules/engine/collision.cppm"
+            "modules/engine/camera_rig.cppm"
             "modules/engine/event_bus.cppm"
             "modules/engine/prefab.cppm"
             "modules/engine/serializer.cppm"
@@ -173,6 +176,7 @@ target_sources(aru_engine
         "sources/engine/behavior.cpp"
         "sources/engine/scene.cpp"
         "sources/engine/collision.cpp"
+        "sources/engine/camera_rig.cpp"
         "sources/engine/event_bus.cpp"
         "sources/engine/prefab.cpp"
         "sources/engine/serializer.cpp"

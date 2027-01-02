@@ -354,7 +354,7 @@ Roadmap ini disusun untuk membangun **Arunimesta Engine** (2D/3D ringan/*stylize
 
 ### Phase 10 — Particles, Animation & Post-Processing — Berjalan
 - **10A — Particle System 2D/3D (Selesai):** `BlendMode::Additive`, shader [shaders/particle.slang](../shaders/particle.slang) (`SoftCircle`/`Spark`/`Quad` + bindless), serta **`aru.renderer:particles.ParticleSystem`** (`ParticleSystem` *swap-and-pop* deterministik + `ParticleRenderer` *instanced billboard* BDA). Efek debu langkah, percikan *dash*, ledakan orb/hazard/prefab live di Arena + percikan koin di `--demo-2d`.
-- **10B — Keyframe / Skeletal Animation & Camera Polish:** Skinning tulang glTF dasar, *camera follow*, dan *screen shake*.
+- **10B — Keyframe / Skeletal Animation & Camera Polish (Selesai):** Partisi **`aru.renderer:render3d.Animation`** (`SkeletonData`, `AnimationClip`, `AnimationPlayer`, `evaluateSkeletonPose()`, `applySkinningToMesh()` *4-bone LBS* tanpa mengubah `Vertex3D` 48B), ekstensi loader glTF 2.0 (`skins`, `JOINTS_0`/`WEIGHTS_0`, `animations`), API vertex dinamis (`uploadDynamicMesh()`/`updateDynamicMeshVertices()`), dan partisi **`aru.engine:CameraRig`** (`CameraShakeState`, `CameraFollowRig3D`, `CameraFollowRig2D`). Live di Arena (kristal spire 2-tulang beranimasi, toggle kamera **`V`**, *screen shake* dari `EventBus`) & `--demo-2d` (*smooth follow* + *coin shake*).
 - **10C — RenderGraph Post-Processing:** Target *HDR offscreen*, *Bloom* ringan, *ACES Tonemapping*, dan *FXAA*.
 - **Demo & Verifikasi:** Showcase *stylized* lengkap di `aru_sandbox.exe` dengan bayangan + partikel + animasi + bloom/tonemap, seluruh shader lulus `spirv-val`, `0` validation errors.
 

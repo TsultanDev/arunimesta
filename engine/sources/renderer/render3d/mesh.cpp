@@ -280,6 +280,95 @@ namespace aru::render3d {
         };
     }
 
+    aru::base::Result<GpuMesh> uploadDynamicMesh(aru::graphics::Device& device, const MeshData& data) {
+        if (data.vertices.empty() || data.indices.empty()) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "MeshData vertices and indices must not be empty.");
+        }
+        if (data.vertices.size() > std::numeric_limits<uint32_t>::max() || data.indices.size() > std::numeric_limits<uint32_t>::max()) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "MeshData vertex or index count exceeds uint32_t range.");
+        }
+
+        const auto vertex_count = static_cast<uint32_t>(data.vertices.size());
+        const auto index_count  = static_cast<uint32_t>(data.indices.size());
+        for (const auto index : data.indices) {
+            if (index >= vertex_count) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "MeshData contains an index out of vertex buffer bounds.");
+            }
+        }
+
+        const auto vertex_bytes = static_cast<uint64_t>(data.vertices.size()) * sizeof(Vertex3D);
+        const auto index_bytes  = static_cast<uint64_t>(data.indices.size()) * sizeof(uint32_t);
+
+        const auto vb_desc = aru::graphics::BufferDesc{
+            .size                = vertex_bytes,
+            .usage               = aru::base::Flags<aru::graphics::BufferUsageFlag>{aru::graphics::BufferUsageFlag::Vertex} | aru::graphics::BufferUsageFlag::DeviceAddress,
+            .memory_usage        = aru::graphics::MemoryUsage::CpuToGpu,
+            .persistently_mapped = true
+        };
+        auto vb_result = device.createBuffer(vb_desc);
+        if (!vb_result) {
+            return std::unexpected(std::move(vb_result.error()));
+        }
+        const auto vb = *vb_result;
+
+        auto vb_info_result = device.bufferInfo(vb);
+        if (!vb_info_result || vb_info_result->device_address == 0u) {
+            static_cast<void>(device.destroyBuffer(vb));
+            if (!vb_info_result) {
+                return std::unexpected(std::move(vb_info_result.error()));
+            }
+            return aru::base::makeUnexpected(aru::base::ErrorCode::GraphicsFailure, "Dynamic mesh vertex buffer returned null device address.");
+        }
+
+        auto vb_write = device.writeBuffer(vb, 0u, std::as_bytes(std::span<const Vertex3D>{data.vertices}));
+        if (!vb_write) {
+            static_cast<void>(device.destroyBuffer(vb));
+            return std::unexpected(std::move(vb_write.error()));
+        }
+
+        const auto ib_desc = aru::graphics::BufferDesc{
+            .size                = index_bytes,
+            .usage               = aru::base::Flags<aru::graphics::BufferUsageFlag>{aru::graphics::BufferUsageFlag::Index} | aru::graphics::BufferUsageFlag::TransferDst,
+            .memory_usage        = aru::graphics::MemoryUsage::GpuOnly,
+            .persistently_mapped = false
+        };
+        auto ib_result = device.createBuffer(ib_desc);
+        if (!ib_result) {
+            static_cast<void>(device.destroyBuffer(vb));
+            return std::unexpected(std::move(ib_result.error()));
+        }
+        const auto ib = *ib_result;
+
+        auto ib_upload = device.uploadBufferData(ib, 0u, std::as_bytes(std::span<const uint32_t>{data.indices}));
+        if (!ib_upload) {
+            static_cast<void>(device.destroyBuffer(ib));
+            static_cast<void>(device.destroyBuffer(vb));
+            return std::unexpected(std::move(ib_upload.error()));
+        }
+
+        return GpuMesh{
+            .vertex_buffer         = vb,
+            .index_buffer          = ib,
+            .vertex_buffer_address = vb_info_result->device_address,
+            .vertex_count          = vertex_count,
+            .index_count           = index_count
+        };
+    }
+
+    aru::base::Result<void> updateDynamicMeshVertices(
+        aru::graphics::Device&    device,
+        const GpuMesh&            mesh,
+        std::span<const Vertex3D> vertices
+    ) {
+        if (!mesh.isValid()) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Dynamic GpuMesh handle is invalid.");
+        }
+        if (vertices.size() != static_cast<size_t>(mesh.vertex_count)) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Dynamic mesh vertex update count does not match buffer vertex count.");
+        }
+        return device.writeBuffer(mesh.vertex_buffer, 0u, std::as_bytes(vertices));
+    }
+
     void destroyMesh(aru::graphics::Device& device, GpuMesh& mesh) noexcept {
         if (mesh.index_buffer.isValid()) {
             static_cast<void>(device.destroyBuffer(mesh.index_buffer));

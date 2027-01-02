@@ -1,5 +1,6 @@
 module;
 #include <cstdint>
+#include <span>
 #include <type_traits>
 #include <vector>
 
@@ -40,5 +41,7 @@ export namespace aru::render3d {
     [[nodiscard]] MeshData makeUvSphereMesh(float radius = 0.5f, uint32_t rings = 16u, uint32_t sectors = 24u, const aru::math::Vec4& color = {1.0f, 1.0f, 1.0f, 1.0f});
 
     [[nodiscard]] aru::base::Result<GpuMesh> uploadMesh(aru::graphics::Device& device, const MeshData& data);
+    [[nodiscard]] aru::base::Result<GpuMesh> uploadDynamicMesh(aru::graphics::Device& device, const MeshData& data);
+    [[nodiscard]] aru::base::Result<void>    updateDynamicMeshVertices(aru::graphics::Device& device, const GpuMesh& mesh, std::span<const Vertex3D> vertices);
     void                                     destroyMesh(aru::graphics::Device& device, GpuMesh& mesh) noexcept;
 }

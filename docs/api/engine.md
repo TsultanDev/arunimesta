@@ -14,11 +14,12 @@ Dokumen ini adalah referensi API resmi untuk primary module **`aru.engine`** (ta
 
 | Modul / Partisi | File Interface (`.cppm`) | File Implementasi (`.cpp`) | Namespace | Isi Utama |
 | :--- | :--- | :--- | :--- | :--- |
-| `aru.engine` | [engine/modules/engine/lib.cppm](../../engine/modules/engine/lib.cppm) | — (*facade*) | — | Me-re-export `:App`, `:Behavior`, `:Scene`, `:Collision`, `:EventBus`, `:Prefab`, `:Serializer`, dan `:Asset` |
+| `aru.engine` | [engine/modules/engine/lib.cppm](../../engine/modules/engine/lib.cppm) | — (*facade*) | — | Me-re-export `:App`, `:Behavior`, `:Scene`, `:Collision`, `:CameraRig`, `:EventBus`, `:Prefab`, `:Serializer`, dan `:Asset` |
 | `aru.engine:App` | [app.cppm](../../engine/modules/engine/app.cppm) | [app.cpp](../../engine/sources/engine/app.cpp) | `aru::engine` | `StepStatus`, `FrameContext`, `FixedStepClock`, `AppCallbacks`, `StepApp` |
 | `aru.engine:Behavior` | [behavior.cppm](../../engine/modules/engine/behavior.cppm) | [behavior.cpp](../../engine/sources/engine/behavior.cpp) | `aru::engine` | `BehaviorNodeKind` + helper, `behaviorKeyName()`/`tryParseBehaviorKey()`, `BehaviorNode`, `BehaviorEdge`, `BehaviorInputState`, `BehaviorGraph` |
 | `aru.engine:Scene` | [scene.cppm](../../engine/modules/engine/scene.cppm) | [scene.cpp](../../engine/sources/engine/scene.cpp) | `aru::engine` | `EntityTag`, `EntityId`, `ComponentPool<T>`, 6 tipe komponen, `PrimitiveMeshKind` + helper, `Scene`, `evaluateBehaviorStep()`, `seedDefaultShowcaseScene()` |
 | `aru.engine:Collision` | [collision.cppm](../../engine/modules/engine/collision.cppm) | [collision.cpp](../../engine/sources/engine/collision.cpp) | `aru::engine` | `ColliderComponent`, `SpatialGrid`, `ContactTracker`, `raycast3D()`, `shapeCast*()`, `moveAndSlide*()`, `collectOverlaps()` |
+| `aru.engine:CameraRig` | [camera_rig.cppm](../../engine/modules/engine/camera_rig.cppm) | [camera_rig.cpp](../../engine/sources/engine/camera_rig.cpp) | `aru::engine` | `CameraShakeSample`, `CameraShakeState` (trauma kuadratik + multi-frekuensi), `CameraFollowRig3D`, `CameraFollowRig2D` |
 | `aru.engine:EventBus` | [event_bus.cppm](../../engine/modules/engine/event_bus.cppm) | [event_bus.cpp](../../engine/sources/engine/event_bus.cpp) | `aru::engine` | `EventSubscriptionId`, `invalid_event_subscription_id`, *zero-virtualism* `EventBus` (queued + immediate, aman *re-entrant*) |
 | `aru.engine:Prefab` | [prefab.cppm](../../engine/modules/engine/prefab.cppm) | [prefab.cpp](../../engine/sources/engine/prefab.cpp) | `aru::engine` | `Prefab`, `PrefabInstantiateDesc`, `PrefabInstance`, `makePrefabFromText()`, `loadPrefabFile()`, `savePrefabFile()`, `captureSubtreeAsPrefab()`, `instantiatePrefab()` |
 | `aru.engine:Serializer` | [serializer.cppm](../../engine/modules/engine/serializer.cppm) | [serializer.cpp](../../engine/sources/engine/serializer.cpp) | `aru::engine` | `serializeSceneToArucsn()`, `deserializeSceneFromArucsn()`, `saveSceneFile()`, `loadSceneFile()` |
@@ -596,6 +597,15 @@ Memakai format **`ARUCSN 1`** yang sudah ada (100% kompatibel mundur), dengan *r
 
 ---
 
+## 7C. `aru.engine:CameraRig`
+
+Sumber: [camera_rig.cppm](../../engine/modules/engine/camera_rig.cppm) · Implementasi: [camera_rig.cpp](../../engine/sources/engine/camera_rig.cpp) · Namespace: `aru::engine`
+
+- **`CameraShakeState`:** *trauma* ter-clamp `[0, 1]` dengan amplitudo kuadratik `trauma * trauma`, osilasi multi-frekuensi rasio irasional, dan peluruhan `decay_rate`.
+- **`CameraFollowRig3D` / `CameraFollowRig2D`:** *exponential smoothing* independen framerate (`1 - exp(-dt / smooth_time)`), *look-ahead* arah kecepatan, dan komposisi *screen shake* bebas *drift* (*trivially copyable*).
+
+---
+
 ## 8. Status Verifikasi
 
 Unit test *headless* [tests/engine_tests.cpp](../../tests/engine_tests.cpp) (`aru_engine_tests`) mencakup:
@@ -615,6 +625,7 @@ Unit test *headless* [tests/engine_tests.cpp](../../tests/engine_tests.cpp) (`ar
 13. `engine.Collision SpatialGrid Broadphase and ContactTracker`
 14. `engine.EventBus publish, drain, subscribe, and re-entrant unsubscribe`
 15. `engine.Prefab ARUCSN instancing, hierarchy remapping, behavior remapping, and subtree capture`
+16. `engine.CameraRig shake trauma decay and 2D/3D smooth follow`
 
 ---
 

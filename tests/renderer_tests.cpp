@@ -2443,6 +2443,339 @@ ARU_TEST("renderer.ParticleRenderer 3D and 2D instanced billboard draw calls") {
     ARU_EXPECT_EQ(inst.validationWarningCount(), uint64_t{0u});
 }
 
+ARU_TEST("renderer.Animation skeleton pose, LBS skinning, and skinned GLB round-trip") {
+    // AnimationPlayer: Loop, Once, speed, and invalid dt guards.
+    auto player = render3d::AnimationPlayer{};
+    player.play(0u, true, true);
+    ARU_EXPECT(approxEq(player.update(0.0f, 2.0f), 0.0f));
+    ARU_EXPECT(approxEq(player.update(-1.0f, 2.0f), 0.0f));
+    ARU_EXPECT(approxEq(player.update(std::numeric_limits<float>::quiet_NaN(), 2.0f), 0.0f));
+    ARU_EXPECT(approxEq(player.update(0.5f, 2.0f), 0.5f));
+    ARU_EXPECT(approxEq(player.update(2.0f, 2.0f), 0.5f));
+    ARU_EXPECT(!player.finished);
+
+    player.play(1u, false, true);
+    player.speed = 2.0f;
+    ARU_EXPECT(approxEq(player.update(0.5f, 2.0f), 1.0f));
+    ARU_EXPECT(!player.finished);
+    ARU_EXPECT(approxEq(player.update(1.0f, 2.0f), 2.0f));
+    ARU_EXPECT(player.finished && !player.playing);
+
+    // Skeleton with intentionally out-of-order parent joint (child index 0 -> parent index 1).
+    auto skel = render3d::SkeletonData{.name = "TwoBone"};
+    skel.joints.push_back(render3d::JointInfo{
+        .name                = "Tip",
+        .parent_index        = 1,
+        .rest_translation    = {0.0f, 2.0f, 0.0f},
+        .inverse_bind_matrix = math::Mat4::translate({0.0f, -2.0f, 0.0f})
+    });
+    skel.joints.push_back(render3d::JointInfo{
+        .name                = "Root",
+        .parent_index        = -1,
+        .rest_translation    = {0.0f, 0.0f, 0.0f},
+        .inverse_bind_matrix = math::Mat4::identity()
+    });
+
+    auto clip = render3d::AnimationClip{.name = "Bend", .skeleton_index = 0u, .duration = 1.0f};
+    clip.channels.push_back(render3d::AnimChannel{
+        .target_joint_index = 1u,
+        .path               = render3d::AnimTargetPath::Rotation,
+        .interpolation      = render3d::AnimInterpolation::Linear,
+        .times              = {0.0f, 1.0f},
+        .values             = {
+            {0.0f, 0.0f, 0.0f, 1.0f},
+            {0.0f, 0.0f, std::sin(math::pi * 0.25f), std::cos(math::pi * 0.25f)}
+        }
+    });
+    clip.channels.push_back(render3d::AnimChannel{
+        .target_joint_index = 0u,
+        .path               = render3d::AnimTargetPath::Translation,
+        .interpolation      = render3d::AnimInterpolation::Step,
+        .times              = {0.0f, 0.5f},
+        .values             = {
+            {0.0f, 2.0f, 0.0f, 0.0f},
+            {0.0f, 3.0f, 0.0f, 0.0f}
+        }
+    });
+
+    auto globals = std::vector<math::Mat4>{};
+    auto skins   = std::vector<math::Mat4>{};
+
+    // Rest pose at t=0 -> identity skin matrices.
+    render3d::evaluateSkeletonPose(skel, &clip, 0.0f, globals, skins);
+    ARU_EXPECT_EQ(skins.size(), static_cast<size_t>(2u));
+    const auto rest_tip = skins[0] * math::Vec4{0.0f, 2.0f, 0.0f, 1.0f};
+    ARU_EXPECT(approxEq(rest_tip.x, 0.0f, 1e-3f) && approxEq(rest_tip.y, 2.0f, 1e-3f));
+
+    // At t=1 -> Root rotated +90 deg Z and Tip translated to y=3 -> tip at (-3, 0, 0).
+    render3d::evaluateSkeletonPose(skel, &clip, 1.0f, globals, skins);
+    const auto moved_tip = skins[0] * math::Vec4{0.0f, 2.0f, 0.0f, 1.0f};
+    ARU_EXPECT(approxEq(moved_tip.x, -3.0f, 1e-3f) && approxEq(moved_tip.y, 0.0f, 1e-3f));
+
+    // LBS skinning preserves UV & color while deforming position & normal.
+    auto rest_mesh = render3d::MeshData{};
+    rest_mesh.vertices.push_back(render3d::Vertex3D{
+        .pos_u    = {0.0f, 2.0f, 0.0f, 0.25f},
+        .normal_v = {1.0f, 0.0f, 0.0f, 0.75f},
+        .color    = {0.2f, 0.6f, 0.9f, 1.0f}
+    });
+    rest_mesh.indices = {0u, 0u, 0u};
+    const auto weights = std::array<render3d::SkinVertexWeights, 1>{
+        render3d::SkinVertexWeights{.joints = {0u, 1u, 0u, 0u}, .weights = {1.0f, 0.0f, 0.0f, 0.0f}}
+    };
+    auto out_mesh = render3d::MeshData{};
+    render3d::applySkinningToMesh(rest_mesh, weights, skins, out_mesh);
+    ARU_EXPECT(approxEq(out_mesh.vertices[0].pos_u.x, -3.0f, 1e-3f));
+    ARU_EXPECT(approxEq(out_mesh.vertices[0].pos_u.y, 0.0f, 1e-3f));
+    ARU_EXPECT(approxEq(out_mesh.vertices[0].pos_u.w, 0.25f));
+    ARU_EXPECT(approxEq(out_mesh.vertices[0].normal_v.x, 0.0f, 1e-3f));
+    ARU_EXPECT(approxEq(out_mesh.vertices[0].normal_v.y, 1.0f, 1e-3f));
+    ARU_EXPECT(approxEq(out_mesh.vertices[0].normal_v.w, 0.75f));
+    ARU_EXPECT(approxEq(out_mesh.vertices[0].color.z, 0.9f));
+
+    // Minimal 2-bone skinned GLB round-trip through loadGlbMemory.
+    const auto append_le32 = [](std::vector<std::byte>& out, uint32_t v) {
+        const auto* p = reinterpret_cast<const std::byte*>(&v);
+        out.insert(out.end(), p, p + 4u);
+    };
+    const auto append_f32 = [](std::vector<std::byte>& out, float v) {
+        const auto* p = reinterpret_cast<const std::byte*>(&v);
+        out.insert(out.end(), p, p + 4u);
+    };
+    const auto append_u16 = [](std::vector<std::byte>& out, uint16_t v) {
+        const auto* p = reinterpret_cast<const std::byte*>(&v);
+        out.insert(out.end(), p, p + 2u);
+    };
+
+    auto bin = std::vector<std::byte>{};
+    // 0: POSITION (3 verts)
+    const auto pos_off = bin.size();
+    append_f32(bin, 0.0f); append_f32(bin, 0.0f); append_f32(bin, 0.0f);
+    append_f32(bin, 1.0f); append_f32(bin, 0.0f); append_f32(bin, 0.0f);
+    append_f32(bin, 0.0f); append_f32(bin, 2.0f); append_f32(bin, 0.0f);
+    // 1: JOINTS_0 (VEC4 U16)
+    const auto j_off = bin.size();
+    for (auto i = 0; i < 3; ++i) {
+        append_u16(bin, static_cast<uint16_t>(i == 2 ? 1u : 0u));
+        append_u16(bin, 0u); append_u16(bin, 0u); append_u16(bin, 0u);
+    }
+    // 2: WEIGHTS_0 (VEC4 FLOAT)
+    const auto w_off = bin.size();
+    for (auto i = 0; i < 3; ++i) {
+        append_f32(bin, 1.0f); append_f32(bin, 0.0f); append_f32(bin, 0.0f); append_f32(bin, 0.0f);
+    }
+    // 3: indices (U16)
+    const auto i_off = bin.size();
+    append_u16(bin, 0u); append_u16(bin, 1u); append_u16(bin, 2u);
+    while ((bin.size() % 4u) != 0u) {
+        bin.push_back(std::byte{0u});
+    }
+    // 4: inverseBindMatrices (2 * MAT4)
+    const auto ibm_off = bin.size();
+    const auto push_m4 = [&](const math::Mat4& m) {
+        for (auto c = size_t{0u}; c < 4u; ++c) {
+            append_f32(bin, m[c].x); append_f32(bin, m[c].y); append_f32(bin, m[c].z); append_f32(bin, m[c].w);
+        }
+    };
+    push_m4(math::Mat4::identity());
+    push_m4(math::Mat4::translate({0.0f, -1.0f, 0.0f}));
+    // 5: animation times (2 * FLOAT)
+    const auto at_off = bin.size();
+    append_f32(bin, 0.0f); append_f32(bin, 1.0f);
+    // 6: animation rotations (2 * VEC4)
+    const auto ar_off = bin.size();
+    append_f32(bin, 0.0f); append_f32(bin, 0.0f); append_f32(bin, 0.0f); append_f32(bin, 1.0f);
+    append_f32(bin, 0.0f); append_f32(bin, 0.0f); append_f32(bin, 0.5f); append_f32(bin, 0.8660254f);
+
+    auto json = std::string{
+        R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0,1]}],)"
+        R"("nodes":[{"mesh":0,"skin":0},{"children":[2]},{"translation":[0.0,1.0,0.0]}],)"
+        R"("skins":[{"name":"TestSkel","joints":[1,2],"inverseBindMatrices":4}],)"
+        R"("animations":[{"name":"Wave","samplers":[{"input":5,"output":6,"interpolation":"LINEAR"}],"channels":[{"sampler":0,"target":{"node":2,"path":"rotation"}}]}],)"
+        R"("meshes":[{"primitives":[{"attributes":{"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":2},"indices":3}]}],)"
+        R"("buffers":[{"byteLength":)" + std::to_string(bin.size()) + R"(}],)"
+        R"("bufferViews":[)"
+        R"({"buffer":0,"byteOffset":)" + std::to_string(pos_off) + R"(,"byteLength":36},)"
+        R"({"buffer":0,"byteOffset":)" + std::to_string(j_off) + R"(,"byteLength":24},)"
+        R"({"buffer":0,"byteOffset":)" + std::to_string(w_off) + R"(,"byteLength":48},)"
+        R"({"buffer":0,"byteOffset":)" + std::to_string(i_off) + R"(,"byteLength":6},)"
+        R"({"buffer":0,"byteOffset":)" + std::to_string(ibm_off) + R"(,"byteLength":128},)"
+        R"({"buffer":0,"byteOffset":)" + std::to_string(at_off) + R"(,"byteLength":8},)"
+        R"({"buffer":0,"byteOffset":)" + std::to_string(ar_off) + R"(,"byteLength":32}],)"
+        R"("accessors":[)"
+        R"({"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},)"
+        R"({"bufferView":1,"componentType":5123,"count":3,"type":"VEC4"},)"
+        R"({"bufferView":2,"componentType":5126,"count":3,"type":"VEC4"},)"
+        R"({"bufferView":3,"componentType":5123,"count":3,"type":"SCALAR"},)"
+        R"({"bufferView":4,"componentType":5126,"count":2,"type":"MAT4"},)"
+        R"({"bufferView":5,"componentType":5126,"count":2,"type":"SCALAR"},)"
+        R"({"bufferView":6,"componentType":5126,"count":2,"type":"VEC4"}]})"
+    };
+    while ((json.size() % 4u) != 0u) {
+        json.push_back(' ');
+    }
+    auto glb = std::vector<std::byte>{};
+    append_le32(glb, 0x46546C67u);
+    append_le32(glb, 2u);
+    append_le32(glb, static_cast<uint32_t>(12u + 8u + json.size() + 8u + bin.size()));
+    append_le32(glb, static_cast<uint32_t>(json.size()));
+    append_le32(glb, 0x4E4F534Au);
+    for (const auto ch : json) {
+        glb.push_back(static_cast<std::byte>(ch));
+    }
+    append_le32(glb, static_cast<uint32_t>(bin.size()));
+    append_le32(glb, 0x004E4942u);
+    glb.insert(glb.end(), bin.begin(), bin.end());
+
+    const auto loaded = render3d::loadGlbMemory(glb);
+    ARU_EXPECT(loaded.has_value());
+    if (loaded.has_value()) {
+        ARU_EXPECT_EQ(loaded->skeletons.size(), static_cast<size_t>(1u));
+        ARU_EXPECT_EQ(loaded->skeletons[0].jointCount(), uint32_t{2u});
+        ARU_EXPECT_EQ(loaded->skeletons[0].joints[1].parent_index, 0);
+        ARU_EXPECT_EQ(loaded->animations.size(), static_cast<size_t>(1u));
+        ARU_EXPECT(approxEq(loaded->animations[0].duration, 1.0f));
+        ARU_EXPECT_EQ(loaded->primitives.size(), static_cast<size_t>(1u));
+        ARU_EXPECT_EQ(loaded->primitives[0].skin_index, uint32_t{0u});
+        ARU_EXPECT_EQ(loaded->primitives[0].skin_weights.size(), static_cast<size_t>(3u));
+        ARU_EXPECT_EQ(loaded->primitives[0].skin_weights[2].joints[0], uint16_t{1u});
+    }
+}
+
+ARU_TEST("renderer.Dynamic mesh upload and vertex update GPU draw") {
+    const auto mesh_spirv  = loadShaderSpirv("mesh3d.spv");
+    const auto grid_spirv  = loadShaderSpirv("grid3d.spv");
+    const auto gizmo_spirv = loadShaderSpirv("gizmo3d.spv");
+    ARU_EXPECT(!mesh_spirv.empty() && !grid_spirv.empty() && !gizmo_spirv.empty());
+    if (mesh_spirv.empty() || grid_spirv.empty() || gizmo_spirv.empty()) {
+        return;
+    }
+
+    auto inst_res = gfx::createInstance(gfx::InstanceDesc{
+        .application_name          = "ArunimestaDynamicMeshTest",
+        .validation                = gfx::ValidationMode::Enabled,
+        .require_validation        = false,
+        .enable_surface_extensions = true
+    });
+    ARU_EXPECT(inst_res.has_value());
+    if (!inst_res.has_value()) {
+        return;
+    }
+    auto  inst_owner = std::move(*inst_res);
+    auto& inst       = *inst_owner;
+    auto  adp_res    = inst.selectBestAdapter(gfx::AdapterPreference::HighPerformance, nullptr);
+    ARU_EXPECT(adp_res.has_value());
+    if (!adp_res.has_value()) {
+        return;
+    }
+    auto dev_res = inst.createDevice(gfx::DeviceDesc{.adapter_index = adp_res.value().get().info().adapter_index}, nullptr);
+    ARU_EXPECT(dev_res.has_value());
+    if (!dev_res.has_value()) {
+        return;
+    }
+    auto  dev_owner = std::move(*dev_res);
+    auto& device    = *dev_owner;
+    auto  gfx_q_res = device.graphicsQueue();
+    ARU_EXPECT(gfx_q_res.has_value());
+    if (!gfx_q_res.has_value()) {
+        return;
+    }
+    const auto& gfx_q = gfx_q_res.value().get();
+
+    auto color_res = device.createImage(gfx::ImageDesc{
+        .extent = {128u, 128u},
+        .format = gfx::Format::R8G8B8A8Unorm,
+        .usage  = base::Flags<gfx::ImageUsageFlag>{gfx::ImageUsageFlag::ColorAttachment}
+    });
+    auto depth_res = device.createImage(gfx::ImageDesc{
+        .extent = {128u, 128u},
+        .format = gfx::Format::D32Sfloat,
+        .usage  = base::Flags<gfx::ImageUsageFlag>{gfx::ImageUsageFlag::DepthStencilAttachment}
+    });
+    auto pool_res = device.createCommandPool();
+    auto sem_res  = device.createTimelineSemaphore(0u);
+    auto r3d_res  = render3d::createRenderer3D(device, render3d::Renderer3DDesc{
+        .color_format          = gfx::Format::R8G8B8A8Unorm,
+        .depth_format          = gfx::Format::D32Sfloat,
+        .mesh_spirv_words      = std::span{mesh_spirv},
+        .grid_spirv_words      = std::span{grid_spirv},
+        .gizmo_spirv_words     = std::span{gizmo_spirv},
+        .max_frames_in_flight  = 1u,
+        .initial_draw_capacity = 4u
+    });
+    ARU_EXPECT(color_res.has_value() && depth_res.has_value() && pool_res.has_value() && sem_res.has_value() && r3d_res.has_value());
+    if (!color_res.has_value() || !depth_res.has_value() || !pool_res.has_value() || !sem_res.has_value() || !r3d_res.has_value()) {
+        return;
+    }
+
+    auto  pool_owner = std::move(*pool_res);
+    auto  sem_owner  = std::move(*sem_res);
+    auto  r3d_owner  = std::move(*r3d_res);
+    auto& r3d        = *r3d_owner;
+
+    auto mesh_data = render3d::makePyramidMesh(1.0f, 1.5f);
+    auto dyn_res   = render3d::uploadDynamicMesh(device, mesh_data);
+    ARU_EXPECT(dyn_res.has_value() && dyn_res->isValid());
+    if (dyn_res.has_value()) {
+        auto dyn_mesh = *dyn_res;
+        // Mismatched count must fail cleanly.
+        const auto bad_upd = render3d::updateDynamicMeshVertices(device, dyn_mesh, std::span{mesh_data.vertices}.subspan(0u, 1u));
+        ARU_EXPECT(!bad_upd.has_value());
+
+        for (auto& v : mesh_data.vertices) {
+            v.pos_u.x += 0.25f;
+        }
+        ARU_EXPECT(render3d::updateDynamicMeshVertices(device, dyn_mesh, mesh_data.vertices).has_value());
+
+        auto cmd_res = pool_owner->allocateCommandBuffer();
+        ARU_EXPECT(cmd_res.has_value());
+        if (cmd_res.has_value()) {
+            auto  cmd_owner = std::move(*cmd_res);
+            auto& cmd       = *cmd_owner;
+            r3d.begin(render3d::Camera3D{});
+            r3d.drawMesh(dyn_mesh, render3d::MeshDrawDesc{});
+            r3d.end();
+            ARU_EXPECT(r3d.uploadFrameData(device, 0u).has_value());
+            ARU_EXPECT(cmd.begin(gfx::CommandBufferUsageFlag::OneTimeSubmit).has_value());
+            ARU_EXPECT(cmd.transitionImage(*color_res, gfx::ImageLayout::Undefined, gfx::ImageLayout::ColorAttachment).has_value());
+            ARU_EXPECT(cmd.transitionImage(*depth_res, gfx::ImageLayout::Undefined, gfx::ImageLayout::DepthStencilAttachment).has_value());
+            ARU_EXPECT(cmd.beginRendering(
+                *color_res,
+                gfx::ColorAttachmentDesc{.load_op = gfx::LoadOp::Clear, .store_op = gfx::StoreOp::Store, .clear_color = {0.0f, 0.0f, 0.0f, 1.0f}},
+                *depth_res,
+                gfx::DepthAttachmentDesc{.load_op = gfx::LoadOp::Clear, .store_op = gfx::StoreOp::DontCare, .clear_value = {.depth = 1.0f, .stencil = 0u}}
+            ).has_value());
+            const auto draws = r3d.flushMeshes(device, cmd, 0u, {128u, 128u}, false);
+            ARU_EXPECT(draws.has_value() && draws.value() == 1u);
+            cmd.endRendering();
+            ARU_EXPECT(cmd.end().has_value());
+
+            const auto cmds = std::array<const gfx::CommandBuffer*, 1>{&cmd};
+            const auto sig  = std::array<gfx::TimelineSemaphoreOp, 1>{
+                gfx::TimelineSemaphoreOp{.semaphore = sem_owner.get(), .value = 1u, .stage = gfx::PipelineStageFlag::AllCommands}
+            };
+            ARU_EXPECT(gfx_q.submit(gfx::QueueSubmitDesc{.command_buffers = cmds, .signal_timeline_semaphores = sig}).has_value());
+            ARU_EXPECT(sem_owner->wait(1u).has_value());
+            cmd_owner.reset();
+        }
+        render3d::destroyMesh(device, dyn_mesh);
+    }
+
+    ARU_EXPECT(device.waitIdle().has_value());
+    r3d.destroy(device);
+    sem_owner.reset();
+    pool_owner.reset();
+    static_cast<void>(device.destroyImage(*depth_res));
+    static_cast<void>(device.destroyImage(*color_res));
+
+    ARU_EXPECT_EQ(device.imageCount(), static_cast<size_t>(0u));
+    ARU_EXPECT_EQ(device.pipelineCount(), static_cast<size_t>(0u));
+    ARU_EXPECT_EQ(device.shaderCount(), static_cast<size_t>(0u));
+    ARU_EXPECT_EQ(device.bufferCount(), static_cast<size_t>(0u));
+    ARU_EXPECT_EQ(inst.validationErrorCount(), uint64_t{0u});
+    ARU_EXPECT_EQ(inst.validationWarningCount(), uint64_t{0u});
+}
+
 int main() {
     return aru::test::runAllTests();
 }

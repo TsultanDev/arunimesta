@@ -22,6 +22,7 @@ module aru.renderer;
 import aru.core;
 import :render2d.Texture2D;
 import :render3d.Mesh;
+import :render3d.Animation;
 import :render3d.Gltf;
 
 namespace {
@@ -540,6 +541,9 @@ namespace {
         if (type_name == "VEC4") {
             return 4u;
         }
+        if (type_name == "MAT4") {
+            return 16u;
+        }
         return 0u;
     }
 
@@ -895,9 +899,15 @@ namespace {
         }
 
         // 7. Parse mesh templates.
+        struct ParsedPrimitive {
+            aru::render3d::MeshData                       mesh{};
+            std::vector<aru::render3d::SkinVertexWeights> skin_weights{};
+            uint32_t                                      material_index{aru::render3d::invalid_gltf_index};
+        };
+
         struct ParsedMesh {
-            std::string                                     name{};
-            std::vector<std::pair<aru::render3d::MeshData, uint32_t>> primitives{};
+            std::string                  name{};
+            std::vector<ParsedPrimitive> primitives{};
         };
 
         auto parsed_meshes = std::vector<ParsedMesh>{};
@@ -1045,50 +1055,378 @@ namespace {
                         generateFlatNormals(mesh_data);
                     }
 
+                    auto skin_weights = std::vector<aru::render3d::SkinVertexWeights>{};
+                    const auto j_idx_opt = doc.memberUint(*attrs, "JOINTS_0");
+                    const auto w_idx_opt = doc.memberUint(*attrs, "WEIGHTS_0");
+                    if (j_idx_opt.has_value() && w_idx_opt.has_value() &&
+                        *j_idx_opt < accessors.size() && *w_idx_opt < accessors.size()) {
+                        const auto& j_acc = accessors[*j_idx_opt];
+                        const auto& w_acc = accessors[*w_idx_opt];
+                        const auto  j_cs  = componentByteSize(j_acc.component_type);
+                        const auto  w_cs  = componentByteSize(w_acc.component_type);
+                        if (j_acc.num_components == 4u && (j_acc.component_type == comp_u8 || j_acc.component_type == comp_u16) &&
+                            w_acc.num_components == 4u && (w_acc.component_type == comp_float || w_acc.component_type == comp_u8 || w_acc.component_type == comp_u16) &&
+                            j_acc.count == pos_acc.count && w_acc.count == pos_acc.count && j_cs > 0u && w_cs > 0u) {
+                            const auto j_ptr = resolveAccessorPointer(j_acc, views, buffers);
+                            const auto w_ptr = resolveAccessorPointer(w_acc, views, buffers);
+                            if (j_ptr.has_value() && w_ptr.has_value()) {
+                                skin_weights.resize(pos_acc.count);
+                                for (auto vi = size_t{0u}; vi < pos_acc.count; ++vi) {
+                                    const auto* jp = j_ptr->first + vi * j_ptr->second;
+                                    const auto* wp = w_ptr->first + vi * w_ptr->second;
+                                    auto&       sw = skin_weights[vi];
+                                    auto        sum = 0.0f;
+                                    for (auto k = size_t{0u}; k < 4u; ++k) {
+                                        sw.joints[k] = (j_acc.component_type == comp_u8)
+                                                           ? static_cast<uint16_t>(std::to_integer<uint8_t>(*(jp + k)))
+                                                           : readLe16(jp + k * 2u);
+                                        const auto w = readNormalizedOrFloat(wp + k * w_cs, w_acc.component_type);
+                                        sw.weights[k] = (std::isfinite(w) && w > 0.0f) ? w : 0.0f;
+                                        sum += sw.weights[k];
+                                    }
+                                    if (sum > 1.0e-5f) {
+                                        const auto inv = 1.0f / sum;
+                                        for (auto& w : sw.weights) {
+                                            w *= inv;
+                                        }
+                                    }
+                                    else {
+                                        sw.joints  = {0u, 0u, 0u, 0u};
+                                        sw.weights = {1.0f, 0.0f, 0.0f, 0.0f};
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     const auto mat_idx = doc.memberUint(*prim, "material").value_or(aru::render3d::invalid_gltf_index);
-                    pm.primitives.emplace_back(std::move(mesh_data), (mat_idx < asset.materials.size()) ? mat_idx : aru::render3d::invalid_gltf_index);
+                    pm.primitives.push_back(ParsedPrimitive{
+                        .mesh           = std::move(mesh_data),
+                        .skin_weights   = std::move(skin_weights),
+                        .material_index = (mat_idx < asset.materials.size()) ? mat_idx : aru::render3d::invalid_gltf_index
+                    });
                 }
                 parsed_meshes.push_back(std::move(pm));
             }
         }
 
-        // 8. Traverse scene graph nodes to emit positioned primitives.
+        // 8. Pre-parse scene graph nodes (for skins, animations, and hierarchy traversal).
+        struct ParsedNode {
+            std::string           name{};
+            int32_t               parent_node_index{-1};
+            aru::math::Vec3       translation{0.0f, 0.0f, 0.0f};
+            aru::math::Quat       rotation{aru::math::Quat::identity()};
+            aru::math::Vec3       scale{1.0f, 1.0f, 1.0f};
+            aru::math::Mat4       local_matrix{aru::math::Mat4::identity()};
+            uint32_t              mesh_index{aru::render3d::invalid_gltf_index};
+            uint32_t              skin_index{aru::render3d::invalid_gltf_index};
+            std::vector<uint32_t> children{};
+        };
+
+        auto parsed_nodes = std::vector<ParsedNode>{};
         const auto* nodes_arr = doc.findMember(root, "nodes");
         if (nodes_arr != nullptr && nodes_arr->type == JsonType::Array && !nodes_arr->array_vals.empty()) {
-            auto visited_node = std::vector<bool>(nodes_arr->array_vals.size(), false);
-            auto emit_node    = [&](auto&& self, uint32_t node_idx, const aru::math::Mat4& parent_mat, uint32_t depth) -> void {
-                if (depth > max_node_depth || node_idx >= nodes_arr->array_vals.size() || visited_node[node_idx]) {
-                    return;
-                }
-                visited_node[node_idx] = true;
-                const auto* node_obj   = doc.at(*nodes_arr, node_idx);
+            parsed_nodes.resize(nodes_arr->array_vals.size());
+            for (auto ni = size_t{0u}; ni < nodes_arr->array_vals.size(); ++ni) {
+                const auto* node_obj = doc.at(*nodes_arr, ni);
                 if (node_obj == nullptr || node_obj->type != JsonType::Object) {
-                    return;
+                    continue;
                 }
-                const auto world_mat = parent_mat * computeNodeLocalMatrix(doc, *node_obj);
-                if (const auto mesh_idx = doc.memberUint(*node_obj, "mesh"); mesh_idx.has_value() && *mesh_idx < parsed_meshes.size()) {
-                    const auto& pm = parsed_meshes[*mesh_idx];
-                    for (const auto& [mdata, mat_idx] : pm.primitives) {
-                        asset.primitives.push_back(aru::render3d::GltfPrimitiveData{
-                            .name           = pm.name,
-                            .mesh           = mdata,
-                            .material_index = mat_idx,
-                            .node_matrix    = world_mat
-                        });
-                    }
+                auto& pn = parsed_nodes[ni];
+                if (const auto nm = doc.memberString(*node_obj, "name")) {
+                    pn.name = std::string{*nm};
                 }
+                if (const auto* tr = doc.findMember(*node_obj, "translation"); tr != nullptr && tr->type == JsonType::Array && tr->array_vals.size() == 3u) {
+                    pn.translation = {
+                        static_cast<float>(doc.at(*tr, 0u)->num_val),
+                        static_cast<float>(doc.at(*tr, 1u)->num_val),
+                        static_cast<float>(doc.at(*tr, 2u)->num_val)
+                    };
+                }
+                if (const auto* rot = doc.findMember(*node_obj, "rotation"); rot != nullptr && rot->type == JsonType::Array && rot->array_vals.size() == 4u) {
+                    pn.rotation = aru::math::Quat{
+                        static_cast<float>(doc.at(*rot, 0u)->num_val),
+                        static_cast<float>(doc.at(*rot, 1u)->num_val),
+                        static_cast<float>(doc.at(*rot, 2u)->num_val),
+                        static_cast<float>(doc.at(*rot, 3u)->num_val)
+                    }.normalize();
+                }
+                if (const auto* sc = doc.findMember(*node_obj, "scale"); sc != nullptr && sc->type == JsonType::Array && sc->array_vals.size() == 3u) {
+                    pn.scale = {
+                        static_cast<float>(doc.at(*sc, 0u)->num_val),
+                        static_cast<float>(doc.at(*sc, 1u)->num_val),
+                        static_cast<float>(doc.at(*sc, 2u)->num_val)
+                    };
+                }
+                pn.local_matrix = computeNodeLocalMatrix(doc, *node_obj);
+                pn.mesh_index   = doc.memberUint(*node_obj, "mesh").value_or(aru::render3d::invalid_gltf_index);
+                pn.skin_index   = doc.memberUint(*node_obj, "skin").value_or(aru::render3d::invalid_gltf_index);
                 if (const auto* children = doc.findMember(*node_obj, "children"); children != nullptr && children->type == JsonType::Array) {
                     for (auto ci = size_t{0u}; ci < children->array_vals.size(); ++ci) {
                         const auto* ch_val = doc.at(*children, ci);
                         if (ch_val != nullptr && ch_val->type == JsonType::Number && ch_val->num_val >= 0.0) {
-                            self(self, static_cast<uint32_t>(ch_val->num_val), world_mat, depth + 1u);
+                            const auto ch_idx = static_cast<uint32_t>(ch_val->num_val);
+                            if (ch_idx < parsed_nodes.size()) {
+                                pn.children.push_back(ch_idx);
+                            }
                         }
                     }
+                }
+            }
+            for (auto ni = size_t{0u}; ni < parsed_nodes.size(); ++ni) {
+                for (const auto ch_idx : parsed_nodes[ni].children) {
+                    if (ch_idx < parsed_nodes.size() && parsed_nodes[ch_idx].parent_node_index < 0) {
+                        parsed_nodes[ch_idx].parent_node_index = static_cast<int32_t>(ni);
+                    }
+                }
+            }
+        }
+
+        // 9. Parse skins (skeletons & inverse bind matrices).
+        auto skin_node_to_joint = std::vector<std::vector<int32_t>>{};
+        if (const auto* skin_arr = doc.findMember(root, "skins"); skin_arr != nullptr && skin_arr->type == JsonType::Array) {
+            asset.skeletons.reserve(skin_arr->array_vals.size());
+            skin_node_to_joint.reserve(skin_arr->array_vals.size());
+            for (auto si = size_t{0u}; si < skin_arr->array_vals.size(); ++si) {
+                const auto* skin_obj = doc.at(*skin_arr, si);
+                auto        skel     = aru::render3d::SkeletonData{};
+                auto        node_map = std::vector<int32_t>(parsed_nodes.size(), -1);
+                if (skin_obj != nullptr && skin_obj->type == JsonType::Object) {
+                    if (const auto nm = doc.memberString(*skin_obj, "name")) {
+                        skel.name = std::string{*nm};
+                    }
+                    const auto* joints_arr = doc.findMember(*skin_obj, "joints");
+                    if (joints_arr != nullptr && joints_arr->type == JsonType::Array) {
+                        const auto joint_count = std::min(joints_arr->array_vals.size(), static_cast<size_t>(aru::render3d::max_skin_joints));
+                        auto       joint_nodes = std::vector<uint32_t>(joint_count, aru::render3d::invalid_gltf_index);
+                        skel.joints.resize(joint_count);
+
+                        for (auto ji = size_t{0u}; ji < joint_count; ++ji) {
+                            const auto* jv = doc.at(*joints_arr, ji);
+                            if (jv != nullptr && jv->type == JsonType::Number && jv->num_val >= 0.0) {
+                                const auto node_idx = static_cast<uint32_t>(jv->num_val);
+                                if (node_idx < parsed_nodes.size()) {
+                                    joint_nodes[ji]    = node_idx;
+                                    node_map[node_idx] = static_cast<int32_t>(ji);
+                                    const auto& pn     = parsed_nodes[node_idx];
+                                    skel.joints[ji].name             = pn.name;
+                                    skel.joints[ji].rest_translation = pn.translation;
+                                    skel.joints[ji].rest_rotation    = pn.rotation;
+                                    skel.joints[ji].rest_scale       = pn.scale;
+                                }
+                            }
+                        }
+
+                        // Resolve joint parent indices within this skeleton.
+                        for (auto ji = size_t{0u}; ji < joint_count; ++ji) {
+                            if (joint_nodes[ji] == aru::render3d::invalid_gltf_index) {
+                                continue;
+                            }
+                            auto p_node = parsed_nodes[joint_nodes[ji]].parent_node_index;
+                            auto depth  = uint32_t{0u};
+                            while (p_node >= 0 && static_cast<size_t>(p_node) < parsed_nodes.size() && depth < max_node_depth) {
+                                if (node_map[static_cast<size_t>(p_node)] >= 0) {
+                                    skel.joints[ji].parent_index = node_map[static_cast<size_t>(p_node)];
+                                    break;
+                                }
+                                p_node = parsed_nodes[static_cast<size_t>(p_node)].parent_node_index;
+                                ++depth;
+                            }
+                        }
+
+                        // Read optional inverseBindMatrices (MAT4 FLOAT, column-major).
+                        if (const auto ibm_idx = doc.memberUint(*skin_obj, "inverseBindMatrices"); ibm_idx.has_value() && *ibm_idx < accessors.size()) {
+                            const auto& ibm_acc = accessors[*ibm_idx];
+                            if (ibm_acc.component_type == comp_float && ibm_acc.num_components == 16u) {
+                                if (const auto ibm_ptr = resolveAccessorPointer(ibm_acc, views, buffers)) {
+                                    const auto copy_count = std::min(joint_count, ibm_acc.count);
+                                    for (auto ji = size_t{0u}; ji < copy_count; ++ji) {
+                                        const auto* mp = ibm_ptr->first + ji * ibm_ptr->second;
+                                        auto        m  = aru::math::Mat4{};
+                                        for (auto c = size_t{0u}; c < 4u; ++c) {
+                                            const auto* cp = mp + c * 16u;
+                                            m[c] = {
+                                                readFloatLe(cp + 0u),
+                                                readFloatLe(cp + 4u),
+                                                readFloatLe(cp + 8u),
+                                                readFloatLe(cp + 12u)
+                                            };
+                                        }
+                                        skel.joints[ji].inverse_bind_matrix = m;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                asset.skeletons.push_back(std::move(skel));
+                skin_node_to_joint.push_back(std::move(node_map));
+            }
+        }
+
+        // 10. Parse animations (STEP / LINEAR TRS & Quaternion channels).
+        if (const auto* anim_arr = doc.findMember(root, "animations"); anim_arr != nullptr && anim_arr->type == JsonType::Array) {
+            asset.animations.reserve(anim_arr->array_vals.size());
+            for (auto ai = size_t{0u}; ai < anim_arr->array_vals.size(); ++ai) {
+                const auto* anim_obj = doc.at(*anim_arr, ai);
+                if (anim_obj == nullptr || anim_obj->type != JsonType::Object) {
+                    continue;
+                }
+                auto clip = aru::render3d::AnimationClip{};
+                if (const auto nm = doc.memberString(*anim_obj, "name")) {
+                    clip.name = std::string{*nm};
+                }
+                const auto* samplers_arr = doc.findMember(*anim_obj, "samplers");
+                const auto* channels_arr = doc.findMember(*anim_obj, "channels");
+                if (samplers_arr == nullptr || samplers_arr->type != JsonType::Array ||
+                    channels_arr == nullptr || channels_arr->type != JsonType::Array) {
+                    continue;
+                }
+
+                auto skel_bound = false;
+                for (auto ci = size_t{0u}; ci < channels_arr->array_vals.size(); ++ci) {
+                    const auto* ch_obj = doc.at(*channels_arr, ci);
+                    if (ch_obj == nullptr || ch_obj->type != JsonType::Object) {
+                        continue;
+                    }
+                    const auto sampler_idx = doc.memberUint(*ch_obj, "sampler");
+                    const auto* target_obj = doc.findMember(*ch_obj, "target");
+                    if (!sampler_idx.has_value() || *sampler_idx >= samplers_arr->array_vals.size() ||
+                        target_obj == nullptr || target_obj->type != JsonType::Object) {
+                        continue;
+                    }
+                    const auto target_node = doc.memberUint(*target_obj, "node");
+                    const auto path_str    = doc.memberString(*target_obj, "path");
+                    if (!target_node.has_value() || !path_str.has_value()) {
+                        continue;
+                    }
+
+                    auto path = aru::render3d::AnimTargetPath::Translation;
+                    auto expected_comps = uint32_t{3u};
+                    if (*path_str == "translation") {
+                        path           = aru::render3d::AnimTargetPath::Translation;
+                        expected_comps = 3u;
+                    }
+                    else if (*path_str == "rotation") {
+                        path           = aru::render3d::AnimTargetPath::Rotation;
+                        expected_comps = 4u;
+                    }
+                    else if (*path_str == "scale") {
+                        path           = aru::render3d::AnimTargetPath::Scale;
+                        expected_comps = 3u;
+                    }
+                    else {
+                        continue;
+                    }
+
+                    // Match target node to a skin joint.
+                    auto matched_skin  = uint32_t{0u};
+                    auto matched_joint = int32_t{-1};
+                    for (auto si = size_t{0u}; si < skin_node_to_joint.size(); ++si) {
+                        if (*target_node < skin_node_to_joint[si].size() && skin_node_to_joint[si][*target_node] >= 0) {
+                            matched_skin  = static_cast<uint32_t>(si);
+                            matched_joint = skin_node_to_joint[si][*target_node];
+                            break;
+                        }
+                    }
+                    if (matched_joint < 0) {
+                        continue;
+                    }
+                    if (!skel_bound) {
+                        clip.skeleton_index = matched_skin;
+                        skel_bound          = true;
+                    }
+                    else if (matched_skin != clip.skeleton_index) {
+                        continue;
+                    }
+
+                    const auto* smp_obj = doc.at(*samplers_arr, *sampler_idx);
+                    if (smp_obj == nullptr || smp_obj->type != JsonType::Object) {
+                        continue;
+                    }
+                    const auto in_idx  = doc.memberUint(*smp_obj, "input");
+                    const auto out_idx = doc.memberUint(*smp_obj, "output");
+                    if (!in_idx.has_value() || !out_idx.has_value() ||
+                        *in_idx >= accessors.size() || *out_idx >= accessors.size()) {
+                        continue;
+                    }
+                    const auto& in_acc  = accessors[*in_idx];
+                    const auto& out_acc = accessors[*out_idx];
+                    if (in_acc.component_type != comp_float || in_acc.num_components != 1u ||
+                        out_acc.component_type != comp_float || out_acc.num_components != expected_comps ||
+                        in_acc.count == 0u || out_acc.count < in_acc.count) {
+                        continue;
+                    }
+                    const auto in_ptr  = resolveAccessorPointer(in_acc, views, buffers);
+                    const auto out_ptr = resolveAccessorPointer(out_acc, views, buffers);
+                    if (!in_ptr.has_value() || !out_ptr.has_value()) {
+                        continue;
+                    }
+
+                    auto interp = aru::render3d::AnimInterpolation::Linear;
+                    if (const auto interp_str = doc.memberString(*smp_obj, "interpolation"); interp_str.has_value() && *interp_str == "STEP") {
+                        interp = aru::render3d::AnimInterpolation::Step;
+                    }
+
+                    auto channel = aru::render3d::AnimChannel{
+                        .target_joint_index = static_cast<uint32_t>(matched_joint),
+                        .path               = path,
+                        .interpolation      = interp
+                    };
+                    channel.times.resize(in_acc.count);
+                    channel.values.resize(in_acc.count);
+                    for (auto ki = size_t{0u}; ki < in_acc.count; ++ki) {
+                        const auto t = readFloatLe(in_ptr->first + ki * in_ptr->second);
+                        channel.times[ki] = t;
+                        clip.duration     = std::max(clip.duration, t);
+                        const auto* vp    = out_ptr->first + ki * out_ptr->second;
+                        if (expected_comps == 4u) {
+                            channel.values[ki] = {readFloatLe(vp + 0u), readFloatLe(vp + 4u), readFloatLe(vp + 8u), readFloatLe(vp + 12u)};
+                        }
+                        else {
+                            channel.values[ki] = {readFloatLe(vp + 0u), readFloatLe(vp + 4u), readFloatLe(vp + 8u), 0.0f};
+                        }
+                    }
+                    clip.channels.push_back(std::move(channel));
+                }
+
+                if (!clip.channels.empty()) {
+                    asset.animations.push_back(std::move(clip));
+                }
+            }
+        }
+
+        // 11. Traverse scene graph nodes to emit positioned primitives.
+        if (!parsed_nodes.empty()) {
+            auto visited_node = std::vector<bool>(parsed_nodes.size(), false);
+            auto emit_node    = [&](auto&& self, uint32_t node_idx, const aru::math::Mat4& parent_mat, uint32_t depth) -> void {
+                if (depth > max_node_depth || node_idx >= parsed_nodes.size() || visited_node[node_idx]) {
+                    return;
+                }
+                visited_node[node_idx] = true;
+                const auto& pn         = parsed_nodes[node_idx];
+                const auto  world_mat  = parent_mat * pn.local_matrix;
+                if (pn.mesh_index < parsed_meshes.size()) {
+                    const auto& pm       = parsed_meshes[pn.mesh_index];
+                    const auto  skin_idx = (pn.skin_index < asset.skeletons.size()) ? pn.skin_index : aru::render3d::invalid_gltf_index;
+                    for (const auto& pp : pm.primitives) {
+                        asset.primitives.push_back(aru::render3d::GltfPrimitiveData{
+                            .name           = pm.name,
+                            .mesh           = pp.mesh,
+                            .material_index = pp.material_index,
+                            .node_matrix    = world_mat,
+                            .skin_weights   = pp.skin_weights,
+                            .skin_index     = (skin_idx != aru::render3d::invalid_gltf_index && !pp.skin_weights.empty()) ? skin_idx : aru::render3d::invalid_gltf_index
+                        });
+                    }
+                }
+                for (const auto ch_idx : pn.children) {
+                    self(self, ch_idx, world_mat, depth + 1u);
                 }
                 visited_node[node_idx] = false;
             };
 
-            auto        scene_idx  = doc.memberUint(root, "scene").value_or(0u);
+            const auto  scene_idx  = doc.memberUint(root, "scene").value_or(0u);
             const auto* scenes_arr = doc.findMember(root, "scenes");
             if (scenes_arr != nullptr && scenes_arr->type == JsonType::Array && scene_idx < scenes_arr->array_vals.size()) {
                 const auto* scene_obj = doc.at(*scenes_arr, scene_idx);
@@ -1105,12 +1443,14 @@ namespace {
 
         if (asset.primitives.empty() && !parsed_meshes.empty()) {
             for (const auto& pm : parsed_meshes) {
-                for (const auto& [mdata, mat_idx] : pm.primitives) {
+                for (const auto& pp : pm.primitives) {
                     asset.primitives.push_back(aru::render3d::GltfPrimitiveData{
                         .name           = pm.name,
-                        .mesh           = mdata,
-                        .material_index = mat_idx,
-                        .node_matrix    = aru::math::Mat4::identity()
+                        .mesh           = pp.mesh,
+                        .material_index = pp.material_index,
+                        .node_matrix    = aru::math::Mat4::identity(),
+                        .skin_weights   = pp.skin_weights,
+                        .skin_index     = aru::render3d::invalid_gltf_index
                     });
                 }
             }

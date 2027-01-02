@@ -11,6 +11,7 @@ export module aru.renderer:render3d.Gltf;
 import aru.core;
 import :render2d.Texture2D;
 import :render3d.Mesh;
+import :render3d.Animation;
 
 export namespace aru::render3d {
     inline constexpr auto invalid_gltf_index = uint32_t{0xFFFFFFFFu};
@@ -27,16 +28,20 @@ export namespace aru::render3d {
     };
 
     struct GltfPrimitiveData {
-        std::string     name{};
-        MeshData        mesh{};
-        uint32_t        material_index{invalid_gltf_index};
-        aru::math::Mat4 node_matrix{aru::math::Mat4::identity()};
+        std::string                    name{};
+        MeshData                       mesh{};
+        uint32_t                       material_index{invalid_gltf_index};
+        aru::math::Mat4                node_matrix{aru::math::Mat4::identity()};
+        std::vector<SkinVertexWeights> skin_weights{};
+        uint32_t                       skin_index{invalid_gltf_index};
     };
 
     struct GltfAsset {
         std::vector<GltfPrimitiveData>           primitives{};
         std::vector<GltfMaterialData>            materials{};
         std::vector<aru::render2d::DecodedImage> images{};
+        std::vector<SkeletonData>                skeletons{};
+        std::vector<AnimationClip>               animations{};
     };
 
     struct GltfGpuPrimitive {

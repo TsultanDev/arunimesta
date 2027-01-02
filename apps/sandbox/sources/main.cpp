@@ -668,16 +668,18 @@ namespace {
     };
 
     struct ArenaMaterialSet {
-        aru::graphics::SamplerHandle material_sampler{};
-        aru::graphics::SamplerHandle pixel_sampler{};
-        aru::render2d::Texture2D     floor_albedo{};
-        aru::render2d::Texture2D     floor_normal{};
-        aru::render2d::Texture2D     floor_mr{};
-        aru::render2d::Texture2D     panel_albedo{};
-        aru::render2d::Texture2D     panel_normal{};
-        aru::render2d::Texture2D     panel_mr{};
-        aru::render2d::Texture2D     sprite_sheet_tex{};
-        aru::render3d::GltfGpuAsset  artifact_gltf{};
+        aru::graphics::SamplerHandle                                        material_sampler{};
+        aru::graphics::SamplerHandle                                        pixel_sampler{};
+        aru::render2d::Texture2D                                            floor_albedo{};
+        aru::render2d::Texture2D                                            floor_normal{};
+        aru::render2d::Texture2D                                            floor_mr{};
+        aru::render2d::Texture2D                                            panel_albedo{};
+        aru::render2d::Texture2D                                            panel_normal{};
+        aru::render2d::Texture2D                                            panel_mr{};
+        aru::render2d::Texture2D                                            sprite_sheet_tex{};
+        aru::render3d::GltfAsset                                            artifact_gltf_cpu{};
+        aru::render3d::GltfGpuAsset                                         artifact_gltf{};
+        std::vector<std::array<aru::render3d::GpuMesh, max_frames_in_flight>> artifact_skinned_meshes{};
     };
 
     struct ArenaExtraDraw {
@@ -686,6 +688,13 @@ namespace {
     };
 
     void destroyArenaMaterials(aru::graphics::Device& device, ArenaMaterialSet& mats) noexcept {
+        for (auto& slots : mats.artifact_skinned_meshes) {
+            for (auto& m : slots) {
+                aru::render3d::destroyMesh(device, m);
+            }
+        }
+        mats.artifact_skinned_meshes.clear();
+        mats.artifact_gltf_cpu = {};
         aru::render3d::destroyGltfAsset(device, mats.artifact_gltf);
         aru::render2d::destroyTexture2D(device, mats.sprite_sheet_tex);
         aru::render2d::destroyTexture2D(device, mats.panel_mr);
@@ -842,30 +851,67 @@ namespace {
             out.insert(out.end(), p, p + 2u);
         };
 
-        // Faceted octahedron crystal monument (24 unshared vertices = crisp flat shading, 8 triangles).
-        const auto v_top = aru::math::Vec3{ 0.0f,  1.25f,  0.0f};
-        const auto v_bot = aru::math::Vec3{ 0.0f, -1.00f,  0.0f};
-        const auto v_px  = aru::math::Vec3{ 0.72f, 0.05f,  0.0f};
-        const auto v_nx  = aru::math::Vec3{-0.72f, 0.05f,  0.0f};
-        const auto v_pz  = aru::math::Vec3{ 0.0f,  0.05f,  0.72f};
-        const auto v_nz  = aru::math::Vec3{ 0.0f,  0.05f, -0.72f};
+        // 2-bone skinned faceted crystal spire (14 triangles = 42 unshared vertices).
+        const auto r0    = 0.56f;
+        const auto r1    = 0.42f;
+        const auto y1    = 0.95f;
+        const auto y_top = 2.05f;
+
+        const auto b0 = aru::math::Vec3{ r0, 0.0f,  0.0f};
+        const auto b1 = aru::math::Vec3{ 0.0f, 0.0f,  r0};
+        const auto b2 = aru::math::Vec3{-r0, 0.0f,  0.0f};
+        const auto b3 = aru::math::Vec3{ 0.0f, 0.0f, -r0};
+
+        const auto w0 = aru::math::Vec3{ r1, y1,  0.0f};
+        const auto w1 = aru::math::Vec3{ 0.0f, y1,  r1};
+        const auto w2 = aru::math::Vec3{-r1, y1,  0.0f};
+        const auto w3 = aru::math::Vec3{ 0.0f, y1, -r1};
+
+        const auto apex = aru::math::Vec3{0.0f, y_top, 0.0f};
 
         struct Tri { aru::math::Vec3 a, b, c; };
-        const auto tris = std::array<Tri, 8>{{
-            {v_pz, v_px, v_top}, {v_px, v_nz, v_top}, {v_nz, v_nx, v_top}, {v_nx, v_pz, v_top},
-            {v_px, v_pz, v_bot}, {v_nz, v_px, v_bot}, {v_nx, v_nz, v_bot}, {v_pz, v_nx, v_bot}
+        const auto tris = std::array<Tri, 14>{{
+            // Lower prism (4 quads -> 8 tris, CCW outward).
+            {b1, b0, w0}, {b1, w0, w1},
+            {b0, b3, w3}, {b0, w3, w0},
+            {b3, b2, w2}, {b3, w2, w3},
+            {b2, b1, w1}, {b2, w1, w2},
+            // Upper spire (4 tris, CCW outward).
+            {w1, w0, apex}, {w0, w3, apex}, {w3, w2, apex}, {w2, w1, apex},
+            // Bottom cap.
+            {b0, b1, b2}, {b0, b2, b3}
         }};
 
-        auto pos_bytes  = std::vector<std::byte>{};
-        auto norm_bytes = std::vector<std::byte>{};
-        auto uv_bytes   = std::vector<std::byte>{};
-        auto idx_bytes  = std::vector<std::byte>{};
-        auto vert_id    = uint16_t{0u};
+        auto pos_bytes   = std::vector<std::byte>{};
+        auto norm_bytes  = std::vector<std::byte>{};
+        auto uv_bytes    = std::vector<std::byte>{};
+        auto joint_bytes = std::vector<std::byte>{};
+        auto wt_bytes    = std::vector<std::byte>{};
+        auto idx_bytes   = std::vector<std::byte>{};
+        auto vert_id     = uint16_t{0u};
+
+        const auto push_weights = [&](float y) {
+            append_u16(joint_bytes, 0u);
+            append_u16(joint_bytes, 1u);
+            append_u16(joint_bytes, 0u);
+            append_u16(joint_bytes, 0u);
+            if (y <= 0.05f) {
+                append_f32(wt_bytes, 1.0f); append_f32(wt_bytes, 0.0f); append_f32(wt_bytes, 0.0f); append_f32(wt_bytes, 0.0f);
+            }
+            else if (y >= y_top - 0.05f) {
+                append_f32(wt_bytes, 0.0f); append_f32(wt_bytes, 1.0f); append_f32(wt_bytes, 0.0f); append_f32(wt_bytes, 0.0f);
+            }
+            else {
+                append_f32(wt_bytes, 0.45f); append_f32(wt_bytes, 0.55f); append_f32(wt_bytes, 0.0f); append_f32(wt_bytes, 0.0f);
+            }
+        };
+
         for (const auto& t : tris) {
             const auto n = aru::math::normalize(aru::math::cross(t.b - t.a, t.c - t.a));
             for (const auto* v : {&t.a, &t.b, &t.c}) {
                 append_f32(pos_bytes, v->x); append_f32(pos_bytes, v->y); append_f32(pos_bytes, v->z);
                 append_f32(norm_bytes, n.x); append_f32(norm_bytes, n.y); append_f32(norm_bytes, n.z);
+                push_weights(v->y);
             }
             append_f32(uv_bytes, 0.0f); append_f32(uv_bytes, 1.0f);
             append_f32(uv_bytes, 1.0f); append_f32(uv_bytes, 1.0f);
@@ -875,31 +921,86 @@ namespace {
             append_u16(idx_bytes, vert_id++);
         }
 
+        // Inverse bind matrices (2 * MAT4 FLOAT, column-major).
+        auto ibm_bytes = std::vector<std::byte>{};
+        const auto push_mat4 = [&](const aru::math::Mat4& m) {
+            for (auto c = size_t{0u}; c < 4u; ++c) {
+                append_f32(ibm_bytes, m[c].x);
+                append_f32(ibm_bytes, m[c].y);
+                append_f32(ibm_bytes, m[c].z);
+                append_f32(ibm_bytes, m[c].w);
+            }
+        };
+        push_mat4(aru::math::Mat4::identity());
+        push_mat4(aru::math::Mat4::translate({0.0f, -y1, 0.0f}));
+
+        // Animation "Sway" keyframes (5 keys over 2.4s rotating BoneTip).
+        const auto anim_times = std::array<float, 5>{0.0f, 0.6f, 1.2f, 1.8f, 2.4f};
+        const auto anim_rots  = std::array<aru::math::Quat, 5>{{
+            aru::math::Quat::identity(),
+            aru::math::Quat::fromEuler(0.16f, 0.0f, 0.42f),
+            aru::math::Quat::identity(),
+            aru::math::Quat::fromEuler(-0.16f, 0.0f, -0.42f),
+            aru::math::Quat::identity()
+        }};
+        auto anim_t_bytes = std::vector<std::byte>{};
+        auto anim_r_bytes = std::vector<std::byte>{};
+        for (auto i = size_t{0u}; i < 5u; ++i) {
+            append_f32(anim_t_bytes, anim_times[i]);
+            append_f32(anim_r_bytes, anim_rots[i].x);
+            append_f32(anim_r_bytes, anim_rots[i].y);
+            append_f32(anim_r_bytes, anim_rots[i].z);
+            append_f32(anim_r_bytes, anim_rots[i].w);
+        }
+
         auto bin = std::vector<std::byte>{};
-        const auto pos_off  = bin.size(); bin.insert(bin.end(), pos_bytes.begin(), pos_bytes.end());
-        const auto norm_off = bin.size(); bin.insert(bin.end(), norm_bytes.begin(), norm_bytes.end());
-        const auto uv_off   = bin.size(); bin.insert(bin.end(), uv_bytes.begin(), uv_bytes.end());
-        const auto idx_off  = bin.size(); bin.insert(bin.end(), idx_bytes.begin(), idx_bytes.end());
+        const auto pos_off    = bin.size(); bin.insert(bin.end(), pos_bytes.begin(), pos_bytes.end());
+        const auto norm_off   = bin.size(); bin.insert(bin.end(), norm_bytes.begin(), norm_bytes.end());
+        const auto uv_off     = bin.size(); bin.insert(bin.end(), uv_bytes.begin(), uv_bytes.end());
+        const auto joint_off  = bin.size(); bin.insert(bin.end(), joint_bytes.begin(), joint_bytes.end());
+        const auto wt_off     = bin.size(); bin.insert(bin.end(), wt_bytes.begin(), wt_bytes.end());
+        const auto idx_off    = bin.size(); bin.insert(bin.end(), idx_bytes.begin(), idx_bytes.end());
+        while ((bin.size() % 4u) != 0u) {
+            bin.push_back(std::byte{0u});
+        }
+        const auto ibm_off    = bin.size(); bin.insert(bin.end(), ibm_bytes.begin(), ibm_bytes.end());
+        const auto anim_t_off = bin.size(); bin.insert(bin.end(), anim_t_bytes.begin(), anim_t_bytes.end());
+        const auto anim_r_off = bin.size(); bin.insert(bin.end(), anim_r_bytes.begin(), anim_r_bytes.end());
         while ((bin.size() % 4u) != 0u) {
             bin.push_back(std::byte{0u});
         }
 
         auto json = std::string{
-            R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],)"
-            R"("nodes":[{"name":"CrystalArtifact","mesh":0,"translation":[0.0,1.15,0.0]}],)"
+            R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0,1]}],)"
+            R"("nodes":[)"
+            R"({"name":"CrystalSpire","mesh":0,"skin":0,"translation":[0.0,0.0,0.0]},)"
+            R"({"name":"BoneBase","children":[2],"translation":[0.0,0.0,0.0]},)"
+            R"({"name":"BoneTip","translation":[0.0,0.95,0.0]}],)"
+            R"("skins":[{"name":"SpireSkeleton","joints":[1,2],"inverseBindMatrices":6}],)"
+            R"("animations":[{"name":"Sway","samplers":[{"input":7,"output":8,"interpolation":"LINEAR"}],"channels":[{"sampler":0,"target":{"node":2,"path":"rotation"}}]}],)"
             R"("materials":[{"name":"Crystal","pbrMetallicRoughness":{"baseColorFactor":[0.55,0.92,1.0,1.0],"roughnessFactor":0.22,"metallicFactor":0.75}}],)"
-            R"("meshes":[{"name":"CrystalMesh","primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3,"material":0}]}],)"
+            R"("meshes":[{"name":"CrystalSpireMesh","primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2,"JOINTS_0":3,"WEIGHTS_0":4},"indices":5,"material":0}]}],)"
             R"("buffers":[{"byteLength":)" + std::to_string(bin.size()) + R"(}],)"
             R"("bufferViews":[)"
             R"({"buffer":0,"byteOffset":)" + std::to_string(pos_off) + R"(,"byteLength":)" + std::to_string(pos_bytes.size()) + R"(},)"
             R"({"buffer":0,"byteOffset":)" + std::to_string(norm_off) + R"(,"byteLength":)" + std::to_string(norm_bytes.size()) + R"(},)"
             R"({"buffer":0,"byteOffset":)" + std::to_string(uv_off) + R"(,"byteLength":)" + std::to_string(uv_bytes.size()) + R"(},)"
-            R"({"buffer":0,"byteOffset":)" + std::to_string(idx_off) + R"(,"byteLength":)" + std::to_string(idx_bytes.size()) + R"(}],)"
+            R"({"buffer":0,"byteOffset":)" + std::to_string(joint_off) + R"(,"byteLength":)" + std::to_string(joint_bytes.size()) + R"(},)"
+            R"({"buffer":0,"byteOffset":)" + std::to_string(wt_off) + R"(,"byteLength":)" + std::to_string(wt_bytes.size()) + R"(},)"
+            R"({"buffer":0,"byteOffset":)" + std::to_string(idx_off) + R"(,"byteLength":)" + std::to_string(idx_bytes.size()) + R"(},)"
+            R"({"buffer":0,"byteOffset":)" + std::to_string(ibm_off) + R"(,"byteLength":)" + std::to_string(ibm_bytes.size()) + R"(},)"
+            R"({"buffer":0,"byteOffset":)" + std::to_string(anim_t_off) + R"(,"byteLength":)" + std::to_string(anim_t_bytes.size()) + R"(},)"
+            R"({"buffer":0,"byteOffset":)" + std::to_string(anim_r_off) + R"(,"byteLength":)" + std::to_string(anim_r_bytes.size()) + R"(}],)"
             R"("accessors":[)"
-            R"({"bufferView":0,"componentType":5126,"count":24,"type":"VEC3"},)"
-            R"({"bufferView":1,"componentType":5126,"count":24,"type":"VEC3"},)"
-            R"({"bufferView":2,"componentType":5126,"count":24,"type":"VEC2"},)"
-            R"({"bufferView":3,"componentType":5123,"count":24,"type":"SCALAR"}]})"
+            R"({"bufferView":0,"componentType":5126,"count":42,"type":"VEC3"},)"
+            R"({"bufferView":1,"componentType":5126,"count":42,"type":"VEC3"},)"
+            R"({"bufferView":2,"componentType":5126,"count":42,"type":"VEC2"},)"
+            R"({"bufferView":3,"componentType":5123,"count":42,"type":"VEC4"},)"
+            R"({"bufferView":4,"componentType":5126,"count":42,"type":"VEC4"},)"
+            R"({"bufferView":5,"componentType":5123,"count":42,"type":"SCALAR"},)"
+            R"({"bufferView":6,"componentType":5126,"count":2,"type":"MAT4"},)"
+            R"({"bufferView":7,"componentType":5126,"count":5,"type":"SCALAR"},)"
+            R"({"bufferView":8,"componentType":5126,"count":5,"type":"VEC4"}]})"
         };
         while ((json.size() % 4u) != 0u) {
             json.push_back(' ');
@@ -987,7 +1088,23 @@ namespace {
             destroyArenaMaterials(device, mats);
             return false;
         }
-        mats.artifact_gltf = std::move(*gpu_res);
+        mats.artifact_gltf     = std::move(*gpu_res);
+        mats.artifact_gltf_cpu = std::move(*gltf_res);
+        mats.artifact_skinned_meshes.resize(mats.artifact_gltf_cpu.primitives.size());
+        for (auto pi = size_t{0u}; pi < mats.artifact_gltf_cpu.primitives.size(); ++pi) {
+            const auto& prim = mats.artifact_gltf_cpu.primitives[pi];
+            if (!prim.skin_weights.empty() && prim.skin_index < mats.artifact_gltf_cpu.skeletons.size()) {
+                for (auto s = uint32_t{0u}; s < max_frames_in_flight; ++s) {
+                    auto dyn_res = render3d::uploadDynamicMesh(device, prim.mesh);
+                    if (!dyn_res) {
+                        aru::base::logError("Sandbox", "Failed to upload dynamic skinned glTF mesh: {}", dyn_res.error().format());
+                        destroyArenaMaterials(device, mats);
+                        return false;
+                    }
+                    mats.artifact_skinned_meshes[pi][s] = *dyn_res;
+                }
+            }
+        }
         return true;
     }
 
@@ -2069,6 +2186,14 @@ namespace {
         aru::audio::AudioClipHandle             bgm_clip{};
         aru::audio::AudioVoiceHandle            bgm_voice{};
         aru::renderer::ParticleSystem           particles{2048u};
+        aru::render3d::AnimationPlayer          artifact_anim_player{};
+        std::vector<aru::math::Mat4>            artifact_global_mats{};
+        std::vector<aru::math::Mat4>            artifact_skin_mats{};
+        aru::render3d::MeshData                 artifact_skinned_scratch{};
+        aru::engine::CameraFollowRig3D          camera_rig{};
+        aru::math::Vec3                         player_velocity{};
+        aru::math::Vec3                         orbit_base_target{0.0f, 0.4f, 0.0f};
+        bool                                    camera_follow_enabled{true};
         double                                  sim_elapsed{0.0};
         uint32_t                                score{0u};
         uint32_t                                hazard_hits{0u};
@@ -2149,7 +2274,8 @@ namespace {
         }
         const auto muted  = state.audio_engine && state.audio_engine->isMuted();
         const auto bgm_st = !state.bgm_loaded ? "None" : (state.bgm_paused ? "Paused" : "Playing");
-        auto title = std::string{"Arunimesta Phase 9C Arena | Score: "} + std::to_string(state.score) +
+        auto title = std::string{"Arunimesta Phase 10B Arena | Score: "} + std::to_string(state.score) +
+                     " | [V]Cam:" + (state.camera_follow_enabled ? "Follow" : "Orbit") +
                      " | BGM:" + bgm_st +
                      " | [M]Mute:" + (muted ? "On" : "Off") +
                      " [N]BGM [P]Prefab:" + std::to_string(state.prefabs_spawned) +
@@ -2168,6 +2294,7 @@ namespace {
         auto* state = static_cast<ArenaAppState*>(user_data);
         if (state != nullptr) {
             ++state->events_handled;
+            state->camera_rig.shake.addTrauma(0.16f);
             if (state->scene != nullptr) {
                 const auto pos = state->scene->worldPosition(ev.orb_entity);
                 static_cast<void>(state->particles.emitBurst(aru::renderer::ParticleEmitterDesc{
@@ -2202,6 +2329,7 @@ namespace {
         auto* state = static_cast<ArenaAppState*>(user_data);
         if (state != nullptr) {
             ++state->events_handled;
+            state->camera_rig.shake.addTrauma(0.75f);
             if (state->scene != nullptr) {
                 const auto pos = state->scene->worldPosition(ev.hazard_entity);
                 static_cast<void>(state->particles.emitBurst(aru::renderer::ParticleEmitterDesc{
@@ -2236,6 +2364,7 @@ namespace {
         auto* state = static_cast<ArenaAppState*>(user_data);
         if (state != nullptr) {
             ++state->events_handled;
+            state->camera_rig.shake.addTrauma(0.32f);
             if (state->scene != nullptr) {
                 const auto pos = state->scene->worldPosition(ev.root_entity);
                 static_cast<void>(state->particles.emitBurst(aru::renderer::ParticleEmitterDesc{
@@ -2609,6 +2738,10 @@ namespace {
         state.contact_tracker.clear();
         state.event_bus.clearAll();
         state.particles.clear();
+        state.player_velocity   = {};
+        state.orbit_base_target = {0.0f, 0.4f, 0.0f};
+        state.camera_rig.reset({0.0f, 0.50f, 0.0f});
+        state.artifact_anim_player.play(0u, true, true);
         state.broadphase.rebuild(scene);
         state.sim_elapsed = 0.0;
         state.hud_coin_animator.play(demo2d_coin_clip, true);
@@ -2668,6 +2801,7 @@ namespace {
             desired.y = 0.0f;
             const auto slide_res         = aru::engine::moveAndSlide3D(scene, state->player_entity, desired, 4u, 0.008f, &state->broadphase);
             state->last_slide_iterations = slide_res.slide_iterations;
+            state->player_velocity       = (fixed_dt > 1.0e-5f) ? (slide_res.applied_motion / fixed_dt) : aru::math::Vec3{};
             if (slide_res.hit_wall) {
                 ++state->solid_resolutions;
             }
@@ -2715,6 +2849,17 @@ namespace {
             }
         }
         state->particles.update(fixed_dt);
+        if (state->materials != nullptr && !state->materials->artifact_gltf_cpu.animations.empty()) {
+            const auto& clip = state->materials->artifact_gltf_cpu.animations[0];
+            static_cast<void>(state->artifact_anim_player.update(fixed_dt, clip.duration));
+        }
+        if (state->camera_follow_enabled && player_tr != nullptr) {
+            state->camera_rig.update(state->camera, player_tr->position, state->player_velocity, fixed_dt);
+        }
+        else {
+            const auto shake_sample = state->camera_rig.shake.update(fixed_dt);
+            state->camera.target    = state->orbit_base_target + shake_sample.offset;
+        }
 
         // 2. Orbiting hazards & bobbing orbs via ECS 2.0 forEach.
         scene.forEach<aru::engine::TransformComponent, ArenaHazardComponent>(
@@ -2840,6 +2985,16 @@ namespace {
         }
         if (input.isKeyPressed(aru::windowing::KeyCode::G)) {
             toggleArenaStressColliders(*state);
+        }
+        if (input.isKeyPressed(aru::windowing::KeyCode::V)) {
+            state->camera_follow_enabled = !state->camera_follow_enabled;
+            if (!state->camera_follow_enabled) {
+                state->orbit_base_target = state->camera_rig.smoothed_target;
+            }
+            else if (const auto* ptr = state->scene->transforms().get(state->player_entity)) {
+                state->camera_rig.reset(ptr->position);
+            }
+            updateArenaWindowTitle(*state);
         }
         if (input.isKeyPressed(aru::windowing::KeyCode::M) && state->audio_engine) {
             state->audio_engine->setMuted(!state->audio_engine->isMuted());
@@ -3016,36 +3171,78 @@ namespace {
 
         auto extra_draws = std::vector<ArenaExtraDraw>{};
         if (state->materials != nullptr && state->materials->artifact_gltf.isValid()) {
-            const auto t         = static_cast<float>(state->sim_elapsed);
-            const auto root_xform = aru::math::Mat4::translate({0.0f, 0.25f * std::sin(t * 2.0f), -3.5f}) *
-                                    aru::math::Mat4::rotateY(t * 0.85f);
-            for (const auto& prim : state->materials->artifact_gltf.primitives) {
-                auto desc         = aru::render3d::MeshDrawDesc{};
+            const auto  slot       = state->frameState->slot;
+            const auto& cpu_asset  = state->materials->artifact_gltf_cpu;
+            const auto& gpu_asset  = state->materials->artifact_gltf;
+            const auto  t          = static_cast<float>(state->sim_elapsed);
+            const auto  root_xform = aru::math::Mat4::translate({0.0f, 0.0f, -3.5f}) *
+                                     aru::math::Mat4::rotateY(t * 0.55f);
+
+            const auto has_anim_skin = (!cpu_asset.skeletons.empty() && !cpu_asset.animations.empty());
+            if (has_anim_skin && state->frameState->slot_timeline_values[slot] > 0u) {
+                static_cast<void>(state->frameTimeline->wait(state->frameState->slot_timeline_values[slot]));
+            }
+            if (has_anim_skin) {
+                const auto& clip = cpu_asset.animations[0];
+                const auto  skel_idx = std::min<size_t>(clip.skeleton_index, cpu_asset.skeletons.size() - 1u);
+                aru::render3d::evaluateSkeletonPose(
+                    cpu_asset.skeletons[skel_idx],
+                    &clip,
+                    state->artifact_anim_player.time_seconds,
+                    state->artifact_global_mats,
+                    state->artifact_skin_mats
+                );
+            }
+
+            for (auto pi = size_t{0u}; pi < gpu_asset.primitives.size(); ++pi) {
+                const auto& prim = gpu_asset.primitives[pi];
+                auto        desc = aru::render3d::MeshDrawDesc{};
                 desc.model_matrix = root_xform * prim.node_matrix;
-                if (prim.material_index < state->materials->artifact_gltf.materials.size()) {
-                    const auto& mat = state->materials->artifact_gltf.materials[prim.material_index];
-                    desc.base_color = mat.base_color_factor;
-                    desc.roughness  = mat.roughness_factor;
-                    desc.metallic   = mat.metallic_factor;
+                if (prim.material_index < gpu_asset.materials.size()) {
+                    const auto& mat      = gpu_asset.materials[prim.material_index];
+                    desc.base_color      = mat.base_color_factor;
+                    desc.roughness       = mat.roughness_factor;
+                    desc.metallic        = mat.metallic_factor;
                     desc.normal_strength = mat.normal_scale;
                     if (state->textures_enabled) {
-                        if (mat.albedo_image_index < state->materials->artifact_gltf.textures.size() &&
-                            state->materials->artifact_gltf.textures[mat.albedo_image_index].isValid()) {
-                            desc.albedo_texture_index = state->materials->artifact_gltf.textures[mat.albedo_image_index].bindless_index;
+                        if (mat.albedo_image_index < gpu_asset.textures.size() &&
+                            gpu_asset.textures[mat.albedo_image_index].isValid()) {
+                            desc.albedo_texture_index = gpu_asset.textures[mat.albedo_image_index].bindless_index;
                         }
-                        if (mat.normal_image_index < state->materials->artifact_gltf.textures.size() &&
-                            state->materials->artifact_gltf.textures[mat.normal_image_index].isValid()) {
-                            desc.normal_texture_index = state->materials->artifact_gltf.textures[mat.normal_image_index].bindless_index;
+                        if (mat.normal_image_index < gpu_asset.textures.size() &&
+                            gpu_asset.textures[mat.normal_image_index].isValid()) {
+                            desc.normal_texture_index = gpu_asset.textures[mat.normal_image_index].bindless_index;
                         }
-                        if (mat.roughness_image_index < state->materials->artifact_gltf.textures.size() &&
-                            state->materials->artifact_gltf.textures[mat.roughness_image_index].isValid()) {
-                            desc.roughness_texture_index = state->materials->artifact_gltf.textures[mat.roughness_image_index].bindless_index;
+                        if (mat.roughness_image_index < gpu_asset.textures.size() &&
+                            gpu_asset.textures[mat.roughness_image_index].isValid()) {
+                            desc.roughness_texture_index = gpu_asset.textures[mat.roughness_image_index].bindless_index;
                         }
                     }
-                    desc.rim_color  = {0.75f, 0.96f, 1.0f, 0.70f};
-                    desc.rim_power  = 2.0f;
+                    desc.rim_color = {0.75f, 0.96f, 1.0f, 0.70f};
+                    desc.rim_power = 2.0f;
                 }
-                extra_draws.push_back(ArenaExtraDraw{.mesh = &prim.mesh, .draw_desc = desc});
+
+                const aru::render3d::GpuMesh* draw_mesh = &prim.mesh;
+                if (pi < state->materials->artifact_skinned_meshes.size() &&
+                    pi < cpu_asset.primitives.size() &&
+                    state->materials->artifact_skinned_meshes[pi][slot].isValid() &&
+                    has_anim_skin) {
+                    const auto& cpu_prim = cpu_asset.primitives[pi];
+                    aru::render3d::applySkinningToMesh(
+                        cpu_prim.mesh,
+                        cpu_prim.skin_weights,
+                        state->artifact_skin_mats,
+                        state->artifact_skinned_scratch
+                    );
+                    if (aru::render3d::updateDynamicMeshVertices(
+                            *state->device,
+                            state->materials->artifact_skinned_meshes[pi][slot],
+                            state->artifact_skinned_scratch.vertices
+                        ).has_value()) {
+                        draw_mesh = &state->materials->artifact_skinned_meshes[pi][slot];
+                    }
+                }
+                extra_draws.push_back(ArenaExtraDraw{.mesh = draw_mesh, .draw_desc = desc});
             }
         }
 
@@ -3331,6 +3528,8 @@ namespace {
             auto smoke_eventbus_ok   = false;
             auto smoke_prefab_ok     = false;
             auto smoke_audio_ok      = false;
+            auto smoke_anim_ok       = false;
+            auto smoke_camrig_ok     = false;
 
             if (smoke_mode) {
                 // Verify 3D raycast hits Player.
@@ -3435,6 +3634,45 @@ namespace {
                     app_state.audio_engine->stopAll();
                     smoke_audio_ok = bgm_playing_0 && sfx_res.has_value() && paused_ok && resumed_ok && mute_ok &&
                                      (app_state.audio_engine->stats().active_voice_count == 0u);
+                }
+
+                // Verify glTF 2.0 skeletal animation & LBS deformation at t = 0.6s.
+                if (!materials.artifact_gltf_cpu.skeletons.empty() &&
+                    !materials.artifact_gltf_cpu.animations.empty() &&
+                    !materials.artifact_gltf_cpu.primitives.empty() &&
+                    !materials.artifact_gltf_cpu.primitives[0].skin_weights.empty()) {
+                    const auto& prim = materials.artifact_gltf_cpu.primitives[0];
+                    const auto& skel = materials.artifact_gltf_cpu.skeletons[0];
+                    const auto& clip = materials.artifact_gltf_cpu.animations[0];
+                    auto gm = std::vector<aru::math::Mat4>{};
+                    auto sm = std::vector<aru::math::Mat4>{};
+                    auto deformed = aru::render3d::MeshData{};
+                    aru::render3d::evaluateSkeletonPose(skel, &clip, 0.6f, gm, sm);
+                    aru::render3d::applySkinningToMesh(prim.mesh, prim.skin_weights, sm, deformed);
+                    auto max_delta = 0.0f;
+                    for (auto vi = size_t{0u}; vi < prim.mesh.vertices.size(); ++vi) {
+                        const auto& a = prim.mesh.vertices[vi].pos_u;
+                        const auto& b = deformed.vertices[vi].pos_u;
+                        const auto  d = std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) + (a.z - b.z) * (a.z - b.z));
+                        max_delta = std::max(max_delta, d);
+                    }
+                    smoke_anim_ok = (max_delta > 0.1f);
+                }
+
+                // Verify CameraFollowRig3D smooth convergence + CameraShakeState trauma decay.
+                {
+                    auto test_cam = aru::render3d::Camera3D{};
+                    auto test_rig = aru::engine::CameraFollowRig3D{};
+                    test_rig.reset({0.0f, 0.0f, 0.0f});
+                    test_rig.shake.addTrauma(0.8f);
+                    const auto sample0 = test_rig.shake.update(0.016f);
+                    const auto has_shake = (aru::math::length(sample0.offset) > 1.0e-4f);
+                    for (auto i = 0; i < 60; ++i) {
+                        test_rig.update(test_cam, {5.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, 0.016f);
+                    }
+                    const auto converged = (std::abs(test_rig.smoothed_target.x - 5.0f) < 0.1f);
+                    const auto decayed   = (test_rig.shake.trauma <= 1.0e-5f);
+                    smoke_camrig_ok      = has_shake && converged && decayed;
                 }
 
                 // Emit smoke particles (mixed alpha + additive) so 3D ParticleRenderer executes during smoke frames.
@@ -3544,10 +3782,10 @@ namespace {
             if (smoke_mode) {
                 if (scene.customPoolCount() < 5u || !smoke_ray_ok || !smoke_hud_ok || !smoke_solid_ok ||
                     !smoke_slide_ok || !smoke_broadphase_ok || !smoke_contact_ok || !smoke_eventbus_ok ||
-                    !smoke_prefab_ok || !smoke_audio_ok) {
+                    !smoke_prefab_ok || !smoke_audio_ok || !smoke_anim_ok || !smoke_camrig_ok) {
                     base::logError(
                         "Sandbox",
-                        "Arena smoke check failed (customPools={}, raycastOk={}, hud2dOk={}, solidOk={}, slideOk={}, broadphaseOk={}, contactOk={}, eventBusOk={}, prefabOk={}, audioOk={})",
+                        "Arena smoke check failed (customPools={}, raycastOk={}, hud2dOk={}, solidOk={}, slideOk={}, broadphaseOk={}, contactOk={}, eventBusOk={}, prefabOk={}, audioOk={}, animOk={}, camRigOk={})",
                         scene.customPoolCount(),
                         smoke_ray_ok,
                         smoke_hud_ok,
@@ -3557,7 +3795,9 @@ namespace {
                         smoke_contact_ok,
                         smoke_eventbus_ok,
                         smoke_prefab_ok,
-                        smoke_audio_ok
+                        smoke_audio_ok,
+                        smoke_anim_ok,
+                        smoke_camrig_ok
                     );
                     exit_code = 1;
                 }
@@ -3604,7 +3844,7 @@ namespace {
                 if (exit_code == 0) {
                     base::logInfo(
                         "Sandbox",
-                        "ECS 2.0 + Collision Arena smoke passed (mode={}, entities={}, customPools={}, raycastOk={}, hud2dOk={}, solidOk={}, slideOk={}, broadphaseOk={}, contactOk={}, eventBusOk={}, prefabOk={}, audioOk={}, meshesRendered={}, shadowDraws={}, particlesRendered={}, pointLights={}, gltfPrimitives={}, texturedMaterials=true, spritesRendered={}, frames={}, recreates={}, images={}, samplers={}, bindless={}, pipelines={}, shaders={}, buffers={}, allocations={}, validationErrors={}, validationWarnings={})",
+                        "ECS 2.0 + Collision Arena smoke passed (mode={}, entities={}, customPools={}, raycastOk={}, hud2dOk={}, solidOk={}, slideOk={}, broadphaseOk={}, contactOk={}, eventBusOk={}, prefabOk={}, audioOk={}, animOk={}, camRigOk={}, meshesRendered={}, shadowDraws={}, particlesRendered={}, pointLights={}, gltfPrimitives={}, texturedMaterials=true, spritesRendered={}, frames={}, recreates={}, images={}, samplers={}, bindless={}, pipelines={}, shaders={}, buffers={}, allocations={}, validationErrors={}, validationWarnings={})",
                         sceneRenderModeName(render_mode),
                         scene.entityCount(),
                         scene.customPoolCount(),
@@ -3617,6 +3857,8 @@ namespace {
                         smoke_eventbus_ok,
                         smoke_prefab_ok,
                         smoke_audio_ok,
+                        smoke_anim_ok,
+                        smoke_camrig_ok,
                         app_state.last_meshes_rendered,
                         app_state.last_shadow_draws,
                         app_state.last_particles_rendered,
@@ -3952,6 +4194,13 @@ namespace {
             auto hero_anim    = render2d::SpriteAnimator{};
             hero_anim.play(idle_clip, true);
             auto camera       = render2d::Camera2D{.position = {0.0f, 0.0f}, .rotation_radians = 0.0f, .zoom = 1.15f, .viewport_size = {static_cast<float>(swapchain.extent().width), static_cast<float>(swapchain.extent().height)}};
+            auto rig2d        = aru::engine::CameraFollowRig2D{
+                .smooth_time         = 0.14f,
+                .look_ahead_distance = 34.0f
+            };
+            rig2d.shake.max_offset        = 14.0f;
+            rig2d.shake.max_angle_radians = 0.03f;
+            rig2d.reset(hero_pos, 0.0f);
             auto frustum_cull = true;
             auto coins_got    = uint32_t{0u};
             auto last_title   = std::string{};
@@ -4224,6 +4473,7 @@ namespace {
                         camera.position         = {0.0f, 0.0f};
                         camera.rotation_radians = 0.0f;
                         camera.zoom             = 1.15f;
+                        rig2d.reset(hero_pos, 0.0f);
                         coins_got               = 0u;
                         init_coins();
                     }
@@ -4247,16 +4497,17 @@ namespace {
                         my -= 1.0f;
                     }
                     if (input.isKeyDown(win::KeyCode::Q)) {
-                        camera.rotation_radians += dt * 1.1f;
+                        rig2d.base_rotation_radians += dt * 1.1f;
                     }
                     if (input.isKeyDown(win::KeyCode::E)) {
-                        camera.rotation_radians -= dt * 1.1f;
+                        rig2d.base_rotation_radians -= dt * 1.1f;
                     }
                     if (input.scrollDeltaY() != 0.0f) {
                         camera.zoom = std::clamp(camera.zoom * std::pow(1.12f, input.scrollDeltaY()), 0.35f, 2.5f);
                     }
 
-                    const auto moving = (mx != 0.0f || my != 0.0f);
+                    const auto prev_hero_pos = hero_pos;
+                    const auto moving        = (mx != 0.0f || my != 0.0f);
                     if (moving) {
                         if (mx < 0.0f) {
                             hero_flip_x = true;
@@ -4290,6 +4541,7 @@ namespace {
                         if (diff.x * diff.x + diff.y * diff.y <= 32.0f * 32.0f) {
                             coin.collected = true;
                             ++coins_got;
+                            rig2d.shake.addTrauma(0.28f);
                             static_cast<void>(particles_2d.emitBurst(aru::renderer::ParticleEmitterDesc{
                                 .position        = {coin.position.x, coin.position.y, 0.0f},
                                 .position_jitter = {6.0f, 6.0f, 0.0f},
@@ -4310,8 +4562,8 @@ namespace {
                     }
                     particles_2d.update(dt);
 
-                    const auto follow = std::min(1.0f, dt * 8.0f);
-                    camera.position += (hero_pos - camera.position) * follow;
+                    const auto hero_vel = (dt > 1.0e-5f) ? ((hero_pos - prev_hero_pos) / dt) : aru::math::Vec2{};
+                    rig2d.update(camera, hero_pos, hero_vel, dt);
 
                     const auto win_ext = window.extent();
                     if (window.isMinimized() || win_ext.width == 0u || win_ext.height == 0u) {

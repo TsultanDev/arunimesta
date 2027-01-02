@@ -2359,6 +2359,64 @@ ARU_TEST("engine.Prefab ARUCSN instancing, hierarchy remapping, behavior remappi
     ARU_EXPECT_EQ(scene.entityCount(), before_cnt);
 }
 
+ARU_TEST("engine.CameraRig shake trauma decay and 2D/3D smooth follow") {
+    // CameraShakeState: clamping, quadratic amplitude, decay, and NaN/negative guards.
+    auto shake = engine::CameraShakeState{};
+    shake.addTrauma(-0.5f);
+    shake.addTrauma(std::numeric_limits<float>::quiet_NaN());
+    ARU_EXPECT(approxEq(shake.trauma, 0.0f));
+    shake.addTrauma(2.5f);
+    ARU_EXPECT(approxEq(shake.trauma, 1.0f));
+
+    const auto s_hi = shake.update(0.016f);
+    ARU_EXPECT(math::length(s_hi.offset) > 1.0e-4f);
+    ARU_EXPECT(std::isfinite(s_hi.roll_radians));
+
+    for (auto i = 0; i < 80; ++i) {
+        static_cast<void>(shake.update(0.016f));
+    }
+    const auto s_end = shake.update(0.016f);
+    ARU_EXPECT(approxEq(shake.trauma, 0.0f));
+    ARU_EXPECT(approxEq(math::length(s_end.offset), 0.0f));
+    ARU_EXPECT(approxEq(s_end.roll_radians, 0.0f));
+
+    // CameraFollowRig3D: exponential smoothing, look-ahead, drift-free shake.
+    auto cam3d = aru::render3d::Camera3D{};
+    auto rig3d = engine::CameraFollowRig3D{.target_offset = {0.0f, 0.5f, 0.0f}, .smooth_time = 0.15f, .look_ahead_distance = 0.8f};
+    rig3d.reset({0.0f, 0.0f, 0.0f});
+    ARU_EXPECT(vec3ApproxEq(rig3d.smoothed_target, {0.0f, 0.5f, 0.0f}));
+
+    rig3d.update(cam3d, {10.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, 0.016f);
+    ARU_EXPECT(rig3d.smoothed_target.x > 0.5f && rig3d.smoothed_target.x < 10.0f);
+    for (auto i = 0; i < 100; ++i) {
+        rig3d.update(cam3d, {10.0f, 0.0f, 0.0f}, {20.0f, 0.0f, 0.0f}, 0.016f);
+    }
+    // Look-ahead pushes target forward along +X clamped to 0.8f.
+    ARU_EXPECT(approxEq(rig3d.smoothed_target.x, 10.8f, 0.05f));
+
+    rig3d.shake.addTrauma(0.9f);
+    rig3d.update(cam3d, {10.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, 0.016f);
+    ARU_EXPECT(math::length(rig3d.last_shake_offset) > 1.0e-4f);
+    for (auto i = 0; i < 80; ++i) {
+        rig3d.update(cam3d, {10.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, 0.016f);
+    }
+    ARU_EXPECT(approxEq(cam3d.target.x, 10.0f, 0.05f));
+
+    // CameraFollowRig2D: convergence, look-ahead, and base rotation + roll shake.
+    auto cam2d = aru::render2d::Camera2D{};
+    auto rig2d = engine::CameraFollowRig2D{.smooth_time = 0.14f, .look_ahead_distance = 32.0f};
+    rig2d.reset({0.0f, 0.0f}, 0.25f);
+    for (auto i = 0; i < 90; ++i) {
+        rig2d.update(cam2d, {100.0f, -50.0f}, {500.0f, 0.0f}, 0.016f);
+    }
+    ARU_EXPECT(approxEq(rig2d.smoothed_position.x, 132.0f, 0.5f));
+    ARU_EXPECT(approxEq(rig2d.smoothed_position.y, -50.0f, 0.5f));
+    ARU_EXPECT(approxEq(cam2d.rotation_radians, 0.25f, 1e-4f));
+    rig2d.shake.addTrauma(0.75f);
+    rig2d.update(cam2d, {100.0f, -50.0f}, {0.0f, 0.0f}, 0.016f);
+    ARU_EXPECT(std::abs(cam2d.rotation_radians - 0.25f) > 1e-5f);
+}
+
 int main() {
     return aru::test::runAllTests();
 }
