@@ -92,6 +92,7 @@ export namespace aru::graphics {
         [[nodiscard]] aru::base::Result<void> beginSwapchainRendering(const Swapchain& swapchain, uint32_t image_index, const ColorAttachmentDesc& color_attachment, ImageHandle depth_target, const DepthAttachmentDesc& depth_attachment) const;
         [[nodiscard]] aru::base::Result<void> beginRendering(ImageHandle color_target, const ColorAttachmentDesc& color_attachment) const;
         [[nodiscard]] aru::base::Result<void> beginRendering(ImageHandle color_target, const ColorAttachmentDesc& color_attachment, ImageHandle depth_target, const DepthAttachmentDesc& depth_attachment) const;
+        [[nodiscard]] aru::base::Result<void> beginDepthRendering(ImageHandle depth_target, const DepthAttachmentDesc& depth_attachment) const;
         void                                  endRendering() const noexcept;
         void                                  setViewport(const Viewport& viewport) const noexcept;
         void                                  setScissor(const Rect2D& scissor) const noexcept;

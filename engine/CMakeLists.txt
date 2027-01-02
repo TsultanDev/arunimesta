@@ -117,6 +117,7 @@ target_sources(aru_renderer
             "modules/renderer/render2d/sprite_batch.cppm"
             "modules/renderer/render3d/camera3d.cppm"
             "modules/renderer/render3d/mesh.cppm"
+            "modules/renderer/render3d/gltf.cppm"
             "modules/renderer/render3d/renderer3d.cppm"
     PRIVATE
         "sources/renderer/graph/render_graph.cpp"
@@ -124,6 +125,7 @@ target_sources(aru_renderer
         "sources/renderer/render2d/texture2d.cpp"
         "sources/renderer/render2d/sprite_batch.cpp"
         "sources/renderer/render3d/mesh.cpp"
+        "sources/renderer/render3d/gltf.cpp"
         "sources/renderer/render3d/renderer3d.cpp"
 )
 

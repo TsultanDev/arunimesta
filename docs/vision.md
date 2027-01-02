@@ -4,15 +4,24 @@ Dokumen ini mendefinisikan **visi jangka panjang, model produk, empat pilar keun
 
 ---
 
-## 1. Ringkasan Eksekutif & Model Produk
+## 1. Ringkasan Eksekutif, Visi & Misi, & Model Produk
 
-**Arunimesta** adalah game engine **modular berbasis C++23 Named Modules dan Vulkan 1.3/1.4 Modern** yang dirancang dengan filosofi **"Low Floor, No Ceiling"**: ramah bagi pemula untuk langsung mewujudkan ide, namun tetap terbuka penuh hingga level *render graph*, alokasi memori, dan backend grafis bagi developer profesional.
+**Arunimesta** adalah game engine **modular berbasis C++26 Named Modules (GCC) dan Vulkan 1.3/1.4 Modern** yang dirancang dengan filosofi **"Low Floor, No Ceiling"**: ramah bagi pemula untuk langsung mewujudkan ide, namun tetap terbuka penuh hingga level *render graph*, alokasi memori, dan backend grafis bagi developer profesional.
+
+### Visi & Misi
+
+- **Visi:** Menjadikan Arunimesta sebagai game engine modular 2D/3D ringan/*stylized* berbasis **C++26 & Vulkan 1.3/1.4 Modern** yang menyatukan kemudahan masuk bagi pemula (*Low Floor*) dengan kontrol penuh level sistem bagi engineer (*No Ceiling*).
+- **Misi:**
+  1. Menyediakan runtime C++26 *zero-exceptions*, *zero-virtualism*, dan berjejak memori ramping (**0 byte** tooling di build rilis game).
+  2. Memaksimalkan fitur GPU modern lewat filosofi *Target-First Graphics* (Vulkan 1.3/1.4 + Slang) tanpa kompromi rata-bawah.
+  3. Memangkas siklus iterasi kreator melalui *Visual Behavior*, *in-engine micro-editors*, dan *Progressive Disclosure* (`Creator` → `Builder` → `Systems`).
+  4. Menjaga arsitektur yang bersih, deterministik, dan terverifikasi ketat (unit test, smoke test, 0 Vulkan validation errors, 0 leaks) dengan kesiapan multi-target bertahap.
 
 ### Keputusan Model Produk
 
 | Aspek | Keputusan Arunimesta | Implikasi Teknis |
 | :--- | :--- | :--- |
-| **Model Distribusi** | **Hybrid Engine** — fondasi library C++23 dibangun terlebih dahulu, lalu GUI Editor (`apps/editor` / `aru_editor.exe`) berdiri di atas runtime yang sama | Runtime (`aru.core`, `aru.renderer`, `aru.engine`) tetap bersih, bisa dipakai *code-only*, dan diuji *headless* via CTest |
+| **Model Distribusi** | **Hybrid Engine** — fondasi library C++26 dibangun terlebih dahulu, lalu GUI Editor (`apps/editor` / `aru_editor.exe`) berdiri di atas runtime yang sama | Runtime (`aru.core`, `aru.renderer`, `aru.engine`) tetap bersih, bisa dipakai *code-only*, dan diuji *headless* via CTest |
 | **Pemisahan Tooling** | Primary module opsional `aru.ui` (`namespace aru::ui`) dan `aru.editor` (`namespace aru::editor`) berada **di luar** facade runtime `aru` | Build rilis game membawa **0 byte** kode UI tooling maupun Editor |
 | **Target Visual Awal** | **2D & 3D ringan / *stylized*** (indie, prototipe cepat, game atmosferik & artistik) | Fokus pada iterasi cepat, kualitas tooling, dan performa bersih; kompleksitas 3D AAA **bukan** prioritas tahap awal |
 | **Prioritas Sistem UI** | **Tooling UI** didahulukan sebelum **In-Game UI** | `aru.ui` dibangun untuk panel, *docking*, *inspector*, *viewport*, dan *node graph* Editor terlebih dahulu, dengan desain *data-oriented* yang kelak dapat diperluas ke runtime game |
@@ -27,7 +36,7 @@ Mayoritas engine besar memaksa pengguna memilih salah satu ekstrem: mudah di per
 ### Pilar 1 — Modular & Ramah Pemula (*Zero-Syntax Entry*)
 Pemula tidak seharusnya terhenti di depan dinding sintaks bahasa pemrograman sebelum melihat idenya hidup di layar.
 - Lapisan ***Visual / Modular Behavior*** di atas `aru.engine` memungkinkan penyusunan logika interaktif (pemicu, gerak, animasi, state, kamera, audio) lewat blok/node visual yang jelas dan tervalidasi.
-- Seluruh blok visual disusun di atas **data & perintah deterministik yang sama** dengan API C++23, sehingga proyek pemula tetap dapat diperiksa, diuji, dan diperluas oleh tim yang lebih teknis.
+- Seluruh blok visual disusun di atas **data & perintah deterministik yang sama** dengan API C++26, sehingga proyek pemula tetap dapat diperiksa, diuji, dan diperluas oleh tim yang lebih teknis.
 
 ### Pilar 2 — *In-Engine Iterative Authoring*
 Proses produksi game indie sering terpecah karena pengguna harus terus berpindah antara editor game, aplikasi gambar, editor UV/blockout, editor material, dan editor timeline.
@@ -44,7 +53,7 @@ Antarmuka Editor dan kode engine mengekspos **tiga lapis akses terpadu** yang da
 ```mermaid
 flowchart LR
     Creator["Lapis 1: Creator\n(Preset, Visual Behavior,\nMicro-Editor Dasar)"]
-    Builder["Lapis 2: Builder\n(Komponen Kustom, C++23 Modules /\nSkrip, Custom Shader Slang)"]
+    Builder["Lapis 2: Builder\n(Komponen Kustom, C++26 Modules /\nSkrip, Custom Shader Slang)"]
     Systems["Lapis 3: Systems / Pro\n(Render Graph, Pipeline Pass,\nMemory Budget, Backend Profil)"]
 
     Creator -->|"Perlu kontrol lebih"| Builder
@@ -53,7 +62,7 @@ flowchart LR
 ```
 
 - **Creator (Pemula):** Workspace bersih tanpa jargon GPU. Fokus pada scene, aset, *micro-editor*, dan *Visual Behavior*.
-- **Builder (Developer Menengah / Gameplay):** Membuka hierarki komponen kustom, integrasi modul C++23/skrip, *custom shader* Slang, dan *Command Palette*.
+- **Builder (Developer Menengah / Gameplay):** Membuka hierarki komponen kustom, integrasi modul C++26/skrip, *custom shader* Slang, dan *Command Palette*.
 - **Systems / Pro (Graphics & Engine Engineer):** Membuka "kap mesin" secara penuh — menginspeksi dan merombak *Render Graph*, *pipeline pass*, *synchronization barrier*, *memory budget*, hingga *target profile* langsung lewat UI maupun kode.
 
 ### Pilar 4 — *Target-First Graphics* (Anti Rata-Bawah, 1 Codebase)
@@ -70,7 +79,7 @@ Arunimesta menolak pendekatan *lowest common denominator* yang memangkas kapabil
 | **Unreal Engine** | Standar visual 3D AAA & Blueprint | Berat untuk target 2D/3D ringan/indie, waktu iterasi/kompilasi besar, serta hambatan masuk tinggi untuk *solo creator* |
 | **Godot** | Ringan, ramah pemula, open-source | Abstraksi renderer menargetkan kompromi lintas API (kurang *target-first* Vulkan modern); alur *low-level render graph* dan *micro-editor* aset terpadu terbatas |
 | **Bevy** | Arsitektur data-oriented modern (Rust) | Pendekatan *code-first* yang masih menuntut sintaks pemrograman sejak hari pertama; belum menekankan *zero-syntax entry* & *in-engine micro-editors* |
-| **Arunimesta** | **C++23 Modules + Vulkan 1.3/1.4 Modern + Modular Tooling** | Menyatukan **onboarding tanpa sintaks**, ***micro-editor* internal**, **akses bertingkat hingga *Render Graph***, dan ***target-first* tanpa kompromi rata-bawah** |
+| **Arunimesta** | **C++26 Modules + Vulkan 1.3/1.4 Modern + Modular Tooling** | Menyatukan **onboarding tanpa sintaks**, ***micro-editor* internal**, **akses bertingkat hingga *Render Graph***, dan ***target-first* tanpa kompromi rata-bawah** |
 
 > Tabel di atas merangkum positioning produk secara ringkas; keunggulan eksekusi Arunimesta dibuktikan secara bertahap lewat milestone teruji pada [roadmap.md](roadmap.md).
 
@@ -94,12 +103,12 @@ Pendekatan ini menjaga dua janji sekaligus: pengguna web mendapatkan jaminan kom
 
 Agar kesiapan multi-target tidak membebani pengembangan saat ini, hanya **dua kontrak ringan** yang dijaga sejak fondasi:
 
-1. ***Step-based Main Loop*** — Alih-alih mengunci logika game di dalam loop `while` monolitik milik OS, `aru.engine` memisahkan siklus aplikasi menjadi empat langkah eksplisit: `init()`, `tick(float deltaSeconds)`, `render()`, dan `shutdown()`.
+1. ***Step-based Main Loop*** — Alih-alih mengunci logika game di dalam loop `while` monolitik milik OS, `aru.engine` memisahkan siklus aplikasi menjadi empat langkah eksplisit: `init()`, `tick(float delta_seconds)`, `render()`, dan `shutdown()`.
    - Pada Desktop (Windows/Linux), host native memanggil `tick()`/`render()` di dalam loop `while`.
    - Pada Browser (WASM + WebGPU), callback `requestAnimationFrame` memanggil langkah yang sama per frame tanpa memblokir thread UI browser.
 
    ```cpp
-   // Ilustrasi kontrak ringan step-based loop (bukan API final Phase 7)
+   // Ilustrasi kontrak ringan step-based loop (kontrak ringan di aru.engine:App)
    // Bebas exception, bebas virtual, bebas tipe backend/OS.
    #include <cstdint>
 
@@ -110,8 +119,8 @@ Agar kesiapan multi-target tidak membebani pengembangan saat ini, hanya **dua ko
        };
 
        struct FrameContext {
-           float    deltaSeconds{0.0f};
-           uint32_t frameIndex{0u};
+           float    delta_seconds{0.0f};
+           uint32_t frame_index{0u};
        };
 
        // Desktop memanggil di dalam loop while; Web/WASM memanggil dari frame callback.
@@ -127,20 +136,23 @@ Agar kesiapan multi-target tidak membebani pengembangan saat ini, hanya **dua ko
 
 ## 4. Prioritas Eksekusi Saat Ini
 
-Dengan tercapainya *checkpoint* fondasi RHI Vulkan di **Phase 4B** (*Slang*, `Shader`, `Pipeline` Dynamic Rendering, *BDA vertex pulling*, dan *First Triangle* terverifikasi), urutan prioritas berikutnya diarahkan agar identitas produk Arunimesta terwujud lebih cepat:
-
-1. **Phase 5A (Blueprint — Selesai):** Visi ini, cetak biru [ui-editor-architecture.md](ui-editor-architecture.md), penyelarasan [architecture.md](architecture.md), dan [roadmap.md](roadmap.md).
-2. **Phase 5B (Berikutnya):** `aru.core:math.*` dan *headless core* `aru.ui` + *Command Bus* / Undo-Redo yang 100% teruji CTest tanpa GPU.
-3. **Phase 5C:** Renderer UI Vulkan (SDF + MSDF) dan *shell* `apps/editor` mode *Wireframe* dengan viewport *First Triangle*.
-4. **Phase 6:** Renderer modular 2D & 3D ringan/*stylized* sekaligus pembuktian *Progressive Disclosure* lewat *Graphics / Render Graph Inspector* di mode *Systems*.
-5. **Phase 7:** `aru.engine` (*step-loop*, scene, *Visual Behavior*, *micro-editors*) serta ekspansi profil Linux dan Web (WASM + WebGPU).
+- **Fondasi Selesai (`Phase 0 – Phase 7D` + Refaktor C++26 GCC):** RHI Vulkan 1.3/1.4 + VMA + Slang, `aru.renderer` (`RenderGraph`, 2D `SpriteBatch`, 3D `Renderer3D`), `aru.engine` (`StepApp`, **ECS 2.0**, `BehaviorGraph`, **2D/3D `Collision`**, `ARUCSN 1`, `AssetRegistry`), `aru_sandbox.exe` (Interactive ECS 2.0 + Collision Arena & Play Scene 3D+2D terpadu), serta shell `aru.ui` & `aru.editor` yang terisolasi (**0 byte** di runtime `aru`).
+- **Jalur Runtime Engine (`Phase 8 – Phase 12`, [roadmap.md](roadmap.md)):**
+  1. **Phase 8 (Berikutnya):** *Rendering 3D & 2D Next-Level* (*Directional Shadow Mapping* & *Point Lights*, *Textured 3D* / glTF 2.0 minimal, *Sprite Animation* & *Tilemap*).
+  2. **Phase 9:** *Gameplay Systems, Kinematics & Audio* (`shapeCast`/`moveAndSlide`, *Event Bus* & *Prefab*, `aru.core:audio`).
+  3. **Phase 10:** *Particles, Animation & Post-Processing* (*Instanced Particles*, *Keyframe/Skeletal Animation*, HDR/Bloom/ACES Tonemapping/FXAA).
+  4. **Phase 11:** *Profiling, Asset Packaging & Showcase Game* (GPU *Timestamp Queries*, `.arupak`, *Showcase Mini-Game*).
+  5. **Phase 12 (Disampingkan Sementara):** *Multi-Target Portability* (Linux Wayland/X11 & Web/WASM + WebGPU).
+- **Jalur UI & Aplikasi Paralel (`UI-0`–`UI-6`, [ui-roadmap.md](ui-roadmap.md)):** Dikerjakan terpisah pada branch `interface` untuk motion engine SDF (*Slide*, *Morph*, *Shared Element Transitions*), *Command Palette*, dan *Project Hub*.
 
 ---
 
 ## 5. Referensi Terkait
 
-- [AGENTS.md](../AGENTS.md) — Protokol orkestrasi, konvensi modul C++23, & aturan Zero Exceptions / Zero Virtualism
+- [AGENTS.md](../AGENTS.md) — Protokol orkestrasi, konvensi modul C++26, & aturan Zero Exceptions / Zero Virtualism
 - [Arsitektur Besar](architecture.md) — Diagram layer, batas impor, *hybrid ownership*, & isolasi tooling
 - [Arsitektur `aru.ui` & `aru.editor`](ui-editor-architecture.md) — Cetak biru 4 lapisan `aru.ui`, shell `aru.editor`, wireframe 3 mode, & kontrak `ThemeTokens`
-- [Roadmap Pengembangan](roadmap.md) — Urutan fase & milestone verifikasi dari Phase 0 hingga Phase 7
-- [Referensi API Graphics](api/graphics.md) — Checkpoint fondasi RHI Vulkan 1.3/1.4 (`aru.core:graphics.*`, Phase 3A–4B)
+- [Roadmap Engine Runtime](roadmap.md) — Urutan fase & milestone verifikasi dari Phase 0 hingga Phase 12
+- [Roadmap UI & Aplikasi](ui-roadmap.md) — Jalur paralel `UI-0`–`UI-6` pada branch `interface`
+- [Referensi API Graphics](api/graphics.md) — RHI Vulkan 1.3/1.4 (`aru.core:graphics.*`)
+- [Referensi API Engine](api/engine.md) — `StepApp`, `Behavior`, **ECS 2.0**, `Collision`, `ARUCSN 1`, & `AssetRegistry`

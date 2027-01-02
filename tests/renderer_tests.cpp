@@ -1455,6 +1455,514 @@ ARU_TEST("renderer.Pipeline hot-reload and deferred destruction") {
     }
 }
 
+ARU_TEST("renderer.Renderer3D shadow mapping, 2 point lights, and shadow reload") {
+    const auto mesh_spirv   = loadShaderSpirv("mesh3d.spv");
+    const auto shadow_spirv = loadShaderSpirv("shadow3d.spv");
+    const auto grid_spirv   = loadShaderSpirv("grid3d.spv");
+    const auto gizmo_spirv  = loadShaderSpirv("gizmo3d.spv");
+    ARU_EXPECT(!mesh_spirv.empty() && !shadow_spirv.empty() && !grid_spirv.empty() && !gizmo_spirv.empty());
+    if (mesh_spirv.empty() || shadow_spirv.empty() || grid_spirv.empty() || gizmo_spirv.empty()) {
+        return;
+    }
+
+    auto ctx_res = win::createContext();
+    ARU_EXPECT(ctx_res.has_value());
+    if (!ctx_res.has_value()) {
+        return;
+    }
+    auto ctx_owner = std::move(*ctx_res);
+
+    auto win_res = ctx_owner->createWindow(win::WindowDesc{
+        .title  = "ArunimestaShadow3DTestHidden",
+        .extent = win::WindowExtent{256u, 256u},
+        .flags  = base::Flags<win::WindowFlag>{win::WindowFlag::Resizable}
+    });
+    ARU_EXPECT(win_res.has_value());
+    if (!win_res.has_value()) {
+        return;
+    }
+    auto win_owner = std::move(*win_res);
+
+    {
+        auto inst_res = gfx::createInstance(gfx::InstanceDesc{
+            .application_name          = "ArunimestaShadow3DTests",
+            .validation                = gfx::ValidationMode::Enabled,
+            .require_validation        = false,
+            .enable_surface_extensions = true
+        });
+        ARU_EXPECT(inst_res.has_value());
+        if (!inst_res.has_value()) {
+            return;
+        }
+        auto  inst_owner = std::move(*inst_res);
+        auto& inst       = *inst_owner;
+
+        auto surface_res = inst.createSurface(win_owner->nativeSurfaceHandle());
+        ARU_EXPECT(surface_res.has_value());
+        if (!surface_res.has_value()) {
+            return;
+        }
+        auto  surface_owner = std::move(*surface_res);
+        auto& surface       = *surface_owner;
+
+        auto adapter_res = inst.selectBestAdapter(gfx::AdapterPreference::HighPerformance, &surface);
+        ARU_EXPECT(adapter_res.has_value());
+        if (!adapter_res.has_value()) {
+            return;
+        }
+        auto device_res = inst.createDevice(gfx::DeviceDesc{
+            .adapter_index = adapter_res->get().info().adapter_index
+        }, &surface);
+        ARU_EXPECT(device_res.has_value());
+        if (!device_res.has_value()) {
+            return;
+        }
+        auto  device_owner = std::move(*device_res);
+        auto& device       = *device_owner;
+
+        auto gfx_q_res = device.graphicsQueue();
+        ARU_EXPECT(gfx_q_res.has_value());
+        if (!gfx_q_res.has_value()) {
+            return;
+        }
+        const auto& gfx_queue = gfx_q_res->get();
+
+        constexpr auto target_extent = gfx::Extent2D{128u, 128u};
+        const auto color_res = device.createImage(gfx::ImageDesc{
+            .extent = target_extent,
+            .format = gfx::Format::R8G8B8A8Unorm,
+            .usage  = base::Flags<gfx::ImageUsageFlag>{gfx::ImageUsageFlag::ColorAttachment} | gfx::ImageUsageFlag::Sampled
+        });
+        const auto depth_res = device.createImage(gfx::ImageDesc{
+            .extent = target_extent,
+            .format = gfx::Format::D32Sfloat,
+            .usage  = base::Flags<gfx::ImageUsageFlag>{gfx::ImageUsageFlag::DepthStencilAttachment}
+        });
+        auto pool_res = device.createCommandPool();
+        auto sem_res  = device.createTimelineSemaphore(0u);
+        auto cube_res = render3d::uploadMesh(device, render3d::makeCubeMesh());
+        auto plane_res = render3d::uploadMesh(device, render3d::makePlaneMesh());
+        auto renderer_res = render3d::createRenderer3D(device, render3d::Renderer3DDesc{
+            .color_format          = gfx::Format::R8G8B8A8Unorm,
+            .depth_format          = gfx::Format::D32Sfloat,
+            .mesh_spirv_words      = std::span{mesh_spirv},
+            .grid_spirv_words      = std::span{grid_spirv},
+            .gizmo_spirv_words     = std::span{gizmo_spirv},
+            .max_frames_in_flight  = 1u,
+            .initial_draw_capacity = 8u,
+            .shadow_spirv_words    = std::span{shadow_spirv},
+            .shadow_map_resolution = 512u
+        });
+        ARU_EXPECT(color_res.has_value() && depth_res.has_value() && pool_res.has_value() &&
+                   sem_res.has_value() && cube_res.has_value() && plane_res.has_value() && renderer_res.has_value());
+        if (!color_res.has_value() || !depth_res.has_value() || !pool_res.has_value() ||
+            !sem_res.has_value() || !cube_res.has_value() || !plane_res.has_value() || !renderer_res.has_value()) {
+            return;
+        }
+
+        const auto color_target = *color_res;
+        const auto depth_target = *depth_res;
+        auto       pool_owner   = std::move(*pool_res);
+        auto       sem_owner    = std::move(*sem_res);
+        auto       cube_mesh    = *cube_res;
+        auto       plane_mesh   = *plane_res;
+        auto       r_owner      = std::move(*renderer_res);
+        auto&      renderer3d   = *r_owner;
+
+        ARU_EXPECT(renderer3d.isShadowMapSupported());
+        ARU_EXPECT_EQ(render3d::max_point_lights, uint32_t{2u});
+
+        auto cmd_res = pool_owner->allocateCommandBuffer();
+        ARU_EXPECT(cmd_res.has_value());
+        if (cmd_res.has_value()) {
+            auto  cmd_owner = std::move(*cmd_res);
+            auto& cmd       = *cmd_owner;
+
+            const auto run_frame = [&](uint64_t signal_value, bool shadow_enabled) -> bool {
+                if (!cmd.reset().has_value() || !cmd.begin(gfx::CommandBufferUsageFlag::OneTimeSubmit).has_value()) {
+                    return false;
+                }
+                auto cam          = render3d::Camera3D{};
+                cam.viewport_size = {128.0f, 128.0f};
+                auto lighting     = render3d::SceneLighting3D{};
+                lighting.shadow.enabled    = shadow_enabled;
+                lighting.point_light_count = 2u;
+                lighting.point_lights[0]   = render3d::PointLight3D{.position = {0.0f, 2.0f, 0.0f}, .radius = 8.0f, .color = {0.2f, 0.9f, 1.0f}, .intensity = 3.0f};
+                lighting.point_lights[1]   = render3d::PointLight3D{.position = {2.0f, 1.5f, 1.0f}, .radius = 7.0f, .color = {1.0f, 0.3f, 0.2f}, .intensity = 2.5f};
+
+                renderer3d.begin(cam, lighting);
+                renderer3d.drawMesh(plane_mesh, render3d::MeshDrawDesc{});
+                renderer3d.drawMesh(cube_mesh, render3d::MeshDrawDesc{.model_matrix = math::Mat4::translate({0.0f, 0.5f, 0.0f})});
+                renderer3d.end();
+                if (!renderer3d.uploadFrameData(device, 0u).has_value()) {
+                    return false;
+                }
+
+                const auto shadow_res = renderer3d.flushShadowMap(device, cmd, 0u);
+                if (!shadow_res.has_value()) {
+                    return false;
+                }
+                if (shadow_enabled && shadow_res.value() != 2u) {
+                    return false;
+                }
+                if (!shadow_enabled && shadow_res.value() != 0u) {
+                    return false;
+                }
+
+                if (!cmd.transitionImage(color_target, gfx::ImageLayout::Undefined, gfx::ImageLayout::ColorAttachment).has_value() ||
+                    !cmd.transitionImage(depth_target, gfx::ImageLayout::Undefined, gfx::ImageLayout::DepthStencilAttachment).has_value()) {
+                    return false;
+                }
+                if (!cmd.beginRendering(
+                        color_target,
+                        gfx::ColorAttachmentDesc{.load_op = gfx::LoadOp::Clear, .store_op = gfx::StoreOp::Store, .clear_color = {0.1f, 0.1f, 0.15f, 1.0f}},
+                        depth_target,
+                        gfx::DepthAttachmentDesc{.load_op = gfx::LoadOp::Clear, .store_op = gfx::StoreOp::DontCare, .clear_value = {.depth = 1.0f, .stencil = 0u}}
+                    ).has_value()) {
+                    return false;
+                }
+                const auto mesh_res = renderer3d.flushMeshes(device, cmd, 0u, target_extent, false);
+                cmd.endRendering();
+                if (!mesh_res.has_value() || mesh_res.value() != 2u) {
+                    return false;
+                }
+                if (!cmd.end().has_value()) {
+                    return false;
+                }
+
+                const auto cmds = std::array<const gfx::CommandBuffer*, 1>{&cmd};
+                const auto sig  = std::array<gfx::TimelineSemaphoreOp, 1>{
+                    gfx::TimelineSemaphoreOp{.semaphore = sem_owner.get(), .value = signal_value, .stage = gfx::PipelineStageFlag::AllCommands}
+                };
+                return gfx_queue.submit(gfx::QueueSubmitDesc{.command_buffers = cmds, .signal_timeline_semaphores = sig}).has_value() &&
+                       sem_owner->wait(signal_value).has_value();
+            };
+
+            ARU_EXPECT(run_frame(1u, true));
+            ARU_EXPECT_EQ(renderer3d.lastShadowDrawCalls(), uint32_t{2u});
+            ARU_EXPECT(run_frame(2u, false));
+            ARU_EXPECT_EQ(renderer3d.lastShadowDrawCalls(), uint32_t{0u});
+
+            // Reload shadow pipeline cleanly.
+            const auto reload_res = renderer3d.reloadPipelines(
+                device,
+                render3d::Renderer3DReloadDesc{.shadow_spirv_words = std::span{shadow_spirv}},
+                *sem_owner,
+                3u
+            );
+            ARU_EXPECT(reload_res.has_value());
+            ARU_EXPECT_EQ(device.pendingDestructionCount(), static_cast<size_t>(1u));
+            ARU_EXPECT(run_frame(3u, true));
+            ARU_EXPECT_EQ(device.collectDeferredDestructions(), static_cast<size_t>(1u));
+            cmd_owner.reset();
+        }
+
+        ARU_EXPECT(device.waitIdle().has_value());
+        render3d::destroyMesh(device, plane_mesh);
+        render3d::destroyMesh(device, cube_mesh);
+        renderer3d.destroy(device);
+        sem_owner.reset();
+        pool_owner.reset();
+        static_cast<void>(device.destroyImage(depth_target));
+        static_cast<void>(device.destroyImage(color_target));
+
+        ARU_EXPECT_EQ(device.imageCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.samplerCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.bindlessTextureCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.pipelineCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.shaderCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.bufferCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(inst.validationErrorCount(), uint64_t{0u});
+        ARU_EXPECT_EQ(inst.validationWarningCount(), uint64_t{0u});
+    }
+}
+
+ARU_TEST("renderer.Textured 3D materials and native glTF 2.0 GLB loader") {
+    const auto append_le32 = [](std::vector<std::byte>& out, uint32_t v) {
+        const auto* p = reinterpret_cast<const std::byte*>(&v);
+        out.insert(out.end(), p, p + 4u);
+    };
+    const auto append_f32 = [](std::vector<std::byte>& out, float v) {
+        const auto* p = reinterpret_cast<const std::byte*>(&v);
+        out.insert(out.end(), p, p + 4u);
+    };
+    const auto append_u16 = [](std::vector<std::byte>& out, uint16_t v) {
+        const auto* p = reinterpret_cast<const std::byte*>(&v);
+        out.insert(out.end(), p, p + 2u);
+    };
+
+    // Build a valid minimal GLB with 1 triangle, POSITION, NORMAL, TEXCOORD_0, indices, node translation, and material.
+    auto bin_chunk = std::vector<std::byte>{};
+    // 3 positions (36B, offset 0)
+    append_f32(bin_chunk, -0.5f); append_f32(bin_chunk, 0.0f); append_f32(bin_chunk, 0.0f);
+    append_f32(bin_chunk,  0.5f); append_f32(bin_chunk, 0.0f); append_f32(bin_chunk, 0.0f);
+    append_f32(bin_chunk,  0.0f); append_f32(bin_chunk, 1.0f); append_f32(bin_chunk, 0.0f);
+    // 3 normals (36B, offset 36)
+    append_f32(bin_chunk, 0.0f); append_f32(bin_chunk, 0.0f); append_f32(bin_chunk, 1.0f);
+    append_f32(bin_chunk, 0.0f); append_f32(bin_chunk, 0.0f); append_f32(bin_chunk, 1.0f);
+    append_f32(bin_chunk, 0.0f); append_f32(bin_chunk, 0.0f); append_f32(bin_chunk, 1.0f);
+    // 3 UVs (24B, offset 72)
+    append_f32(bin_chunk, 0.0f); append_f32(bin_chunk, 0.0f);
+    append_f32(bin_chunk, 1.0f); append_f32(bin_chunk, 0.0f);
+    append_f32(bin_chunk, 0.5f); append_f32(bin_chunk, 1.0f);
+    // 3 uint16 indices (6B, offset 96) + 2B padding -> 104B
+    append_u16(bin_chunk, 0u);
+    append_u16(bin_chunk, 1u);
+    append_u16(bin_chunk, 2u);
+    while ((bin_chunk.size() % 4u) != 0u) {
+        bin_chunk.push_back(std::byte{0u});
+    }
+
+    auto json_str = std::string{
+        R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],)"
+        R"("nodes":[{"name":"TriNode","mesh":0,"translation":[2.0,3.0,-1.0]}],)"
+        R"("materials":[{"name":"Gold","pbrMetallicRoughness":{"baseColorFactor":[0.9,0.75,0.2,1.0],"roughnessFactor":0.3,"metallicFactor":0.8}}],)"
+        R"("meshes":[{"name":"TriMesh","primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3,"material":0}]}],)"
+        R"("buffers":[{"byteLength":104}],)"
+        R"("bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":36},{"buffer":0,"byteOffset":72,"byteLength":24},{"buffer":0,"byteOffset":96,"byteLength":6}],)"
+        R"("accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},{"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"},{"bufferView":3,"componentType":5123,"count":3,"type":"SCALAR"}]})"
+    };
+    while ((json_str.size() % 4u) != 0u) {
+        json_str.push_back(' ');
+    }
+
+    auto glb = std::vector<std::byte>{};
+    const auto total_len = static_cast<uint32_t>(12u + 8u + json_str.size() + 8u + bin_chunk.size());
+    append_le32(glb, 0x46546C67u);
+    append_le32(glb, 2u);
+    append_le32(glb, total_len);
+    append_le32(glb, static_cast<uint32_t>(json_str.size()));
+    append_le32(glb, 0x4E4F534Au);
+    for (const auto ch : json_str) {
+        glb.push_back(static_cast<std::byte>(ch));
+    }
+    append_le32(glb, static_cast<uint32_t>(bin_chunk.size()));
+    append_le32(glb, 0x004E4942u);
+    glb.insert(glb.end(), bin_chunk.begin(), bin_chunk.end());
+
+    const auto parsed_res = render3d::loadGlbMemory(glb);
+    ARU_EXPECT(parsed_res.has_value());
+    if (!parsed_res.has_value()) {
+        return;
+    }
+    const auto& asset = *parsed_res;
+    ARU_EXPECT_EQ(asset.primitives.size(), static_cast<size_t>(1u));
+    ARU_EXPECT_EQ(asset.materials.size(), static_cast<size_t>(1u));
+    ARU_EXPECT_EQ(asset.primitives[0].mesh.vertices.size(), static_cast<size_t>(3u));
+    ARU_EXPECT_EQ(asset.primitives[0].mesh.indices.size(), static_cast<size_t>(3u));
+    ARU_EXPECT(approxEq(asset.primitives[0].node_matrix[3].x, 2.0f));
+    ARU_EXPECT(approxEq(asset.primitives[0].node_matrix[3].y, 3.0f));
+    ARU_EXPECT(approxEq(asset.primitives[0].node_matrix[3].z, -1.0f));
+    ARU_EXPECT(approxEq(asset.materials[0].roughness_factor, 0.3f));
+    ARU_EXPECT(approxEq(asset.materials[0].metallic_factor, 0.8f));
+
+    // Malformed GLB guards.
+    const auto short_buf = std::array<std::byte, 8>{};
+    ARU_EXPECT(!render3d::loadGlbMemory(short_buf).has_value());
+    auto bad_magic = glb;
+    bad_magic[0] = std::byte{'X'};
+    ARU_EXPECT(!render3d::loadGlbMemory(bad_magic).has_value());
+    auto bad_ver = glb;
+    bad_ver[4] = std::byte{1u};
+    ARU_EXPECT(!render3d::loadGlbMemory(bad_ver).has_value());
+    ARU_EXPECT(!render3d::loadGltfFile("").has_value());
+    ARU_EXPECT(!render3d::loadGltfFile("nonexistent_model_phase8b.glb").has_value());
+
+    // GPU upload + textured draw with albedo/normal/roughness maps + shadow + 2 point lights.
+    const auto mesh_spirv   = loadShaderSpirv("mesh3d.spv");
+    const auto shadow_spirv = loadShaderSpirv("shadow3d.spv");
+    const auto grid_spirv   = loadShaderSpirv("grid3d.spv");
+    const auto gizmo_spirv  = loadShaderSpirv("gizmo3d.spv");
+    ARU_EXPECT(!mesh_spirv.empty() && !shadow_spirv.empty() && !grid_spirv.empty() && !gizmo_spirv.empty());
+    if (mesh_spirv.empty() || shadow_spirv.empty() || grid_spirv.empty() || gizmo_spirv.empty()) {
+        return;
+    }
+
+    auto ctx_res = win::createContext();
+    ARU_EXPECT(ctx_res.has_value());
+    if (!ctx_res.has_value()) {
+        return;
+    }
+    auto ctx_owner = std::move(*ctx_res);
+    auto win_res   = ctx_owner->createWindow(win::WindowDesc{
+        .title  = "ArunimestaGltfTexturedTestHidden",
+        .extent = win::WindowExtent{256u, 256u},
+        .flags  = base::Flags<win::WindowFlag>{win::WindowFlag::Resizable}
+    });
+    ARU_EXPECT(win_res.has_value());
+    if (!win_res.has_value()) {
+        return;
+    }
+    auto win_owner = std::move(*win_res);
+
+    {
+        auto inst_res = gfx::createInstance(gfx::InstanceDesc{
+            .application_name          = "ArunimestaGltfTexturedTests",
+            .validation                = gfx::ValidationMode::Enabled,
+            .require_validation        = false,
+            .enable_surface_extensions = true
+        });
+        ARU_EXPECT(inst_res.has_value());
+        if (!inst_res.has_value()) {
+            return;
+        }
+        auto  inst_owner = std::move(*inst_res);
+        auto& inst       = *inst_owner;
+
+        auto surface_res = inst.createSurface(win_owner->nativeSurfaceHandle());
+        ARU_EXPECT(surface_res.has_value());
+        if (!surface_res.has_value()) {
+            return;
+        }
+        auto surface_owner = std::move(*surface_res);
+
+        auto adapter_res = inst.selectBestAdapter(gfx::AdapterPreference::HighPerformance, surface_owner.get());
+        ARU_EXPECT(adapter_res.has_value());
+        if (!adapter_res.has_value()) {
+            return;
+        }
+
+        auto device_res = inst.createDevice(gfx::DeviceDesc{.adapter_index = adapter_res->get().info().adapter_index}, surface_owner.get());
+        ARU_EXPECT(device_res.has_value());
+        if (!device_res.has_value()) {
+            return;
+        }
+        auto  device_owner = std::move(*device_res);
+        auto& device       = *device_owner;
+        auto  gfx_q_res    = device.graphicsQueue();
+        ARU_EXPECT(gfx_q_res.has_value());
+        if (!gfx_q_res.has_value()) {
+            return;
+        }
+        const auto& gfx_q = gfx_q_res->get();
+
+        auto sampler_res = device.createSampler(gfx::SamplerDesc{
+            .min_filter = gfx::FilterMode::Linear,
+            .mag_filter = gfx::FilterMode::Linear,
+            .address_u  = gfx::AddressMode::Repeat,
+            .address_v  = gfx::AddressMode::Repeat
+        });
+        auto color_res = device.createImage(gfx::ImageDesc{
+            .extent = {128u, 128u},
+            .format = gfx::Format::R8G8B8A8Unorm,
+            .usage  = base::Flags<gfx::ImageUsageFlag>{gfx::ImageUsageFlag::ColorAttachment} | gfx::ImageUsageFlag::Sampled
+        });
+        auto depth_res = device.createImage(gfx::ImageDesc{
+            .extent = {128u, 128u},
+            .format = gfx::Format::D32Sfloat,
+            .usage  = base::Flags<gfx::ImageUsageFlag>{gfx::ImageUsageFlag::DepthStencilAttachment}
+        });
+        auto pool_res     = device.createCommandPool();
+        auto sem_res      = device.createTimelineSemaphore(0u);
+        auto renderer_res = render3d::createRenderer3D(device, render3d::Renderer3DDesc{
+            .color_format          = gfx::Format::R8G8B8A8Unorm,
+            .depth_format          = gfx::Format::D32Sfloat,
+            .mesh_spirv_words      = std::span{mesh_spirv},
+            .grid_spirv_words      = std::span{grid_spirv},
+            .gizmo_spirv_words     = std::span{gizmo_spirv},
+            .max_frames_in_flight  = 1u,
+            .initial_draw_capacity = 8u,
+            .shadow_spirv_words    = std::span{shadow_spirv},
+            .shadow_map_resolution = 512u
+        });
+        ARU_EXPECT(sampler_res.has_value() && color_res.has_value() && depth_res.has_value() && pool_res.has_value() && sem_res.has_value() && renderer_res.has_value());
+        if (!sampler_res.has_value() || !color_res.has_value() || !depth_res.has_value() || !pool_res.has_value() || !sem_res.has_value() || !renderer_res.has_value()) {
+            return;
+        }
+
+        auto gpu_gltf_res = render3d::uploadGltfAsset(device, *sampler_res, asset);
+        auto albedo_res   = render2d::createTexture2D(device, *sampler_res, render2d::makeCheckerboardImage(16u, 16u, 4u));
+        auto flat_img     = render2d::DecodedImage{.width = 4u, .height = 4u, .rgba8_pixels = std::vector<std::byte>(4u * 4u * 4u, std::byte{128u})};
+        for (auto p = size_t{0u}; p < flat_img.rgba8_pixels.size(); p += 4u) {
+            flat_img.rgba8_pixels[p + 2u] = std::byte{255u};
+            flat_img.rgba8_pixels[p + 3u] = std::byte{255u};
+        }
+        auto normal_res = render2d::createTexture2D(device, *sampler_res, flat_img);
+        auto mr_res     = render2d::createTexture2D(device, *sampler_res, flat_img);
+        ARU_EXPECT(gpu_gltf_res.has_value() && albedo_res.has_value() && normal_res.has_value() && mr_res.has_value());
+
+        auto       gpu_gltf    = std::move(*gpu_gltf_res);
+        auto       albedo_tex  = *albedo_res;
+        auto       normal_tex  = *normal_res;
+        auto       mr_tex      = *mr_res;
+        auto       pool_owner  = std::move(*pool_res);
+        auto       sem_owner   = std::move(*sem_res);
+        auto       r_owner     = std::move(*renderer_res);
+        auto&      renderer3d  = *r_owner;
+        auto       cmd_res     = pool_owner->allocateCommandBuffer();
+        ARU_EXPECT(cmd_res.has_value() && gpu_gltf.isValid());
+        if (cmd_res.has_value()) {
+            auto  cmd_owner = std::move(*cmd_res);
+            auto& cmd       = *cmd_owner;
+            ARU_EXPECT(cmd.begin(gfx::CommandBufferUsageFlag::OneTimeSubmit).has_value());
+
+            auto cam          = render3d::Camera3D{};
+            cam.viewport_size = {128.0f, 128.0f};
+            auto lighting     = render3d::SceneLighting3D{};
+            lighting.point_light_count = 2u;
+            lighting.point_lights[0]   = render3d::PointLight3D{.position = {2.0f, 4.0f, 0.5f}, .radius = 8.0f, .color = {0.2f, 0.9f, 1.0f}, .intensity = 3.0f};
+            lighting.point_lights[1]   = render3d::PointLight3D{.position = {0.0f, 2.0f, 1.0f}, .radius = 7.0f, .color = {1.0f, 0.4f, 0.2f}, .intensity = 2.5f};
+
+            renderer3d.begin(cam, lighting);
+            renderer3d.drawMesh(gpu_gltf.primitives[0].mesh, render3d::MeshDrawDesc{
+                .model_matrix            = gpu_gltf.primitives[0].node_matrix,
+                .base_color              = gpu_gltf.materials[0].base_color_factor,
+                .albedo_texture_index    = albedo_tex.bindless_index,
+                .normal_texture_index    = normal_tex.bindless_index,
+                .roughness_texture_index = mr_tex.bindless_index,
+                .roughness               = 0.45f,
+                .metallic                = 0.6f,
+                .normal_strength         = 1.0f,
+                .uv_scale                = 2.0f
+            });
+            renderer3d.end();
+            ARU_EXPECT(renderer3d.uploadFrameData(device, 0u).has_value());
+            ARU_EXPECT(renderer3d.flushShadowMap(device, cmd, 0u).has_value());
+            ARU_EXPECT(cmd.transitionImage(*color_res, gfx::ImageLayout::Undefined, gfx::ImageLayout::ColorAttachment).has_value());
+            ARU_EXPECT(cmd.transitionImage(*depth_res, gfx::ImageLayout::Undefined, gfx::ImageLayout::DepthStencilAttachment).has_value());
+            ARU_EXPECT(cmd.beginRendering(
+                *color_res,
+                gfx::ColorAttachmentDesc{.load_op = gfx::LoadOp::Clear, .store_op = gfx::StoreOp::Store, .clear_color = {0.1f, 0.1f, 0.14f, 1.0f}},
+                *depth_res,
+                gfx::DepthAttachmentDesc{.load_op = gfx::LoadOp::Clear, .store_op = gfx::StoreOp::DontCare, .clear_value = {.depth = 1.0f, .stencil = 0u}}
+            ).has_value());
+            const auto draw_res = renderer3d.flushMeshes(device, cmd, 0u, {128u, 128u}, false);
+            cmd.endRendering();
+            ARU_EXPECT(draw_res.has_value() && draw_res.value() == 1u);
+            ARU_EXPECT(cmd.end().has_value());
+
+            const auto cmds = std::array<const gfx::CommandBuffer*, 1>{&cmd};
+            const auto sig  = std::array<gfx::TimelineSemaphoreOp, 1>{
+                gfx::TimelineSemaphoreOp{.semaphore = sem_owner.get(), .value = 1u, .stage = gfx::PipelineStageFlag::AllCommands}
+            };
+            ARU_EXPECT(gfx_q.submit(gfx::QueueSubmitDesc{.command_buffers = cmds, .signal_timeline_semaphores = sig}).has_value());
+            ARU_EXPECT(sem_owner->wait(1u).has_value());
+            cmd_owner.reset();
+        }
+
+        ARU_EXPECT(device.waitIdle().has_value());
+        render3d::destroyGltfAsset(device, gpu_gltf);
+        render2d::destroyTexture2D(device, mr_tex);
+        render2d::destroyTexture2D(device, normal_tex);
+        render2d::destroyTexture2D(device, albedo_tex);
+        renderer3d.destroy(device);
+        sem_owner.reset();
+        pool_owner.reset();
+        static_cast<void>(device.destroyImage(*depth_res));
+        static_cast<void>(device.destroyImage(*color_res));
+        static_cast<void>(device.destroySampler(*sampler_res));
+
+        ARU_EXPECT_EQ(device.imageCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.samplerCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.bindlessTextureCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.pipelineCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.shaderCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.bufferCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(inst.validationErrorCount(), uint64_t{0u});
+        ARU_EXPECT_EQ(inst.validationWarningCount(), uint64_t{0u});
+    }
+}
+
 int main() {
     return aru::test::runAllTests();
 }

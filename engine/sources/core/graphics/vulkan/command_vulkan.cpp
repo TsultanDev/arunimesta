@@ -745,6 +745,45 @@ namespace aru::graphics {
         return {};
     }
 
+    aru::base::Result<void> CommandBuffer::beginDepthRendering(ImageHandle depth_target, const DepthAttachmentDesc& depth_attachment) const {
+        if (!isValid()) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandBuffer is not valid");
+        }
+
+        auto* device_state = static_cast<detail::DeviceNativeState*>(owner_device_state);
+        if (device_state->ownerDevicePtr == nullptr || device_state->dispatch.cmdBeginRendering == nullptr) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Device pointer or vkCmdBeginRendering is not initialized");
+        }
+
+        auto*       owner_device = static_cast<Device*>(device_state->ownerDevicePtr);
+        const auto* depth_record = owner_device->image_pool.get(depth_target);
+        if (depth_record == nullptr) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Depth target image handle is invalid or expired");
+        }
+
+        const auto depth_extent = VkExtent2D{depth_record->info.extent.width, depth_record->info.extent.height};
+        auto       depth_info   = VkRenderingAttachmentInfo{};
+        auto       has_stencil  = bool{false};
+        const auto depth_result = buildDepthAttachmentInfo(depth_record, depth_attachment, depth_extent, depth_info, has_stencil);
+        if (!depth_result) {
+            return depth_result;
+        }
+
+        auto rendering_info                 = VkRenderingInfo{};
+        rendering_info.sType                = VK_STRUCTURE_TYPE_RENDERING_INFO;
+        rendering_info.renderArea.offset    = VkOffset2D{0, 0};
+        rendering_info.renderArea.extent    = depth_extent;
+        rendering_info.layerCount           = 1u;
+        rendering_info.viewMask             = 0u;
+        rendering_info.colorAttachmentCount = 0u;
+        rendering_info.pColorAttachments    = nullptr;
+        rendering_info.pDepthAttachment     = &depth_info;
+        rendering_info.pStencilAttachment   = has_stencil ? &depth_info : nullptr;
+
+        device_state->dispatch.cmdBeginRendering(static_cast<VkCommandBuffer>(native_handle), &rendering_info);
+        return {};
+    }
+
     void CommandBuffer::endRendering() const noexcept {
         if (!isValid()) {
             return;

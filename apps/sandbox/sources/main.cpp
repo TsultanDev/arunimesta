@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <expected>
 #include <fstream>
 #include <span>
@@ -1224,6 +1225,7 @@ namespace {
         aru::render3d::GpuMesh           sphere_mesh{};
         aru::render3d::GpuMesh           plane_mesh{};
         std::vector<uint32_t>            mesh_spirv{};
+        std::vector<uint32_t>            shadow_spirv{};
         std::vector<uint32_t>            grid_spirv{};
         std::vector<uint32_t>            gizmo_spirv{};
         aru::render2d::SpriteBatchHandle sprite_batch_owner{};
@@ -1356,7 +1358,9 @@ namespace {
                 .grid_spirv_words      = std::span{resources.grid_spirv},
                 .gizmo_spirv_words     = std::span{resources.gizmo_spirv},
                 .max_frames_in_flight  = max_frames_in_flight,
-                .initial_draw_capacity = 256u
+                .initial_draw_capacity = 256u,
+                .shadow_spirv_words    = std::span{resources.shadow_spirv},
+                .shadow_map_resolution = 2048u
             });
             if (!rendererResult.has_value()) {
                 base::logError("Sandbox", "Failed to create runtime Renderer3D: {}", rendererResult.error().format());
@@ -1401,11 +1405,12 @@ namespace {
         namespace gfx = aru::graphics;
 
         resources.mesh_spirv   = loadShaderSpirv("mesh3d.spv");
+        resources.shadow_spirv = loadShaderSpirv("shadow3d.spv");
         resources.grid_spirv   = loadShaderSpirv("grid3d.spv");
         resources.gizmo_spirv  = loadShaderSpirv("gizmo3d.spv");
         resources.sprite_spirv = loadShaderSpirv("sprite2d.spv");
-        if (resources.mesh_spirv.empty() || resources.grid_spirv.empty() || resources.gizmo_spirv.empty() || resources.sprite_spirv.empty()) {
-            aru::base::logError("Sandbox", "Failed to load mesh3d/grid3d/gizmo3d/sprite2d SPIR-V shaders for runtime mode");
+        if (resources.mesh_spirv.empty() || resources.shadow_spirv.empty() || resources.grid_spirv.empty() || resources.gizmo_spirv.empty() || resources.sprite_spirv.empty()) {
+            aru::base::logError("Sandbox", "Failed to load mesh3d/shadow3d/grid3d/gizmo3d/sprite2d SPIR-V shaders for runtime mode");
             return false;
         }
 
@@ -1517,6 +1522,314 @@ namespace {
         return false;
     }
 
+    struct ArenaMaterialOverride {
+        uint32_t albedo_tex{0u};
+        uint32_t normal_tex{0u};
+        uint32_t roughness_tex{0u};
+        float    roughness{0.65f};
+        float    metallic{0.0f};
+        float    normal_strength{1.0f};
+        float    uv_scale{1.0f};
+    };
+
+    struct ArenaMaterialSet {
+        aru::graphics::SamplerHandle material_sampler{};
+        aru::render2d::Texture2D     floor_albedo{};
+        aru::render2d::Texture2D     floor_normal{};
+        aru::render2d::Texture2D     floor_mr{};
+        aru::render2d::Texture2D     panel_albedo{};
+        aru::render2d::Texture2D     panel_normal{};
+        aru::render2d::Texture2D     panel_mr{};
+        aru::render3d::GltfGpuAsset  artifact_gltf{};
+    };
+
+    struct ArenaExtraDraw {
+        const aru::render3d::GpuMesh* mesh{nullptr};
+        aru::render3d::MeshDrawDesc   draw_desc{};
+    };
+
+    void destroyArenaMaterials(aru::graphics::Device& device, ArenaMaterialSet& mats) noexcept {
+        aru::render3d::destroyGltfAsset(device, mats.artifact_gltf);
+        aru::render2d::destroyTexture2D(device, mats.panel_mr);
+        aru::render2d::destroyTexture2D(device, mats.panel_normal);
+        aru::render2d::destroyTexture2D(device, mats.panel_albedo);
+        aru::render2d::destroyTexture2D(device, mats.floor_mr);
+        aru::render2d::destroyTexture2D(device, mats.floor_normal);
+        aru::render2d::destroyTexture2D(device, mats.floor_albedo);
+        if (mats.material_sampler.isValid()) {
+            static_cast<void>(device.destroySampler(mats.material_sampler));
+            mats.material_sampler = {};
+        }
+    }
+
+    [[nodiscard]] aru::render2d::DecodedImage makeProceduralTileAlbedo(uint32_t size, bool tech_panel) {
+        auto img = aru::render2d::DecodedImage{
+            .width        = size,
+            .height       = size,
+            .rgba8_pixels = std::vector<std::byte>(static_cast<size_t>(size) * size * 4u)
+        };
+        for (auto y = uint32_t{0u}; y < size; ++y) {
+            for (auto x = uint32_t{0u}; x < size; ++x) {
+                const auto u       = static_cast<float>(x) / static_cast<float>(size);
+                const auto v       = static_cast<float>(y) / static_cast<float>(size);
+                const auto idx     = (static_cast<size_t>(y) * size + x) * 4u;
+                const auto cell_x  = (x % 32u);
+                const auto cell_y  = (y % 32u);
+                const auto mortar  = (cell_x < 2u || cell_y < 2u);
+                const auto checker = (((x / 32u) + (y / 32u)) & 1u) != 0u;
+                const auto grain   = std::sin(u * 42.0f) * std::cos(v * 37.0f) * 0.04f;
+
+                auto r = 0.0f;
+                auto g = 0.0f;
+                auto b = 0.0f;
+                if (tech_panel) {
+                    const auto border = (x < 4u || y < 4u || x >= size - 4u || y >= size - 4u);
+                    const auto rivet  = ((x == 10u || x == size - 11u) && (y == 10u || y == size - 11u));
+                    if (border) {
+                        r = 0.56f; g = 0.66f; b = 0.80f;
+                    }
+                    else if (rivet) {
+                        r = 0.90f; g = 0.94f; b = 0.98f;
+                    }
+                    else if (mortar) {
+                        r = 0.24f; g = 0.30f; b = 0.38f;
+                    }
+                    else {
+                        r = 0.72f + grain; g = 0.78f + grain; b = 0.86f + grain;
+                    }
+                }
+                else {
+                    if (mortar) {
+                        r = 0.26f; g = 0.29f; b = 0.36f;
+                    }
+                    else if (checker) {
+                        r = 0.76f + grain; g = 0.80f + grain; b = 0.88f + grain;
+                    }
+                    else {
+                        r = 0.58f + grain; g = 0.64f + grain; b = 0.74f + grain;
+                    }
+                }
+                img.rgba8_pixels[idx + 0u] = static_cast<std::byte>(std::clamp(r, 0.0f, 1.0f) * 255.0f);
+                img.rgba8_pixels[idx + 1u] = static_cast<std::byte>(std::clamp(g, 0.0f, 1.0f) * 255.0f);
+                img.rgba8_pixels[idx + 2u] = static_cast<std::byte>(std::clamp(b, 0.0f, 1.0f) * 255.0f);
+                img.rgba8_pixels[idx + 3u] = std::byte{255u};
+            }
+        }
+        return img;
+    }
+
+    [[nodiscard]] aru::render2d::DecodedImage makeProceduralTileNormal(uint32_t size, bool tech_panel) {
+        const auto height_at = [&](uint32_t x, uint32_t y) -> float {
+            const auto wx = x % size;
+            const auto wy = y % size;
+            if (tech_panel) {
+                const auto border = (wx < 4u || wy < 4u || wx >= size - 4u || wy >= size - 4u);
+                if (border) {
+                    return 0.9f;
+                }
+                const auto sx = wx % 32u;
+                const auto sy = wy % 32u;
+                return (sx < 2u || sy < 2u) ? 0.15f : 0.72f;
+            }
+            const auto sx = wx % 32u;
+            const auto sy = wy % 32u;
+            if (sx < 2u || sy < 2u) {
+                return 0.10f;
+            }
+            const auto dx = std::min(sx - 2u, 31u - sx);
+            const auto dy = std::min(sy - 2u, 31u - sy);
+            const auto d  = std::min(dx, dy);
+            return std::min(1.0f, 0.35f + static_cast<float>(d) * 0.18f);
+        };
+
+        auto img = aru::render2d::DecodedImage{
+            .width        = size,
+            .height       = size,
+            .rgba8_pixels = std::vector<std::byte>(static_cast<size_t>(size) * size * 4u)
+        };
+        for (auto y = uint32_t{0u}; y < size; ++y) {
+            for (auto x = uint32_t{0u}; x < size; ++x) {
+                const auto h_l = height_at((x + size - 1u) % size, y);
+                const auto h_r = height_at((x + 1u) % size, y);
+                const auto h_d = height_at(x, (y + size - 1u) % size);
+                const auto h_u = height_at(x, (y + 1u) % size);
+                const auto n   = aru::math::normalize(aru::math::Vec3{(h_l - h_r) * 2.8f, (h_d - h_u) * 2.8f, 1.0f});
+                const auto idx = (static_cast<size_t>(y) * size + x) * 4u;
+                img.rgba8_pixels[idx + 0u] = static_cast<std::byte>(std::clamp(n.x * 0.5f + 0.5f, 0.0f, 1.0f) * 255.0f);
+                img.rgba8_pixels[idx + 1u] = static_cast<std::byte>(std::clamp(n.y * 0.5f + 0.5f, 0.0f, 1.0f) * 255.0f);
+                img.rgba8_pixels[idx + 2u] = static_cast<std::byte>(std::clamp(n.z * 0.5f + 0.5f, 0.0f, 1.0f) * 255.0f);
+                img.rgba8_pixels[idx + 3u] = std::byte{255u};
+            }
+        }
+        return img;
+    }
+
+    [[nodiscard]] aru::render2d::DecodedImage makeProceduralTileMetallicRoughness(uint32_t size, bool tech_panel) {
+        auto img = aru::render2d::DecodedImage{
+            .width        = size,
+            .height       = size,
+            .rgba8_pixels = std::vector<std::byte>(static_cast<size_t>(size) * size * 4u)
+        };
+        for (auto y = uint32_t{0u}; y < size; ++y) {
+            for (auto x = uint32_t{0u}; x < size; ++x) {
+                const auto idx    = (static_cast<size_t>(y) * size + x) * 4u;
+                const auto mortar = ((x % 32u) < 2u || (y % 32u) < 2u);
+                const auto border = tech_panel && (x < 4u || y < 4u || x >= size - 4u || y >= size - 4u);
+                const auto rough  = mortar ? 0.96f : (border ? 0.25f : (tech_panel ? 0.42f : 0.62f));
+                const auto metal  = border ? 0.85f : (tech_panel ? 0.35f : 0.05f);
+                img.rgba8_pixels[idx + 0u] = std::byte{255u};
+                img.rgba8_pixels[idx + 1u] = static_cast<std::byte>(rough * 255.0f);
+                img.rgba8_pixels[idx + 2u] = static_cast<std::byte>(metal * 255.0f);
+                img.rgba8_pixels[idx + 3u] = std::byte{255u};
+            }
+        }
+        return img;
+    }
+
+    [[nodiscard]] std::vector<std::byte> buildShowcaseArtifactGlb() {
+        const auto append_le32 = [](std::vector<std::byte>& out, uint32_t v) {
+            const auto* p = reinterpret_cast<const std::byte*>(&v);
+            out.insert(out.end(), p, p + 4u);
+        };
+        const auto append_f32 = [](std::vector<std::byte>& out, float v) {
+            const auto* p = reinterpret_cast<const std::byte*>(&v);
+            out.insert(out.end(), p, p + 4u);
+        };
+        const auto append_u16 = [](std::vector<std::byte>& out, uint16_t v) {
+            const auto* p = reinterpret_cast<const std::byte*>(&v);
+            out.insert(out.end(), p, p + 2u);
+        };
+
+        // Faceted octahedron crystal monument (24 unshared vertices = crisp flat shading, 8 triangles).
+        const auto v_top = aru::math::Vec3{ 0.0f,  1.25f,  0.0f};
+        const auto v_bot = aru::math::Vec3{ 0.0f, -1.00f,  0.0f};
+        const auto v_px  = aru::math::Vec3{ 0.72f, 0.05f,  0.0f};
+        const auto v_nx  = aru::math::Vec3{-0.72f, 0.05f,  0.0f};
+        const auto v_pz  = aru::math::Vec3{ 0.0f,  0.05f,  0.72f};
+        const auto v_nz  = aru::math::Vec3{ 0.0f,  0.05f, -0.72f};
+
+        struct Tri { aru::math::Vec3 a, b, c; };
+        const auto tris = std::array<Tri, 8>{{
+            {v_pz, v_px, v_top}, {v_px, v_nz, v_top}, {v_nz, v_nx, v_top}, {v_nx, v_pz, v_top},
+            {v_px, v_pz, v_bot}, {v_nz, v_px, v_bot}, {v_nx, v_nz, v_bot}, {v_pz, v_nx, v_bot}
+        }};
+
+        auto pos_bytes  = std::vector<std::byte>{};
+        auto norm_bytes = std::vector<std::byte>{};
+        auto uv_bytes   = std::vector<std::byte>{};
+        auto idx_bytes  = std::vector<std::byte>{};
+        auto vert_id    = uint16_t{0u};
+        for (const auto& t : tris) {
+            const auto n = aru::math::normalize(aru::math::cross(t.b - t.a, t.c - t.a));
+            for (const auto* v : {&t.a, &t.b, &t.c}) {
+                append_f32(pos_bytes, v->x); append_f32(pos_bytes, v->y); append_f32(pos_bytes, v->z);
+                append_f32(norm_bytes, n.x); append_f32(norm_bytes, n.y); append_f32(norm_bytes, n.z);
+            }
+            append_f32(uv_bytes, 0.0f); append_f32(uv_bytes, 1.0f);
+            append_f32(uv_bytes, 1.0f); append_f32(uv_bytes, 1.0f);
+            append_f32(uv_bytes, 0.5f); append_f32(uv_bytes, 0.0f);
+            append_u16(idx_bytes, vert_id++);
+            append_u16(idx_bytes, vert_id++);
+            append_u16(idx_bytes, vert_id++);
+        }
+
+        auto bin = std::vector<std::byte>{};
+        const auto pos_off  = bin.size(); bin.insert(bin.end(), pos_bytes.begin(), pos_bytes.end());
+        const auto norm_off = bin.size(); bin.insert(bin.end(), norm_bytes.begin(), norm_bytes.end());
+        const auto uv_off   = bin.size(); bin.insert(bin.end(), uv_bytes.begin(), uv_bytes.end());
+        const auto idx_off  = bin.size(); bin.insert(bin.end(), idx_bytes.begin(), idx_bytes.end());
+        while ((bin.size() % 4u) != 0u) {
+            bin.push_back(std::byte{0u});
+        }
+
+        auto json = std::string{
+            R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],)"
+            R"("nodes":[{"name":"CrystalArtifact","mesh":0,"translation":[0.0,1.15,0.0]}],)"
+            R"("materials":[{"name":"Crystal","pbrMetallicRoughness":{"baseColorFactor":[0.55,0.92,1.0,1.0],"roughnessFactor":0.22,"metallicFactor":0.75}}],)"
+            R"("meshes":[{"name":"CrystalMesh","primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3,"material":0}]}],)"
+            R"("buffers":[{"byteLength":)" + std::to_string(bin.size()) + R"(}],)"
+            R"("bufferViews":[)"
+            R"({"buffer":0,"byteOffset":)" + std::to_string(pos_off) + R"(,"byteLength":)" + std::to_string(pos_bytes.size()) + R"(},)"
+            R"({"buffer":0,"byteOffset":)" + std::to_string(norm_off) + R"(,"byteLength":)" + std::to_string(norm_bytes.size()) + R"(},)"
+            R"({"buffer":0,"byteOffset":)" + std::to_string(uv_off) + R"(,"byteLength":)" + std::to_string(uv_bytes.size()) + R"(},)"
+            R"({"buffer":0,"byteOffset":)" + std::to_string(idx_off) + R"(,"byteLength":)" + std::to_string(idx_bytes.size()) + R"(}],)"
+            R"("accessors":[)"
+            R"({"bufferView":0,"componentType":5126,"count":24,"type":"VEC3"},)"
+            R"({"bufferView":1,"componentType":5126,"count":24,"type":"VEC3"},)"
+            R"({"bufferView":2,"componentType":5126,"count":24,"type":"VEC2"},)"
+            R"({"bufferView":3,"componentType":5123,"count":24,"type":"SCALAR"}]})"
+        };
+        while ((json.size() % 4u) != 0u) {
+            json.push_back(' ');
+        }
+
+        auto glb = std::vector<std::byte>{};
+        const auto total_len = static_cast<uint32_t>(12u + 8u + json.size() + 8u + bin.size());
+        append_le32(glb, 0x46546C67u);
+        append_le32(glb, 2u);
+        append_le32(glb, total_len);
+        append_le32(glb, static_cast<uint32_t>(json.size()));
+        append_le32(glb, 0x4E4F534Au);
+        for (const auto ch : json) {
+            glb.push_back(static_cast<std::byte>(ch));
+        }
+        append_le32(glb, static_cast<uint32_t>(bin.size()));
+        append_le32(glb, 0x004E4942u);
+        glb.insert(glb.end(), bin.begin(), bin.end());
+        return glb;
+    }
+
+    [[nodiscard]] bool initArenaMaterials(aru::graphics::Device& device, ArenaMaterialSet& mats, std::string_view external_gltf_path = {}) {
+        namespace gfx      = aru::graphics;
+        namespace render2d = aru::render2d;
+        namespace render3d = aru::render3d;
+
+        auto samp_res = device.createSampler(gfx::SamplerDesc{
+            .min_filter = gfx::FilterMode::Linear,
+            .mag_filter = gfx::FilterMode::Linear,
+            .address_u  = gfx::AddressMode::Repeat,
+            .address_v  = gfx::AddressMode::Repeat
+        });
+        if (!samp_res) {
+            return false;
+        }
+        mats.material_sampler = *samp_res;
+
+        auto f_alb = render2d::createTexture2D(device, mats.material_sampler, makeProceduralTileAlbedo(64u, false));
+        auto f_nrm = render2d::createTexture2D(device, mats.material_sampler, makeProceduralTileNormal(64u, false));
+        auto f_mr  = render2d::createTexture2D(device, mats.material_sampler, makeProceduralTileMetallicRoughness(64u, false));
+        auto p_alb = render2d::createTexture2D(device, mats.material_sampler, makeProceduralTileAlbedo(64u, true));
+        auto p_nrm = render2d::createTexture2D(device, mats.material_sampler, makeProceduralTileNormal(64u, true));
+        auto p_mr  = render2d::createTexture2D(device, mats.material_sampler, makeProceduralTileMetallicRoughness(64u, true));
+        if (!f_alb || !f_nrm || !f_mr || !p_alb || !p_nrm || !p_mr) {
+            destroyArenaMaterials(device, mats);
+            return false;
+        }
+        mats.floor_albedo = *f_alb;
+        mats.floor_normal = *f_nrm;
+        mats.floor_mr     = *f_mr;
+        mats.panel_albedo = *p_alb;
+        mats.panel_normal = *p_nrm;
+        mats.panel_mr     = *p_mr;
+
+        auto gltf_res = !external_gltf_path.empty()
+                            ? render3d::loadGltfFile(external_gltf_path)
+                            : render3d::loadGlbMemory(buildShowcaseArtifactGlb());
+        if (!gltf_res) {
+            aru::base::logError("Sandbox", "Failed to load glTF asset: {}", gltf_res.error().format());
+            destroyArenaMaterials(device, mats);
+            return false;
+        }
+        auto gpu_res = render3d::uploadGltfAsset(device, mats.material_sampler, *gltf_res);
+        if (!gpu_res) {
+            aru::base::logError("Sandbox", "Failed to upload glTF asset: {}", gpu_res.error().format());
+            destroyArenaMaterials(device, mats);
+            return false;
+        }
+        mats.artifact_gltf = std::move(*gpu_res);
+        return true;
+    }
+
     [[nodiscard]] FrameOutcome renderSceneRuntimeFrame(
         aru::graphics::Device&                  device,
         aru::graphics::Swapchain&               swapchain,
@@ -1531,13 +1844,22 @@ namespace {
         SceneRenderMode                         render_mode,
         uint32_t&                               out_meshes_rendered,
         uint32_t&                               out_sprites_rendered,
-        bool&                                   needsRecreate
+        bool&                                   needsRecreate,
+        const aru::render3d::PointLight3D*      point_lights_ptr  = nullptr,
+        uint32_t                                point_light_count = 0u,
+        bool                                    shadows_enabled   = true,
+        uint32_t*                               out_shadow_draws  = nullptr,
+        bool                                    textures_enabled  = true,
+        std::span<const ArenaExtraDraw>         extra_draws       = {}
     ) {
         namespace base = aru::base;
         namespace gfx  = aru::graphics;
 
         out_meshes_rendered  = 0u;
         out_sprites_rendered = 0u;
+        if (out_shadow_draws != nullptr) {
+            *out_shadow_draws = 0u;
+        }
 
         const auto slot = frameState.slot;
 
@@ -1598,6 +1920,84 @@ namespace {
         auto           color_cleared = false;
 
         if (run_3d) {
+            auto camera = baseCamera;
+            if (extent.width > 0u && extent.height > 0u) {
+                camera.viewport_size = {static_cast<float>(extent.width), static_cast<float>(extent.height)};
+            }
+
+            auto lighting = aru::render3d::SceneLighting3D{};
+            for (const auto& light : scene.lights().data()) {
+                if (light.enabled) {
+                    lighting.light_direction = light.direction;
+                    lighting.light_intensity = light.intensity;
+                    lighting.sky_color       = light.sky_color;
+                    lighting.ground_color    = light.ground_color;
+                    break;
+                }
+            }
+            lighting.shadow.enabled = shadows_enabled;
+            if (point_lights_ptr != nullptr && point_light_count > 0u) {
+                const auto clamped_pl      = std::min(point_light_count, aru::render3d::max_point_lights);
+                lighting.point_light_count = clamped_pl;
+                for (auto i = uint32_t{0u}; i < clamped_pl; ++i) {
+                    lighting.point_lights[i] = point_lights_ptr[i];
+                }
+            }
+
+            auto& renderer3d = *resources.renderer3d_owner;
+            renderer3d.begin(camera, lighting);
+
+            for (const auto entity : scene.entities()) {
+                const auto* mesh = scene.meshRenderers().get(entity);
+                if (mesh == nullptr || !mesh->visible || mesh->mesh_kind == aru::engine::PrimitiveMeshKind::None) {
+                    continue;
+                }
+                const auto* gpu_mesh = resolveRuntimePrimitiveMesh(resources, mesh->mesh_kind);
+                if (gpu_mesh == nullptr || !gpu_mesh->isValid()) {
+                    continue;
+                }
+                auto draw_desc = aru::render3d::MeshDrawDesc{
+                    .model_matrix = scene.worldMatrix(entity),
+                    .base_color   = mesh->color,
+                    .rim_color    = mesh->rim_color,
+                    .rim_power    = mesh->rim_power
+                };
+                if (textures_enabled) {
+                    if (const auto* ov = scene.get<ArenaMaterialOverride>(entity)) {
+                        draw_desc.albedo_texture_index    = ov->albedo_tex;
+                        draw_desc.normal_texture_index    = ov->normal_tex;
+                        draw_desc.roughness_texture_index = ov->roughness_tex;
+                        draw_desc.roughness               = ov->roughness;
+                        draw_desc.metallic                = ov->metallic;
+                        draw_desc.normal_strength         = ov->normal_strength;
+                        draw_desc.uv_scale                = ov->uv_scale;
+                    }
+                }
+                renderer3d.drawMesh(*gpu_mesh, draw_desc);
+            }
+            for (const auto& extra : extra_draws) {
+                if (extra.mesh != nullptr && extra.mesh->isValid()) {
+                    renderer3d.drawMesh(*extra.mesh, extra.draw_desc);
+                }
+            }
+
+            renderer3d.end();
+            out_meshes_rendered = renderer3d.queuedMeshCount();
+            if (const auto uploadRes = renderer3d.uploadFrameData(device, slot); !uploadRes.has_value()) {
+                base::logError("Sandbox", "Runtime Renderer3D::uploadFrameData failed: {}", uploadRes.error().format());
+                return FrameOutcome::Failed;
+            }
+            if (renderer3d.isShadowMapSupported()) {
+                const auto shadow_res = renderer3d.flushShadowMap(device, cmd, slot);
+                if (!shadow_res.has_value()) {
+                    base::logError("Sandbox", "Runtime Renderer3D::flushShadowMap failed: {}", shadow_res.error().format());
+                    return FrameOutcome::Failed;
+                }
+                if (out_shadow_draws != nullptr) {
+                    *out_shadow_draws = shadow_res.value();
+                }
+            }
+
             if (const auto depthBarrier = cmd.transitionImage(resources.depth_image, gfx::ImageLayout::Undefined, gfx::ImageLayout::DepthStencilAttachment); !depthBarrier.has_value()) {
                 base::logError("Sandbox", "Runtime depth transition Undefined -> DepthStencilAttachment failed: {}", depthBarrier.error().format());
                 return FrameOutcome::Failed;
@@ -1615,50 +2015,6 @@ namespace {
             };
             if (const auto renderResult = cmd.beginSwapchainRendering(swapchain, acquired.image_index, color_attachment, resources.depth_image, depth_attachment); !renderResult.has_value()) {
                 base::logError("Sandbox", "Runtime 3D beginSwapchainRendering failed: {}", renderResult.error().format());
-                return FrameOutcome::Failed;
-            }
-
-            auto camera = baseCamera;
-            if (extent.width > 0u && extent.height > 0u) {
-                camera.viewport_size = {static_cast<float>(extent.width), static_cast<float>(extent.height)};
-            }
-
-            auto lighting = aru::render3d::SceneLighting3D{};
-            for (const auto& light : scene.lights().data()) {
-                if (light.enabled) {
-                    lighting.light_direction = light.direction;
-                    lighting.light_intensity = light.intensity;
-                    lighting.sky_color       = light.sky_color;
-                    lighting.ground_color    = light.ground_color;
-                    break;
-                }
-            }
-
-            auto& renderer3d = *resources.renderer3d_owner;
-            renderer3d.begin(camera, lighting);
-
-            for (const auto entity : scene.entities()) {
-                const auto* mesh = scene.meshRenderers().get(entity);
-                if (mesh == nullptr || !mesh->visible || mesh->mesh_kind == aru::engine::PrimitiveMeshKind::None) {
-                    continue;
-                }
-                const auto* gpu_mesh = resolveRuntimePrimitiveMesh(resources, mesh->mesh_kind);
-                if (gpu_mesh == nullptr || !gpu_mesh->isValid()) {
-                    continue;
-                }
-                renderer3d.drawMesh(*gpu_mesh, aru::render3d::MeshDrawDesc{
-                    .model_matrix = scene.worldMatrix(entity),
-                    .base_color   = mesh->color,
-                    .rim_color    = mesh->rim_color,
-                    .rim_power    = mesh->rim_power
-                });
-            }
-
-            renderer3d.end();
-            out_meshes_rendered = renderer3d.queuedMeshCount();
-            if (const auto uploadRes = renderer3d.uploadFrameData(device, slot); !uploadRes.has_value()) {
-                base::logError("Sandbox", "Runtime Renderer3D::uploadFrameData failed: {}", uploadRes.error().format());
-                cmd.endRendering();
                 return FrameOutcome::Failed;
             }
             if (const auto flushRes = renderer3d.flushMeshes(device, cmd, slot, extent, false); !flushRes.has_value()) {
@@ -1827,6 +2183,7 @@ namespace {
         const aru::graphics::TimelineSemaphore* frameTimeline{};
         FrameSyncState*                         frameState{};
         SceneRuntimeResources*                  resources{};
+        ArenaMaterialSet*                       materials{};
         aru::graphics::SwapchainDesc*           swapchainDesc{};
         aru::render3d::Camera3D                 camera{};
         aru::render2d::Camera2D                 camera_2d{};
@@ -2381,6 +2738,7 @@ namespace {
         const aru::graphics::TimelineSemaphore* frameTimeline{};
         FrameSyncState*                         frameState{};
         SceneRuntimeResources*                  resources{};
+        ArenaMaterialSet*                       materials{};
         aru::graphics::SwapchainDesc*           swapchainDesc{};
         aru::render3d::Camera3D                 camera{};
         aru::render2d::Camera2D                 camera_2d{};
@@ -2388,6 +2746,7 @@ namespace {
         aru::engine::BehaviorInputState         latchedInput{};
         aru::engine::EntityId                   player_entity{};
         aru::engine::EntityId                   pillar_entity{};
+        aru::engine::EntityId                   hazard_light_entity{};
         aru::engine::EntityId                   hud_reset_entity{};
         aru::engine::EntityId                   hud_bar_entity{};
         std::vector<aru::engine::CollisionPair> overlap_pairs{};
@@ -2399,12 +2758,16 @@ namespace {
         uint32_t                                orb_collections{0u};
         uint32_t                                solid_resolutions{0u};
         uint32_t                                last_meshes_rendered{0u};
+        uint32_t                                last_shadow_draws{0u};
         uint32_t                                last_sprites_rendered{0u};
         uint32_t                                frames_completed{0u};
         uint32_t                                recreate_count{0u};
         std::string                             last_picked_name{"None"};
         std::string                             last_title{};
         bool                                    hud_reset_hovered{false};
+        bool                                    shadows_enabled{true};
+        bool                                    point_lights_enabled{true};
+        bool                                    textures_enabled{true};
         bool                                    needs_recreate{false};
         bool                                    smoke_mode{false};
     };
@@ -2455,10 +2818,13 @@ namespace {
         if (state.window == nullptr || state.smoke_mode) {
             return;
         }
-        auto title = std::string{"Arunimesta ECS 2.0 + Collision Arena | Score: "} + std::to_string(state.score) +
+        auto title = std::string{"Arunimesta Phase 8B Arena | Score: "} + std::to_string(state.score) +
                      " | Hits: " + std::to_string(state.hazard_hits) +
                      " | Pick: " + state.last_picked_name +
-                     (state.hud_reset_hovered ? " | [Click Badge = Reset]" : " | WASD+Space LMB:Pick RMB:Orbit R:Reset");
+                     " | [B]Shadow:" + (state.shadows_enabled ? "On" : "Off") +
+                     " [L]Lights:" + (state.point_lights_enabled ? "On" : "Off") +
+                     " [T]Tex:" + (state.textures_enabled ? "On" : "Off") +
+                     (state.hud_reset_hovered ? " | [Click Badge=Reset]" : " | WASD+Space LMB:Pick RMB:Orbit R:Reset");
         if (title != state.last_title) {
             state.last_title = title;
             static_cast<void>(state.window->setTitle(title));
@@ -2488,19 +2854,30 @@ namespace {
             .primary       = true
         }));
 
-        // Visual floor plane (no collider needed on XZ gameplay plane).
+        // Visual floor plane (textured Stone Tile Albedo + Normal + Roughness/Metallic).
         const auto floor = scene.createEntity("ArenaFloor");
         scene.transforms().get(floor)->position = {0.0f, 0.0f, 0.0f};
         scene.transforms().get(floor)->scale    = {13.0f, 1.0f, 13.0f};
         static_cast<void>(scene.addMeshRenderer(floor, aru::engine::MeshRendererComponent{
             .mesh_kind = aru::engine::PrimitiveMeshKind::Plane,
-            .color     = {0.14f, 0.17f, 0.24f, 1.0f},
+            .color     = {0.72f, 0.78f, 0.90f, 1.0f},
             .rim_color = {0.24f, 0.30f, 0.42f, 0.25f},
             .rim_power = 2.0f,
             .visible   = true
         }));
+        if (state.materials != nullptr && state.materials->floor_albedo.isValid()) {
+            static_cast<void>(scene.emplace<ArenaMaterialOverride>(floor, ArenaMaterialOverride{
+                .albedo_tex      = state.materials->floor_albedo.bindless_index,
+                .normal_tex      = state.materials->floor_normal.bindless_index,
+                .roughness_tex   = state.materials->floor_mr.bindless_index,
+                .roughness       = 0.85f,
+                .metallic        = 0.15f,
+                .normal_strength = 1.25f,
+                .uv_scale        = 4.0f
+            }));
+        }
 
-        // Helper to spawn solid AABB3D walls & pillars.
+        // Helper to spawn solid AABB3D walls & pillars (with tech panel PBR textures).
         const auto spawn_solid_box = [&](std::string_view name, const aru::math::Vec3& pos, const aru::math::Vec3& scale, const aru::math::Vec4& color) {
             const auto e = scene.createEntity(name);
             scene.transforms().get(e)->position = pos;
@@ -2524,6 +2901,17 @@ namespace {
                 .base_color  = color,
                 .flash_color = {1.0f, 0.96f, 0.45f, 1.0f}
             }));
+            if (state.materials != nullptr && state.materials->panel_albedo.isValid()) {
+                static_cast<void>(scene.emplace<ArenaMaterialOverride>(e, ArenaMaterialOverride{
+                    .albedo_tex      = state.materials->panel_albedo.bindless_index,
+                    .normal_tex      = state.materials->panel_normal.bindless_index,
+                    .roughness_tex   = state.materials->panel_mr.bindless_index,
+                    .roughness       = 0.72f,
+                    .metallic        = 0.65f,
+                    .normal_strength = 1.15f,
+                    .uv_scale        = 1.0f
+                }));
+            }
             return e;
         };
 
@@ -2631,6 +3019,9 @@ namespace {
                 .base_color  = hazard_color,
                 .flash_color = {1.0f, 0.88f, 0.35f, 1.0f}
             }));
+            if (i == 0u) {
+                state.hazard_light_entity = haz;
+            }
         }
 
         // 2D Interactive HUD Reset Badge (Circle2D collider -> overlapPoint2D).
@@ -2846,6 +3237,18 @@ namespace {
             seedEcsCollisionArena(*state);
             return aru::engine::StepStatus::Continue;
         }
+        if (input.isKeyPressed(aru::windowing::KeyCode::B)) {
+            state->shadows_enabled = !state->shadows_enabled;
+            updateArenaWindowTitle(*state);
+        }
+        if (input.isKeyPressed(aru::windowing::KeyCode::L)) {
+            state->point_lights_enabled = !state->point_lights_enabled;
+            updateArenaWindowTitle(*state);
+        }
+        if (input.isKeyPressed(aru::windowing::KeyCode::T)) {
+            state->textures_enabled = !state->textures_enabled;
+            updateArenaWindowTitle(*state);
+        }
         if (input.isMouseButtonDown(aru::windowing::MouseButton::Right)) {
             state->camera.orbit(-static_cast<float>(input.mouseDeltaX()) * 0.006f, static_cast<float>(input.mouseDeltaY()) * 0.006f);
         }
@@ -2963,8 +3366,65 @@ namespace {
             updateArenaHudLayout(*state, state->swapchain->extent());
         }
 
+        auto arena_point_lights = std::array<aru::render3d::PointLight3D, aru::render3d::max_point_lights>{};
+        auto arena_pl_count     = uint32_t{0u};
+        if (state->point_lights_enabled && state->scene != nullptr) {
+            if (const auto* ptr = state->scene->transforms().get(state->player_entity)) {
+                arena_point_lights[arena_pl_count++] = aru::render3d::PointLight3D{
+                    .position  = {ptr->position.x, ptr->position.y + 1.35f, ptr->position.z},
+                    .radius    = 7.5f,
+                    .color     = {0.25f, 0.88f, 1.0f},
+                    .intensity = 3.2f
+                };
+            }
+            if (const auto* htr = state->scene->transforms().get(state->hazard_light_entity)) {
+                arena_point_lights[arena_pl_count++] = aru::render3d::PointLight3D{
+                    .position  = {htr->position.x, htr->position.y + 1.35f, htr->position.z},
+                    .radius    = 7.0f,
+                    .color     = {1.0f, 0.36f, 0.24f},
+                    .intensity = 3.0f
+                };
+            }
+        }
+
+        auto extra_draws = std::vector<ArenaExtraDraw>{};
+        if (state->materials != nullptr && state->materials->artifact_gltf.isValid()) {
+            const auto t         = static_cast<float>(state->sim_elapsed);
+            const auto root_xform = aru::math::Mat4::translate({0.0f, 0.25f * std::sin(t * 2.0f), -3.5f}) *
+                                    aru::math::Mat4::rotateY(t * 0.85f);
+            for (const auto& prim : state->materials->artifact_gltf.primitives) {
+                auto desc         = aru::render3d::MeshDrawDesc{};
+                desc.model_matrix = root_xform * prim.node_matrix;
+                if (prim.material_index < state->materials->artifact_gltf.materials.size()) {
+                    const auto& mat = state->materials->artifact_gltf.materials[prim.material_index];
+                    desc.base_color = mat.base_color_factor;
+                    desc.roughness  = mat.roughness_factor;
+                    desc.metallic   = mat.metallic_factor;
+                    desc.normal_strength = mat.normal_scale;
+                    if (state->textures_enabled) {
+                        if (mat.albedo_image_index < state->materials->artifact_gltf.textures.size() &&
+                            state->materials->artifact_gltf.textures[mat.albedo_image_index].isValid()) {
+                            desc.albedo_texture_index = state->materials->artifact_gltf.textures[mat.albedo_image_index].bindless_index;
+                        }
+                        if (mat.normal_image_index < state->materials->artifact_gltf.textures.size() &&
+                            state->materials->artifact_gltf.textures[mat.normal_image_index].isValid()) {
+                            desc.normal_texture_index = state->materials->artifact_gltf.textures[mat.normal_image_index].bindless_index;
+                        }
+                        if (mat.roughness_image_index < state->materials->artifact_gltf.textures.size() &&
+                            state->materials->artifact_gltf.textures[mat.roughness_image_index].isValid()) {
+                            desc.roughness_texture_index = state->materials->artifact_gltf.textures[mat.roughness_image_index].bindless_index;
+                        }
+                    }
+                    desc.rim_color  = {0.75f, 0.96f, 1.0f, 0.70f};
+                    desc.rim_power  = 2.0f;
+                }
+                extra_draws.push_back(ArenaExtraDraw{.mesh = &prim.mesh, .draw_desc = desc});
+            }
+        }
+
         const auto prev_next_timeline = state->frameState->next_timeline_value;
         auto       meshes_rendered    = uint32_t{0u};
+        auto       shadow_draws       = uint32_t{0u};
         auto       sprites_rendered   = uint32_t{0u};
         const auto outcome            = renderSceneRuntimeFrame(
             *state->device,
@@ -2980,20 +3440,27 @@ namespace {
             state->render_mode,
             meshes_rendered,
             sprites_rendered,
-            state->needs_recreate
+            state->needs_recreate,
+            arena_point_lights.data(),
+            arena_pl_count,
+            state->shadows_enabled,
+            &shadow_draws,
+            state->textures_enabled,
+            extra_draws
         );
         if (outcome == FrameOutcome::Failed) {
             return base::makeUnexpected(base::ErrorCode::GraphicsFailure, "Arena frame rendering failed.");
         }
         if (state->frameState->next_timeline_value > prev_next_timeline) {
             state->last_meshes_rendered  = meshes_rendered;
+            state->last_shadow_draws     = shadow_draws;
             state->last_sprites_rendered = sprites_rendered;
             ++state->frames_completed;
         }
         return {};
     }
 
-    [[nodiscard]] int runEcsArenaMode(bool smoke_mode, SceneRenderMode render_mode) {
+    [[nodiscard]] int runEcsArenaMode(bool smoke_mode, SceneRenderMode render_mode, std::string_view gltf_path = {}) {
         namespace base = aru::base;
         namespace win  = aru::windowing;
         namespace gfx  = aru::graphics;
@@ -3093,6 +3560,12 @@ namespace {
                 destroySceneRuntimeResources(device, resources);
                 return 1;
             }
+            auto materials = ArenaMaterialSet{};
+            if (!initArenaMaterials(device, materials, gltf_path)) {
+                destroyArenaMaterials(device, materials);
+                destroySceneRuntimeResources(device, resources);
+                return 1;
+            }
 
             auto scene     = aru::engine::Scene{};
             auto app_state = ArenaAppState{
@@ -3106,6 +3579,7 @@ namespace {
                 .frameTimeline = &frame_timeline,
                 .frameState    = &frame_state,
                 .resources     = &resources,
+                .materials     = &materials,
                 .swapchainDesc = &swapchain_desc,
                 .render_mode   = render_mode,
                 .smoke_mode    = smoke_mode
@@ -3235,6 +3709,9 @@ namespace {
                 base::logError("Sandbox", "Arena waitIdle failed: {}", wait_res.error().format());
                 exit_code = 1;
             }
+            const auto shadow_supported = resources.renderer3d_owner && resources.renderer3d_owner->isShadowMapSupported();
+            const auto gltf_prim_count  = materials.artifact_gltf.primitives.size();
+            destroyArenaMaterials(device, materials);
             destroySceneRuntimeResources(device, resources);
 
             const auto stats        = device.memoryStats();
@@ -3255,6 +3732,10 @@ namespace {
                 }
                 if (render_mode != SceneRenderMode::Only2D && app_state.last_meshes_rendered == 0u) {
                     base::logError("Sandbox", "Arena smoke expected 3D meshes rendered, got 0");
+                    exit_code = 1;
+                }
+                if (render_mode != SceneRenderMode::Only2D && (!shadow_supported || app_state.last_shadow_draws == 0u)) {
+                    base::logError("Sandbox", "Arena smoke expected directional shadow map pass to execute");
                     exit_code = 1;
                 }
                 if (render_mode != SceneRenderMode::Only3D && app_state.last_sprites_rendered == 0u) {
@@ -3284,7 +3765,7 @@ namespace {
                 if (exit_code == 0) {
                     base::logInfo(
                         "Sandbox",
-                        "ECS 2.0 + Collision Arena smoke passed (mode={}, entities={}, customPools={}, raycastOk={}, hud2dOk={}, solidOk={}, meshesRendered={}, spritesRendered={}, frames={}, recreates={}, images={}, samplers={}, bindless={}, pipelines={}, shaders={}, buffers={}, allocations={}, validationErrors={}, validationWarnings={})",
+                        "ECS 2.0 + Collision Arena smoke passed (mode={}, entities={}, customPools={}, raycastOk={}, hud2dOk={}, solidOk={}, meshesRendered={}, shadowDraws={}, pointLights={}, gltfPrimitives={}, texturedMaterials=true, spritesRendered={}, frames={}, recreates={}, images={}, samplers={}, bindless={}, pipelines={}, shaders={}, buffers={}, allocations={}, validationErrors={}, validationWarnings={})",
                         sceneRenderModeName(render_mode),
                         scene.entityCount(),
                         scene.customPoolCount(),
@@ -3292,6 +3773,9 @@ namespace {
                         smoke_hud_ok,
                         smoke_solid_ok,
                         app_state.last_meshes_rendered,
+                        app_state.last_shadow_draws,
+                        aru::render3d::max_point_lights,
+                        gltf_prim_count,
                         app_state.last_sprites_rendered,
                         app_state.frames_completed,
                         app_state.recreate_count,
@@ -3328,6 +3812,7 @@ int main(int argc, char* argv[]) {
     auto smoke_mode  = false;
     auto demo_2d     = false;
     auto scene_path  = std::string_view{};
+    auto gltf_path   = std::string_view{};
     auto render_mode = SceneRenderMode::Auto;
     for (auto i = 1; i < argc; ++i) {
         const auto arg = std::string_view{argv[i]};
@@ -3336,6 +3821,13 @@ int main(int argc, char* argv[]) {
         }
         else if (arg == "--demo-2d") {
             demo_2d = true;
+        }
+        else if (arg == "--gltf") {
+            if (i + 1 >= argc) {
+                aru::base::logError("Sandbox", "Missing glTF/GLB path after --gltf");
+                return 1;
+            }
+            gltf_path = std::string_view{argv[++i]};
         }
         else if (arg == "--scene") {
             if (i + 1 >= argc) {
@@ -3372,5 +3864,5 @@ int main(int argc, char* argv[]) {
     if (demo_2d) {
         return smoke_mode ? runSmokeMode() : runInteractiveMode();
     }
-    return runEcsArenaMode(smoke_mode, render_mode);
+    return runEcsArenaMode(smoke_mode, render_mode, gltf_path);
 }

@@ -298,14 +298,36 @@ void                                     destroyMesh(aru::graphics::Device& devi
 
 ## 8. `aru.renderer:render3d.Renderer3D`
 
-Sumber: [renderer3d.cppm](../../engine/modules/renderer/render3d/renderer3d.cppm) · Implementasi: [renderer3d.cpp](../../engine/sources/renderer/render3d/renderer3d.cpp) · Shaders: [mesh3d.slang](../../shaders/mesh3d.slang), [grid3d.slang](../../shaders/grid3d.slang), [gizmo3d.slang](../../shaders/gizmo3d.slang) · Namespace: `aru::render3d`
+Sumber: [renderer3d.cppm](../../engine/modules/renderer/render3d/renderer3d.cppm) · Implementasi: [renderer3d.cpp](../../engine/sources/renderer/render3d/renderer3d.cpp) · Shaders: [mesh3d.slang](../../shaders/mesh3d.slang), [shadow3d.slang](../../shaders/shadow3d.slang), [grid3d.slang](../../shaders/grid3d.slang), [gizmo3d.slang](../../shaders/gizmo3d.slang) · Namespace: `aru::render3d`
 
 ```cpp
+inline constexpr auto max_point_lights = uint32_t{2u};
+
+struct PointLight3D {
+    aru::math::Vec3 position{0.0f, 2.0f, 0.0f};
+    float           radius{8.0f};
+    aru::math::Vec3 color{1.0f, 0.85f, 0.65f};
+    float           intensity{2.0f};
+};
+
+struct ShadowConfig3D {
+    bool            enabled{true};
+    float           ortho_half_extent{10.0f};
+    float           near_plane{0.5f};
+    float           far_plane{40.0f};
+    float           depth_bias{0.0015f};
+    float           shadow_strength{0.68f};
+    aru::math::Vec3 focus_center{0.0f, 0.0f, 0.0f};
+};
+
 struct SceneLighting3D {
-    aru::math::Vec3 light_direction{-0.45f, -0.82f, -0.35f};
-    float           light_intensity{1.15f};
-    aru::math::Vec4 sky_color{0.34f, 0.44f, 0.62f, 1.0f};
-    aru::math::Vec4 ground_color{0.11f, 0.10f, 0.14f, 1.0f};
+    aru::math::Vec3                            light_direction{-0.45f, -0.82f, -0.35f};
+    float                                      light_intensity{1.15f};
+    aru::math::Vec4                            sky_color{0.34f, 0.44f, 0.62f, 1.0f};
+    aru::math::Vec4                            ground_color{0.11f, 0.10f, 0.14f, 1.0f};
+    ShadowConfig3D                             shadow{};
+    std::array<PointLight3D, max_point_lights> point_lights{};
+    uint32_t                                   point_light_count{0u};
 };
 
 struct MeshDrawDesc {
@@ -313,6 +335,13 @@ struct MeshDrawDesc {
     aru::math::Vec4 base_color{1.0f, 1.0f, 1.0f, 1.0f};
     aru::math::Vec4 rim_color{0.40f, 0.72f, 1.0f, 0.45f};
     float           rim_power{3.0f};
+    uint32_t        albedo_texture_index{aru::graphics::invalid_bindless_index};
+    uint32_t        normal_texture_index{aru::graphics::invalid_bindless_index};
+    uint32_t        roughness_texture_index{aru::graphics::invalid_bindless_index};
+    float           roughness{0.65f};
+    float           metallic{0.0f};
+    float           normal_strength{1.0f};
+    float           uv_scale{1.0f};
 };
 
 struct Grid3DDesc {
@@ -343,12 +372,15 @@ struct Renderer3DDesc {
     std::span<const uint32_t> gizmo_spirv_words{};
     uint32_t                  max_frames_in_flight{2u};
     uint32_t                  initial_draw_capacity{256u};
+    std::span<const uint32_t> shadow_spirv_words{};
+    uint32_t                  shadow_map_resolution{2048u};
 };
 
 struct Renderer3DReloadDesc {
     std::span<const uint32_t> mesh_spirv_words{};
     std::span<const uint32_t> grid_spirv_words{};
     std::span<const uint32_t> gizmo_spirv_words{};
+    std::span<const uint32_t> shadow_spirv_words{};
 };
 
 class Renderer3D;
@@ -365,6 +397,7 @@ class Renderer3D {
     void                                      drawMesh(const GpuMesh& mesh, const MeshDrawDesc& draw_desc);
     void                                      end() noexcept;
     [[nodiscard]] aru::base::Result<void>     uploadFrameData(aru::graphics::Device& device, uint32_t frame_slot);
+    [[nodiscard]] aru::base::Result<uint32_t> flushShadowMap(aru::graphics::Device& device, const aru::graphics::CommandBuffer& cmd, uint32_t frame_slot);
     [[nodiscard]] aru::base::Result<uint32_t> flushMeshes(aru::graphics::Device& device, const aru::graphics::CommandBuffer& cmd, uint32_t frame_slot, aru::graphics::Extent2D target_extent, bool wireframe = false);
     [[nodiscard]] aru::base::Result<uint32_t> flushGrid(const aru::graphics::CommandBuffer& cmd, uint32_t frame_slot, aru::graphics::Extent2D target_extent, const Grid3DDesc& grid_desc = {});
     [[nodiscard]] aru::base::Result<uint32_t> flushGizmo(const aru::graphics::CommandBuffer& cmd, uint32_t frame_slot, aru::graphics::Extent2D target_extent, const Gizmo3DDesc& gizmo_desc = {});
@@ -375,21 +408,82 @@ class Renderer3D {
         uint64_t                                retire_value
     );
     [[nodiscard]] bool     isWireframeSupported() const noexcept;
+    [[nodiscard]] bool     isShadowMapSupported() const noexcept;
     [[nodiscard]] uint32_t queuedMeshCount() const noexcept;
     [[nodiscard]] uint32_t lastMeshDrawCalls() const noexcept;
+    [[nodiscard]] uint32_t lastShadowDrawCalls() const noexcept;
     void                   destroy(aru::graphics::Device& device) noexcept;
 };
 
 static_assert(aru::base::PinnedObject<Renderer3D>);
 ```
 
-- **Layout GPU terverifikasi `static_assert`:** `GpuFrame3D` **192B**, `GpuMeshDrawItem` **144B**, `GizmoVertex` **32B**, `MeshPushConstants` **32B**, `GridPushConstants` **32B**, `GizmoPushConstants` **64B**.
+- **Layout GPU terverifikasi `static_assert`:** `GpuFrame3D` **352B** (offset `0..191` kompatibel penuh dengan `grid3d.slang`/`gizmo3d.slang`), `GpuPointLight3D` **32B** (`max_point_lights = 2u`), `GpuMeshDrawItem` **176B** (menambah indeks bindless `albedo`/`normal`/`roughness` + parameter `roughness`/`metallic`/`normal_strength`/`uv_scale`), `GizmoVertex` **32B**, `MeshPushConstants` **32B**, `GridPushConstants` **32B**, `GizmoPushConstants` **64B**.
+- **Textured 3D Materials (Phase 8B):** mendukung *albedo map*, *tangent-space normal map* lewat *screen-space cotangent frame* (`ddx`/`ddy`, menjaga `Vertex3D` tetap **48B**), serta *metallicRoughness map* konvensi glTF (`G = roughness`, `B = metallic`). Indeks `0u` otomatis menonaktifkan slot tekstur terkait.
+- **Directional Shadow Mapping (Phase 8A):** pass *depth-only* `D32Sfloat` (default `2048×2048`, di-clamp `[256, 4096]`) dengan *3×3 PCF soft shadow* via tekstur bindless; bila `shadow_spirv_words` kosong atau `shadow.enabled == false`, `mesh3d.slang` otomatis fallback `shadowFactor = 1.0`.
 - Pertumbuhan dinamis draw buffer hingga `max_draw_capacity = 1u << 22u`.
-- **`reloadPipelines()`:** field `Renderer3DReloadDesc` opsional; seluruh pipeline kandidat dikompilasi terlebih dahulu sebelum menukar handle aktif dan memensiunkan pipeline lama lewat `deferDestroyPipeline()`.
+- **`reloadPipelines()`:** field `Renderer3DReloadDesc` opsional (termasuk `shadow_spirv_words`); seluruh pipeline kandidat dikompilasi terlebih dahulu sebelum menukar handle aktif dan memensiunkan pipeline lama lewat `deferDestroyPipeline()`.
 
 ---
 
-## 9. Contoh Penggunaan C++26 (`import aru;`)
+## 9. `aru.renderer:render3d.Gltf`
+
+Sumber: [gltf.cppm](../../engine/modules/renderer/render3d/gltf.cppm) · Implementasi: [gltf.cpp](../../engine/sources/renderer/render3d/gltf.cpp) · Namespace: `aru::render3d`
+
+```cpp
+inline constexpr auto invalid_gltf_index = uint32_t{0xFFFFFFFFu};
+
+struct GltfMaterialData {
+    std::string     name{};
+    aru::math::Vec4 base_color_factor{1.0f, 1.0f, 1.0f, 1.0f};
+    float           roughness_factor{0.65f};
+    float           metallic_factor{0.0f};
+    float           normal_scale{1.0f};
+    uint32_t        albedo_image_index{invalid_gltf_index};
+    uint32_t        normal_image_index{invalid_gltf_index};
+    uint32_t        roughness_image_index{invalid_gltf_index};
+};
+
+struct GltfPrimitiveData {
+    std::string     name{};
+    MeshData        mesh{};
+    uint32_t        material_index{invalid_gltf_index};
+    aru::math::Mat4 node_matrix{aru::math::Mat4::identity()};
+};
+
+struct GltfAsset {
+    std::vector<GltfPrimitiveData>           primitives{};
+    std::vector<GltfMaterialData>            materials{};
+    std::vector<aru::render2d::DecodedImage> images{};
+};
+
+struct GltfGpuPrimitive {
+    std::string     name{};
+    GpuMesh         mesh{};
+    uint32_t        material_index{invalid_gltf_index};
+    aru::math::Mat4 node_matrix{aru::math::Mat4::identity()};
+};
+
+struct GltfGpuAsset {
+    std::vector<GltfGpuPrimitive>         primitives{};
+    std::vector<GltfMaterialData>         materials{};
+    std::vector<aru::render2d::Texture2D> textures{};
+
+    [[nodiscard]] bool isValid() const noexcept;
+};
+
+[[nodiscard]] aru::base::Result<GltfAsset>    loadGlbMemory(std::span<const std::byte> glb_bytes, std::string_view base_dir = {});
+[[nodiscard]] aru::base::Result<GltfAsset>    loadGltfFile(std::string_view path);
+[[nodiscard]] aru::base::Result<GltfGpuAsset> uploadGltfAsset(aru::graphics::Device& device, aru::graphics::SamplerHandle sampler, const GltfAsset& asset);
+void                                          destroyGltfAsset(aru::graphics::Device& device, GltfGpuAsset& asset) noexcept;
+```
+
+- Parser **glTF 2.0 / `.glb` native C++26** (*zero-exceptions*, *zero-virtualism*, **0 dependensi baru**; decoding gambar memakai `aru::render2d::decodeImageMemory` / `decodeImageFile`).
+- Mendukung `POSITION`, `NORMAL` (otomatis *flat-normal* bila absen), `TEXCOORD_0`, `COLOR_0` (`FLOAT`/`U8`/`U16` normalized), indeks `U8`/`U16`/`U32`, `byteStride`, hierarki transform node (`matrix` atau TRS), `pbrMetallicRoughness`, serta `normalTexture`.
+
+---
+
+## 10. Contoh Penggunaan C++26 (`import aru;`)
 
 ```cpp
 #include <cstdint>

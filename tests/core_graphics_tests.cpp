@@ -78,6 +78,16 @@ namespace {
         return readSpirvFile("shaders/ui.spv");
     }
 
+    [[nodiscard]] std::vector<uint32_t> loadShadow3dSpirv() {
+#if defined(ARU_SHADERS_DIR)
+        auto words = readSpirvFile(ARU_SHADERS_DIR "/shadow3d.spv");
+        if (!words.empty()) {
+            return words;
+        }
+#endif
+        return readSpirvFile("shaders/shadow3d.spv");
+    }
+
     struct alignas(16) GpuUiPrimitive {
         float    bounds[4]{};
         float    clipRect[4]{};
@@ -3921,6 +3931,195 @@ ARU_TEST("graphics.Defensive out-of-order parent teardown") {
         surface_owner.reset();
         win_owner.reset();
         ctx_owner.reset();
+    }
+}
+
+ARU_TEST("graphics.Depth-only pipeline, depth bias, and beginDepthRendering") {
+    auto ctx_res = win::createContext();
+    ARU_EXPECT(ctx_res.has_value());
+    if (!ctx_res.has_value()) {
+        return;
+    }
+    auto ctx_owner = std::move(ctx_res.value());
+
+    auto win_res = ctx_owner->createWindow(win::WindowDesc{
+        .title  = "ArunimestaDepthOnlyPipelineTest",
+        .extent = win::WindowExtent{320u, 240u},
+        .flags  = base::Flags<win::WindowFlag>{win::WindowFlag::Resizable}
+    });
+    ARU_EXPECT(win_res.has_value());
+    if (!win_res.has_value()) {
+        return;
+    }
+    auto win_owner = std::move(win_res.value());
+
+    {
+        auto inst_res = gfx::createInstance(gfx::InstanceDesc{
+            .application_name          = "ArunimestaDepthOnlyPipelineTests",
+            .validation                = gfx::ValidationMode::Enabled,
+            .require_validation        = false,
+            .enable_surface_extensions = true
+        });
+        ARU_EXPECT(inst_res.has_value());
+        if (!inst_res.has_value()) {
+            return;
+        }
+        auto  inst_owner = std::move(inst_res.value());
+        auto& inst       = *inst_owner;
+
+        auto surface_res = inst.createSurface(win_owner->nativeSurfaceHandle());
+        ARU_EXPECT(surface_res.has_value());
+        if (!surface_res.has_value()) {
+            return;
+        }
+        auto  surface_owner = std::move(surface_res.value());
+        auto& surface       = *surface_owner;
+
+        auto adapter_res = inst.selectBestAdapter(gfx::AdapterPreference::HighPerformance, &surface);
+        ARU_EXPECT(adapter_res.has_value());
+        if (!adapter_res.has_value()) {
+            return;
+        }
+        auto device_res = inst.createDevice(gfx::DeviceDesc{
+            .adapter_index = adapter_res.value().get().info().adapter_index
+        }, &surface);
+        ARU_EXPECT(device_res.has_value());
+        if (!device_res.has_value()) {
+            return;
+        }
+        auto  device_owner = std::move(device_res.value());
+        auto& device       = *device_owner;
+
+        auto gfx_q_res = device.graphicsQueue();
+        ARU_EXPECT(gfx_q_res.has_value());
+        if (!gfx_q_res.has_value()) {
+            return;
+        }
+        const auto& gfx_queue = gfx_q_res.value().get();
+
+        const auto shadow_spirv = loadShadow3dSpirv();
+        ARU_EXPECT(!shadow_spirv.empty());
+        if (shadow_spirv.empty()) {
+            return;
+        }
+
+        auto shader_res = device.createShader(gfx::ShaderDesc{.spirv_words = std::span{shadow_spirv}});
+        ARU_EXPECT(shader_res.has_value());
+        if (!shader_res.has_value()) {
+            return;
+        }
+        const auto shader = *shader_res;
+
+        // Invalid: neither color nor depth format.
+        auto empty_attach_res = device.createGraphicsPipeline(gfx::GraphicsPipelineDesc{
+            .vertex_stage = {.shader = shader, .stage = gfx::ShaderStageFlag::Vertex, .entry_point = "vsMain"}
+        });
+        ARU_EXPECT(!empty_attach_res.has_value());
+
+        // Invalid: non-finite depth bias factor.
+        auto bad_bias_res = device.createGraphicsPipeline(gfx::GraphicsPipelineDesc{
+            .vertex_stage               = {.shader = shader, .stage = gfx::ShaderStageFlag::Vertex, .entry_point = "vsMain"},
+            .fragment_stage             = {.shader = {}, .stage = gfx::ShaderStageFlag::Fragment, .entry_point = "fsMain"},
+            .color_attachment_formats   = {},
+            .depth_attachment_format    = gfx::Format::D32Sfloat,
+            .depth_bias_enable          = true,
+            .depth_bias_constant_factor = std::numeric_limits<float>::quiet_NaN()
+        });
+        ARU_EXPECT(!bad_bias_res.has_value());
+
+        // Valid depth-only vertex-stage pipeline with depth bias.
+        const auto push_ranges = std::array<gfx::PushConstantRange, 1>{
+            gfx::PushConstantRange{
+                .stages = gfx::ShaderStageFlag::Vertex,
+                .offset = 0u,
+                .size   = 32u
+            }
+        };
+        auto pipe_res = device.createGraphicsPipeline(gfx::GraphicsPipelineDesc{
+            .vertex_stage               = {.shader = shader, .stage = gfx::ShaderStageFlag::Vertex, .entry_point = "vsMain"},
+            .fragment_stage             = {.shader = {}, .stage = gfx::ShaderStageFlag::Fragment, .entry_point = "fsMain"},
+            .color_attachment_formats   = {},
+            .depth_attachment_format    = gfx::Format::D32Sfloat,
+            .push_constant_ranges       = push_ranges,
+            .topology                   = gfx::PrimitiveTopology::TriangleList,
+            .polygon_mode               = gfx::PolygonMode::Fill,
+            .cull_mode                  = gfx::CullMode::None,
+            .front_face                 = gfx::FrontFace::CounterClockwise,
+            .blend_mode                 = gfx::BlendMode::Opaque,
+            .use_bindless_textures      = false,
+            .depth_test_enable          = true,
+            .depth_write_enable         = true,
+            .depth_compare_op           = gfx::CompareOp::LessOrEqual,
+            .depth_bias_enable          = true,
+            .depth_bias_constant_factor = 1.75f,
+            .depth_bias_slope_factor    = 2.5f
+        });
+        static_cast<void>(device.destroyShader(shader));
+        ARU_EXPECT(pipe_res.has_value());
+        if (!pipe_res.has_value()) {
+            return;
+        }
+        const auto pipe = *pipe_res;
+
+        constexpr auto depth_extent = gfx::Extent2D{.width = 256u, .height = 256u};
+        auto depth_res = device.createImage(gfx::ImageDesc{
+            .extent = depth_extent,
+            .format = gfx::Format::D32Sfloat,
+            .usage  = base::Flags<gfx::ImageUsageFlag>{gfx::ImageUsageFlag::DepthStencilAttachment} | gfx::ImageUsageFlag::Sampled
+        });
+        auto pool_res = device.createCommandPool();
+        auto sem_res  = device.createTimelineSemaphore(0u);
+        ARU_EXPECT(depth_res.has_value() && pool_res.has_value() && sem_res.has_value());
+        if (!depth_res.has_value() || !pool_res.has_value() || !sem_res.has_value()) {
+            static_cast<void>(device.destroyPipeline(pipe));
+            return;
+        }
+        const auto depth_img  = *depth_res;
+        auto       pool_owner = std::move(*pool_res);
+        auto       sem_owner  = std::move(*sem_res);
+        auto       cmd_res    = pool_owner->allocateCommandBuffer();
+        ARU_EXPECT(cmd_res.has_value());
+        if (cmd_res.has_value()) {
+            auto  cmd_owner = std::move(*cmd_res);
+            auto& cmd       = *cmd_owner;
+            ARU_EXPECT(cmd.begin(gfx::CommandBufferUsageFlag::OneTimeSubmit).has_value());
+            ARU_EXPECT(cmd.transitionImage(depth_img, gfx::ImageLayout::Undefined, gfx::ImageLayout::DepthStencilAttachment).has_value());
+            ARU_EXPECT(cmd.beginDepthRendering(depth_img, gfx::DepthAttachmentDesc{
+                .load_op     = gfx::LoadOp::Clear,
+                .store_op    = gfx::StoreOp::Store,
+                .clear_value = {.depth = 1.0f, .stencil = 0u}
+            }).has_value());
+            cmd.setViewport(gfx::Viewport{.x = 0.0f, .y = 0.0f, .width = 256.0f, .height = 256.0f, .min_depth = 0.0f, .max_depth = 1.0f});
+            cmd.setScissor(gfx::Rect2D{.x = 0, .y = 0, .width = 256u, .height = 256u});
+            ARU_EXPECT(cmd.bindGraphicsPipeline(pipe).has_value());
+            cmd.endRendering();
+            ARU_EXPECT(cmd.transitionImage(depth_img, gfx::ImageLayout::DepthStencilAttachment, gfx::ImageLayout::ShaderReadOnly).has_value());
+            ARU_EXPECT(cmd.transitionImage(depth_img, gfx::ImageLayout::ShaderReadOnly, gfx::ImageLayout::DepthStencilAttachment).has_value());
+            ARU_EXPECT(cmd.end().has_value());
+
+            const auto cmds = std::array<const gfx::CommandBuffer*, 1>{&cmd};
+            const auto sig  = std::array<gfx::TimelineSemaphoreOp, 1>{
+                gfx::TimelineSemaphoreOp{.semaphore = sem_owner.get(), .value = 1u, .stage = gfx::PipelineStageFlag::AllCommands}
+            };
+            ARU_EXPECT(gfx_queue.submit(gfx::QueueSubmitDesc{
+                .command_buffers            = cmds,
+                .signal_timeline_semaphores = sig
+            }).has_value());
+            ARU_EXPECT(sem_owner->wait(1u).has_value());
+            cmd_owner.reset();
+        }
+
+        ARU_EXPECT(device.waitIdle().has_value());
+        sem_owner.reset();
+        pool_owner.reset();
+        static_cast<void>(device.destroyImage(depth_img));
+        static_cast<void>(device.destroyPipeline(pipe));
+
+        ARU_EXPECT_EQ(device.imageCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.pipelineCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(device.shaderCount(), static_cast<size_t>(0u));
+        ARU_EXPECT_EQ(inst.validationErrorCount(), uint64_t{0u});
+        ARU_EXPECT_EQ(inst.validationWarningCount(), uint64_t{0u});
     }
 }
 

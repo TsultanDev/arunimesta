@@ -464,10 +464,15 @@ struct GraphicsPipelineDesc {
     bool                               depth_test_enable{true};
     bool                               depth_write_enable{true};
     CompareOp                          depth_compare_op{CompareOp::LessOrEqual};
+    bool                               depth_bias_enable{false};
+    float                              depth_bias_constant_factor{0.0f};
+    float                              depth_bias_slope_factor{0.0f};
 };
 ```
 
 - *Dynamic Rendering* dengan *vertex input* kosong (*BDA vertex pulling*) serta *dynamic viewport & scissor*.
+- Mendukung **depth-only pipeline** (`color_attachment_formats` kosong selama `depth_attachment_format != Format::Unknown`; `fragment_stage.shader` opsional untuk pass *vertex-only* seperti shadow map).
+- `depth_bias_enable = true` memvalidasi nilai `depth_bias_constant_factor` dan `depth_bias_slope_factor` bersifat *finite*.
 - `PolygonMode::Line` memerlukan fitur device `fillModeNonSolid` (bila tidak tersedia → `ErrorCode::NotSupported`).
 
 ---
@@ -517,6 +522,7 @@ class CommandBuffer {
     [[nodiscard]] aru::base::Result<void> beginSwapchainRendering(const Swapchain& swapchain, uint32_t image_index, const ColorAttachmentDesc& color_attachment, ImageHandle depth_target, const DepthAttachmentDesc& depth_attachment) const;
     [[nodiscard]] aru::base::Result<void> beginRendering(ImageHandle color_target, const ColorAttachmentDesc& color_attachment) const;
     [[nodiscard]] aru::base::Result<void> beginRendering(ImageHandle color_target, const ColorAttachmentDesc& color_attachment, ImageHandle depth_target, const DepthAttachmentDesc& depth_attachment) const;
+    [[nodiscard]] aru::base::Result<void> beginDepthRendering(ImageHandle depth_target, const DepthAttachmentDesc& depth_attachment) const;
     void                                  endRendering() const noexcept;
     void                                  setViewport(const Viewport& viewport) const noexcept;
     void                                  setScissor(const Rect2D& scissor) const noexcept;
