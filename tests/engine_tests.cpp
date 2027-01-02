@@ -1918,6 +1918,254 @@ ARU_TEST("engine.Collision 2D/3D bounds, raycast, overlaps, and ARUCSN round-tri
     }
 }
 
+ARU_TEST("engine.Collision shapeCast 3D and 2D") {
+    auto scene = engine::Scene{};
+
+    // 3D targets: wall AABB, sphere, trigger box.
+    const auto wall = scene.createEntity("Wall3D");
+    scene.transforms().get(wall)->position = {0.0f, 0.0f, -5.0f};
+    ARU_EXPECT(scene.emplace<engine::ColliderComponent>(wall, engine::ColliderComponent{
+        .shape = engine::ColliderShape::Aabb3D, .half_extents = {2.0f, 2.0f, 0.5f}, .layer_mask = 1u, .collide_mask = 1u
+    }) != nullptr);
+
+    const auto sph = scene.createEntity("Sphere3D");
+    scene.transforms().get(sph)->position = {5.0f, 0.0f, 0.0f};
+    ARU_EXPECT(scene.emplace<engine::ColliderComponent>(sph, engine::ColliderComponent{
+        .shape = engine::ColliderShape::Sphere3D, .radius = 1.0f, .layer_mask = 2u, .collide_mask = 1u
+    }) != nullptr);
+
+    const auto trig = scene.createEntity("Trigger3D");
+    scene.transforms().get(trig)->position = {0.0f, 0.0f, -2.5f};
+    ARU_EXPECT(scene.emplace<engine::ColliderComponent>(trig, engine::ColliderComponent{
+        .shape = engine::ColliderShape::Aabb3D, .half_extents = {0.5f, 0.5f, 0.5f}, .layer_mask = 1u, .collide_mask = 1u, .is_trigger = true
+    }) != nullptr);
+
+    // Box3D vs Aabb3D (ignoring trigger).
+    const auto box_hit = engine::shapeCastBox3D(scene, {0.0f, 0.0f, 0.0f}, {0.5f, 0.5f, 0.5f}, {0.0f, 0.0f, -1.0f}, 20.0f, 0xFFFFFFFFu, false);
+    ARU_EXPECT(box_hit.has_value() && box_hit->entity == wall);
+    if (box_hit.has_value()) {
+        ARU_EXPECT(approxEq(box_hit->distance, 4.0f, 1e-2f));
+        ARU_EXPECT(approxEq(box_hit->fraction, 0.2f, 1e-2f));
+        ARU_EXPECT(vec3ApproxEq(box_hit->normal, {0.0f, 0.0f, 1.0f}, 1e-2f));
+        ARU_EXPECT(!box_hit->started_penetrating);
+    }
+
+    // Trigger is hit when include_triggers = true.
+    const auto trig_hit = engine::shapeCastBox3D(scene, {0.0f, 0.0f, 0.0f}, {0.5f, 0.5f, 0.5f}, {0.0f, 0.0f, -1.0f}, 20.0f, 0xFFFFFFFFu, true);
+    ARU_EXPECT(trig_hit.has_value() && trig_hit->entity == trig && trig_hit->is_trigger);
+
+    // ignore_entity skips trigger.
+    const auto skip_hit = engine::shapeCastBox3D(scene, {0.0f, 0.0f, 0.0f}, {0.5f, 0.5f, 0.5f}, {0.0f, 0.0f, -1.0f}, 20.0f, 0xFFFFFFFFu, true, trig);
+    ARU_EXPECT(skip_hit.has_value() && skip_hit->entity == wall);
+
+    // Sphere3D vs Aabb3D face hit & corner hit.
+    const auto sph_face = engine::shapeCastSphere3D(scene, {0.0f, 0.0f, 0.0f}, 0.5f, {0.0f, 0.0f, -1.0f}, 20.0f, 0xFFFFFFFFu, false);
+    ARU_EXPECT(sph_face.has_value() && sph_face->entity == wall && approxEq(sph_face->distance, 4.0f, 1e-2f));
+
+    const auto sph_corner = engine::shapeCastSphere3D(scene, {3.0f, 0.0f, -3.5f}, 0.5f, {-1.0f, 0.0f, -1.0f}, 10.0f, 0xFFFFFFFFu, false);
+    ARU_EXPECT(sph_corner.has_value() && sph_corner->entity == wall && !sph_corner->started_penetrating);
+
+    // Sphere3D vs Sphere3D with query_mask filtering.
+    const auto sph_vs_sph = engine::shapeCastSphere3D(scene, {0.0f, 0.0f, 0.0f}, 0.5f, {1.0f, 0.0f, 0.0f}, 20.0f, 2u, false);
+    ARU_EXPECT(sph_vs_sph.has_value() && sph_vs_sph->entity == sph && approxEq(sph_vs_sph->distance, 3.5f, 1e-2f));
+    ARU_EXPECT(!engine::shapeCastSphere3D(scene, {0.0f, 0.0f, 0.0f}, 0.5f, {1.0f, 0.0f, 0.0f}, 20.0f, 1u, false).has_value());
+
+    // Box3D vs Sphere3D (symmetric sweep).
+    const auto box_vs_sph = engine::shapeCastBox3D(scene, {0.0f, 0.0f, 0.0f}, {0.5f, 0.5f, 0.5f}, {1.0f, 0.0f, 0.0f}, 20.0f, 2u, false);
+    ARU_EXPECT(box_vs_sph.has_value() && box_vs_sph->entity == sph && approxEq(box_vs_sph->distance, 3.5f, 1e-2f));
+
+    // Started penetrating check.
+    const auto pen_hit = engine::shapeCastSphere3D(scene, {0.0f, 0.0f, -5.0f}, 0.5f, {0.0f, 0.0f, -1.0f}, 10.0f, 0xFFFFFFFFu, false);
+    ARU_EXPECT(pen_hit.has_value() && pen_hit->started_penetrating && approxEq(pen_hit->distance, 0.0f));
+
+    // Guards against NaN / zero direction / negative distance.
+    ARU_EXPECT(!engine::shapeCastSphere3D(scene, {0.0f, 0.0f, 0.0f}, 0.5f, {0.0f, 0.0f, 0.0f}, 10.0f).has_value());
+    ARU_EXPECT(!engine::shapeCastBox3D(scene, {0.0f, 0.0f, 0.0f}, {0.5f, 0.5f, 0.5f}, {1.0f, 0.0f, 0.0f}, -1.0f).has_value());
+    ARU_EXPECT(!engine::shapeCastSphere3D(scene, {std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f}, 0.5f, {1.0f, 0.0f, 0.0f}, 10.0f).has_value());
+
+    // 2D targets: Box2D & Circle2D.
+    const auto wall2 = scene.createEntity("Wall2D");
+    scene.transforms().get(wall2)->position = {6.0f, 0.0f, 0.0f};
+    ARU_EXPECT(scene.emplace<engine::ColliderComponent>(wall2, engine::ColliderComponent{
+        .shape = engine::ColliderShape::Aabb2D, .half_extents = {1.0f, 3.0f, 0.0f}
+    }) != nullptr);
+    const auto cir2 = scene.createEntity("Circle2D");
+    scene.transforms().get(cir2)->position = {0.0f, 5.0f, 0.0f};
+    ARU_EXPECT(scene.emplace<engine::ColliderComponent>(cir2, engine::ColliderComponent{
+        .shape = engine::ColliderShape::Circle2D, .radius = 1.0f
+    }) != nullptr);
+
+    const auto c2_vs_box = engine::shapeCastCircle2D(scene, {0.0f, 0.0f}, 0.5f, {1.0f, 0.0f}, 20.0f);
+    ARU_EXPECT(c2_vs_box.has_value() && c2_vs_box->entity == wall2 && approxEq(c2_vs_box->distance, 4.5f, 1e-2f));
+    const auto b2_vs_box = engine::shapeCastBox2D(scene, {0.0f, 0.0f}, {0.5f, 0.5f}, {1.0f, 0.0f}, 20.0f);
+    ARU_EXPECT(b2_vs_box.has_value() && b2_vs_box->entity == wall2 && approxEq(b2_vs_box->distance, 4.5f, 1e-2f));
+    const auto c2_vs_c2 = engine::shapeCastCircle2D(scene, {0.0f, 0.0f}, 0.5f, {0.0f, 1.0f}, 20.0f);
+    ARU_EXPECT(c2_vs_c2.has_value() && c2_vs_c2->entity == cir2 && approxEq(c2_vs_c2->distance, 3.5f, 1e-2f));
+    const auto b2_vs_c2 = engine::shapeCastBox2D(scene, {0.0f, 0.0f}, {0.5f, 0.5f}, {0.0f, 1.0f}, 20.0f);
+    ARU_EXPECT(b2_vs_c2.has_value() && b2_vs_c2->entity == cir2 && approxEq(b2_vs_c2->distance, 3.5f, 1e-2f));
+}
+
+ARU_TEST("engine.Collision moveAndSlide 3D and 2D") {
+    // 3D wall slide + corner wedge + trigger passthrough.
+    {
+        auto scene = engine::Scene{};
+        const auto player = scene.createEntity("Player3D");
+        scene.transforms().get(player)->position = {0.0f, 0.5f, 0.0f};
+        ARU_EXPECT(scene.emplace<engine::ColliderComponent>(player, engine::ColliderComponent{
+            .shape = engine::ColliderShape::Sphere3D, .radius = 0.5f
+        }) != nullptr);
+
+        const auto wall_x = scene.createEntity("WallX");
+        scene.transforms().get(wall_x)->position = {2.0f, 0.5f, 0.0f};
+        ARU_EXPECT(scene.emplace<engine::ColliderComponent>(wall_x, engine::ColliderComponent{
+            .shape = engine::ColliderShape::Aabb3D, .half_extents = {0.5f, 1.0f, 5.0f}
+        }) != nullptr);
+
+        const auto wall_z = scene.createEntity("WallZ");
+        scene.transforms().get(wall_z)->position = {0.0f, 0.5f, 2.0f};
+        ARU_EXPECT(scene.emplace<engine::ColliderComponent>(wall_z, engine::ColliderComponent{
+            .shape = engine::ColliderShape::Aabb3D, .half_extents = {5.0f, 1.0f, 0.5f}
+        }) != nullptr);
+
+        // Trigger right in front must NOT block moveAndSlide.
+        const auto trig = scene.createEntity("CoinTrigger");
+        scene.transforms().get(trig)->position = {0.6f, 0.5f, 0.0f};
+        ARU_EXPECT(scene.emplace<engine::ColliderComponent>(trig, engine::ColliderComponent{
+            .shape = engine::ColliderShape::Sphere3D, .radius = 0.4f, .is_trigger = true
+        }) != nullptr);
+
+        // Slide diagonally into WallX -> X stops near 1.0, Z moves freely.
+        const auto res1 = engine::moveAndSlide3D(scene, player, {2.0f, 0.0f, 0.5f}, 4u, 0.005f);
+        ARU_EXPECT(res1.hit_wall && res1.slide_iterations >= 1u);
+        const auto p1 = scene.transforms().get(player)->position;
+        ARU_EXPECT(p1.x <= 1.01f && p1.z > 0.40f);
+
+        // Drive diagonally into 90-degree corner (WallX & WallZ) -> stopped safely inside arena.
+        const auto res2 = engine::moveAndSlide3D(scene, player, {2.0f, 0.0f, 3.0f}, 4u, 0.005f);
+        ARU_EXPECT(res2.hit_wall);
+        const auto p2 = scene.transforms().get(player)->position;
+        ARU_EXPECT(p2.x <= 1.01f && p2.z <= 1.01f);
+    }
+
+    // 2D circle slide & corner stop.
+    {
+        auto scene = engine::Scene{};
+        const auto actor = scene.createEntity("Actor2D");
+        scene.transforms().get(actor)->position = {0.0f, 0.0f, 0.0f};
+        ARU_EXPECT(scene.emplace<engine::ColliderComponent>(actor, engine::ColliderComponent{
+            .shape = engine::ColliderShape::Circle2D, .radius = 0.5f
+        }) != nullptr);
+
+        const auto w_right = scene.createEntity("WallRight");
+        scene.transforms().get(w_right)->position = {2.0f, 0.0f, 0.0f};
+        ARU_EXPECT(scene.emplace<engine::ColliderComponent>(w_right, engine::ColliderComponent{
+            .shape = engine::ColliderShape::Aabb2D, .half_extents = {0.5f, 5.0f, 0.0f}
+        }) != nullptr);
+
+        const auto w_top = scene.createEntity("WallTop");
+        scene.transforms().get(w_top)->position = {0.0f, 2.0f, 0.0f};
+        ARU_EXPECT(scene.emplace<engine::ColliderComponent>(w_top, engine::ColliderComponent{
+            .shape = engine::ColliderShape::Aabb2D, .half_extents = {5.0f, 0.5f, 0.0f}
+        }) != nullptr);
+
+        const auto res = engine::moveAndSlide2D(scene, actor, {2.0f, 0.5f}, 4u, 0.005f);
+        ARU_EXPECT(res.hit_wall);
+        const auto p1 = scene.transforms().get(actor)->position;
+        ARU_EXPECT(p1.x <= 1.01f && p1.y > 0.40f);
+
+        static_cast<void>(engine::moveAndSlide2D(scene, actor, {2.0f, 3.0f}, 4u, 0.005f));
+        const auto p2 = scene.transforms().get(actor)->position;
+        ARU_EXPECT(p2.x <= 1.01f && p2.y <= 1.01f);
+    }
+}
+
+ARU_TEST("engine.Collision SpatialGrid Broadphase and ContactTracker") {
+    auto scene = engine::Scene{};
+    constexpr auto count = uint32_t{150u};
+    for (auto i = uint32_t{0u}; i < count; ++i) {
+        const auto gx  = static_cast<float>(i % 15u) * 5.0f - 35.0f;
+        const auto gz  = static_cast<float>(i / 15u) * 5.0f - 25.0f;
+        const auto ent = scene.createEntity("GridItem");
+        scene.transforms().get(ent)->position = {gx, 0.0f, gz};
+        ARU_EXPECT(scene.emplace<engine::ColliderComponent>(ent, engine::ColliderComponent{
+            .shape = engine::ColliderShape::Sphere3D, .radius = 0.6f
+        }) != nullptr);
+    }
+
+    // Add 3 controlled overlapping pairs (including negative coordinates).
+    const auto ov_a = scene.createEntity("OvA");
+    scene.transforms().get(ov_a)->position = {-35.0f, 0.0f, -25.0f};
+    ARU_EXPECT(scene.emplace<engine::ColliderComponent>(ov_a, engine::ColliderComponent{.shape = engine::ColliderShape::Sphere3D, .radius = 0.6f}) != nullptr);
+
+    const auto ov_b = scene.createEntity("OvB");
+    scene.transforms().get(ov_b)->position = {10.0f, 0.0f, 0.0f};
+    ARU_EXPECT(scene.emplace<engine::ColliderComponent>(ov_b, engine::ColliderComponent{.shape = engine::ColliderShape::Sphere3D, .radius = 0.6f}) != nullptr);
+
+    // Giant collider exercising large_entries path (> 64 cells).
+    const auto giant = scene.createEntity("Giant");
+    scene.transforms().get(giant)->position = {20.0f, 0.0f, 20.0f};
+    ARU_EXPECT(scene.emplace<engine::ColliderComponent>(giant, engine::ColliderComponent{
+        .shape = engine::ColliderShape::Aabb3D, .half_extents = {14.0f, 14.0f, 14.0f}
+    }) != nullptr);
+
+    auto bf_pairs = std::vector<engine::CollisionPair>{};
+    auto bp_pairs = std::vector<engine::CollisionPair>{};
+    auto grid     = engine::SpatialGrid{4.0f, 1024u};
+    grid.rebuild(scene);
+    const auto bf_count = engine::collectOverlaps(scene, bf_pairs);
+    const auto bp_count = grid.collectOverlaps(bp_pairs);
+    ARU_EXPECT_EQ(bp_count, bf_count);
+
+    const auto total_entries = grid.entryCount();
+    const auto bf_candidates = (total_entries * (total_entries - 1u)) / 2u;
+    ARU_EXPECT(grid.lastCandidatePairCount() < (bf_candidates / 4u));
+
+    // shapeCast with broadphase matches brute-force.
+    const auto sc_bf = engine::shapeCastSphere3D(scene, {-35.0f, 0.0f, -30.0f}, 0.5f, {0.0f, 0.0f, 1.0f}, 10.0f);
+    const auto sc_bp = engine::shapeCastSphere3D(scene, {-35.0f, 0.0f, -30.0f}, 0.5f, {0.0f, 0.0f, 1.0f}, 10.0f, 0xFFFFFFFFu, true, {}, &grid);
+    ARU_EXPECT(sc_bf.has_value() && sc_bp.has_value());
+    if (sc_bf.has_value() && sc_bp.has_value()) {
+        ARU_EXPECT(approxEq(sc_bf->distance, sc_bp->distance, 1e-3f));
+    }
+
+    // ContactTracker lifecycle: Enter -> Stay -> Exit -> Empty + EntityId generation safety.
+    auto tracker = engine::ContactTracker{};
+    auto events  = std::vector<engine::ContactEvent>{};
+
+    const auto p_pair = std::array<engine::CollisionPair, 1>{
+        engine::CollisionPair{.entity_a = ov_a, .entity_b = ov_b, .penetration = 0.2f}
+    };
+    ARU_EXPECT_EQ(tracker.update(p_pair, events), static_cast<size_t>(1u));
+    ARU_EXPECT_EQ(events[0].kind, engine::ContactEventKind::Enter);
+    ARU_EXPECT_EQ(tracker.activePairCount(), static_cast<size_t>(1u));
+
+    ARU_EXPECT_EQ(tracker.update(p_pair, events), static_cast<size_t>(1u));
+    ARU_EXPECT_EQ(events[0].kind, engine::ContactEventKind::Stay);
+
+    // Reused slot with bumped generation must emit Exit (old) + Enter (new).
+    const auto ov_b_v2 = engine::EntityId{.index = ov_b.index, .generation = ov_b.generation + 1u};
+    const auto p_v2    = std::array<engine::CollisionPair, 1>{
+        engine::CollisionPair{.entity_a = ov_a, .entity_b = ov_b_v2, .penetration = 0.2f}
+    };
+    ARU_EXPECT_EQ(tracker.update(p_v2, events), static_cast<size_t>(2u));
+    auto saw_exit  = false;
+    auto saw_enter = false;
+    for (const auto& ev : events) {
+        if (ev.kind == engine::ContactEventKind::Exit) {
+            saw_exit = true;
+        }
+        if (ev.kind == engine::ContactEventKind::Enter) {
+            saw_enter = true;
+        }
+    }
+    ARU_EXPECT(saw_exit && saw_enter);
+
+    ARU_EXPECT_EQ(tracker.update({}, events), static_cast<size_t>(1u));
+    ARU_EXPECT_EQ(events[0].kind, engine::ContactEventKind::Exit);
+    ARU_EXPECT_EQ(tracker.activePairCount(), static_cast<size_t>(0u));
+    ARU_EXPECT_EQ(tracker.update({}, events), static_cast<size_t>(0u));
+}
+
 int main() {
     return aru::test::runAllTests();
 }

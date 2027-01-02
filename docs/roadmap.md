@@ -344,8 +344,8 @@ Roadmap ini disusun untuk membangun **Arunimesta Engine** (2D/3D ringan/*stylize
 
 ---
 
-### Phase 9 — Gameplay Systems, Kinematics & Audio — Berikutnya
-- **9A — Collision & Broadphase Lanjut:** `shapeCast` (*sphere/box sweep*), `moveAndSlide` 2D/3D yang mulus pada dinding/sudut, event *Enter/Stay/Exit*, dan broadphase (*uniform grid* atau BVH ringan).
+### Phase 9 — Gameplay Systems, Kinematics & Audio — Berjalan
+- **9A — Collision & Broadphase Lanjut (Selesai):** `shapeCastSphere3D`/`shapeCastBox3D`/`shapeCastCircle2D`/`shapeCastBox2D`, `moveAndSlide3D`/`moveAndSlide2D` (pre-depenetration + slide + crease check), `ContactTracker` (`Enter`/`Stay`/`Exit` aman generasi `EntityId`), dan `SpatialGrid` uniform spatial hash broadphase (*stress-test* `G` di Arena).
 - **9B — Typed Event Bus & Prefab Instancing:** Event bus *zero-virtualism* lintas sistem ECS serta *prefab instancing* berbasis `.arucsn`.
 - **9C — Audio Runtime (`aru.core:audio`):** SFX *polyphonic*, BGM *streaming*, kontrol volume/pitch, dan attenuasi spasial 2D/3D.
 - **Demo & Verifikasi:** Karakter meluncur mulus di sudut dinding Arena, ratusan collider berjalan ringan, dan efek suara nyata saat mengambil orb / terkena hazard.

@@ -470,6 +470,73 @@ size_t                                    overlapPoint2D(const Scene& scene, con
 size_t                                    overlapSphere3D(const Scene& scene, const aru::math::Vec3& center, float radius, std::vector<EntityId>& out_entities, uint32_t query_mask = 0xFFFFFFFFu, bool include_triggers = true);
 size_t                                    overlapBox3D(const Scene& scene, const aru::math::Vec3& center, const aru::math::Vec3& half_extents, std::vector<EntityId>& out_entities, uint32_t query_mask = 0xFFFFFFFFu, bool include_triggers = true);
 size_t                                    collectOverlaps(const Scene& scene, std::vector<CollisionPair>& out_pairs);
+
+// Phase 9A — Shape Cast, Kinematics & Broadphase Lanjut
+struct ShapeCastHit {
+    EntityId        entity{};
+    float           fraction{1.0f};
+    float           distance{0.0f};
+    aru::math::Vec3 point{0.0f, 0.0f, 0.0f};
+    aru::math::Vec3 normal{0.0f, 1.0f, 0.0f};
+    bool            started_penetrating{false};
+    bool            is_trigger{false};
+};
+
+struct MoveSlideResult {
+    aru::math::Vec3 applied_motion{0.0f, 0.0f, 0.0f};
+    aru::math::Vec3 remaining_velocity{0.0f, 0.0f, 0.0f};
+    aru::math::Vec3 last_normal{0.0f, 0.0f, 0.0f};
+    uint32_t        slide_iterations{0u};
+    bool            hit_wall{false};
+    bool            hit_floor{false};
+    EntityId        last_hit_entity{};
+};
+
+enum class ContactEventKind : uint32_t {
+    Enter = 0, Stay = 1, Exit = 2
+};
+
+struct ContactEvent {
+    ContactEventKind kind{ContactEventKind::Enter};
+    CollisionPair    pair{};
+};
+
+class ContactTracker {
+    public:
+    void                 clear() noexcept;
+    size_t               update(std::span<const CollisionPair> current_pairs, std::vector<ContactEvent>& out_events);
+    [[nodiscard]] size_t activePairCount() const noexcept;
+};
+
+class SpatialGrid {
+    public:
+    struct Entry {
+        EntityId          entity{};
+        ColliderComponent collider{};
+        WorldBounds       bounds{};
+    };
+
+    explicit SpatialGrid(float initial_cell_size = 4.0f, uint32_t bucket_count = 1024u);
+
+    void                                 clear() noexcept;
+    void                                 setCellSize(float new_cell_size) noexcept;
+    [[nodiscard]] float                  cellSize() const noexcept;
+    void                                 rebuild(const Scene& scene);
+    [[nodiscard]] size_t                 entryCount() const noexcept;
+    [[nodiscard]] size_t                 occupiedBucketCount() const noexcept;
+    [[nodiscard]] size_t                 lastCandidatePairCount() const noexcept;
+    [[nodiscard]] std::span<const Entry> gridEntries() const noexcept;
+    size_t                               collectOverlaps(std::vector<CollisionPair>& out_pairs) const;
+    size_t                               queryAabb3D(const aru::math::Vec3& min_p, const aru::math::Vec3& max_p, std::vector<uint32_t>& out_indices) const;
+    size_t                               queryAabb2D(const aru::math::Vec2& min_p, const aru::math::Vec2& max_p, std::vector<uint32_t>& out_indices) const;
+};
+
+[[nodiscard]] std::optional<ShapeCastHit> shapeCastSphere3D(const Scene& scene, const aru::math::Vec3& origin, float radius, const aru::math::Vec3& direction, float max_distance = 1000.0f, uint32_t query_mask = 0xFFFFFFFFu, bool include_triggers = true, EntityId ignore_entity = {}, const SpatialGrid* broadphase = nullptr) noexcept;
+[[nodiscard]] std::optional<ShapeCastHit> shapeCastBox3D(const Scene& scene, const aru::math::Vec3& origin, const aru::math::Vec3& half_extents, const aru::math::Vec3& direction, float max_distance = 1000.0f, uint32_t query_mask = 0xFFFFFFFFu, bool include_triggers = true, EntityId ignore_entity = {}, const SpatialGrid* broadphase = nullptr) noexcept;
+[[nodiscard]] std::optional<ShapeCastHit> shapeCastCircle2D(const Scene& scene, const aru::math::Vec2& origin, float radius, const aru::math::Vec2& direction, float max_distance = 1000.0f, uint32_t query_mask = 0xFFFFFFFFu, bool include_triggers = true, EntityId ignore_entity = {}, const SpatialGrid* broadphase = nullptr) noexcept;
+[[nodiscard]] std::optional<ShapeCastHit> shapeCastBox2D(const Scene& scene, const aru::math::Vec2& origin, const aru::math::Vec2& half_extents, const aru::math::Vec2& direction, float max_distance = 1000.0f, uint32_t query_mask = 0xFFFFFFFFu, bool include_triggers = true, EntityId ignore_entity = {}, const SpatialGrid* broadphase = nullptr) noexcept;
+[[nodiscard]] MoveSlideResult             moveAndSlide3D(Scene& scene, EntityId entity, const aru::math::Vec3& motion, uint32_t max_slides = 4u, float skin_width = 0.005f, const SpatialGrid* broadphase = nullptr) noexcept;
+[[nodiscard]] MoveSlideResult             moveAndSlide2D(Scene& scene, EntityId entity, const aru::math::Vec2& motion, uint32_t max_slides = 4u, float skin_width = 0.005f, const SpatialGrid* broadphase = nullptr) noexcept;
 ```
 
 - `ColliderComponent` disimpan langsung di custom component pool **ECS 2.0** (`scene.emplace<ColliderComponent>(...)`, `scene.get<ColliderComponent>(...)`, `scene.forEach<TransformComponent, ColliderComponent>(...)`) tanpa mengubah `Scene`.
@@ -480,7 +547,7 @@ size_t                                    collectOverlaps(const Scene& scene, st
 
 ## 8. Status Verifikasi
 
-Unit test *headless* [tests/engine_tests.cpp](../../tests/engine_tests.cpp) (`aru_engine_tests`) memiliki **9 test**:
+Unit test *headless* [tests/engine_tests.cpp](../../tests/engine_tests.cpp) (`aru_engine_tests`) mencakup:
 
 1. `engine.FixedStepClock and StepApp lifecycle`
 2. `engine.Scene Sparse-Set ECS, hierarchy, and stale handles`
@@ -489,6 +556,12 @@ Unit test *headless* [tests/engine_tests.cpp](../../tests/engine_tests.cpp) (`ar
 5. `engine.BehaviorGraph DAG invariants and evaluateBehaviorStep`
 6. `engine.Arucsn behavior round-trip and Phase 7A backward compat`
 7. `engine.BehaviorInputState latchFromInputState and clearPressed`
+8. `engine.BehaviorGraph Paket C nodes, chaining, and dangling targets`
+9. `engine.ECS 2.0 custom component pools and multi-component queries`
+10. `engine.Collision bounds, overlaps, raycast, and ARUCSN persistence`
+11. `engine.Collision shapeCast 3D and 2D`
+12. `engine.Collision moveAndSlide 3D and 2D`
+13. `engine.Collision SpatialGrid Broadphase and ContactTracker`
 
 ---
 

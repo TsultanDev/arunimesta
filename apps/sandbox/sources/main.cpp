@@ -1881,13 +1881,20 @@ namespace {
         aru::engine::EntityId                   hud_reset_entity{};
         aru::engine::EntityId                   hud_bar_entity{};
         std::vector<aru::engine::CollisionPair> overlap_pairs{};
+        std::vector<aru::engine::ContactEvent>  contact_events{};
         std::vector<aru::engine::EntityId>      hud_hits{};
+        std::vector<aru::engine::EntityId>      stress_entities{};
+        aru::engine::SpatialGrid                broadphase{4.0f};
+        aru::engine::ContactTracker             contact_tracker{};
         double                                  sim_elapsed{0.0};
         uint32_t                                score{0u};
         uint32_t                                hazard_hits{0u};
         uint32_t                                raycast_hits{0u};
         uint32_t                                orb_collections{0u};
         uint32_t                                solid_resolutions{0u};
+        uint32_t                                contact_enter_count{0u};
+        uint32_t                                contact_exit_count{0u};
+        uint32_t                                last_slide_iterations{0u};
         uint32_t                                last_meshes_rendered{0u};
         uint32_t                                last_shadow_draws{0u};
         uint32_t                                last_sprites_rendered{0u};
@@ -1898,6 +1905,7 @@ namespace {
         aru::render2d::SpriteAnimator           hud_coin_animator{};
         uint32_t                                hud_coin_initial_frame{12u};
         bool                                    hud_reset_hovered{false};
+        bool                                    stress_mode{false};
         bool                                    shadows_enabled{true};
         bool                                    point_lights_enabled{true};
         bool                                    textures_enabled{true};
@@ -1951,10 +1959,13 @@ namespace {
         if (state.window == nullptr || state.smoke_mode) {
             return;
         }
-        auto title = std::string{"Arunimesta Phase 8C Arena | Score: "} + std::to_string(state.score) +
-                     " | Hits: " + std::to_string(state.hazard_hits) +
-                     " | Pick: " + state.last_picked_name +
-                     " | [B]Shadow:" + (state.shadows_enabled ? "On" : "Off") +
+        const auto n  = state.broadphase.entryCount();
+        const auto bf = (n >= 2u) ? ((n * (n - 1u)) / 2u) : size_t{0u};
+        auto title = std::string{"Arunimesta Phase 9A Arena | Score: "} + std::to_string(state.score) +
+                     " | Col: " + std::to_string(n) +
+                     " (Cand:" + std::to_string(state.broadphase.lastCandidatePairCount()) + "/" + std::to_string(bf) + ")" +
+                     " | [G]Stress:" + (state.stress_mode ? "On" : "Off") +
+                     " [B]Shadow:" + (state.shadows_enabled ? "On" : "Off") +
                      " [L]Lights:" + (state.point_lights_enabled ? "On" : "Off") +
                      " [T]Tex:" + (state.textures_enabled ? "On" : "Off") +
                      (state.hud_reset_hovered ? " | [Click Badge=Reset]" : " | WASD+Space LMB:Pick RMB:Orbit R:Reset");
@@ -1962,6 +1973,64 @@ namespace {
             state.last_title = title;
             static_cast<void>(state.window->setTitle(title));
         }
+    }
+
+    void toggleArenaStressColliders(ArenaAppState& state) {
+        if (state.scene == nullptr) {
+            return;
+        }
+        auto& scene = *state.scene;
+        if (state.stress_mode) {
+            for (const auto e : state.stress_entities) {
+                if (scene.isAlive(e)) {
+                    static_cast<void>(scene.destroyEntity(e));
+                }
+            }
+            state.stress_entities.clear();
+            state.stress_mode = false;
+            state.broadphase.rebuild(scene);
+            updateArenaWindowTitle(state);
+            return;
+        }
+
+        constexpr auto per_ring   = uint32_t{60u};
+        constexpr auto ring_count = uint32_t{2u};
+        constexpr auto two_pi     = 6.2831853f;
+        state.stress_entities.reserve(per_ring * ring_count);
+
+        for (auto ring = uint32_t{0u}; ring < ring_count; ++ring) {
+            const auto radius = (ring == 0u) ? 7.6f : 9.4f;
+            for (auto i = uint32_t{0u}; i < per_ring; ++i) {
+                const auto angle   = two_pi * (static_cast<float>(i) / static_cast<float>(per_ring));
+                const auto px      = std::cos(angle) * radius;
+                const auto pz      = std::sin(angle) * radius;
+                const auto is_box  = ((i + ring) & 1u) == 0u;
+                const auto ent     = scene.createEntity(is_box ? "StressBox" : "StressSphere");
+                auto*      tr      = scene.transforms().get(ent);
+                tr->position       = {px, 0.35f, pz};
+                tr->scale          = is_box ? aru::math::Vec3{0.40f, 0.65f, 0.40f} : aru::math::Vec3{0.42f, 0.42f, 0.42f};
+                static_cast<void>(scene.addMeshRenderer(ent, aru::engine::MeshRendererComponent{
+                    .mesh_kind = is_box ? aru::engine::PrimitiveMeshKind::Cube : aru::engine::PrimitiveMeshKind::Sphere,
+                    .color     = (ring == 0u) ? aru::math::Vec4{0.35f, 0.72f, 0.96f, 1.0f} : aru::math::Vec4{0.82f, 0.56f, 0.98f, 1.0f},
+                    .rim_color = {0.9f, 0.95f, 1.0f, 0.35f},
+                    .rim_power = 2.0f,
+                    .visible   = true
+                }));
+                static_cast<void>(scene.emplace<aru::engine::ColliderComponent>(ent, aru::engine::ColliderComponent{
+                    .shape        = is_box ? aru::engine::ColliderShape::Aabb3D : aru::engine::ColliderShape::Sphere3D,
+                    .half_extents = {0.5f, 0.5f, 0.5f},
+                    .radius       = 0.5f,
+                    .layer_mask   = arena_layer_solid,
+                    .collide_mask = arena_layer_player,
+                    .is_trigger   = false,
+                    .enabled      = true
+                }));
+                state.stress_entities.push_back(ent);
+            }
+        }
+        state.stress_mode = true;
+        state.broadphase.rebuild(scene);
+        updateArenaWindowTitle(state);
     }
 
     void seedEcsCollisionArena(ArenaAppState& state) {
@@ -2207,11 +2276,17 @@ namespace {
             .is_reset_button = false
         }));
 
-        state.score             = 0u;
-        state.hazard_hits       = 0u;
-        state.last_picked_name  = "None";
-        state.hud_reset_hovered = false;
-        state.sim_elapsed       = 0.0;
+        state.score               = 0u;
+        state.hazard_hits         = 0u;
+        state.contact_enter_count = 0u;
+        state.contact_exit_count  = 0u;
+        state.last_picked_name    = "None";
+        state.hud_reset_hovered   = false;
+        state.stress_mode         = false;
+        state.stress_entities.clear();
+        state.contact_tracker.clear();
+        state.broadphase.rebuild(scene);
+        state.sim_elapsed = 0.0;
         state.hud_coin_animator.play(demo2d_coin_clip, true);
         state.hud_coin_initial_frame = state.hud_coin_animator.current_frame;
         if (state.swapchain != nullptr) {
@@ -2254,18 +2329,26 @@ namespace {
         const auto wish_raw   = flat_right * move_x + flat_fwd * move_z;
         const auto wish_dir   = (aru::math::lengthSquared(wish_raw) > 1.0e-5f) ? aru::math::normalize(wish_raw) : aru::math::Vec3{};
 
-        scene.forEach<aru::engine::TransformComponent, ArenaPlayerComponent>(
-            [&](aru::engine::EntityId, aru::engine::TransformComponent& tr, ArenaPlayerComponent& player) {
-                const auto speed = dash ? player.dash_speed : player.move_speed;
-                tr.position += wish_dir * (speed * fixed_dt);
-                if (player.knockback_timer > 0.0f) {
-                    tr.position += player.knockback_vel * fixed_dt;
-                    player.knockback_timer = std::max(0.0f, player.knockback_timer - fixed_dt);
-                    player.knockback_vel *= 0.88f;
-                }
-                tr.position.y = 0.50f;
+        // 1. Rebuild SpatialGrid broadphase & move player with moveAndSlide3D.
+        state->broadphase.rebuild(scene);
+        auto* player_tr   = scene.transforms().get(state->player_entity);
+        auto* player_comp = scene.get<ArenaPlayerComponent>(state->player_entity);
+        if (player_tr != nullptr && player_comp != nullptr) {
+            const auto speed   = dash ? player_comp->dash_speed : player_comp->move_speed;
+            auto       desired = wish_dir * (speed * fixed_dt);
+            if (player_comp->knockback_timer > 0.0f) {
+                desired += player_comp->knockback_vel * fixed_dt;
+                player_comp->knockback_timer = std::max(0.0f, player_comp->knockback_timer - fixed_dt);
+                player_comp->knockback_vel *= 0.88f;
             }
-        );
+            desired.y = 0.0f;
+            const auto slide_res         = aru::engine::moveAndSlide3D(scene, state->player_entity, desired, 4u, 0.008f, &state->broadphase);
+            state->last_slide_iterations = slide_res.slide_iterations;
+            if (slide_res.hit_wall) {
+                ++state->solid_resolutions;
+            }
+            player_tr->position.y = 0.50f;
+        }
 
         // 2. Orbiting hazards & bobbing orbs via ECS 2.0 forEach.
         scene.forEach<aru::engine::TransformComponent, ArenaHazardComponent>(
@@ -2285,32 +2368,33 @@ namespace {
             }
         );
 
-        // 3. Collect & resolve all active 3D collisions & triggers.
-        static_cast<void>(aru::engine::collectOverlaps(scene, state->overlap_pairs));
-        auto* player_tr   = scene.transforms().get(state->player_entity);
-        auto* player_comp = scene.get<ArenaPlayerComponent>(state->player_entity);
-        auto  hud_dirty   = false;
+        // 3. Broadphase overlap collection + ContactTracker Enter/Stay/Exit events.
+        state->broadphase.rebuild(scene);
+        static_cast<void>(state->broadphase.collectOverlaps(state->overlap_pairs));
+        static_cast<void>(state->contact_tracker.update(state->overlap_pairs, state->contact_events));
+        auto hud_dirty = false;
         if (player_tr != nullptr && player_comp != nullptr) {
-            for (const auto& pair : state->overlap_pairs) {
+            for (const auto& ev : state->contact_events) {
+                if (ev.kind == aru::engine::ContactEventKind::Enter) {
+                    ++state->contact_enter_count;
+                }
+                else if (ev.kind == aru::engine::ContactEventKind::Exit) {
+                    ++state->contact_exit_count;
+                    continue;
+                }
+
+                const auto& pair       = ev.pair;
                 const auto a_is_player = (pair.entity_a == state->player_entity);
                 const auto b_is_player = (pair.entity_b == state->player_entity);
-                if (!a_is_player && !b_is_player) {
+                if ((!a_is_player && !b_is_player) || !pair.is_trigger) {
                     continue;
                 }
                 const auto other         = a_is_player ? pair.entity_b : pair.entity_a;
                 const auto away_from_oth = a_is_player ? -pair.normal : pair.normal;
 
-                if (!pair.is_trigger) {
-                    // Solid wall/pillar push-out via MTV.
-                    player_tr->position.x += away_from_oth.x * pair.penetration;
-                    player_tr->position.z += away_from_oth.z * pair.penetration;
-                    player_tr->position.y  = 0.50f;
-                    ++state->solid_resolutions;
-                }
-                else if (auto* orb = scene.get<ArenaOrbComponent>(other)) {
+                if (auto* orb = scene.get<ArenaOrbComponent>(other)) {
                     state->score += orb->points;
                     ++state->orb_collections;
-                    // Relocate orb to the next slot farthest from the player.
                     orb->spawn_slot = (orb->spawn_slot + 3u) % static_cast<uint32_t>(arena_orb_slots.size());
                     if (auto* orb_tr = scene.transforms().get(other)) {
                         const auto next_slot = arena_orb_slots[orb->spawn_slot];
@@ -2384,6 +2468,9 @@ namespace {
         if (input.isKeyPressed(aru::windowing::KeyCode::T)) {
             state->textures_enabled = !state->textures_enabled;
             updateArenaWindowTitle(*state);
+        }
+        if (input.isKeyPressed(aru::windowing::KeyCode::G)) {
+            toggleArenaStressColliders(*state);
         }
         if (input.isMouseButtonDown(aru::windowing::MouseButton::Right)) {
             state->camera.orbit(-static_cast<float>(input.mouseDeltaX()) * 0.006f, static_cast<float>(input.mouseDeltaY()) * 0.006f);
@@ -2767,9 +2854,12 @@ namespace {
                 return 1;
             }
 
-            auto smoke_ray_ok   = false;
-            auto smoke_hud_ok   = false;
-            auto smoke_solid_ok = false;
+            auto smoke_ray_ok        = false;
+            auto smoke_hud_ok        = false;
+            auto smoke_solid_ok      = false;
+            auto smoke_slide_ok      = false;
+            auto smoke_broadphase_ok = false;
+            auto smoke_contact_ok    = false;
 
             if (smoke_mode) {
                 // Verify 3D raycast hits Player.
@@ -2786,7 +2876,8 @@ namespace {
                 // Verify solid collision detection when Player overlaps PillarA.
                 auto* ply_tr        = scene.transforms().get(app_state.player_entity);
                 const auto saved_p  = ply_tr->position;
-                ply_tr->position    = scene.transforms().get(app_state.pillar_entity)->position;
+                const auto pillar_p = scene.transforms().get(app_state.pillar_entity)->position;
+                ply_tr->position    = pillar_p;
                 static_cast<void>(aru::engine::collectOverlaps(scene, app_state.overlap_pairs));
                 for (const auto& pair : app_state.overlap_pairs) {
                     if (!pair.is_trigger &&
@@ -2796,7 +2887,40 @@ namespace {
                         break;
                     }
                 }
-                ply_tr->position = saved_p;
+
+                // Verify moveAndSlide3D slides smoothly along PillarA without tunneling.
+                ply_tr->position = {pillar_p.x - 1.5f, 0.50f, pillar_p.z};
+                app_state.broadphase.rebuild(scene);
+                const auto slide_test = aru::engine::moveAndSlide3D(scene, app_state.player_entity, {2.0f, 0.0f, 1.2f}, 4u, 0.008f, &app_state.broadphase);
+                smoke_slide_ok        = slide_test.hit_wall && std::abs(slide_test.applied_motion.z) > 0.5f;
+                ply_tr->position      = saved_p;
+
+                // Verify SpatialGrid broadphase parity & candidate reduction with 120 stress colliders.
+                toggleArenaStressColliders(app_state);
+                auto bf_pairs = std::vector<aru::engine::CollisionPair>{};
+                auto bp_pairs = std::vector<aru::engine::CollisionPair>{};
+                app_state.broadphase.rebuild(scene);
+                static_cast<void>(aru::engine::collectOverlaps(scene, bf_pairs));
+                static_cast<void>(app_state.broadphase.collectOverlaps(bp_pairs));
+                const auto entry_n       = app_state.broadphase.entryCount();
+                const auto bf_candidates = (entry_n >= 2u) ? ((entry_n * (entry_n - 1u)) / 2u) : size_t{1u};
+                smoke_broadphase_ok      = (bp_pairs.size() == bf_pairs.size()) &&
+                                           (app_state.broadphase.lastCandidatePairCount() < (bf_candidates / 4u));
+                toggleArenaStressColliders(app_state);
+
+                // Verify ContactTracker Enter -> Stay -> Exit lifecycle.
+                auto test_tracker = aru::engine::ContactTracker{};
+                auto test_events  = std::vector<aru::engine::ContactEvent>{};
+                const auto dummy  = std::array<aru::engine::CollisionPair, 1>{
+                    aru::engine::CollisionPair{.entity_a = app_state.player_entity, .entity_b = app_state.pillar_entity}
+                };
+                static_cast<void>(test_tracker.update(dummy, test_events));
+                const auto ok_enter = (test_events.size() == 1u && test_events[0].kind == aru::engine::ContactEventKind::Enter);
+                static_cast<void>(test_tracker.update(dummy, test_events));
+                const auto ok_stay = (test_events.size() == 1u && test_events[0].kind == aru::engine::ContactEventKind::Stay);
+                static_cast<void>(test_tracker.update({}, test_events));
+                const auto ok_exit = (test_events.size() == 1u && test_events[0].kind == aru::engine::ContactEventKind::Exit);
+                smoke_contact_ok   = ok_enter && ok_stay && ok_exit;
 
                 auto retries = uint32_t{0u};
                 while (app_state.frames_completed < 8u) {
@@ -2878,14 +3002,18 @@ namespace {
             const auto val_warnings = instance.validationWarningCount();
 
             if (smoke_mode) {
-                if (scene.customPoolCount() < 5u || !smoke_ray_ok || !smoke_hud_ok || !smoke_solid_ok) {
+                if (scene.customPoolCount() < 5u || !smoke_ray_ok || !smoke_hud_ok || !smoke_solid_ok ||
+                    !smoke_slide_ok || !smoke_broadphase_ok || !smoke_contact_ok) {
                     base::logError(
                         "Sandbox",
-                        "Arena smoke check failed (customPools={}, raycastOk={}, hud2dOk={}, solidOk={})",
+                        "Arena smoke check failed (customPools={}, raycastOk={}, hud2dOk={}, solidOk={}, slideOk={}, broadphaseOk={}, contactOk={})",
                         scene.customPoolCount(),
                         smoke_ray_ok,
                         smoke_hud_ok,
-                        smoke_solid_ok
+                        smoke_solid_ok,
+                        smoke_slide_ok,
+                        smoke_broadphase_ok,
+                        smoke_contact_ok
                     );
                     exit_code = 1;
                 }
@@ -2928,13 +3056,16 @@ namespace {
                 if (exit_code == 0) {
                     base::logInfo(
                         "Sandbox",
-                        "ECS 2.0 + Collision Arena smoke passed (mode={}, entities={}, customPools={}, raycastOk={}, hud2dOk={}, solidOk={}, meshesRendered={}, shadowDraws={}, pointLights={}, gltfPrimitives={}, texturedMaterials=true, spritesRendered={}, frames={}, recreates={}, images={}, samplers={}, bindless={}, pipelines={}, shaders={}, buffers={}, allocations={}, validationErrors={}, validationWarnings={})",
+                        "ECS 2.0 + Collision Arena smoke passed (mode={}, entities={}, customPools={}, raycastOk={}, hud2dOk={}, solidOk={}, slideOk={}, broadphaseOk={}, contactOk={}, meshesRendered={}, shadowDraws={}, pointLights={}, gltfPrimitives={}, texturedMaterials=true, spritesRendered={}, frames={}, recreates={}, images={}, samplers={}, bindless={}, pipelines={}, shaders={}, buffers={}, allocations={}, validationErrors={}, validationWarnings={})",
                         sceneRenderModeName(render_mode),
                         scene.entityCount(),
                         scene.customPoolCount(),
                         smoke_ray_ok,
                         smoke_hud_ok,
                         smoke_solid_ok,
+                        smoke_slide_ok,
+                        smoke_broadphase_ok,
+                        smoke_contact_ok,
                         app_state.last_meshes_rendered,
                         app_state.last_shadow_draws,
                         aru::render3d::max_point_lights,
