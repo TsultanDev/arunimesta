@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <limits>
 #include <string>
@@ -2164,6 +2165,198 @@ ARU_TEST("engine.Collision SpatialGrid Broadphase and ContactTracker") {
     ARU_EXPECT_EQ(events[0].kind, engine::ContactEventKind::Exit);
     ARU_EXPECT_EQ(tracker.activePairCount(), static_cast<size_t>(0u));
     ARU_EXPECT_EQ(tracker.update({}, events), static_cast<size_t>(0u));
+}
+
+ARU_TEST("engine.EventBus publish, drain, subscribe, and re-entrant unsubscribe") {
+    struct ScoreEv {
+        int32_t delta{0};
+    };
+    struct TagEv {
+        uint32_t id{0u};
+    };
+    struct ListenerState {
+        engine::EventBus*           bus{nullptr};
+        engine::EventSubscriptionId self_id{engine::invalid_event_subscription_id};
+        int32_t                     sum{0};
+        uint32_t                    calls{0u};
+        bool                        republish_once{false};
+    };
+
+    const auto self_unsub_cb = [](const ScoreEv& ev, void* user_data) {
+        auto* st = static_cast<ListenerState*>(user_data);
+        st->sum += ev.delta;
+        ++st->calls;
+        if (st->republish_once) {
+            st->republish_once = false;
+            static_cast<void>(st->bus->unsubscribe<ScoreEv>(st->self_id));
+            st->bus->publish(ScoreEv{.delta = 99});
+        }
+    };
+    const auto sibling_cb = [](const ScoreEv& ev, void* user_data) {
+        auto* st = static_cast<ListenerState*>(user_data);
+        st->sum += ev.delta;
+        ++st->calls;
+    };
+
+    auto bus = engine::EventBus{};
+    ARU_EXPECT_EQ(bus.subscribe<ScoreEv>(nullptr), engine::invalid_event_subscription_id);
+
+    auto st_a = ListenerState{.bus = &bus, .republish_once = true};
+    auto st_b = ListenerState{.bus = &bus};
+    st_a.self_id = bus.subscribe<ScoreEv>(self_unsub_cb, &st_a);
+    const auto id_b = bus.subscribe<ScoreEv>(sibling_cb, &st_b);
+    ARU_EXPECT(st_a.self_id != engine::invalid_event_subscription_id && id_b != engine::invalid_event_subscription_id);
+    ARU_EXPECT_EQ(bus.subscriberCount<ScoreEv>(), static_cast<size_t>(2u));
+
+    // Re-entrant publish + self-unsubscribe inside callback must not crash, dangle, or skip sibling.
+    bus.publish(ScoreEv{.delta = 10});
+    ARU_EXPECT_EQ(st_a.calls, uint32_t{1u});
+    ARU_EXPECT_EQ(st_a.sum, int32_t{10});
+    ARU_EXPECT_EQ(st_b.calls, uint32_t{2u});
+    ARU_EXPECT_EQ(st_b.sum, int32_t{109});
+    ARU_EXPECT_EQ(bus.subscriberCount<ScoreEv>(), static_cast<size_t>(1u));
+    ARU_EXPECT_EQ(bus.queuedCount<ScoreEv>(), static_cast<size_t>(2u));
+
+    // enqueue + emitImmediate + cross-channel counts.
+    bus.enqueue(TagEv{.id = 7u});
+    ARU_EXPECT_EQ(bus.channelCount(), static_cast<size_t>(2u));
+    ARU_EXPECT_EQ(bus.totalQueuedCount(), static_cast<size_t>(3u));
+    bus.emitImmediate(ScoreEv{.delta = 5});
+    ARU_EXPECT_EQ(st_b.calls, uint32_t{3u});
+    ARU_EXPECT_EQ(st_b.sum, int32_t{114});
+    ARU_EXPECT_EQ(bus.queuedCount<ScoreEv>(), static_cast<size_t>(2u));
+
+    // drain allows re-publishing without corrupting iteration.
+    auto drained_sum = int32_t{0};
+    const auto drained_n = bus.drain<ScoreEv>([&](const ScoreEv& ev) {
+        drained_sum += ev.delta;
+        if (ev.delta == 10) {
+            bus.enqueue(ScoreEv{.delta = 1});
+        }
+    });
+    ARU_EXPECT_EQ(drained_n, static_cast<size_t>(2u));
+    ARU_EXPECT_EQ(drained_sum, int32_t{109});
+    ARU_EXPECT_EQ(bus.queuedCount<ScoreEv>(), static_cast<size_t>(1u));
+    ARU_EXPECT_EQ(bus.events<ScoreEv>()[0].delta, int32_t{1});
+
+    bus.clear<ScoreEv>();
+    ARU_EXPECT_EQ(bus.queuedCount<ScoreEv>(), static_cast<size_t>(0u));
+    ARU_EXPECT_EQ(bus.queuedCount<TagEv>(), static_cast<size_t>(1u));
+    bus.clearAll();
+    ARU_EXPECT_EQ(bus.totalQueuedCount(), static_cast<size_t>(0u));
+    ARU_EXPECT_EQ(bus.subscriberCount<ScoreEv>(), static_cast<size_t>(1u));
+    ARU_EXPECT(bus.unsubscribe<ScoreEv>(id_b));
+    ARU_EXPECT(!bus.unsubscribe<ScoreEv>(id_b));
+    bus.reset();
+    ARU_EXPECT_EQ(bus.channelCount(), static_cast<size_t>(0u));
+}
+
+ARU_TEST("engine.Prefab ARUCSN instancing, hierarchy remapping, behavior remapping, and subtree capture") {
+    constexpr auto prefab_text = std::string_view{
+        "ARUCSN 1\n"
+        "[scene]\n"
+        "name = Turret\n"
+        "[entity 1]\n"
+        "name = Base\n"
+        "parent = 0\n"
+        "transform.pos = 0, 1, 0\n"
+        "transform.rot = 0, 0, 0\n"
+        "transform.scale = 1, 1, 1\n"
+        "mesh.kind = Cube\n"
+        "collider.shape = Aabb3D\n"
+        "collider.extents = 0.5, 0.5, 0.5\n"
+        "[entity 2]\n"
+        "name = Barrel\n"
+        "parent = 1\n"
+        "transform.pos = 0, 0.5, 1\n"
+        "transform.rot = 0, 0, 0\n"
+        "transform.scale = 0.5, 0.5, 1.5\n"
+        "mesh.kind = Pyramid\n"
+        "[behavior_node 1]\n"
+        "kind = OnTick\n"
+        "[behavior_node 2]\n"
+        "kind = RotateEntity\n"
+        "target = 2\n"
+        "vec = 0, 1, 0\n"
+        "scalarA = 1.0\n"
+        "[behavior_edge]\n"
+        "from = 1\n"
+        "to = 2\n"
+    };
+
+    const auto prefab_res = engine::makePrefabFromText(prefab_text);
+    ARU_EXPECT(prefab_res.has_value());
+    if (!prefab_res.has_value()) {
+        return;
+    }
+
+    auto scene = engine::Scene{};
+    const auto parent_anchor = scene.createEntity("Anchor");
+    scene.transforms().get(parent_anchor)->position = {10.0f, 0.0f, 0.0f};
+
+    const auto inst1 = engine::instantiatePrefab(scene, *prefab_res, engine::PrefabInstantiateDesc{
+        .position_offset  = {2.0f, 0.0f, 0.0f},
+        .scale_multiplier = {2.0f, 2.0f, 2.0f},
+        .parent_entity    = parent_anchor,
+        .name_prefix      = "T1_",
+        .include_behavior = true
+    });
+    const auto inst2 = engine::instantiatePrefab(scene, *prefab_res, engine::PrefabInstantiateDesc{
+        .position_offset  = {-4.0f, 0.0f, 3.0f},
+        .name_prefix      = "T2_",
+        .include_behavior = true
+    });
+    ARU_EXPECT(inst1.has_value() && inst2.has_value());
+    if (!inst1.has_value() || !inst2.has_value()) {
+        return;
+    }
+    ARU_EXPECT_EQ(inst1->spawned_entities.size(), static_cast<size_t>(2u));
+    ARU_EXPECT_EQ(inst2->spawned_entities.size(), static_cast<size_t>(2u));
+    ARU_EXPECT_EQ(scene.behaviorGraph().nodeCount(), static_cast<size_t>(4u));
+    ARU_EXPECT_EQ(scene.behaviorGraph().edgeCount(), static_cast<size_t>(2u));
+
+    // Verify hierarchy & world transform composition.
+    const auto t1_base   = scene.findEntityByName("T1_Base");
+    const auto t1_barrel = scene.findEntityByName("T1_Barrel");
+    const auto t2_barrel = scene.findEntityByName("T2_Barrel");
+    ARU_EXPECT(t1_base.isValid() && t1_barrel.isValid() && t2_barrel.isValid());
+    ARU_EXPECT_EQ(scene.transforms().get(t1_base)->parent, parent_anchor);
+    ARU_EXPECT_EQ(scene.transforms().get(t1_barrel)->parent, t1_base);
+    ARU_EXPECT(scene.has<engine::ColliderComponent>(t1_base));
+    ARU_EXPECT(vec3ApproxEq(scene.worldPosition(t1_base), {12.0f, 1.0f, 0.0f}));
+    ARU_EXPECT(vec3ApproxEq(scene.worldPosition(t1_barrel), {12.0f, 2.0f, 2.0f}));
+
+    // Stepping behavior rotates BOTH spawned barrels independently without affecting Anchor.
+    const auto fired = engine::evaluateBehaviorStep(scene, engine::BehaviorInputState{}, 0.5f, 0.5f, false);
+    ARU_EXPECT_EQ(fired, uint32_t{2u});
+    ARU_EXPECT(approxEq(scene.transforms().get(t1_barrel)->rotation_euler.y, 0.5f));
+    ARU_EXPECT(approxEq(scene.transforms().get(t2_barrel)->rotation_euler.y, 0.5f));
+    ARU_EXPECT(approxEq(scene.transforms().get(parent_anchor)->rotation_euler.y, 0.0f));
+
+    // Capture subtree -> savePrefabFile -> loadPrefabFile round-trip.
+    const auto captured = engine::captureSubtreeAsPrefab(scene, inst2->root_entity, "CapturedTurret");
+    ARU_EXPECT(captured.has_value() && !captured->empty());
+    if (captured.has_value()) {
+        const auto tmp_path = (std::filesystem::temp_directory_path() / "aru_test_prefab_rt.arucsn").string();
+        ARU_EXPECT(engine::savePrefabFile(*captured, tmp_path).has_value());
+        const auto loaded = engine::loadPrefabFile(tmp_path);
+        std::filesystem::remove(tmp_path);
+        ARU_EXPECT(loaded.has_value());
+        if (loaded.has_value()) {
+            auto dst = engine::Scene{};
+            const auto inst3 = engine::instantiatePrefab(dst, *loaded);
+            ARU_EXPECT(inst3.has_value() && inst3->spawned_entities.size() == 2u);
+            ARU_EXPECT_EQ(dst.behaviorGraph().nodeCount(), static_cast<size_t>(2u));
+        }
+    }
+
+    // Error resilience: invalid text, empty scene, dead parent_entity do not mutate target_scene.
+    const auto before_cnt = scene.entityCount();
+    ARU_EXPECT(!engine::makePrefabFromText("NOT_ARUCSN").has_value());
+    ARU_EXPECT(!engine::makePrefabFromText("ARUCSN 1\n[scene]\nname = Empty\n").has_value());
+    const auto dead_parent = engine::EntityId{.index = 999u, .generation = 42u};
+    ARU_EXPECT(!engine::instantiatePrefab(scene, *prefab_res, engine::PrefabInstantiateDesc{.parent_entity = dead_parent}).has_value());
+    ARU_EXPECT_EQ(scene.entityCount(), before_cnt);
 }
 
 int main() {

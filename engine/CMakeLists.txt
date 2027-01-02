@@ -11,6 +11,14 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(VulkanMemoryAllocator)
 
+FetchContent_Declare(
+    miniaudio
+    GIT_REPOSITORY https://github.com/mackron/miniaudio.git
+    GIT_TAG        0.11.26
+    GIT_SHALLOW    TRUE
+)
+FetchContent_MakeAvailable(miniaudio)
+
 add_library(aru_core STATIC)
 target_include_directories(aru_core
     PRIVATE
@@ -19,6 +27,7 @@ target_include_directories(aru_core
         "${CMAKE_CURRENT_SOURCE_DIR}/headers/core/windowing/win32"
     SYSTEM PRIVATE
         "${vulkanmemoryallocator_SOURCE_DIR}/include"
+        "${miniaudio_SOURCE_DIR}"
 )
 target_link_libraries(aru_core
     PUBLIC
@@ -63,10 +72,14 @@ target_sources(aru_core
             "modules/core/graphics/queue.cppm"
             "modules/core/graphics/device.cppm"
             "modules/core/graphics/instance.cppm"
+            "modules/core/audio/types.cppm"
+            "modules/core/audio/engine.cppm"
     PRIVATE
         "sources/core/base/error.cpp"
         "sources/core/base/log.cpp"
         "sources/core/windowing/input.cpp"
+        "sources/core/audio/miniaudio_impl.cpp"
+        "sources/core/audio/audio_miniaudio.cpp"
         "sources/core/graphics/vulkan/loader_vulkan.cpp"
         "sources/core/graphics/vulkan/surface_vulkan.cpp"
         "sources/core/graphics/vulkan/adapter_vulkan.cpp"
@@ -84,6 +97,7 @@ target_sources(aru_core
 )
 
 set_source_files_properties("sources/core/graphics/vulkan/vma_impl.cpp" PROPERTIES COMPILE_OPTIONS "-w")
+set_source_files_properties("sources/core/audio/miniaudio_impl.cpp" PROPERTIES COMPILE_OPTIONS "-w")
 
 if(WIN32)
     target_sources(aru_core
@@ -92,7 +106,7 @@ if(WIN32)
             "sources/core/windowing/win32/window_win32.cpp"
             "sources/core/windowing/win32/context_win32.cpp"
     )
-    target_link_libraries(aru_core PRIVATE user32 gdi32)
+    target_link_libraries(aru_core PRIVATE user32 gdi32 ole32 winmm)
 endif()
 
 add_library(aru_renderer STATIC)
@@ -148,6 +162,8 @@ target_sources(aru_engine
             "modules/engine/behavior.cppm"
             "modules/engine/scene.cppm"
             "modules/engine/collision.cppm"
+            "modules/engine/event_bus.cppm"
+            "modules/engine/prefab.cppm"
             "modules/engine/serializer.cppm"
             "modules/engine/asset.cppm"
     PRIVATE
@@ -155,6 +171,8 @@ target_sources(aru_engine
         "sources/engine/behavior.cpp"
         "sources/engine/scene.cpp"
         "sources/engine/collision.cpp"
+        "sources/engine/event_bus.cpp"
+        "sources/engine/prefab.cpp"
         "sources/engine/serializer.cpp"
         "sources/engine/asset.cpp"
 )

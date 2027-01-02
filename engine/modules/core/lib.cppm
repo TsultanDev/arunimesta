@@ -30,3 +30,5 @@ export import :graphics.Command;
 export import :graphics.Queue;
 export import :graphics.Device;
 export import :graphics.Instance;
+export import :audio.Types;
+export import :audio.Engine;

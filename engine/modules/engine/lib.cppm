@@ -4,5 +4,7 @@ export import :App;
 export import :Behavior;
 export import :Scene;
 export import :Collision;
+export import :EventBus;
+export import :Prefab;
 export import :Serializer;
 export import :Asset;

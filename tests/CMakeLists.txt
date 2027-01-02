@@ -32,6 +32,17 @@ target_link_libraries(aru_core_math_tests PRIVATE aru)
 
 add_test(NAME aru_core_math_tests COMMAND aru_core_math_tests)
 
+add_executable(aru_core_audio_tests
+    "core_audio_tests.cpp"
+)
+
+target_compile_definitions(aru_core_audio_tests PRIVATE
+    ARU_ASSETS_DIR="${CMAKE_SOURCE_DIR}/assets"
+)
+target_link_libraries(aru_core_audio_tests PRIVATE aru)
+
+add_test(NAME aru_core_audio_tests COMMAND aru_core_audio_tests)
+
 add_executable(aru_renderer_tests
     "renderer_tests.cpp"
 )

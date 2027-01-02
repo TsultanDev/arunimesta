@@ -344,16 +344,15 @@ Roadmap ini disusun untuk membangun **Arunimesta Engine** (2D/3D ringan/*stylize
 
 ---
 
-### Phase 9 — Gameplay Systems, Kinematics & Audio — Berjalan
+### Phase 9 — Gameplay Systems, Kinematics & Audio — Selesai
 - **9A — Collision & Broadphase Lanjut (Selesai):** `shapeCastSphere3D`/`shapeCastBox3D`/`shapeCastCircle2D`/`shapeCastBox2D`, `moveAndSlide3D`/`moveAndSlide2D` (pre-depenetration + slide + crease check), `ContactTracker` (`Enter`/`Stay`/`Exit` aman generasi `EntityId`), dan `SpatialGrid` uniform spatial hash broadphase (*stress-test* `G` di Arena).
-- **9B — Typed Event Bus & Prefab Instancing:** Event bus *zero-virtualism* lintas sistem ECS serta *prefab instancing* berbasis `.arucsn`.
-- **9C — Audio Runtime (`aru.core:audio`):** SFX *polyphonic*, BGM *streaming*, kontrol volume/pitch, dan attenuasi spasial 2D/3D.
-- **Demo & Verifikasi:** Karakter meluncur mulus di sudut dinding Arena, ratusan collider berjalan ringan, dan efek suara nyata saat mengambil orb / terkena hazard.
-- **Kebijakan Dependensi:** Evaluasi & persetujuan user wajib sebelum menambah backend audio (mis. `miniaudio` atau WASAPI native).
+- **9B — Typed Event Bus & Prefab Instancing (Selesai):** Partisi **`aru.engine:EventBus`** (*zero-virtualism*, *re-entrant safe* queued + immediate callback) dan **`aru.engine:Prefab`** (berbasis **`ARUCSN 1`** dengan *remapping* hierarki, collider & `BehaviorGraph`, plus `captureSubtreeAsPrefab()`); tombol **`P`** spawn prefab monumen & counter event live di Arena.
+- **9C — Audio Runtime (`aru.core:audio.*`, Selesai):** Backend **`miniaudio 0.11.26`** terisolasi (`miniaudio_impl.cpp` `-w`, **0 kebocoran header** di `.cppm`), mendukung *Null backend* untuk test/`--smoke`, dekoding **MP3/WAV/FLAC**, *polyphonic voice pool* + *stealing*, BGM streaming (`assets/T-KT.mp3`, toggle **`N`** pause/resume & **`M`** mute), dan SFX prosedural spasial 3D terhubung ke `EventBus` Arena.
+- **Verifikasi:** Build Debug, Release & cross-check `build/gcc-x64-ui-debug` bersih (`0` error, `0` warning), seluruh CTest termasuk **`aru_core_audio_tests`** lulus, dan seluruh smoke check exit `0` (`0` validation errors/warnings, `0` leaks).
 
 ---
 
-### Phase 10 — Particles, Animation & Post-Processing — Terencana
+### Phase 10 — Particles, Animation & Post-Processing — Berikutnya
 - **10A — Particle System 2D/3D:** *Instanced billboard particles* (1 GPU draw call) untuk percikan, debu langkah, dan efek *dash*.
 - **10B — Keyframe / Skeletal Animation & Camera Polish:** Skinning tulang glTF dasar, *camera follow*, dan *screen shake*.
 - **10C — RenderGraph Post-Processing:** Target *HDR offscreen*, *Bloom* ringan, *ACES Tonemapping*, dan *FXAA*.

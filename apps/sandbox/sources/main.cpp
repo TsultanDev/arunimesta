@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstring>
 #include <expected>
+#include <filesystem>
 #include <fstream>
 #include <span>
 #include <string>
@@ -1840,6 +1841,129 @@ namespace {
         float           duration{0.25f};
     };
 
+    struct ArenaOrbCollectedEvent {
+        aru::engine::EntityId orb_entity{};
+        uint32_t              points{10u};
+    };
+
+    struct ArenaHazardHitEvent {
+        aru::engine::EntityId hazard_entity{};
+    };
+
+    struct ArenaPrefabSpawnedEvent {
+        aru::engine::EntityId root_entity{};
+        uint32_t              entity_count{0u};
+    };
+
+    [[nodiscard]] std::vector<float> makeOrbChimePcm(uint32_t sample_rate = 48000u) {
+        const auto frames = static_cast<size_t>(sample_rate * 22u / 100u);
+        auto       pcm    = std::vector<float>(frames);
+        constexpr auto two_pi = 6.283185307f;
+        for (auto i = size_t{0u}; i < frames; ++i) {
+            const auto t    = static_cast<float>(i) / static_cast<float>(sample_rate);
+            const auto freq = (t < 0.08f) ? 659.25f : 987.77f;
+            const auto env  = std::exp(-t * 14.0f) * std::min(1.0f, t * 220.0f);
+            pcm[i]          = 0.35f * env * (std::sin(two_pi * freq * t) + 0.30f * std::sin(two_pi * freq * 2.0f * t));
+        }
+        return pcm;
+    }
+
+    [[nodiscard]] std::vector<float> makeHazardThudPcm(uint32_t sample_rate = 48000u) {
+        const auto frames = static_cast<size_t>(sample_rate * 18u / 100u);
+        auto       pcm    = std::vector<float>(frames);
+        constexpr auto two_pi = 6.283185307f;
+        auto phase = 0.0f;
+        for (auto i = size_t{0u}; i < frames; ++i) {
+            const auto t    = static_cast<float>(i) / static_cast<float>(sample_rate);
+            const auto freq = 140.0f * std::exp(-t * 12.0f) + 42.0f;
+            phase += two_pi * freq / static_cast<float>(sample_rate);
+            const auto env = std::exp(-t * 16.0f);
+            pcm[i]         = 0.50f * env * std::tanh(std::sin(phase) * 1.8f);
+        }
+        return pcm;
+    }
+
+    [[nodiscard]] std::vector<float> makePrefabSpawnPcm(uint32_t sample_rate = 48000u) {
+        const auto frames = static_cast<size_t>(sample_rate * 25u / 100u);
+        auto       pcm    = std::vector<float>(frames);
+        constexpr auto two_pi = 6.283185307f;
+        for (auto i = size_t{0u}; i < frames; ++i) {
+            const auto t    = static_cast<float>(i) / static_cast<float>(sample_rate);
+            const auto freq = (t < 0.07f) ? 523.25f : ((t < 0.14f) ? 659.25f : 783.99f);
+            const auto env  = std::exp(-t * 10.0f) * std::min(1.0f, t * 240.0f);
+            pcm[i]          = 0.30f * env * std::sin(two_pi * freq * t);
+        }
+        return pcm;
+    }
+
+    [[nodiscard]] std::string resolveArenaBgmPath(std::string_view override_path) {
+        auto try_path = [](std::string_view candidate) -> bool {
+            if (candidate.empty()) {
+                return false;
+            }
+            auto ec = std::error_code{};
+            return std::filesystem::exists(std::filesystem::path{std::string{candidate}}, ec) && !ec;
+        };
+
+        if (try_path(override_path)) {
+            return std::string{override_path};
+        }
+#if defined(ARU_ASSETS_DIR)
+        const auto cfg_tkt = std::string{ARU_ASSETS_DIR} + "/T-KT.mp3";
+        if (try_path(cfg_tkt)) {
+            return cfg_tkt;
+        }
+        const auto cfg_tkt_alt = std::string{ARU_ASSETS_DIR} + "/TK-T.mp3";
+        if (try_path(cfg_tkt_alt)) {
+            return cfg_tkt_alt;
+        }
+#endif
+        if (try_path("assets/T-KT.mp3")) {
+            return "assets/T-KT.mp3";
+        }
+        if (try_path("assets/TK-T.mp3")) {
+            return "assets/TK-T.mp3";
+        }
+        return {};
+    }
+
+    inline constexpr auto arena_monument_prefab_arucsn = std::string_view{
+        "ARUCSN 1\n"
+        "[scene]\n"
+        "name = CrystalMonument\n"
+        "\n"
+        "[entity 1]\n"
+        "name = PrefabPedestal\n"
+        "parent = 0\n"
+        "transform.pos = 0, 0.45, 0\n"
+        "transform.rot = 0, 0, 0\n"
+        "transform.scale = 0.75, 0.90, 0.75\n"
+        "mesh.kind = Cube\n"
+        "mesh.color = 0.86, 0.68, 0.42, 1.0\n"
+        "mesh.rimColor = 1.0, 0.88, 0.62, 0.35\n"
+        "mesh.rimPower = 2.5\n"
+        "mesh.visible = true\n"
+        "collider.shape = Aabb3D\n"
+        "collider.extents = 0.5, 0.5, 0.5\n"
+        "collider.layer = 2\n"
+        "collider.mask = 1\n"
+        "collider.trigger = false\n"
+        "collider.enabled = true\n"
+        "\n"
+        "[entity 2]\n"
+        "name = PrefabCrystal\n"
+        "parent = 1\n"
+        "transform.pos = 0, 1.05, 0\n"
+        "transform.rot = 0, 0, 0\n"
+        "transform.scale = 0.55, 0.75, 0.55\n"
+        "mesh.kind = Pyramid\n"
+        "mesh.color = 0.24, 0.88, 1.0, 1.0\n"
+        "mesh.rimColor = 0.75, 0.96, 1.0, 0.65\n"
+        "mesh.rimPower = 2.0\n"
+        "mesh.visible = true\n"
+        "mesh.spinSpeed = 1.8\n"
+    };
+
     struct ArenaHudButtonComponent {
         aru::math::Vec4 base_color{1.0f, 1.0f, 1.0f, 1.0f};
         aru::math::Vec4 hover_color{1.0f, 1.0f, 1.0f, 1.0f};
@@ -1884,8 +2008,17 @@ namespace {
         std::vector<aru::engine::ContactEvent>  contact_events{};
         std::vector<aru::engine::EntityId>      hud_hits{};
         std::vector<aru::engine::EntityId>      stress_entities{};
+        std::vector<aru::engine::EntityId>      spawned_prefab_entities{};
         aru::engine::SpatialGrid                broadphase{4.0f};
         aru::engine::ContactTracker             contact_tracker{};
+        aru::engine::EventBus                   event_bus{};
+        aru::engine::Prefab                     monument_prefab{};
+        aru::audio::AudioEngineHandle           audio_engine{};
+        aru::audio::AudioClipHandle             sfx_orb_clip{};
+        aru::audio::AudioClipHandle             sfx_hazard_clip{};
+        aru::audio::AudioClipHandle             sfx_prefab_clip{};
+        aru::audio::AudioClipHandle             bgm_clip{};
+        aru::audio::AudioVoiceHandle            bgm_voice{};
         double                                  sim_elapsed{0.0};
         uint32_t                                score{0u};
         uint32_t                                hazard_hits{0u};
@@ -1894,6 +2027,8 @@ namespace {
         uint32_t                                solid_resolutions{0u};
         uint32_t                                contact_enter_count{0u};
         uint32_t                                contact_exit_count{0u};
+        uint32_t                                prefabs_spawned{0u};
+        uint32_t                                events_handled{0u};
         uint32_t                                last_slide_iterations{0u};
         uint32_t                                last_meshes_rendered{0u};
         uint32_t                                last_shadow_draws{0u};
@@ -1905,6 +2040,8 @@ namespace {
         aru::render2d::SpriteAnimator           hud_coin_animator{};
         uint32_t                                hud_coin_initial_frame{12u};
         bool                                    hud_reset_hovered{false};
+        bool                                    bgm_paused{false};
+        bool                                    bgm_loaded{false};
         bool                                    stress_mode{false};
         bool                                    shadows_enabled{true};
         bool                                    point_lights_enabled{true};
@@ -1959,20 +2096,97 @@ namespace {
         if (state.window == nullptr || state.smoke_mode) {
             return;
         }
-        const auto n  = state.broadphase.entryCount();
-        const auto bf = (n >= 2u) ? ((n * (n - 1u)) / 2u) : size_t{0u};
-        auto title = std::string{"Arunimesta Phase 9A Arena | Score: "} + std::to_string(state.score) +
-                     " | Col: " + std::to_string(n) +
-                     " (Cand:" + std::to_string(state.broadphase.lastCandidatePairCount()) + "/" + std::to_string(bf) + ")" +
-                     " | [G]Stress:" + (state.stress_mode ? "On" : "Off") +
+        const auto muted  = state.audio_engine && state.audio_engine->isMuted();
+        const auto bgm_st = !state.bgm_loaded ? "None" : (state.bgm_paused ? "Paused" : "Playing");
+        auto title = std::string{"Arunimesta Phase 9C Arena | Score: "} + std::to_string(state.score) +
+                     " | BGM:" + bgm_st +
+                     " | [M]Mute:" + (muted ? "On" : "Off") +
+                     " [N]BGM [P]Prefab:" + std::to_string(state.prefabs_spawned) +
+                     " [G]Stress:" + (state.stress_mode ? "On" : "Off") +
                      " [B]Shadow:" + (state.shadows_enabled ? "On" : "Off") +
                      " [L]Lights:" + (state.point_lights_enabled ? "On" : "Off") +
                      " [T]Tex:" + (state.textures_enabled ? "On" : "Off") +
-                     (state.hud_reset_hovered ? " | [Click Badge=Reset]" : " | WASD+Space LMB:Pick RMB:Orbit R:Reset");
+                     (state.hud_reset_hovered ? " | [Click Badge=Reset]" : " | WASD+Space R:Reset");
         if (title != state.last_title) {
             state.last_title = title;
             static_cast<void>(state.window->setTitle(title));
         }
+    }
+
+    void onArenaOrbEvent(const ArenaOrbCollectedEvent& ev, void* user_data) {
+        auto* state = static_cast<ArenaAppState*>(user_data);
+        if (state != nullptr) {
+            ++state->events_handled;
+            if (state->audio_engine && state->sfx_orb_clip.isValid() && state->scene != nullptr && !state->smoke_mode) {
+                const auto pos = state->scene->worldPosition(ev.orb_entity);
+                static_cast<void>(state->audio_engine->play(state->sfx_orb_clip, aru::audio::AudioPlayDesc{
+                    .volume   = 0.75f,
+                    .pitch    = 1.0f,
+                    .spatial  = true,
+                    .position = pos
+                }));
+            }
+        }
+    }
+
+    void onArenaHazardEvent(const ArenaHazardHitEvent& ev, void* user_data) {
+        auto* state = static_cast<ArenaAppState*>(user_data);
+        if (state != nullptr) {
+            ++state->events_handled;
+            if (state->audio_engine && state->sfx_hazard_clip.isValid() && state->scene != nullptr && !state->smoke_mode) {
+                const auto pos = state->scene->worldPosition(ev.hazard_entity);
+                static_cast<void>(state->audio_engine->play(state->sfx_hazard_clip, aru::audio::AudioPlayDesc{
+                    .volume   = 0.85f,
+                    .pitch    = 1.0f,
+                    .spatial  = true,
+                    .position = pos
+                }));
+            }
+        }
+    }
+
+    void onArenaPrefabEvent(const ArenaPrefabSpawnedEvent& ev, void* user_data) {
+        auto* state = static_cast<ArenaAppState*>(user_data);
+        if (state != nullptr) {
+            ++state->events_handled;
+            if (state->audio_engine && state->sfx_prefab_clip.isValid() && state->scene != nullptr && !state->smoke_mode) {
+                const auto pos = state->scene->worldPosition(ev.root_entity);
+                static_cast<void>(state->audio_engine->play(state->sfx_prefab_clip, aru::audio::AudioPlayDesc{
+                    .volume   = 0.75f,
+                    .pitch    = 1.0f,
+                    .spatial  = true,
+                    .position = pos
+                }));
+            }
+        }
+    }
+
+    void spawnArenaMonumentPrefab(ArenaAppState& state, const aru::math::Vec3& position) {
+        if (state.scene == nullptr || state.monument_prefab.empty()) {
+            return;
+        }
+        const auto name_prefix = std::string{"Mon"} + std::to_string(state.prefabs_spawned + 1u) + "_";
+        const auto inst_res    = aru::engine::instantiatePrefab(*state.scene, state.monument_prefab, aru::engine::PrefabInstantiateDesc{
+            .position_offset  = position,
+            .rotation_offset  = {0.0f, static_cast<float>(state.prefabs_spawned) * 0.55f, 0.0f},
+            .scale_multiplier = {1.0f, 1.0f, 1.0f},
+            .name_prefix      = name_prefix,
+            .include_behavior = false
+        });
+        if (!inst_res.has_value()) {
+            aru::base::logError("Sandbox", "Failed to instantiate monument prefab: {}", inst_res.error().format());
+            return;
+        }
+        for (const auto e : inst_res->spawned_entities) {
+            state.spawned_prefab_entities.push_back(e);
+        }
+        ++state.prefabs_spawned;
+        state.broadphase.rebuild(*state.scene);
+        state.event_bus.publish(ArenaPrefabSpawnedEvent{
+            .root_entity  = inst_res->root_entity,
+            .entity_count = static_cast<uint32_t>(inst_res->spawned_entities.size())
+        });
+        updateArenaWindowTitle(state);
     }
 
     void toggleArenaStressColliders(ArenaAppState& state) {
@@ -2280,11 +2494,15 @@ namespace {
         state.hazard_hits         = 0u;
         state.contact_enter_count = 0u;
         state.contact_exit_count  = 0u;
+        state.prefabs_spawned     = 0u;
+        state.events_handled      = 0u;
         state.last_picked_name    = "None";
         state.hud_reset_hovered   = false;
         state.stress_mode         = false;
         state.stress_entities.clear();
+        state.spawned_prefab_entities.clear();
         state.contact_tracker.clear();
+        state.event_bus.clearAll();
         state.broadphase.rebuild(scene);
         state.sim_elapsed = 0.0;
         state.hud_coin_animator.play(demo2d_coin_clip, true);
@@ -2395,6 +2613,7 @@ namespace {
                 if (auto* orb = scene.get<ArenaOrbComponent>(other)) {
                     state->score += orb->points;
                     ++state->orb_collections;
+                    state->event_bus.publish(ArenaOrbCollectedEvent{.orb_entity = other, .points = orb->points});
                     orb->spawn_slot = (orb->spawn_slot + 3u) % static_cast<uint32_t>(arena_orb_slots.size());
                     if (auto* orb_tr = scene.transforms().get(other)) {
                         const auto next_slot = arena_orb_slots[orb->spawn_slot];
@@ -2405,6 +2624,7 @@ namespace {
                 }
                 else if (scene.has<ArenaHazardComponent>(other) && player_comp->knockback_timer <= 0.0f) {
                     ++state->hazard_hits;
+                    state->event_bus.publish(ArenaHazardHitEvent{.hazard_entity = other});
                     const auto push_dir          = aru::math::normalize(aru::math::Vec3{away_from_oth.x, 0.0f, away_from_oth.z});
                     player_comp->knockback_vel   = (aru::math::lengthSquared(push_dir) > 1.0e-5f ? push_dir : aru::math::Vec3{1.0f, 0.0f, 0.0f}) * 9.0f;
                     player_comp->knockback_timer = 0.45f;
@@ -2429,6 +2649,7 @@ namespace {
             }
         );
 
+        state->event_bus.clearAll();
         state->latchedInput.clearPressed();
         if (hud_dirty) {
             if (state->swapchain != nullptr) {
@@ -2471,6 +2692,41 @@ namespace {
         }
         if (input.isKeyPressed(aru::windowing::KeyCode::G)) {
             toggleArenaStressColliders(*state);
+        }
+        if (input.isKeyPressed(aru::windowing::KeyCode::M) && state->audio_engine) {
+            state->audio_engine->setMuted(!state->audio_engine->isMuted());
+            updateArenaWindowTitle(*state);
+        }
+        if (input.isKeyPressed(aru::windowing::KeyCode::N) && state->audio_engine && state->bgm_voice.isValid()) {
+            state->bgm_paused = !state->bgm_paused;
+            if (state->bgm_paused) {
+                static_cast<void>(state->audio_engine->pauseVoice(state->bgm_voice));
+            }
+            else {
+                static_cast<void>(state->audio_engine->resumeVoice(state->bgm_voice));
+            }
+            updateArenaWindowTitle(*state);
+        }
+        if (state->audio_engine) {
+            state->audio_engine->setListener(aru::audio::AudioListenerDesc{
+                .position = state->camera.position(),
+                .forward  = state->camera.forward(),
+                .up       = state->camera.up()
+            });
+            state->audio_engine->update();
+        }
+        if (input.isKeyPressed(aru::windowing::KeyCode::P)) {
+            const auto angle  = static_cast<float>(state->prefabs_spawned) * 0.95f;
+            const auto radius = 2.6f + 0.55f * static_cast<float>(state->prefabs_spawned % 4u);
+            auto       base_p = aru::math::Vec3{std::cos(angle) * radius, 0.0f, std::sin(angle) * radius};
+            if (const auto* ptr = state->scene->transforms().get(state->player_entity)) {
+                if (aru::math::lengthSquared(ptr->position) > 0.25f) {
+                    const auto cam_f = state->camera.forward();
+                    const auto flat  = aru::math::normalize(aru::math::Vec3{cam_f.x, 0.0f, cam_f.z});
+                    base_p           = {ptr->position.x + flat.x * 2.2f, 0.0f, ptr->position.z + flat.z * 2.2f};
+                }
+            }
+            spawnArenaMonumentPrefab(*state, base_p);
         }
         if (input.isMouseButtonDown(aru::windowing::MouseButton::Right)) {
             state->camera.orbit(-static_cast<float>(input.mouseDeltaX()) * 0.006f, static_cast<float>(input.mouseDeltaY()) * 0.006f);
@@ -2706,7 +2962,7 @@ namespace {
         return {};
     }
 
-    [[nodiscard]] int runEcsArenaMode(bool smoke_mode, SceneRenderMode render_mode, std::string_view gltf_path = {}) {
+    [[nodiscard]] int runEcsArenaMode(bool smoke_mode, SceneRenderMode render_mode, std::string_view gltf_path = {}, std::string_view bgm_path = {}) {
         namespace base = aru::base;
         namespace win  = aru::windowing;
         namespace gfx  = aru::graphics;
@@ -2837,6 +3093,66 @@ namespace {
             app_state.camera.viewport_size = {static_cast<float>(swapchain.extent().width), static_cast<float>(swapchain.extent().height)};
 
             seedEcsCollisionArena(app_state);
+            static_cast<void>(app_state.event_bus.subscribe<ArenaOrbCollectedEvent>(onArenaOrbEvent, &app_state));
+            static_cast<void>(app_state.event_bus.subscribe<ArenaHazardHitEvent>(onArenaHazardEvent, &app_state));
+            static_cast<void>(app_state.event_bus.subscribe<ArenaPrefabSpawnedEvent>(onArenaPrefabEvent, &app_state));
+            if (auto prefab_res = aru::engine::makePrefabFromText(arena_monument_prefab_arucsn, "CrystalMonument"); prefab_res.has_value()) {
+                app_state.monument_prefab = std::move(*prefab_res);
+            }
+            else {
+                base::logError("Sandbox", "Failed to parse monument prefab: {}", prefab_res.error().format());
+                return 1;
+            }
+
+            // Initialize AudioEngine (Null in smoke mode, Auto/WASAPI in interactive mode).
+            if (auto audio_res = aru::audio::createAudioEngine(aru::audio::AudioEngineDesc{
+                    .backend       = smoke_mode ? aru::audio::AudioBackendMode::Null : aru::audio::AudioBackendMode::Auto,
+                    .sample_rate   = 48000u,
+                    .channels      = 2u,
+                    .max_voices    = 32u,
+                    .master_volume = 1.0f
+                });
+                audio_res.has_value()) {
+                app_state.audio_engine = std::move(*audio_res);
+                const auto orb_pcm     = makeOrbChimePcm();
+                const auto haz_pcm     = makeHazardThudPcm();
+                const auto pref_pcm    = makePrefabSpawnPcm();
+                if (auto c = app_state.audio_engine->createPcmClip({.interleaved_samples = orb_pcm, .sample_rate = 48000u, .channels = 1u})) {
+                    app_state.sfx_orb_clip = *c;
+                }
+                if (auto c = app_state.audio_engine->createPcmClip({.interleaved_samples = haz_pcm, .sample_rate = 48000u, .channels = 1u})) {
+                    app_state.sfx_hazard_clip = *c;
+                }
+                if (auto c = app_state.audio_engine->createPcmClip({.interleaved_samples = pref_pcm, .sample_rate = 48000u, .channels = 1u})) {
+                    app_state.sfx_prefab_clip = *c;
+                }
+
+                const auto resolved_bgm = resolveArenaBgmPath(bgm_path);
+                if (!resolved_bgm.empty()) {
+                    if (auto clip_res = app_state.audio_engine->loadClipFile(resolved_bgm, true); clip_res.has_value()) {
+                        app_state.bgm_clip   = *clip_res;
+                        app_state.bgm_loaded = true;
+                        if (auto v_res = app_state.audio_engine->play(app_state.bgm_clip, aru::audio::AudioPlayDesc{
+                                .volume  = 0.45f,
+                                .loop    = true,
+                                .spatial = false
+                            });
+                            v_res.has_value()) {
+                            app_state.bgm_voice = *v_res;
+                            if (!smoke_mode) {
+                                base::logInfo("Sandbox", "Streaming BGM loaded: '{}'", resolved_bgm);
+                            }
+                        }
+                    }
+                    else {
+                        base::logWarn("Sandbox", "Failed to load BGM '{}': {}", resolved_bgm, clip_res.error().format());
+                    }
+                }
+                updateArenaWindowTitle(app_state);
+            }
+            else {
+                base::logWarn("Sandbox", "AudioEngine init failed: {}", audio_res.error().format());
+            }
 
             auto step_app = aru::engine::StepApp{
                 aru::engine::AppCallbacks{
@@ -2860,6 +3176,9 @@ namespace {
             auto smoke_slide_ok      = false;
             auto smoke_broadphase_ok = false;
             auto smoke_contact_ok    = false;
+            auto smoke_eventbus_ok   = false;
+            auto smoke_prefab_ok     = false;
+            auto smoke_audio_ok      = false;
 
             if (smoke_mode) {
                 // Verify 3D raycast hits Player.
@@ -2921,6 +3240,50 @@ namespace {
                 static_cast<void>(test_tracker.update({}, test_events));
                 const auto ok_exit = (test_events.size() == 1u && test_events[0].kind == aru::engine::ContactEventKind::Exit);
                 smoke_contact_ok   = ok_enter && ok_stay && ok_exit;
+
+                // Verify EventBus publish + immediate subscriber + drain.
+                const auto prev_ev = app_state.events_handled;
+                app_state.event_bus.publish(ArenaOrbCollectedEvent{.orb_entity = app_state.player_entity, .points = 25u});
+                auto drained_pts = uint32_t{0u};
+                const auto drained_n = app_state.event_bus.drain<ArenaOrbCollectedEvent>([&](const ArenaOrbCollectedEvent& ev) {
+                    drained_pts += ev.points;
+                });
+                smoke_eventbus_ok = (app_state.events_handled == prev_ev + 1u) && (drained_n == 1u) && (drained_pts == 25u);
+
+                // Verify Prefab instantiate + captureSubtreeAsPrefab round-trip.
+                const auto inst_res = aru::engine::instantiatePrefab(scene, app_state.monument_prefab, aru::engine::PrefabInstantiateDesc{
+                    .position_offset  = {2.0f, 0.0f, -2.0f},
+                    .name_prefix      = "Smoke_",
+                    .include_behavior = false
+                });
+                if (inst_res.has_value() && inst_res->spawned_entities.size() == 2u) {
+                    const auto cap_res = aru::engine::captureSubtreeAsPrefab(scene, inst_res->root_entity, "CapturedMon");
+                    smoke_prefab_ok    = cap_res.has_value() && !cap_res->empty() &&
+                                         scene.transforms().get(inst_res->spawned_entities[1])->parent == inst_res->root_entity &&
+                                         scene.has<aru::engine::ColliderComponent>(inst_res->root_entity);
+                    for (const auto e : inst_res->spawned_entities) {
+                        static_cast<void>(scene.destroyEntity(e));
+                    }
+                }
+                app_state.events_handled = prev_ev;
+
+                // Verify AudioEngine Null backend + T-KT.mp3 streaming + spatial SFX + pause/resume/mute + stopAll.
+                if (app_state.audio_engine && app_state.bgm_loaded && app_state.bgm_voice.isValid()) {
+                    const auto bgm_playing_0 = app_state.audio_engine->isVoicePlaying(app_state.bgm_voice);
+                    const auto sfx_res       = app_state.audio_engine->play(app_state.sfx_orb_clip, aru::audio::AudioPlayDesc{
+                        .volume   = 0.6f,
+                        .spatial  = true,
+                        .position = {3.0f, 1.0f, -2.0f}
+                    });
+                    const auto paused_ok  = app_state.audio_engine->pauseVoice(app_state.bgm_voice) && !app_state.audio_engine->isVoicePlaying(app_state.bgm_voice);
+                    const auto resumed_ok = app_state.audio_engine->resumeVoice(app_state.bgm_voice) && app_state.audio_engine->isVoicePlaying(app_state.bgm_voice);
+                    app_state.audio_engine->setMuted(true);
+                    const auto mute_ok = app_state.audio_engine->isMuted();
+                    app_state.audio_engine->setMuted(false);
+                    app_state.audio_engine->stopAll();
+                    smoke_audio_ok = bgm_playing_0 && sfx_res.has_value() && paused_ok && resumed_ok && mute_ok &&
+                                     (app_state.audio_engine->stats().active_voice_count == 0u);
+                }
 
                 auto retries = uint32_t{0u};
                 while (app_state.frames_completed < 8u) {
@@ -2988,6 +3351,7 @@ namespace {
             }
 
             step_app.shutdown();
+            app_state.audio_engine.reset();
             if (const auto wait_res = device.waitIdle(); !wait_res.has_value()) {
                 base::logError("Sandbox", "Arena waitIdle failed: {}", wait_res.error().format());
                 exit_code = 1;
@@ -3003,17 +3367,21 @@ namespace {
 
             if (smoke_mode) {
                 if (scene.customPoolCount() < 5u || !smoke_ray_ok || !smoke_hud_ok || !smoke_solid_ok ||
-                    !smoke_slide_ok || !smoke_broadphase_ok || !smoke_contact_ok) {
+                    !smoke_slide_ok || !smoke_broadphase_ok || !smoke_contact_ok || !smoke_eventbus_ok ||
+                    !smoke_prefab_ok || !smoke_audio_ok) {
                     base::logError(
                         "Sandbox",
-                        "Arena smoke check failed (customPools={}, raycastOk={}, hud2dOk={}, solidOk={}, slideOk={}, broadphaseOk={}, contactOk={})",
+                        "Arena smoke check failed (customPools={}, raycastOk={}, hud2dOk={}, solidOk={}, slideOk={}, broadphaseOk={}, contactOk={}, eventBusOk={}, prefabOk={}, audioOk={})",
                         scene.customPoolCount(),
                         smoke_ray_ok,
                         smoke_hud_ok,
                         smoke_solid_ok,
                         smoke_slide_ok,
                         smoke_broadphase_ok,
-                        smoke_contact_ok
+                        smoke_contact_ok,
+                        smoke_eventbus_ok,
+                        smoke_prefab_ok,
+                        smoke_audio_ok
                     );
                     exit_code = 1;
                 }
@@ -3056,7 +3424,7 @@ namespace {
                 if (exit_code == 0) {
                     base::logInfo(
                         "Sandbox",
-                        "ECS 2.0 + Collision Arena smoke passed (mode={}, entities={}, customPools={}, raycastOk={}, hud2dOk={}, solidOk={}, slideOk={}, broadphaseOk={}, contactOk={}, meshesRendered={}, shadowDraws={}, pointLights={}, gltfPrimitives={}, texturedMaterials=true, spritesRendered={}, frames={}, recreates={}, images={}, samplers={}, bindless={}, pipelines={}, shaders={}, buffers={}, allocations={}, validationErrors={}, validationWarnings={})",
+                        "ECS 2.0 + Collision Arena smoke passed (mode={}, entities={}, customPools={}, raycastOk={}, hud2dOk={}, solidOk={}, slideOk={}, broadphaseOk={}, contactOk={}, eventBusOk={}, prefabOk={}, audioOk={}, meshesRendered={}, shadowDraws={}, pointLights={}, gltfPrimitives={}, texturedMaterials=true, spritesRendered={}, frames={}, recreates={}, images={}, samplers={}, bindless={}, pipelines={}, shaders={}, buffers={}, allocations={}, validationErrors={}, validationWarnings={})",
                         sceneRenderModeName(render_mode),
                         scene.entityCount(),
                         scene.customPoolCount(),
@@ -3066,6 +3434,9 @@ namespace {
                         smoke_slide_ok,
                         smoke_broadphase_ok,
                         smoke_contact_ok,
+                        smoke_eventbus_ok,
+                        smoke_prefab_ok,
+                        smoke_audio_ok,
                         app_state.last_meshes_rendered,
                         app_state.last_shadow_draws,
                         aru::render3d::max_point_lights,
@@ -3825,6 +4196,7 @@ int main(int argc, char* argv[]) {
     auto demo_2d     = false;
     auto scene_path  = std::string_view{};
     auto gltf_path   = std::string_view{};
+    auto bgm_path    = std::string_view{};
     auto render_mode = SceneRenderMode::Auto;
     for (auto i = 1; i < argc; ++i) {
         const auto arg = std::string_view{argv[i]};
@@ -3833,6 +4205,13 @@ int main(int argc, char* argv[]) {
         }
         else if (arg == "--demo-2d") {
             demo_2d = true;
+        }
+        else if (arg == "--bgm") {
+            if (i + 1 >= argc) {
+                aru::base::logError("Sandbox", "Missing audio path after --bgm");
+                return 1;
+            }
+            bgm_path = std::string_view{argv[++i]};
         }
         else if (arg == "--gltf") {
             if (i + 1 >= argc) {
@@ -3876,5 +4255,5 @@ int main(int argc, char* argv[]) {
     if (demo_2d) {
         return runDemo2DMode(smoke_mode);
     }
-    return runEcsArenaMode(smoke_mode, render_mode, gltf_path);
+    return runEcsArenaMode(smoke_mode, render_mode, gltf_path, bgm_path);
 }

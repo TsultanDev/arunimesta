@@ -14,10 +14,13 @@ Dokumen ini adalah referensi API resmi untuk primary module **`aru.engine`** (ta
 
 | Modul / Partisi | File Interface (`.cppm`) | File Implementasi (`.cpp`) | Namespace | Isi Utama |
 | :--- | :--- | :--- | :--- | :--- |
-| `aru.engine` | [engine/modules/engine/lib.cppm](../../engine/modules/engine/lib.cppm) | — (*facade*) | — | Me-re-export `:App`, `:Behavior`, `:Scene`, `:Serializer`, dan `:Asset` |
+| `aru.engine` | [engine/modules/engine/lib.cppm](../../engine/modules/engine/lib.cppm) | — (*facade*) | — | Me-re-export `:App`, `:Behavior`, `:Scene`, `:Collision`, `:EventBus`, `:Prefab`, `:Serializer`, dan `:Asset` |
 | `aru.engine:App` | [app.cppm](../../engine/modules/engine/app.cppm) | [app.cpp](../../engine/sources/engine/app.cpp) | `aru::engine` | `StepStatus`, `FrameContext`, `FixedStepClock`, `AppCallbacks`, `StepApp` |
 | `aru.engine:Behavior` | [behavior.cppm](../../engine/modules/engine/behavior.cppm) | [behavior.cpp](../../engine/sources/engine/behavior.cpp) | `aru::engine` | `BehaviorNodeKind` + helper, `behaviorKeyName()`/`tryParseBehaviorKey()`, `BehaviorNode`, `BehaviorEdge`, `BehaviorInputState`, `BehaviorGraph` |
 | `aru.engine:Scene` | [scene.cppm](../../engine/modules/engine/scene.cppm) | [scene.cpp](../../engine/sources/engine/scene.cpp) | `aru::engine` | `EntityTag`, `EntityId`, `ComponentPool<T>`, 6 tipe komponen, `PrimitiveMeshKind` + helper, `Scene`, `evaluateBehaviorStep()`, `seedDefaultShowcaseScene()` |
+| `aru.engine:Collision` | [collision.cppm](../../engine/modules/engine/collision.cppm) | [collision.cpp](../../engine/sources/engine/collision.cpp) | `aru::engine` | `ColliderComponent`, `SpatialGrid`, `ContactTracker`, `raycast3D()`, `shapeCast*()`, `moveAndSlide*()`, `collectOverlaps()` |
+| `aru.engine:EventBus` | [event_bus.cppm](../../engine/modules/engine/event_bus.cppm) | [event_bus.cpp](../../engine/sources/engine/event_bus.cpp) | `aru::engine` | `EventSubscriptionId`, `invalid_event_subscription_id`, *zero-virtualism* `EventBus` (queued + immediate, aman *re-entrant*) |
+| `aru.engine:Prefab` | [prefab.cppm](../../engine/modules/engine/prefab.cppm) | [prefab.cpp](../../engine/sources/engine/prefab.cpp) | `aru::engine` | `Prefab`, `PrefabInstantiateDesc`, `PrefabInstance`, `makePrefabFromText()`, `loadPrefabFile()`, `savePrefabFile()`, `captureSubtreeAsPrefab()`, `instantiatePrefab()` |
 | `aru.engine:Serializer` | [serializer.cppm](../../engine/modules/engine/serializer.cppm) | [serializer.cpp](../../engine/sources/engine/serializer.cpp) | `aru::engine` | `serializeSceneToArucsn()`, `deserializeSceneFromArucsn()`, `saveSceneFile()`, `loadSceneFile()` |
 | `aru.engine:Asset` | [asset.cppm](../../engine/modules/engine/asset.cppm) | [asset.cpp](../../engine/sources/engine/asset.cpp) | `aru::engine` | `AssetTag`, `AssetId`, `AssetKind`, `AssetStatus`, `AssetRecord`, `AssetRegistry` |
 
@@ -545,6 +548,54 @@ class SpatialGrid {
 
 ---
 
+## 7A. `aru.engine:EventBus`
+
+Sumber: [event_bus.cppm](../../engine/modules/engine/event_bus.cppm) · Implementasi: [event_bus.cpp](../../engine/sources/engine/event_bus.cpp) · Namespace: `aru::engine`
+
+- `EventBus` (*move-only*, *zero-virtualism*, *zero-RTTI*, tanpa `std::function`) memakai *type-erased channel* dan `std::atomic<uint32_t>` ID monotonik seperti ECS 2.0.
+- Mendukung **queued** (`enqueue<E>()`, `events<E>()`, `drain<E>(fn)`) maupun **immediate callback** (`subscribe<E>(fn, user_data)`, `unsubscribe<E>(id)`, `emitImmediate<E>()`), serta `publish<E>()` (menyimpan ke antrean & langsung memicu subscriber).
+- Aman terhadap operasi *re-entrant*: `unsubscribe<E>()` saat `dispatch_depth > 0` menandai slot null dan mengompakkan setelah dispatch selesai; `publish<E>()` mengirim parameter lokal agar realokasi `std::vector` tidak pernah *dangling*.
+
+---
+
+## 7B. `aru.engine:Prefab`
+
+Sumber: [prefab.cppm](../../engine/modules/engine/prefab.cppm) · Implementasi: [prefab.cpp](../../engine/sources/engine/prefab.cpp) · Namespace: `aru::engine`
+
+```cpp
+struct Prefab {
+    std::string name{};
+    std::string source_arucsn{};
+    [[nodiscard]] bool empty() const noexcept;
+};
+
+struct PrefabInstantiateDesc {
+    aru::math::Vec3  position_offset{0.0f, 0.0f, 0.0f};
+    aru::math::Vec3  rotation_offset{0.0f, 0.0f, 0.0f};
+    aru::math::Vec3  scale_multiplier{1.0f, 1.0f, 1.0f};
+    EntityId         parent_entity{};
+    std::string_view name_prefix{};
+    bool             include_behavior{true};
+};
+
+struct PrefabInstance {
+    EntityId              root_entity{};
+    std::vector<EntityId> spawned_entities{};
+    std::vector<uint32_t> spawned_behavior_nodes{};
+    [[nodiscard]] bool isValid() const noexcept;
+};
+
+[[nodiscard]] aru::base::Result<Prefab>         makePrefabFromText(std::string_view arucsn_text, std::string_view fallback_name = "Prefab");
+[[nodiscard]] aru::base::Result<Prefab>         loadPrefabFile(std::string_view file_path);
+[[nodiscard]] aru::base::Result<void>           savePrefabFile(const Prefab& prefab, std::string_view file_path);
+[[nodiscard]] aru::base::Result<Prefab>         captureSubtreeAsPrefab(const Scene& source_scene, EntityId root_entity, std::string_view prefab_name = {});
+[[nodiscard]] aru::base::Result<PrefabInstance> instantiatePrefab(Scene& target_scene, const Prefab& prefab, const PrefabInstantiateDesc& desc = {});
+```
+
+Memakai format **`ARUCSN 1`** yang sudah ada (100% kompatibel mundur), dengan *remapping* otomatis untuk `EntityId`/UID, hierarki `parent -> child`, `ColliderComponent`, dan `BehaviorGraph`.
+
+---
+
 ## 8. Status Verifikasi
 
 Unit test *headless* [tests/engine_tests.cpp](../../tests/engine_tests.cpp) (`aru_engine_tests`) mencakup:
@@ -562,6 +613,8 @@ Unit test *headless* [tests/engine_tests.cpp](../../tests/engine_tests.cpp) (`ar
 11. `engine.Collision shapeCast 3D and 2D`
 12. `engine.Collision moveAndSlide 3D and 2D`
 13. `engine.Collision SpatialGrid Broadphase and ContactTracker`
+14. `engine.EventBus publish, drain, subscribe, and re-entrant unsubscribe`
+15. `engine.Prefab ARUCSN instancing, hierarchy remapping, behavior remapping, and subtree capture`
 
 ---
 

@@ -90,6 +90,7 @@ Kata **`core`** hanya dipakai untuk **folder** (`engine/modules/core/`, `engine/
 | `aru.core` | `aru.core:math.Mat4` | `aru::math` | Vektor, matriks, quaternion, transformasi, proyeksi Vulkan |
 | `aru.core` | `aru.core:windowing.Window` | `aru::windowing` | Abstraksi platform, window, event loop, input, `DynLib` |
 | `aru.core` | `aru.core:graphics.Instance` | `aru::graphics` | Dynamic loader & RHI Vulkan 1.3/1.4 |
+| `aru.core` | `aru.core:audio.Engine` | `aru::audio` | Audio runtime polyphonic, streaming (MP3/WAV/FLAC) & spasial 2D/3D (`miniaudio` terisolasi) |
 | `aru.renderer` | `aru.renderer:graph.FrameGraph` | `aru::renderer` | Frame graph & orkestrasi render pass |
 | `aru.renderer` | `aru.renderer:render2d.SpriteBatch` | `aru::render2d` | Renderer 2D (menghindari identifier angka `2d`) |
 | `aru.renderer` | `aru.renderer:render3d.MeshPass` | `aru::render3d` | Renderer 3D (menghindari identifier angka `3d`) |
