@@ -9,7 +9,7 @@
 <img src="https://img.shields.io/badge/CMake-3.28%2B-064F8C.svg" alt="CMake 3.28+">
 <img src="https://img.shields.io/badge/Vulkan-1.3%2F1.4-AC162C.svg" alt="Vulkan 1.3/1.4">
 <img src="https://img.shields.io/badge/Platform-Windows%20x64-lightgrey.svg" alt="Windows x64">
-<img src="https://img.shields.io/badge/Status-Phase%207D%20%2B%20ECS%202.0%20%26%20Collision-brightgreen.svg" alt="Phase 7D + ECS 2.0 & Collision">
+<img src="https://img.shields.io/badge/Status-Phase%2011%20Complete-brightgreen.svg" alt="Phase 11 Complete">
 
 </div>
 
@@ -47,7 +47,11 @@ Arsitektur runtime memakai primary module `aru.core` (partisi `aru.core:<subname
   - **ECS 2.0 (`aru.engine:Scene`):** `Scene` *move-only*, custom component storage *zero-virtualism* / *zero-RTTI* (`ErasedComponentPool`), API generik seragam (`pool`, `tryPool`, `emplace`, `has`, `get`, `remove`), dan multi-component query `forEach<Ts...>()` / `count<Ts...>()`.
   - **`aru.engine:Collision`:** `ColliderComponent` (`Aabb3D`, `Sphere3D`, `Aabb2D`, `Circle2D`), `computeWorldBounds()`, `testBoundsOverlap()` (MTV), `raycast3D()`, `overlapPoint2D()`, `overlapSphere3D()`, `overlapBox3D()`, `collectOverlaps()`, dan 8 key opsional `ARUCSN 1` (`collider.*`).
   - **Interactive ECS 2.0 + Collision Arena** sebagai mode default `aru_sandbox.exe` (20 entitas, 6 custom pools, 3D + 2D HUD interaktif, **115 MB Debug / 112 MB Release RAM**, 0 validation errors/warnings, 0 leaks); demo 128-sprite lama dipindah ke `--demo-2d`.
-- **Langkah Lanjut (Roadmap Baru):** **Phase 8 – Phase 12** di [docs/roadmap.md](docs/roadmap.md) (dimulai dari **Phase 8A — Directional Shadow Mapping & Point Lights**). Jalur UI/Editor paralel (`UI-0`–`UI-6`) dikelola di [docs/ui-roadmap.md](docs/ui-roadmap.md).
+- **Phase 8 (Selesai — Rendering 3D & 2D Next-Level):** *Directional Shadow Mapping* (3×3 PCF soft shadow) + 2 point lights (**8A**), material tekstur bindless + loader native glTF 2.0 `.glb`/`.gltf` (**8B**), serta animasi sprite sheet & tilemap batching 1 draw call (**8C**).
+- **Phase 9 (Selesai — Gameplay Systems, Kinematics & Audio):** `shapeCast*`, `moveAndSlide*`, `ContactTracker` (`Enter`/`Stay`/`Exit`), & `SpatialGrid` broadphase (**9A**); typed `EventBus` (*zero-virtualism*) & `Prefab` `.arucsn` (**9B**); serta `aru.core:audio.*` berbasis `miniaudio 0.11.26` terisolasi (BGM streaming, SFX spasial 3D, *Null backend*) (**9C**).
+- **Phase 10 (Selesai — Particles, Animation & Post-Processing):** `ParticleSystem`/`ParticleRenderer` instanced billboard 2D/3D (**10A**), skeletal animation glTF 2.0 (`aru.renderer:render3d.Animation`) + `CameraFollowRig`/`CameraShakeState` (**10B**), serta HDR offscreen `R16G16B16A16Sfloat` + Bloom + ACES Filmic Tonemapping + FXAA (`aru.renderer:postfx.PostProcessor`) (**10C**).
+- **Phase 11 (Selesai — Profiling, Asset Packaging & Showcase Game):** GPU Timestamp Queries (`aru.core:graphics.Query`), `PipelineCache` otomatis pada `Device`, & `FrameProfiler` CPU/GPU per pass (**11A**); bundel biner `.arupak` dengan CRC-32 IEEE & mount LIFO di `AssetRegistry` (**11B**); serta showcase mini-game 3D (*Crystal Sentinel: Wave Survival*), mini-game 2D (*speedrun*), & mode **`--stress-test [frames]`** (**11C**).
+- **Langkah Lanjut:** **Phase 12 — Multi-Target Portability** (Linux Wayland/X11 & Web/WASM + WebGPU — disampingkan sementara) di [docs/roadmap.md](docs/roadmap.md). Jalur UI/Editor paralel (`UI-0`–`UI-6`) dikelola di [docs/ui-roadmap.md](docs/ui-roadmap.md).
 
 ## Build, Test, dan Run
 
@@ -59,11 +63,14 @@ Prasyarat: **CMake ≥ 3.28**, **Ninja**, **GCC dengan dukungan C++26 Named Modu
 cmake --preset gcc-x64-debug
 cmake --build --preset build-debug
 ctest --preset test-debug
-.\build\gcc-x64-debug\apps\sandbox\aru_sandbox.exe                                   # Interactive ECS 2.0 + Collision Arena (default)
-.\build\gcc-x64-debug\apps\sandbox\aru_sandbox.exe --smoke                           # smoke check Arena headless/CI
+.\build\gcc-x64-debug\apps\sandbox\aru_sandbox.exe                                   # Showcase Mini-Game 3D Wave Survival (default)
+.\build\gcc-x64-debug\apps\sandbox\aru_sandbox.exe --smoke                           # smoke check lengkap (semua subsistem)
+.\build\gcc-x64-debug\apps\sandbox\aru_sandbox.exe --stress-test 180                 # long-run stress test & zero VMA drift check
+.\build\gcc-x64-debug\apps\sandbox\aru_sandbox.exe --pack bundle.arupak              # bungkus aset runtime ke bundel .arupak
+.\build\gcc-x64-debug\apps\sandbox\aru_sandbox.exe --pak bundle.arupak               # jalankan sandbox dari bundel .arupak
 .\build\gcc-x64-debug\apps\sandbox\aru_sandbox.exe --scene scene_default.arucsn      # jalankan file scene .arucsn (3D+2D auto)
 .\build\gcc-x64-debug\apps\sandbox\aru_sandbox.exe --scene <file> --mode 3d          # paksa mode 3d atau 2d
-.\build\gcc-x64-debug\apps\sandbox\aru_sandbox.exe --demo-2d                         # demo SpriteBatch 2D klasik (128 sprite)
+.\build\gcc-x64-debug\apps\sandbox\aru_sandbox.exe --demo-2d                         # mini-game 2D Tilemap + SpriteAnim + Speedrun
 ```
 
 ### GCC (MinGW UCRT64) — Release

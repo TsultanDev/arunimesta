@@ -2171,6 +2171,21 @@ namespace {
         uint32_t              entity_count{0u};
     };
 
+    enum class ArenaGamePhase : uint32_t {
+        Playing  = 0,
+        Victory  = 1,
+        GameOver = 2
+    };
+
+    inline constexpr auto arena_max_player_hp = uint32_t{3u};
+    inline constexpr auto arena_max_waves     = uint32_t{5u};
+    inline constexpr auto arena_orbs_per_wave = uint32_t{5u};
+
+    struct ArenaWaveAdvancedEvent {
+        uint32_t wave{1u};
+        uint32_t score{0u};
+    };
+
     [[nodiscard]] std::vector<float> makeOrbChimePcm(uint32_t sample_rate = 48000u) {
         const auto frames = static_cast<size_t>(sample_rate * 22u / 100u);
         auto       pcm    = std::vector<float>(frames);
@@ -2348,6 +2363,15 @@ namespace {
         double                                  sim_elapsed{0.0};
         double                                  last_title_elapsed{-1.0};
         uint32_t                                score{0u};
+        uint32_t                                best_score{0u};
+        uint32_t                                player_hp{arena_max_player_hp};
+        float                                   invuln_timer{0.0f};
+        uint32_t                                wave{1u};
+        uint32_t                                wave_orbs{0u};
+        uint32_t                                combo{1u};
+        float                                   combo_timer{0.0f};
+        float                                   firework_timer{0.0f};
+        ArenaGamePhase                          game_phase{ArenaGamePhase::Playing};
         uint32_t                                hazard_hits{0u};
         uint32_t                                raycast_hits{0u};
         uint32_t                                orb_collections{0u};
@@ -2432,20 +2456,28 @@ namespace {
             const auto& snap = state.resources->frame_profiler_owner->lastSnapshot();
             perf_str = std::format(" | CPU:{:.2f}ms GPU:{:.2f}ms", snap.smoothed_cpu_ms, snap.smoothed_gpu_ms);
         }
-        auto title = std::string{"Arunimesta Phase 11A Arena | Score: "} + std::to_string(state.score) +
+        auto phase_banner = std::string{};
+        if (state.game_phase == ArenaGamePhase::Victory) {
+            phase_banner = " | [VICTORY! R:Replay]";
+        }
+        else if (state.game_phase == ArenaGamePhase::GameOver) {
+            phase_banner = " | [GAME OVER! R:Retry]";
+        }
+        auto title = std::string{"Arunimesta Phase 11C Showcase | Wave:"} + std::to_string(state.wave) + "/" + std::to_string(arena_max_waves) +
+                     " HP:" + std::to_string(state.player_hp) + "/" + std::to_string(arena_max_player_hp) +
+                     " x" + std::to_string(state.combo) +
+                     " Score:" + std::to_string(state.score) + " (Best:" + std::to_string(state.best_score) + ")" +
+                     phase_banner +
                      perf_str +
                      " | [V]Cam:" + (state.camera_follow_enabled ? "Follow" : "Orbit") +
-                     " | [O]PostFX:" + (state.postfx_settings.enabled ? "On" : "Off") +
+                     " [O]FX:" + (state.postfx_settings.enabled ? "On" : "Off") +
                      " [K]Bloom:" + (state.postfx_settings.bloom_enabled ? "On" : "Off") +
                      " [F]FXAA:" + (state.postfx_settings.fxaa_enabled ? "On" : "Off") +
                      " [F3]Prof" +
                      " | BGM:" + bgm_st +
-                     " | [M]Mute:" + (muted ? "On" : "Off") +
-                     " [N]BGM [P]Prefab:" + std::to_string(state.prefabs_spawned) +
+                     " [M]Mute:" + (muted ? "On" : "Off") +
+                     " [P]Prefab:" + std::to_string(state.prefabs_spawned) +
                      " [G]Stress:" + (state.stress_mode ? "On" : "Off") +
-                     " [B]Shadow:" + (state.shadows_enabled ? "On" : "Off") +
-                     " [L]Lights:" + (state.point_lights_enabled ? "On" : "Off") +
-                     " [T]Tex:" + (state.textures_enabled ? "On" : "Off") +
                      (state.hud_reset_hovered ? " | [Click Badge=Reset]" : " | WASD+Space R:Reset");
         if (title != state.last_title) {
             state.last_title = title;
@@ -2554,6 +2586,39 @@ namespace {
                         .position = pos
                     }));
                 }
+            }
+        }
+    }
+
+    void onArenaWaveEvent(const ArenaWaveAdvancedEvent&, void* user_data) {
+        auto* state = static_cast<ArenaAppState*>(user_data);
+        if (state != nullptr) {
+            ++state->events_handled;
+            state->camera_rig.shake.addTrauma(0.40f);
+            const auto spire_top = aru::math::Vec3{0.0f, 1.85f, -3.5f};
+            static_cast<void>(state->particles.emitBurst(aru::renderer::ParticleEmitterDesc{
+                .position        = spire_top,
+                .position_jitter = {0.45f, 0.30f, 0.45f},
+                .velocity_min    = {-4.5f, 2.5f, -4.5f},
+                .velocity_max    = {4.5f, 6.8f, 4.5f},
+                .gravity         = {0.0f, -6.5f, 0.0f},
+                .drag            = 0.7f,
+                .color_start     = {0.45f, 0.98f, 1.0f, 1.0f},
+                .color_end       = {1.0f, 0.85f, 0.25f, 0.0f},
+                .size_start      = 0.48f,
+                .size_end        = 0.06f,
+                .lifetime_min    = 0.45f,
+                .lifetime_max    = 0.95f,
+                .shape           = aru::renderer::ParticleShape::Spark,
+                .additive        = true
+            }, 40u));
+            if (state->audio_engine && state->sfx_orb_clip.isValid() && !state->smoke_mode) {
+                static_cast<void>(state->audio_engine->play(state->sfx_orb_clip, aru::audio::AudioPlayDesc{
+                    .volume   = 0.90f,
+                    .pitch    = 1.25f,
+                    .spatial  = true,
+                    .position = spire_top
+                }));
             }
         }
     }
@@ -2888,6 +2953,14 @@ namespace {
         }));
 
         state.score               = 0u;
+        state.player_hp           = arena_max_player_hp;
+        state.invuln_timer        = 0.0f;
+        state.wave                = 1u;
+        state.wave_orbs           = 0u;
+        state.combo               = 1u;
+        state.combo_timer         = 0.0f;
+        state.firework_timer      = 0.0f;
+        state.game_phase          = ArenaGamePhase::Playing;
         state.hazard_hits         = 0u;
         state.contact_enter_count = 0u;
         state.contact_exit_count  = 0u;
@@ -2950,10 +3023,40 @@ namespace {
         const auto wish_dir   = (aru::math::lengthSquared(wish_raw) > 1.0e-5f) ? aru::math::normalize(wish_raw) : aru::math::Vec3{};
 
         // 1. Rebuild SpatialGrid broadphase & move player with moveAndSlide3D.
+        state->invuln_timer = std::max(0.0f, state->invuln_timer - fixed_dt);
+        if (state->combo_timer > 0.0f) {
+            state->combo_timer = std::max(0.0f, state->combo_timer - fixed_dt);
+            if (state->combo_timer <= 0.0f) {
+                state->combo = 1u;
+            }
+        }
+        if (state->game_phase == ArenaGamePhase::Victory) {
+            state->firework_timer -= fixed_dt;
+            if (state->firework_timer <= 0.0f) {
+                state->firework_timer = 0.65f;
+                static_cast<void>(state->particles.emitBurst(aru::renderer::ParticleEmitterDesc{
+                    .position        = {0.0f, 1.85f, -3.5f},
+                    .position_jitter = {1.1f, 0.45f, 1.1f},
+                    .velocity_min    = {-3.8f, 2.2f, -3.8f},
+                    .velocity_max    = {3.8f, 6.2f, 3.8f},
+                    .gravity         = {0.0f, -6.0f, 0.0f},
+                    .drag            = 0.7f,
+                    .color_start     = {1.0f, 0.94f, 0.35f, 1.0f},
+                    .color_end       = {0.35f, 0.95f, 1.0f, 0.0f},
+                    .size_start      = 0.46f,
+                    .size_end        = 0.05f,
+                    .lifetime_min    = 0.45f,
+                    .lifetime_max    = 0.90f,
+                    .shape           = aru::renderer::ParticleShape::Spark,
+                    .additive        = true
+                }, 32u));
+            }
+        }
+
         state->broadphase.rebuild(scene);
         auto* player_tr   = scene.transforms().get(state->player_entity);
         auto* player_comp = scene.get<ArenaPlayerComponent>(state->player_entity);
-        if (player_tr != nullptr && player_comp != nullptr) {
+        if (player_tr != nullptr && player_comp != nullptr && state->game_phase != ArenaGamePhase::GameOver) {
             const auto speed   = dash ? player_comp->dash_speed : player_comp->move_speed;
             auto       desired = wish_dir * (speed * fixed_dt);
             if (player_comp->knockback_timer > 0.0f) {
@@ -3067,19 +3170,58 @@ namespace {
                 const auto away_from_oth = a_is_player ? -pair.normal : pair.normal;
 
                 if (auto* orb = scene.get<ArenaOrbComponent>(other)) {
-                    state->score += orb->points;
-                    ++state->orb_collections;
-                    state->event_bus.publish(ArenaOrbCollectedEvent{.orb_entity = other, .points = orb->points});
-                    orb->spawn_slot = (orb->spawn_slot + 3u) % static_cast<uint32_t>(arena_orb_slots.size());
-                    if (auto* orb_tr = scene.transforms().get(other)) {
-                        const auto next_slot = arena_orb_slots[orb->spawn_slot];
-                        orb_tr->position     = {next_slot.x, orb->base_y, next_slot.z};
+                    if (state->game_phase != ArenaGamePhase::GameOver) {
+                        const auto gained = orb->points * state->combo;
+                        state->score += gained;
+                        state->best_score = std::max(state->best_score, state->score);
+                        state->combo      = std::min(state->combo + 1u, 4u);
+                        state->combo_timer = 4.0f;
+                        ++state->orb_collections;
+                        state->event_bus.publish(ArenaOrbCollectedEvent{.orb_entity = other, .points = gained});
+                        orb->spawn_slot = (orb->spawn_slot + 3u) % static_cast<uint32_t>(arena_orb_slots.size());
+                        if (auto* orb_tr = scene.transforms().get(other)) {
+                            const auto next_slot = arena_orb_slots[orb->spawn_slot];
+                            orb_tr->position     = {next_slot.x, orb->base_y, next_slot.z};
+                        }
+                        triggerFlash(scene, state->player_entity, {0.30f, 1.0f, 0.45f, 1.0f}, 0.25f);
+                        if (state->game_phase == ArenaGamePhase::Playing) {
+                            ++state->wave_orbs;
+                            if (state->wave_orbs >= arena_orbs_per_wave) {
+                                state->wave_orbs = 0u;
+                                if (state->wave >= arena_max_waves) {
+                                    state->game_phase     = ArenaGamePhase::Victory;
+                                    state->firework_timer = 0.05f;
+                                    state->event_bus.publish(ArenaWaveAdvancedEvent{.wave = state->wave, .score = state->score});
+                                }
+                                else {
+                                    ++state->wave;
+                                    state->player_hp = std::min(state->player_hp + 1u, arena_max_player_hp);
+                                    scene.forEach<ArenaHazardComponent>([](aru::engine::EntityId, ArenaHazardComponent& h) {
+                                        h.angular_speed *= 1.12f;
+                                    });
+                                    if (state->prefabs_spawned < 6u) {
+                                        const auto ang = static_cast<float>(state->wave) * 1.15f;
+                                        spawnArenaMonumentPrefab(*state, {std::cos(ang) * 3.8f, 0.0f, std::sin(ang) * 3.8f});
+                                    }
+                                    state->event_bus.publish(ArenaWaveAdvancedEvent{.wave = state->wave, .score = state->score});
+                                }
+                            }
+                        }
+                        hud_dirty = true;
                     }
-                    triggerFlash(scene, state->player_entity, {0.30f, 1.0f, 0.45f, 1.0f}, 0.25f);
-                    hud_dirty = true;
                 }
-                else if (scene.has<ArenaHazardComponent>(other) && player_comp->knockback_timer <= 0.0f) {
+                else if (scene.has<ArenaHazardComponent>(other) && player_comp->knockback_timer <= 0.0f &&
+                         state->invuln_timer <= 0.0f && state->game_phase == ArenaGamePhase::Playing) {
                     ++state->hazard_hits;
+                    state->combo        = 1u;
+                    state->combo_timer  = 0.0f;
+                    state->invuln_timer = 1.2f;
+                    if (state->player_hp > 0u) {
+                        --state->player_hp;
+                    }
+                    if (state->player_hp == 0u) {
+                        state->game_phase = ArenaGamePhase::GameOver;
+                    }
                     state->event_bus.publish(ArenaHazardHitEvent{.hazard_entity = other});
                     const auto push_dir          = aru::math::normalize(aru::math::Vec3{away_from_oth.x, 0.0f, away_from_oth.z});
                     player_comp->knockback_vel   = (aru::math::lengthSquared(push_dir) > 1.0e-5f ? push_dir : aru::math::Vec3{1.0f, 0.0f, 0.0f}) * 9.0f;
@@ -3432,15 +3574,15 @@ namespace {
             }
         }
 
-        auto extra_sprites = std::array<aru::render2d::SpriteDesc, 1>{};
-        auto extra_sp_span = std::span<const aru::render2d::SpriteDesc>{};
+        auto extra_sprites = std::array<aru::render2d::SpriteDesc, 9>{};
+        auto extra_sp_count = size_t{0u};
+        const auto ext      = state->swapchain->extent();
+        const auto half_w   = static_cast<float>(ext.width) * 0.5f;
+        const auto half_h   = static_cast<float>(ext.height) * 0.5f;
         if (state->materials != nullptr && state->materials->sprite_sheet_tex.isValid()) {
-            const auto ext    = state->swapchain->extent();
-            const auto half_w = static_cast<float>(ext.width) * 0.5f;
-            const auto half_h = static_cast<float>(ext.height) * 0.5f;
-            const auto bar_w  = 48.0f + static_cast<float>(std::min(state->score, 200u)) * 1.3f;
-            const auto uv     = state->hud_coin_animator.currentUv(demo2d_atlas);
-            extra_sprites[0]  = aru::render2d::SpriteDesc{
+            const auto bar_w = 48.0f + static_cast<float>(std::min(state->score, 200u)) * 1.3f;
+            const auto uv    = state->hud_coin_animator.currentUv(demo2d_atlas);
+            extra_sprites[extra_sp_count++] = aru::render2d::SpriteDesc{
                 .position               = {-half_w + 80.0f + bar_w + 26.0f, half_h - 42.0f},
                 .size                   = {32.0f, 32.0f},
                 .origin                 = {0.5f, 0.5f},
@@ -3451,8 +3593,31 @@ namespace {
                 .bindless_texture_index = state->materials->sprite_sheet_tex.bindless_index,
                 .sort_layer             = 10.0f
             };
-            extra_sp_span = extra_sprites;
         }
+        // 3 HP pips + 5 Wave pips below score bar (zero extra draw calls).
+        for (auto i = uint32_t{0u}; i < arena_max_player_hp; ++i) {
+            const auto alive = (i < state->player_hp);
+            extra_sprites[extra_sp_count++] = aru::render2d::SpriteDesc{
+                .position               = {-half_w + 90.0f + static_cast<float>(i) * 26.0f, half_h - 68.0f},
+                .size                   = {20.0f, 12.0f},
+                .origin                 = {0.5f, 0.5f},
+                .color                  = alive ? aru::math::Vec4{0.25f, 0.96f, 0.62f, 0.96f} : aru::math::Vec4{0.38f, 0.14f, 0.16f, 0.60f},
+                .bindless_texture_index = 0u,
+                .sort_layer             = 10.0f
+            };
+        }
+        for (auto i = uint32_t{0u}; i < arena_max_waves; ++i) {
+            const auto reached = (i < state->wave);
+            extra_sprites[extra_sp_count++] = aru::render2d::SpriteDesc{
+                .position               = {-half_w + 188.0f + static_cast<float>(i) * 18.0f, half_h - 68.0f},
+                .size                   = {13.0f, 12.0f},
+                .origin                 = {0.5f, 0.5f},
+                .color                  = reached ? aru::math::Vec4{1.0f, 0.84f, 0.24f, 0.96f} : aru::math::Vec4{0.24f, 0.28f, 0.36f, 0.65f},
+                .bindless_texture_index = 0u,
+                .sort_layer             = 10.0f
+            };
+        }
+        const auto extra_sp_span = std::span<const aru::render2d::SpriteDesc>{extra_sprites.data(), extra_sp_count};
 
         const auto prev_next_timeline = state->frameState->next_timeline_value;
         auto       meshes_rendered    = uint32_t{0u};
@@ -3501,7 +3666,7 @@ namespace {
         return {};
     }
 
-    [[nodiscard]] int runEcsArenaMode(bool smoke_mode, SceneRenderMode render_mode, std::string_view gltf_path = {}, std::string_view bgm_path = {}) {
+    [[nodiscard]] int runEcsArenaMode(bool smoke_mode, SceneRenderMode render_mode, std::string_view gltf_path = {}, std::string_view bgm_path = {}, uint32_t stress_frames = 0u) {
         namespace base = aru::base;
         namespace win  = aru::windowing;
         namespace gfx  = aru::graphics;
@@ -3642,6 +3807,7 @@ namespace {
             static_cast<void>(app_state.event_bus.subscribe<ArenaOrbCollectedEvent>(onArenaOrbEvent, &app_state));
             static_cast<void>(app_state.event_bus.subscribe<ArenaHazardHitEvent>(onArenaHazardEvent, &app_state));
             static_cast<void>(app_state.event_bus.subscribe<ArenaPrefabSpawnedEvent>(onArenaPrefabEvent, &app_state));
+            static_cast<void>(app_state.event_bus.subscribe<ArenaWaveAdvancedEvent>(onArenaWaveEvent, &app_state));
             if (auto prefab_res = aru::engine::makePrefabFromText(arena_monument_prefab_arucsn, "CrystalMonument"); prefab_res.has_value()) {
                 app_state.monument_prefab = std::move(*prefab_res);
             }
@@ -3728,8 +3894,147 @@ namespace {
             auto smoke_anim_ok       = false;
             auto smoke_camrig_ok     = false;
             auto smoke_pak_ok        = false;
+            auto warmup_alloc_count  = uint64_t{0u};
+            auto warmup_alloc_bytes  = uint64_t{0u};
+            auto end_alloc_count     = uint64_t{0u};
+            auto end_alloc_bytes     = uint64_t{0u};
+            auto stress_gpu_sum_ms   = 0.0;
+            auto stress_gpu_max_ms   = 0.0;
+            auto stress_gpu_samples  = uint32_t{0u};
 
-            if (smoke_mode) {
+            if (stress_frames > 0u) {
+                app_state.smoke_mode = true;
+                const auto rec_a     = std::max(10u, stress_frames / 3u);
+                const auto rec_b     = std::max(rec_a + 10u, (stress_frames * 2u) / 3u);
+                auto       retries   = uint32_t{0u};
+
+                while (app_state.frames_completed < stress_frames) {
+                    context.pollEvents();
+                    app_state.latchedInput.clear();
+                    const auto f = app_state.frames_completed;
+
+                    // Simulated circular movement + dash.
+                    const auto phase = (static_cast<float>(f) * 0.06f);
+                    if (std::cos(phase) >= 0.0f) {
+                        app_state.latchedInput.setKeyDown(win::KeyCode::D, true);
+                    }
+                    else {
+                        app_state.latchedInput.setKeyDown(win::KeyCode::A, true);
+                    }
+                    if (std::sin(phase) >= 0.0f) {
+                        app_state.latchedInput.setKeyDown(win::KeyCode::W, true);
+                    }
+                    else {
+                        app_state.latchedInput.setKeyDown(win::KeyCode::S, true);
+                    }
+                    if ((f % 20u) < 5u) {
+                        app_state.latchedInput.setKeyDown(win::KeyCode::Space, true);
+                    }
+
+                    // Toggle 120 stress colliders ON/OFF cyclically.
+                    if ((f % 90u) == 30u && !app_state.stress_mode) {
+                        toggleArenaStressColliders(app_state);
+                    }
+                    else if ((f % 90u) == 0u && f > 0u && app_state.stress_mode) {
+                        toggleArenaStressColliders(app_state);
+                    }
+
+                    // Prefab spawn & destroy churn.
+                    if ((f % 25u) == 10u) {
+                        if (app_state.spawned_prefab_entities.size() >= 6u) {
+                            for (const auto e : app_state.spawned_prefab_entities) {
+                                if (scene.isAlive(e)) {
+                                    static_cast<void>(scene.destroyEntity(e));
+                                }
+                            }
+                            app_state.spawned_prefab_entities.clear();
+                            app_state.prefabs_spawned = 0u;
+                            app_state.broadphase.rebuild(scene);
+                        }
+                        const auto a = static_cast<float>(f) * 0.4f;
+                        spawnArenaMonumentPrefab(app_state, {std::cos(a) * 3.2f, 0.0f, std::sin(a) * 3.2f});
+                    }
+
+                    // Particle burst churn.
+                    if ((f % 15u) == 0u) {
+                        static_cast<void>(app_state.particles.emitBurst(aru::renderer::ParticleEmitterDesc{
+                            .position     = {0.0f, 1.3f, 0.0f},
+                            .velocity_min = {-2.5f, 1.0f, -2.5f},
+                            .velocity_max = {2.5f, 4.0f, 2.5f},
+                            .color_start  = {1.0f, 0.85f, 0.30f, 1.0f},
+                            .color_end    = {0.20f, 0.85f, 1.0f, 0.0f},
+                            .size_start   = 0.32f,
+                            .size_end     = 0.05f,
+                            .lifetime_min = 0.5f,
+                            .lifetime_max = 1.0f,
+                            .shape        = aru::renderer::ParticleShape::Spark,
+                            .additive     = ((f % 30u) == 0u)
+                        }, 16u));
+                    }
+
+                    // Toggle PostFX/Bloom/FXAA settings mid-run.
+                    if ((f % 60u) == 20u) {
+                        app_state.postfx_settings.bloom_enabled = !app_state.postfx_settings.bloom_enabled;
+                    }
+                    else if ((f % 60u) == 40u) {
+                        app_state.postfx_settings.fxaa_enabled = !app_state.postfx_settings.fxaa_enabled;
+                    }
+
+                    // Trigger swapchain recreate + PostProcessor resize twice.
+                    if ((f == rec_a && app_state.recreate_count == 0u) || (f == rec_b && app_state.recreate_count == 1u)) {
+                        swapchain_desc.desired_extent = gfx::Extent2D{.width = window.extent().width, .height = window.extent().height};
+                        if (const auto rec_res = swapchain.recreate(swapchain_desc); !rec_res.has_value()) {
+                            base::logError("StressTest", "Swapchain recreate failed at frame {}: {}", f, rec_res.error().format());
+                            exit_code = 1;
+                            break;
+                        }
+                        if (!ensureSceneDepthImage(device, swapchain.extent(), resources) ||
+                            !ensureSceneRendererFormat(device, swapchain.format(), resources)) {
+                            exit_code = 1;
+                            break;
+                        }
+                        ++app_state.recreate_count;
+                        app_state.needs_recreate = false;
+                        updateArenaHudLayout(app_state, swapchain.extent());
+                    }
+
+                    device.collectDeferredDestructions();
+                    const auto before_frames = app_state.frames_completed;
+                    const auto step_res      = step_app.step(1.0f / 60.0f);
+                    if (!step_res.has_value()) {
+                        base::logError("StressTest", "StepApp::step failed at frame {}: {}", f, step_res.error().format());
+                        exit_code = 1;
+                        break;
+                    }
+                    if (app_state.frames_completed == before_frames) {
+                        if (++retries > 8u) {
+                            base::logError("StressTest", "Exceeded frame retry limit at frame {}", f);
+                            exit_code = 1;
+                            break;
+                        }
+                    }
+                    else {
+                        retries = 0u;
+                        if (resources.frame_profiler_owner) {
+                            const auto& snap = resources.frame_profiler_owner->lastSnapshot();
+                            if (snap.gpu_timing_valid && std::isfinite(snap.total_gpu_ms) && snap.total_gpu_ms >= 0.0) {
+                                stress_gpu_sum_ms += snap.total_gpu_ms;
+                                stress_gpu_max_ms = std::max(stress_gpu_max_ms, snap.total_gpu_ms);
+                                ++stress_gpu_samples;
+                            }
+                        }
+                        if (app_state.frames_completed == 15u) {
+                            const auto w_stats = device.memoryStats();
+                            warmup_alloc_count = w_stats.allocation_count;
+                            warmup_alloc_bytes = w_stats.allocated_bytes;
+                        }
+                    }
+                }
+                const auto e_stats = device.memoryStats();
+                end_alloc_count    = e_stats.allocation_count;
+                end_alloc_bytes    = e_stats.allocated_bytes;
+            }
+            else if (smoke_mode) {
                 // Verify 3D raycast hits Player.
                 const auto cam_pos  = app_state.camera.position();
                 const auto to_ply   = aru::math::normalize(scene.transforms().get(app_state.player_entity)->position - cam_pos);
@@ -4040,7 +4345,46 @@ namespace {
             const auto val_errors   = instance.validationErrorCount();
             const auto val_warnings = instance.validationWarningCount();
 
-            if (smoke_mode) {
+            if (stress_frames > 0u) {
+                const auto gpu_avg_ms = (stress_gpu_samples > 0u) ? (stress_gpu_sum_ms / static_cast<double>(stress_gpu_samples)) : 0.0;
+                const auto drift_ok   = (end_alloc_count == warmup_alloc_count) && (end_alloc_bytes == warmup_alloc_bytes);
+                const auto leak_count = device.imageCount() + device.samplerCount() + device.bindlessTextureCount() +
+                                        device.pipelineCount() + device.shaderCount() + device.bufferCount() +
+                                        device.queryPoolCount() + static_cast<size_t>(stats.allocation_count);
+                if (!drift_ok || leak_count != 0u || val_errors > 0u || val_warnings > 0u || app_state.frames_completed < stress_frames) {
+                    base::logError(
+                        "StressTest",
+                        "Long-run stress test FAILED (frames={}/{}, recreates={}, warmupAlloc={}/{}, endAlloc={}/{}, leaks={}, valErrors={}, valWarnings={})",
+                        app_state.frames_completed,
+                        stress_frames,
+                        app_state.recreate_count,
+                        warmup_alloc_count,
+                        warmup_alloc_bytes,
+                        end_alloc_count,
+                        end_alloc_bytes,
+                        leak_count,
+                        val_errors,
+                        val_warnings
+                    );
+                    exit_code = 1;
+                }
+                else {
+                    base::logInfo(
+                        "StressTest",
+                        "Long-run stress test PASSED (frames={}, recreates={}, warmupAllocBytes={}, endAllocBytes={}, gpuAvgMs={:.3f}, gpuMaxMs={:.3f}, validationErrors={}, validationWarnings={}, leaks={})",
+                        app_state.frames_completed,
+                        app_state.recreate_count,
+                        warmup_alloc_bytes,
+                        end_alloc_bytes,
+                        gpu_avg_ms,
+                        stress_gpu_max_ms,
+                        val_errors,
+                        val_warnings,
+                        leak_count
+                    );
+                }
+            }
+            else if (smoke_mode) {
                 if (scene.customPoolCount() < 5u || !smoke_ray_ok || !smoke_hud_ok || !smoke_solid_ok ||
                     !smoke_slide_ok || !smoke_broadphase_ok || !smoke_contact_ok || !smoke_eventbus_ok ||
                     !smoke_prefab_ok || !smoke_audio_ok || !smoke_anim_ok || !smoke_camrig_ok || !smoke_pak_ok) {
@@ -4481,15 +4825,22 @@ namespace {
             rig2d.shake.max_angle_radians = 0.03f;
             rig2d.reset(hero_pos, 0.0f);
             auto frustum_cull = true;
-            auto coins_got    = uint32_t{0u};
-            auto last_title   = std::string{};
+            auto coins_got     = uint32_t{0u};
+            auto elapsed_2d    = 0.0f;
+            auto best_time_2d  = 0.0f;
+            auto victory_2d    = false;
+            auto last_title    = std::string{};
             init_coins();
 
             auto update_title = [&](uint32_t submitted_tiles, uint32_t draws) {
                 if (smoke_mode) {
                     return;
                 }
-                const auto title = std::string{"Arunimesta Phase 8C 2D | Coins: "} + std::to_string(coins_got) + "/" + std::to_string(coins.size()) +
+                const auto status_str = victory_2d
+                                            ? std::format(" | VICTORY! Time:{:.2f}s (Best:{:.2f}s) R:Replay", elapsed_2d, best_time_2d)
+                                            : std::format(" | Time:{:.1f}s", elapsed_2d);
+                const auto title = std::string{"Arunimesta Phase 11C 2D | Coins: "} + std::to_string(coins_got) + "/" + std::to_string(coins.size()) +
+                                   status_str +
                                    " | Tiles: " + std::to_string(submitted_tiles) + "/" + std::to_string(total_tiles) +
                                    " | [C]Cull:" + (frustum_cull ? "On" : "Off") +
                                    " | Draws: " + std::to_string(draws) +
@@ -4754,12 +5105,17 @@ namespace {
                         camera.zoom             = 1.15f;
                         rig2d.reset(hero_pos, 0.0f);
                         coins_got               = 0u;
+                        elapsed_2d              = 0.0f;
+                        victory_2d              = false;
                         init_coins();
                     }
 
                     const auto now = std::chrono::steady_clock::now();
                     const auto dt  = std::min(std::chrono::duration<float>(now - prev_time).count(), 0.05f);
                     prev_time      = now;
+                    if (!victory_2d) {
+                        elapsed_2d += dt;
+                    }
 
                     auto mx = 0.0f;
                     auto my = 0.0f;
@@ -4837,6 +5193,27 @@ namespace {
                                 .shape           = aru::renderer::ParticleShape::Spark,
                                 .additive        = true
                             }, 18u));
+                            if (coins_got >= static_cast<uint32_t>(coins.size()) && !victory_2d) {
+                                victory_2d   = true;
+                                best_time_2d = (best_time_2d <= 0.0f) ? elapsed_2d : std::min(best_time_2d, elapsed_2d);
+                                rig2d.shake.addTrauma(0.55f);
+                                static_cast<void>(particles_2d.emitBurst(aru::renderer::ParticleEmitterDesc{
+                                    .position        = {hero_pos.x, hero_pos.y, 0.0f},
+                                    .position_jitter = {18.0f, 18.0f, 0.0f},
+                                    .velocity_min    = {-220.0f, -120.0f, 0.0f},
+                                    .velocity_max    = {220.0f, 260.0f, 0.0f},
+                                    .gravity         = {0.0f, -220.0f, 0.0f},
+                                    .drag            = 1.2f,
+                                    .color_start     = {0.45f, 0.98f, 1.0f, 1.0f},
+                                    .color_end       = {1.0f, 0.88f, 0.25f, 0.0f},
+                                    .size_start      = 24.0f,
+                                    .size_end        = 4.0f,
+                                    .lifetime_min    = 0.60f,
+                                    .lifetime_max    = 1.15f,
+                                    .shape           = aru::renderer::ParticleShape::Spark,
+                                    .additive        = true
+                                }, 48u));
+                            }
                         }
                     }
                     particles_2d.update(dt);
@@ -4998,9 +5375,10 @@ int main(int argc, char* argv[]) {
     auto scene_path  = std::string_view{};
     auto gltf_path   = std::string_view{};
     auto bgm_path    = std::string_view{};
-    auto pack_path   = std::string_view{};
-    auto pak_path    = std::string_view{};
-    auto render_mode = SceneRenderMode::Auto;
+    auto pack_path     = std::string_view{};
+    auto pak_path      = std::string_view{};
+    auto stress_frames = uint32_t{0u};
+    auto render_mode   = SceneRenderMode::Auto;
     for (auto i = 1; i < argc; ++i) {
         const auto arg = std::string_view{argv[i]};
         if (arg == "--smoke") {
@@ -5008,6 +5386,25 @@ int main(int argc, char* argv[]) {
         }
         else if (arg == "--demo-2d") {
             demo_2d = true;
+        }
+        else if (arg == "--stress-test") {
+            stress_frames = 180u;
+            if (i + 1 < argc) {
+                const auto next = std::string_view{argv[i + 1]};
+                auto parsed     = uint32_t{0u};
+                auto valid_num  = !next.empty();
+                for (const auto ch : next) {
+                    if (ch < '0' || ch > '9') {
+                        valid_num = false;
+                        break;
+                    }
+                    parsed = parsed * 10u + static_cast<uint32_t>(ch - '0');
+                }
+                if (valid_num) {
+                    stress_frames = std::clamp(parsed, uint32_t{30u}, uint32_t{3600u});
+                    ++i;
+                }
+            }
         }
         else if (arg == "--pack") {
             if (i + 1 >= argc) {
@@ -5088,7 +5485,7 @@ int main(int argc, char* argv[]) {
         exit_code = runDemo2DMode(smoke_mode);
     }
     else {
-        exit_code = runEcsArenaMode(smoke_mode, render_mode, gltf_path, bgm_path);
+        exit_code = runEcsArenaMode(smoke_mode || (stress_frames > 0u), render_mode, gltf_path, bgm_path, stress_frames);
     }
     g_active_pak = nullptr;
     return exit_code;

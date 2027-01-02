@@ -638,6 +638,7 @@ Unit test *headless* [tests/engine_tests.cpp](../../tests/engine_tests.cpp) (`ar
 15. `engine.Prefab ARUCSN instancing, hierarchy remapping, behavior remapping, and subtree capture`
 16. `engine.CameraRig shake trauma decay and 2D/3D smooth follow`
 17. `engine.Pak .arupak build, CRC32 integrity, corruption rejection, and AssetRegistry LIFO mount`
+18. `engine.StressTest long-run ECS, SpatialGrid, Prefab, EventBus, and CameraRig stability`
 
 ---
 

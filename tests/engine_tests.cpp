@@ -2499,6 +2499,101 @@ ARU_TEST("engine.Pak .arupak build, CRC32 integrity, corruption rejection, and A
     ARU_EXPECT_EQ(reg.mountedPakCount(), static_cast<size_t>(0u));
 }
 
+ARU_TEST("engine.StressTest long-run ECS, SpatialGrid, Prefab, EventBus, and CameraRig stability") {
+    struct PingEvent {
+        uint32_t tick{0u};
+    };
+
+    constexpr auto prefab_text = std::string_view{
+        "ARUCSN 1\n"
+        "[scene]\n"
+        "name = StressProp\n"
+        "[entity 1]\n"
+        "name = Body\n"
+        "transform.pos = 0, 0.5, 0\n"
+        "transform.rot = 0, 0, 0\n"
+        "transform.scale = 1, 1, 1\n"
+        "collider.shape = Aabb3D\n"
+        "collider.extents = 0.5, 0.5, 0.5\n"
+        "collider.layer = 2\n"
+        "collider.mask = 1\n"
+    };
+    const auto prefab_res = engine::makePrefabFromText(prefab_text);
+    ARU_EXPECT(prefab_res.has_value());
+    if (!prefab_res.has_value()) {
+        return;
+    }
+
+    auto scene  = engine::Scene{};
+    auto player = scene.createEntity("Player");
+    scene.transforms().get(player)->position = {0.0f, 0.5f, 0.0f};
+    static_cast<void>(scene.emplace<engine::ColliderComponent>(player, engine::ColliderComponent{
+        .shape        = engine::ColliderShape::Sphere3D,
+        .radius       = 0.5f,
+        .layer_mask   = 1u,
+        .collide_mask = 2u
+    }));
+
+    auto grid       = engine::SpatialGrid{4.0f};
+    auto tracker    = engine::ContactTracker{};
+    auto bus        = engine::EventBus{};
+    auto cam        = aru::render3d::Camera3D{};
+    auto rig        = engine::CameraFollowRig3D{};
+    rig.reset({0.0f, 0.5f, 0.0f});
+
+    auto spawned = std::vector<engine::EntityId>{};
+    auto pairs   = std::vector<engine::CollisionPair>{};
+    auto events  = std::vector<engine::ContactEvent>{};
+    auto handled = uint32_t{0u};
+    static_cast<void>(bus.subscribe<PingEvent>([](const PingEvent&, void* ud) {
+        ++(*static_cast<uint32_t*>(ud));
+    }, &handled));
+
+    constexpr auto dt = 1.0f / 60.0f;
+    for (auto tick = uint32_t{0u}; tick < 600u; ++tick) {
+        if ((tick % 20u) == 0u) {
+            if (spawned.size() >= 8u) {
+                for (const auto e : spawned) {
+                    ARU_EXPECT(scene.isAlive(e));
+                    static_cast<void>(scene.destroyEntity(e));
+                    ARU_EXPECT(!scene.isAlive(e));
+                }
+                spawned.clear();
+            }
+            const auto ang = static_cast<float>(tick) * 0.25f;
+            const auto res = engine::instantiatePrefab(scene, *prefab_res, engine::PrefabInstantiateDesc{
+                .position_offset  = {std::cos(ang) * 3.0f, 0.0f, std::sin(ang) * 3.0f},
+                .include_behavior = false
+            });
+            ARU_EXPECT(res.has_value());
+            if (res.has_value()) {
+                spawned.push_back(res->root_entity);
+            }
+        }
+
+        grid.rebuild(scene);
+        const auto desired = aru::math::Vec3{std::cos(static_cast<float>(tick) * 0.05f) * 4.0f * dt, 0.0f, std::sin(static_cast<float>(tick) * 0.05f) * 4.0f * dt};
+        const auto slide   = engine::moveAndSlide3D(scene, player, desired, 3u, 0.005f, &grid);
+        grid.rebuild(scene);
+        static_cast<void>(grid.collectOverlaps(pairs));
+        static_cast<void>(tracker.update(pairs, events));
+
+        if ((tick % 30u) == 0u) {
+            bus.publish(PingEvent{.tick = tick});
+            rig.shake.addTrauma(0.5f);
+        }
+        static_cast<void>(bus.drain<PingEvent>([](const PingEvent&) {}));
+
+        const auto p_pos = scene.transforms().get(player)->position;
+        rig.update(cam, p_pos, slide.applied_motion / dt, dt);
+        ARU_EXPECT(std::isfinite(p_pos.x) && std::isfinite(p_pos.y) && std::isfinite(p_pos.z));
+        ARU_EXPECT(std::isfinite(cam.target.x) && std::isfinite(cam.target.y) && std::isfinite(cam.target.z));
+    }
+
+    ARU_EXPECT(scene.entityCount() <= static_cast<size_t>(10u));
+    ARU_EXPECT_EQ(handled, uint32_t{20u});
+}
+
 int main() {
     return aru::test::runAllTests();
 }
