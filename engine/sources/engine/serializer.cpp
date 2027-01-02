@@ -20,6 +20,7 @@ module aru.engine;
 import aru.core;
 import :Behavior;
 import :Scene;
+import :Collision;
 import :Serializer;
 
 namespace {
@@ -57,10 +58,12 @@ namespace {
         bool                                 has_sprite{false};
         bool                                 has_camera{false};
         bool                                 has_light{false};
+        bool                                 has_collider{false};
         aru::engine::MeshRendererComponent   mesh{};
         aru::engine::SpriteRendererComponent sprite{};
         aru::engine::CameraComponent         camera{};
         aru::engine::LightComponent          light{};
+        aru::engine::ColliderComponent       collider{};
         uint64_t                             parent_uid{0u};
     };
 
@@ -247,6 +250,9 @@ namespace {
         }
         if (pending.has_light) {
             static_cast<void>(scene.addLight(pending.id, pending.light));
+        }
+        if (pending.has_collider) {
+            static_cast<void>(scene.emplace<aru::engine::ColliderComponent>(pending.id, pending.collider));
         }
         if (pending.parent_uid != 0u) {
             parent_links.push_back(PendingParentLink{
@@ -492,6 +498,78 @@ namespace {
             }
             pending.has_light     = true;
             pending.light.enabled = *parsed;
+            return {};
+        }
+        if (key == "collider.shape") {
+            auto shape = aru::engine::ColliderShape::Aabb3D;
+            if (!aru::engine::tryParseColliderShape(trimView(value), shape)) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "ARUCSN collider.shape value is unknown.");
+            }
+            pending.has_collider   = true;
+            pending.collider.shape = shape;
+            return {};
+        }
+        if (key == "collider.offset") {
+            auto parsed = parseFloatTuple<3>(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_collider    = true;
+            pending.collider.offset = {(*parsed)[0], (*parsed)[1], (*parsed)[2]};
+            return {};
+        }
+        if (key == "collider.extents") {
+            auto parsed = parseFloatTuple<3>(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_collider          = true;
+            pending.collider.half_extents = {(*parsed)[0], (*parsed)[1], (*parsed)[2]};
+            return {};
+        }
+        if (key == "collider.radius") {
+            auto parsed = parseFloat(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_collider    = true;
+            pending.collider.radius = *parsed;
+            return {};
+        }
+        if (key == "collider.layer") {
+            auto parsed = parseUint64(value);
+            if (!parsed || *parsed > static_cast<uint64_t>(std::numeric_limits<uint32_t>::max())) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "ARUCSN collider.layer must fit in uint32_t.");
+            }
+            pending.has_collider        = true;
+            pending.collider.layer_mask = static_cast<uint32_t>(*parsed);
+            return {};
+        }
+        if (key == "collider.mask") {
+            auto parsed = parseUint64(value);
+            if (!parsed || *parsed > static_cast<uint64_t>(std::numeric_limits<uint32_t>::max())) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "ARUCSN collider.mask must fit in uint32_t.");
+            }
+            pending.has_collider          = true;
+            pending.collider.collide_mask = static_cast<uint32_t>(*parsed);
+            return {};
+        }
+        if (key == "collider.trigger") {
+            auto parsed = parseBool(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_collider        = true;
+            pending.collider.is_trigger = *parsed;
+            return {};
+        }
+        if (key == "collider.enabled") {
+            auto parsed = parseBool(value);
+            if (!parsed) {
+                return aru::base::makeUnexpected(parsed.error().code, parsed.error().message);
+            }
+            pending.has_collider     = true;
+            pending.collider.enabled = *parsed;
             return {};
         }
 
@@ -773,6 +851,40 @@ namespace aru::engine {
 
                 out.append("light.enabled = ");
                 appendBool(out, light->enabled);
+                out.push_back('\n');
+            }
+
+            if (const auto* col = scene.get<ColliderComponent>(id)) {
+                out.append("collider.shape = ");
+                out.append(colliderShapeName(col->shape));
+                out.push_back('\n');
+
+                out.append("collider.offset = ");
+                appendVec3(out, col->offset);
+                out.push_back('\n');
+
+                out.append("collider.extents = ");
+                appendVec3(out, col->half_extents);
+                out.push_back('\n');
+
+                out.append("collider.radius = ");
+                appendFloat(out, col->radius);
+                out.push_back('\n');
+
+                out.append("collider.layer = ");
+                out.append(std::to_string(col->layer_mask));
+                out.push_back('\n');
+
+                out.append("collider.mask = ");
+                out.append(std::to_string(col->collide_mask));
+                out.push_back('\n');
+
+                out.append("collider.trigger = ");
+                appendBool(out, col->is_trigger);
+                out.push_back('\n');
+
+                out.append("collider.enabled = ");
+                appendBool(out, col->enabled);
                 out.push_back('\n');
             }
         }

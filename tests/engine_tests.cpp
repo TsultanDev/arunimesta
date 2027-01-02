@@ -1671,6 +1671,253 @@ ARU_TEST("engine.Scene ECS 2.0 custom components, lifecycle, and multi-component
     }
 }
 
+ARU_TEST("engine.Collision 2D/3D bounds, raycast, overlaps, and ARUCSN round-trip") {
+    // 1. ColliderShape round-trip & isCollider2D.
+    for (auto raw = uint32_t{0u}; raw <= 3u; ++raw) {
+        const auto shape      = static_cast<engine::ColliderShape>(raw);
+        const auto shape_name = engine::colliderShapeName(shape);
+        auto       parsed     = engine::ColliderShape::Aabb3D;
+        ARU_EXPECT(engine::tryParseColliderShape(shape_name, parsed));
+        ARU_EXPECT_EQ(parsed, shape);
+        const auto expect_2d = (shape == engine::ColliderShape::Aabb2D || shape == engine::ColliderShape::Circle2D);
+        ARU_EXPECT_EQ(engine::isCollider2D(shape), expect_2d);
+    }
+    auto bad_shape = engine::ColliderShape::Sphere3D;
+    ARU_EXPECT(!engine::tryParseColliderShape("Capsule9D", bad_shape));
+
+    // 2. Layer/mask compatibility (symmetric).
+    const auto col_a = engine::ColliderComponent{.layer_mask = 1u, .collide_mask = 2u};
+    const auto col_b = engine::ColliderComponent{.layer_mask = 2u, .collide_mask = 1u};
+    const auto col_c = engine::ColliderComponent{.layer_mask = 2u, .collide_mask = 4u};
+    ARU_EXPECT(engine::colliderLayersCompatible(col_a, col_b));
+    ARU_EXPECT(!engine::colliderLayersCompatible(col_a, col_c));
+
+    // 3. computeWorldBounds with parent -> child transform hierarchy (translation, rotation, non-uniform scale).
+    {
+        auto       scene  = engine::Scene{};
+        const auto parent = scene.createEntity("Parent");
+        const auto child  = scene.createEntity("Child");
+        ARU_EXPECT(scene.setParent(child, parent));
+
+        constexpr auto half_pi = 1.5707963f;
+        scene.transforms().get(parent)->position       = {10.0f, 0.0f, 0.0f};
+        scene.transforms().get(parent)->rotation_euler = {0.0f, half_pi, 0.0f};
+        scene.transforms().get(child)->position        = {0.0f, 0.0f, 2.0f};
+        scene.transforms().get(child)->scale           = {1.0f, 2.0f, 3.0f};
+
+        const auto box_col = engine::ColliderComponent{
+            .shape        = engine::ColliderShape::Aabb3D,
+            .offset       = {0.0f, 1.0f, 0.0f},
+            .half_extents = {1.0f, 0.5f, 0.5f}
+        };
+        const auto box_b = engine::computeWorldBounds(scene, child, box_col);
+        // Rotated +90 deg around Y: local +Z maps to +X, X/Z half extents swap.
+        ARU_EXPECT(vec3ApproxEq(box_b.center, {12.0f, 2.0f, 0.0f}, 0.01f));
+        ARU_EXPECT(vec3ApproxEq(box_b.half_extents, {1.5f, 1.0f, 1.0f}, 0.01f));
+
+        const auto sph_col = engine::ColliderComponent{
+            .shape  = engine::ColliderShape::Sphere3D,
+            .radius = 2.0f
+        };
+        const auto sph_b = engine::computeWorldBounds(scene, child, sph_col);
+        ARU_EXPECT(approxEq(sph_b.radius, 6.0f, 0.01f));
+
+        // 2D circle ignores Z scale.
+        scene.transforms().get(child)->scale = {2.0f, 3.0f, 10.0f};
+        const auto cir_col = engine::ColliderComponent{
+            .shape  = engine::ColliderShape::Circle2D,
+            .radius = 1.5f
+        };
+        const auto cir_b = engine::computeWorldBounds(scene, child, cir_col);
+        ARU_EXPECT(approxEq(cir_b.radius, 4.5f, 0.01f));
+        ARU_EXPECT(approxEq(cir_b.center.z, 0.0f));
+    }
+
+    // 4. testBoundsOverlap across all 3D pairs, all 2D pairs, and 2D<->3D rejection.
+    {
+        auto n   = math::Vec3{};
+        auto pen = 0.0f;
+
+        const auto box3_a = engine::WorldBounds{.shape = engine::ColliderShape::Aabb3D, .center = {0.0f, 0.0f, 0.0f}, .half_extents = {1.0f, 1.0f, 1.0f}};
+        const auto box3_b = engine::WorldBounds{.shape = engine::ColliderShape::Aabb3D, .center = {1.5f, 0.0f, 0.0f}, .half_extents = {1.0f, 1.0f, 1.0f}};
+        ARU_EXPECT(engine::testBoundsOverlap(box3_a, box3_b, &n, &pen));
+        ARU_EXPECT(vec3ApproxEq(n, {1.0f, 0.0f, 0.0f}));
+        ARU_EXPECT(approxEq(pen, 0.5f));
+
+        const auto sph3_a = engine::WorldBounds{.shape = engine::ColliderShape::Sphere3D, .center = {0.0f, 0.0f, 0.0f}, .radius = 1.0f};
+        const auto sph3_b = engine::WorldBounds{.shape = engine::ColliderShape::Sphere3D, .center = {0.0f, 1.5f, 0.0f}, .radius = 1.0f};
+        ARU_EXPECT(engine::testBoundsOverlap(sph3_a, sph3_b, &n, &pen));
+        ARU_EXPECT(vec3ApproxEq(n, {0.0f, 1.0f, 0.0f}));
+        ARU_EXPECT(approxEq(pen, 0.5f));
+
+        const auto sph3_c = engine::WorldBounds{.shape = engine::ColliderShape::Sphere3D, .center = {1.2f, 0.0f, 0.0f}, .radius = 0.5f};
+        ARU_EXPECT(engine::testBoundsOverlap(box3_a, sph3_c, &n, &pen));
+        ARU_EXPECT(vec3ApproxEq(n, {1.0f, 0.0f, 0.0f}));
+        ARU_EXPECT(approxEq(pen, 0.3f));
+
+        // Flipped order reverses normal so it still points from a -> b.
+        ARU_EXPECT(engine::testBoundsOverlap(sph3_c, box3_a, &n, &pen));
+        ARU_EXPECT(vec3ApproxEq(n, {-1.0f, 0.0f, 0.0f}));
+        ARU_EXPECT(approxEq(pen, 0.3f));
+
+        const auto box2_a = engine::WorldBounds{.shape = engine::ColliderShape::Aabb2D, .center = {0.0f, 0.0f, 0.0f}, .half_extents = {2.0f, 2.0f, 0.0f}};
+        const auto box2_b = engine::WorldBounds{.shape = engine::ColliderShape::Aabb2D, .center = {0.0f, 3.0f, 0.0f}, .half_extents = {2.0f, 2.0f, 0.0f}};
+        ARU_EXPECT(engine::testBoundsOverlap(box2_a, box2_b, &n, &pen));
+        ARU_EXPECT(vec3ApproxEq(n, {0.0f, 1.0f, 0.0f}));
+        ARU_EXPECT(approxEq(pen, 1.0f));
+
+        const auto cir2_a = engine::WorldBounds{.shape = engine::ColliderShape::Circle2D, .center = {0.0f, 0.0f, 0.0f}, .radius = 1.0f};
+        const auto cir2_b = engine::WorldBounds{.shape = engine::ColliderShape::Circle2D, .center = {1.0f, 0.0f, 0.0f}, .radius = 0.5f};
+        ARU_EXPECT(engine::testBoundsOverlap(cir2_a, cir2_b, &n, &pen));
+        ARU_EXPECT(vec3ApproxEq(n, {1.0f, 0.0f, 0.0f}));
+        ARU_EXPECT(approxEq(pen, 0.5f));
+
+        const auto cir2_c = engine::WorldBounds{.shape = engine::ColliderShape::Circle2D, .center = {2.5f, 0.0f, 0.0f}, .radius = 1.0f};
+        ARU_EXPECT(engine::testBoundsOverlap(box2_a, cir2_c, &n, &pen));
+        ARU_EXPECT(vec3ApproxEq(n, {1.0f, 0.0f, 0.0f}));
+        ARU_EXPECT(approxEq(pen, 0.5f));
+        ARU_EXPECT(engine::testBoundsOverlap(cir2_c, box2_a, &n, &pen));
+        ARU_EXPECT(vec3ApproxEq(n, {-1.0f, 0.0f, 0.0f}));
+        ARU_EXPECT(approxEq(pen, 0.5f));
+
+        // 2D vs 3D always false.
+        ARU_EXPECT(!engine::testBoundsOverlap(box2_a, box3_a));
+        ARU_EXPECT(!engine::testBoundsOverlap(cir2_a, sph3_a));
+    }
+
+    // 5. raycast3D, overlapPoint2D, overlapSphere3D, overlapBox3D, collectOverlaps.
+    {
+        auto       scene    = engine::Scene{};
+        const auto near_box = scene.createEntity("NearBox");
+        const auto far_sph  = scene.createEntity("FarSphere");
+        const auto trig_sph = scene.createEntity("TriggerSphere");
+        const auto dis_box  = scene.createEntity("DisabledBox");
+        const auto ui_rect  = scene.createEntity("UiRect");
+        const auto ui_cir   = scene.createEntity("UiCircle");
+
+        scene.transforms().get(near_box)->position = {0.0f, 0.0f, -5.0f};
+        scene.transforms().get(far_sph)->position  = {0.0f, 0.0f, -10.0f};
+        scene.transforms().get(trig_sph)->position = {0.0f, 0.0f, -2.5f};
+        scene.transforms().get(dis_box)->position  = {0.0f, 0.0f, -1.0f};
+        scene.transforms().get(ui_rect)->position  = {10.0f, 20.0f, 0.0f};
+        scene.transforms().get(ui_cir)->position   = {12.0f, 20.0f, 0.0f};
+
+        ARU_EXPECT(scene.emplace<engine::ColliderComponent>(near_box, engine::ColliderComponent{.shape = engine::ColliderShape::Aabb3D, .half_extents = {1.0f, 1.0f, 1.0f}, .layer_mask = 1u}) != nullptr);
+        ARU_EXPECT(scene.emplace<engine::ColliderComponent>(far_sph, engine::ColliderComponent{.shape = engine::ColliderShape::Sphere3D, .radius = 1.5f, .layer_mask = 2u}) != nullptr);
+        ARU_EXPECT(scene.emplace<engine::ColliderComponent>(trig_sph, engine::ColliderComponent{.shape = engine::ColliderShape::Sphere3D, .radius = 0.8f, .layer_mask = 1u, .is_trigger = true}) != nullptr);
+        ARU_EXPECT(scene.emplace<engine::ColliderComponent>(dis_box, engine::ColliderComponent{.shape = engine::ColliderShape::Aabb3D, .half_extents = {1.0f, 1.0f, 1.0f}, .layer_mask = 1u, .enabled = false}) != nullptr);
+        ARU_EXPECT(scene.emplace<engine::ColliderComponent>(ui_rect, engine::ColliderComponent{.shape = engine::ColliderShape::Aabb2D, .half_extents = {4.0f, 4.0f, 0.0f}, .layer_mask = 8u}) != nullptr);
+        ARU_EXPECT(scene.emplace<engine::ColliderComponent>(ui_cir, engine::ColliderComponent{.shape = engine::ColliderShape::Circle2D, .radius = 3.0f, .layer_mask = 8u, .is_trigger = true}) != nullptr);
+
+        // With triggers included -> hits trig_sph at z = -1.7 (distance 1.7).
+        const auto hit_trig = engine::raycast3D(scene, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f}, 100.0f, 0xFFFFFFFFu, true);
+        ARU_EXPECT(hit_trig.has_value());
+        if (hit_trig.has_value()) {
+            ARU_EXPECT_EQ(hit_trig->entity, trig_sph);
+            ARU_EXPECT(hit_trig->is_trigger);
+            ARU_EXPECT(approxEq(hit_trig->distance, 1.7f, 0.01f));
+        }
+
+        // Excluding triggers -> hits near_box at z = -4.0 (distance 4.0).
+        const auto hit_solid = engine::raycast3D(scene, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f}, 100.0f, 0xFFFFFFFFu, false);
+        ARU_EXPECT(hit_solid.has_value());
+        if (hit_solid.has_value()) {
+            ARU_EXPECT_EQ(hit_solid->entity, near_box);
+            ARU_EXPECT(approxEq(hit_solid->distance, 4.0f, 0.01f));
+            ARU_EXPECT(vec3ApproxEq(hit_solid->normal, {0.0f, 0.0f, 1.0f}));
+        }
+
+        // Layer mask 2u only -> hits far_sph.
+        const auto hit_mask = engine::raycast3D(scene, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f}, 100.0f, 2u, true);
+        ARU_EXPECT(hit_mask.has_value() && hit_mask->entity == far_sph);
+
+        // Origin inside sphere -> distance == 0.
+        const auto hit_inside = engine::raycast3D(scene, {0.0f, 0.0f, -10.0f}, {0.0f, 0.0f, -1.0f}, 100.0f, 2u, true);
+        ARU_EXPECT(hit_inside.has_value() && hit_inside->entity == far_sph && approxEq(hit_inside->distance, 0.0f));
+
+        // Guards: zero direction / non-finite / negative max distance.
+        ARU_EXPECT(!engine::raycast3D(scene, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}).has_value());
+        ARU_EXPECT(!engine::raycast3D(scene, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f}, -5.0f).has_value());
+        ARU_EXPECT(!engine::raycast3D(scene, {std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f}).has_value());
+
+        auto entities = std::vector<engine::EntityId>{};
+        ARU_EXPECT_EQ(engine::overlapPoint2D(scene, {11.0f, 20.0f}, entities), static_cast<size_t>(2u));
+        ARU_EXPECT_EQ(engine::overlapPoint2D(scene, {11.0f, 20.0f}, entities, 0xFFFFFFFFu, false), static_cast<size_t>(1u));
+        ARU_EXPECT_EQ(engine::overlapSphere3D(scene, {0.0f, 0.0f, -4.0f}, 2.0f, entities), static_cast<size_t>(2u));
+        ARU_EXPECT_EQ(engine::overlapBox3D(scene, {0.0f, 0.0f, -5.0f}, {1.5f, 1.5f, 1.5f}, entities, 0xFFFFFFFFu, false), static_cast<size_t>(1u));
+
+        // collectOverlaps: ui_rect <-> ui_cir overlaps (trigger=true), 3D entities are separated.
+        auto pairs = std::vector<engine::CollisionPair>{};
+        ARU_EXPECT_EQ(engine::collectOverlaps(scene, pairs), static_cast<size_t>(1u));
+        if (!pairs.empty()) {
+            ARU_EXPECT(pairs[0].is_trigger);
+            const auto matches_ui = (pairs[0].entity_a == ui_rect && pairs[0].entity_b == ui_cir) ||
+                                    (pairs[0].entity_a == ui_cir && pairs[0].entity_b == ui_rect);
+            ARU_EXPECT(matches_ui);
+        }
+    }
+
+    // 6. ARUCSN round-trip for all 4 ColliderShape variants + malformed rejection.
+    {
+        auto       src = engine::Scene{};
+        const auto e0  = src.createEntityWithUid(1u, "Box3");
+        const auto e1  = src.createEntityWithUid(2u, "Sph3");
+        const auto e2  = src.createEntityWithUid(3u, "Box2");
+        const auto e3  = src.createEntityWithUid(4u, "Cir2");
+
+        ARU_EXPECT(src.emplace<engine::ColliderComponent>(e0, engine::ColliderComponent{.shape = engine::ColliderShape::Aabb3D, .offset = {0.1f, 0.2f, 0.3f}, .half_extents = {1.5f, 2.0f, 0.5f}, .layer_mask = 1u, .collide_mask = 7u, .is_trigger = false, .enabled = true}) != nullptr);
+        ARU_EXPECT(src.emplace<engine::ColliderComponent>(e1, engine::ColliderComponent{.shape = engine::ColliderShape::Sphere3D, .radius = 2.25f, .layer_mask = 4u, .collide_mask = 1u, .is_trigger = true, .enabled = true}) != nullptr);
+        ARU_EXPECT(src.emplace<engine::ColliderComponent>(e2, engine::ColliderComponent{.shape = engine::ColliderShape::Aabb2D, .half_extents = {32.0f, 16.0f, 0.0f}, .layer_mask = 8u, .collide_mask = 8u, .is_trigger = false, .enabled = false}) != nullptr);
+        ARU_EXPECT(src.emplace<engine::ColliderComponent>(e3, engine::ColliderComponent{.shape = engine::ColliderShape::Circle2D, .radius = 12.5f, .layer_mask = 16u, .collide_mask = 0xFFFFFFFFu, .is_trigger = true, .enabled = true}) != nullptr);
+
+        const auto text = engine::serializeSceneToArucsn(src, "CollisionRT");
+        ARU_EXPECT(text.find("collider.shape = Sphere3D") != std::string::npos);
+
+        auto       dst = engine::Scene{};
+        const auto res = engine::deserializeSceneFromArucsn(text, dst, nullptr);
+        ARU_EXPECT(res.has_value());
+        if (res.has_value()) {
+            const auto* c0 = dst.get<engine::ColliderComponent>(dst.findEntityByUid(1u));
+            const auto* c1 = dst.get<engine::ColliderComponent>(dst.findEntityByUid(2u));
+            const auto* c2 = dst.get<engine::ColliderComponent>(dst.findEntityByUid(3u));
+            const auto* c3 = dst.get<engine::ColliderComponent>(dst.findEntityByUid(4u));
+            ARU_EXPECT(c0 != nullptr && c1 != nullptr && c2 != nullptr && c3 != nullptr);
+            if (c0 != nullptr) {
+                ARU_EXPECT_EQ(c0->shape, engine::ColliderShape::Aabb3D);
+                ARU_EXPECT(vec3ApproxEq(c0->offset, {0.1f, 0.2f, 0.3f}));
+                ARU_EXPECT(vec3ApproxEq(c0->half_extents, {1.5f, 2.0f, 0.5f}));
+                ARU_EXPECT_EQ(c0->layer_mask, uint32_t{1u});
+                ARU_EXPECT_EQ(c0->collide_mask, uint32_t{7u});
+            }
+            if (c1 != nullptr) {
+                ARU_EXPECT_EQ(c1->shape, engine::ColliderShape::Sphere3D);
+                ARU_EXPECT(approxEq(c1->radius, 2.25f));
+                ARU_EXPECT(c1->is_trigger);
+            }
+            if (c2 != nullptr) {
+                ARU_EXPECT_EQ(c2->shape, engine::ColliderShape::Aabb2D);
+                ARU_EXPECT(!c2->enabled);
+            }
+            if (c3 != nullptr) {
+                ARU_EXPECT_EQ(c3->shape, engine::ColliderShape::Circle2D);
+                ARU_EXPECT(approxEq(c3->radius, 12.5f));
+            }
+        }
+
+        // Malformed collider key rejected without mutating destination Scene.
+        auto       guarded = engine::Scene{};
+        static_cast<void>(guarded.createEntityWithUid(99u, "Keep"));
+        const auto bad_shape_res = engine::deserializeSceneFromArucsn(
+            "ARUCSN 1\n[entity 1]\nname = BadCol\ncollider.shape = TriangleMesh\n",
+            guarded,
+            nullptr
+        );
+        ARU_EXPECT(!bad_shape_res.has_value());
+        ARU_EXPECT_EQ(guarded.entityCount(), static_cast<size_t>(1u));
+        ARU_EXPECT(guarded.findEntityByUid(99u).isValid());
+    }
+}
+
 int main() {
     return aru::test::runAllTests();
 }

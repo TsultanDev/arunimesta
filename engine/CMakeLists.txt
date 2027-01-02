@@ -141,12 +141,14 @@ target_sources(aru_engine
             "modules/engine/app.cppm"
             "modules/engine/behavior.cppm"
             "modules/engine/scene.cppm"
+            "modules/engine/collision.cppm"
             "modules/engine/serializer.cppm"
             "modules/engine/asset.cppm"
     PRIVATE
         "sources/engine/app.cpp"
         "sources/engine/behavior.cpp"
         "sources/engine/scene.cpp"
+        "sources/engine/collision.cpp"
         "sources/engine/serializer.cpp"
         "sources/engine/asset.cpp"
 )

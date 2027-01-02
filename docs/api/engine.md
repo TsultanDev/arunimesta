@@ -304,7 +304,7 @@ Sumber: [serializer.cppm](../../engine/modules/engine/serializer.cppm) · Implem
 Baris pertama non-komentar wajib tepat `ARUCSN 1`. Parsing bersifat transaksional (commit `out_scene.swap(temp_scene)` hanya jika 100% baris valid) dan *locale-independent* (`std::to_chars` / `std::from_chars`).
 
 - **`[scene]`:** `name`
-- **`[entity <uid>]`:** `name`, `parent`, `transform.pos`, `transform.rot`, `transform.scale`, `mesh.kind`, `mesh.color`, `mesh.rimColor`, `mesh.rimPower`, `mesh.visible`, `mesh.spinSpeed`, `sprite.size`, `sprite.origin`, `sprite.color`, `sprite.sortLayer`, `sprite.useIcon`, `sprite.visible`, `camera.fovY`, `camera.near`, `camera.far`, `camera.primary`, `light.dir`, `light.intensity`, `light.sky`, `light.ground`, `light.enabled`
+- **`[entity <uid>]`:** `name`, `parent`, `transform.pos`, `transform.rot`, `transform.scale`, `mesh.kind`, `mesh.color`, `mesh.rimColor`, `mesh.rimPower`, `mesh.visible`, `mesh.spinSpeed`, `sprite.size`, `sprite.origin`, `sprite.color`, `sprite.sortLayer`, `sprite.useIcon`, `sprite.visible`, `camera.fovY`, `camera.near`, `camera.far`, `camera.primary`, `light.dir`, `light.intensity`, `light.sky`, `light.ground`, `light.enabled`, `collider.shape`, `collider.offset`, `collider.extents`, `collider.radius`, `collider.layer`, `collider.mask`, `collider.trigger`, `collider.enabled`
 - **`[behavior_node <id>]`:** `kind`, `target`, `key`, `vec`, `color`, `scalarA`, `scalarB`, `pos`, `enabled`
 - **`[behavior_edge]`:** `from`, `to`
 
@@ -415,9 +415,72 @@ int main() {
 
 ---
 
+## 7. `aru.engine:Collision`
+
+Sumber: [collision.cppm](../../engine/modules/engine/collision.cppm) · Implementasi: [collision.cpp](../../engine/sources/engine/collision.cpp) · Namespace: `aru::engine`
+
+```cpp
+enum class ColliderShape : uint32_t {
+    Aabb3D = 0, Sphere3D = 1, Aabb2D = 2, Circle2D = 3
+};
+
+[[nodiscard]] constexpr bool             isCollider2D(ColliderShape shape) noexcept;
+[[nodiscard]] constexpr std::string_view colliderShapeName(ColliderShape shape) noexcept;
+[[nodiscard]] constexpr bool             tryParseColliderShape(std::string_view name, ColliderShape& out_shape) noexcept;
+
+struct ColliderComponent {
+    ColliderShape   shape{ColliderShape::Aabb3D};
+    aru::math::Vec3 offset{0.0f, 0.0f, 0.0f};
+    aru::math::Vec3 half_extents{0.5f, 0.5f, 0.5f};
+    float           radius{0.5f};
+    uint32_t        layer_mask{1u};
+    uint32_t        collide_mask{0xFFFFFFFFu};
+    bool            is_trigger{false};
+    bool            enabled{true};
+};
+
+struct WorldBounds {
+    ColliderShape   shape{ColliderShape::Aabb3D};
+    aru::math::Vec3 center{0.0f, 0.0f, 0.0f};
+    aru::math::Vec3 half_extents{0.5f, 0.5f, 0.5f};
+    float           radius{0.5f};
+};
+
+struct RaycastHit {
+    EntityId        entity{};
+    float           distance{0.0f};
+    aru::math::Vec3 point{0.0f, 0.0f, 0.0f};
+    aru::math::Vec3 normal{0.0f, 1.0f, 0.0f};
+    bool            is_trigger{false};
+};
+
+struct CollisionPair {
+    EntityId        entity_a{};
+    EntityId        entity_b{};
+    aru::math::Vec3 normal{0.0f, 0.0f, 0.0f}; // unit vector entity_a -> entity_b
+    float           penetration{0.0f};
+    bool            is_trigger{false};
+};
+
+[[nodiscard]] constexpr bool              colliderLayersCompatible(const ColliderComponent& a, const ColliderComponent& b) noexcept;
+[[nodiscard]] WorldBounds                 computeWorldBounds(const Scene& scene, EntityId entity, const ColliderComponent& collider) noexcept;
+[[nodiscard]] bool                        testBoundsOverlap(const WorldBounds& a, const WorldBounds& b, aru::math::Vec3* out_normal = nullptr, float* out_penetration = nullptr) noexcept;
+[[nodiscard]] std::optional<RaycastHit>   raycast3D(const Scene& scene, const aru::math::Vec3& origin, const aru::math::Vec3& direction, float max_distance = 1000.0f, uint32_t query_mask = 0xFFFFFFFFu, bool include_triggers = true) noexcept;
+size_t                                    overlapPoint2D(const Scene& scene, const aru::math::Vec2& point, std::vector<EntityId>& out_entities, uint32_t query_mask = 0xFFFFFFFFu, bool include_triggers = true);
+size_t                                    overlapSphere3D(const Scene& scene, const aru::math::Vec3& center, float radius, std::vector<EntityId>& out_entities, uint32_t query_mask = 0xFFFFFFFFu, bool include_triggers = true);
+size_t                                    overlapBox3D(const Scene& scene, const aru::math::Vec3& center, const aru::math::Vec3& half_extents, std::vector<EntityId>& out_entities, uint32_t query_mask = 0xFFFFFFFFu, bool include_triggers = true);
+size_t                                    collectOverlaps(const Scene& scene, std::vector<CollisionPair>& out_pairs);
+```
+
+- `ColliderComponent` disimpan langsung di custom component pool **ECS 2.0** (`scene.emplace<ColliderComponent>(...)`, `scene.get<ColliderComponent>(...)`, `scene.forEach<TransformComponent, ColliderComponent>(...)`) tanpa mengubah `Scene`.
+- `computeWorldBounds()` memakai `scene.worldMatrix(entity)` sehingga mendukung hierarki `parent -> child`, rotasi AABB (*Arvo's method*), dan skala maksimum sumbu untuk Sphere/Circle.
+- Campuran collider 2D ↔ 3D tidak pernah saling overlap.
+
+---
+
 ## 8. Status Verifikasi
 
-Unit test *headless* [tests/engine_tests.cpp](../../tests/engine_tests.cpp) (`aru_engine_tests`) memiliki **7 test**:
+Unit test *headless* [tests/engine_tests.cpp](../../tests/engine_tests.cpp) (`aru_engine_tests`) memiliki **9 test**:
 
 1. `engine.FixedStepClock and StepApp lifecycle`
 2. `engine.Scene Sparse-Set ECS, hierarchy, and stale handles`
