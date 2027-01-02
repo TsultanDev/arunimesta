@@ -15,13 +15,20 @@ Dokumen ini adalah referensi API resmi untuk primary module **`aru.renderer`** (
 
 | Modul / Partisi | File Interface (`.cppm`) | File Implementasi (`.cpp`) | Namespace | Isi Utama |
 | :--- | :--- | :--- | :--- | :--- |
-| `aru.renderer` | [engine/modules/renderer/lib.cppm](../../engine/modules/renderer/lib.cppm) | — (*facade*) | — | Me-re-export `:graph.RenderGraph`, `:render2d.{Camera2D,Texture2D,SpriteBatch}`, `:render3d.{Camera3D,Mesh,Renderer3D}` |
-| `aru.renderer:graph.RenderGraph` | [render_graph.cppm](../../engine/modules/renderer/graph/render_graph.cppm) | [render_graph.cpp](../../engine/sources/renderer/graph/render_graph.cpp) | `aru::renderer` | `RenderPassId`, `invalid_render_pass_id`, `RenderPassKind`, `renderPassKindName()`, `RenderPassDesc`, `RenderPassInfo`, `RenderGraph` |
+| `aru.renderer` | [engine/modules/renderer/lib.cppm](../../engine/modules/renderer/lib.cppm) | — (*facade*) | — | Me-re-export `:graph.{RenderGraph,FrameProfiler}`, `:particles.ParticleSystem`, `:postfx.PostProcessor`, `:render2d.{Camera2D,Texture2D,SpriteBatch,SpriteAnim,Tilemap}`, `:render3d.{Camera3D,Mesh,Animation,Gltf,Renderer3D}` |
+| `aru.renderer:graph.RenderGraph` | [render_graph.cppm](../../engine/modules/renderer/graph/render_graph.cppm) | [render_graph.cpp](../../engine/sources/renderer/graph/render_graph.cpp) | `aru::renderer` | `RenderPassId`, `invalid_render_pass_id`, `RenderPassKind`, `renderPassKindName()`, `RenderPassDesc`, `RenderPassInfo` (+ `cpu_time_ms`/`gpu_time_ms`), `RenderGraph` |
+| `aru.renderer:graph.FrameProfiler` | [frame_profiler.cppm](../../engine/modules/renderer/graph/frame_profiler.cppm) | [frame_profiler.cpp](../../engine/sources/renderer/graph/frame_profiler.cpp) | `aru::renderer` | `PassTimingResult`, `FrameProfileSnapshot`, `FrameProfilerDesc`, *single pinned class* `FrameProfiler`, `FrameProfilerHandle`, `createFrameProfiler()` |
+| `aru.renderer:particles.ParticleSystem` | [particle_system.cppm](../../engine/modules/renderer/particles/particle_system.cppm) | [particle_system.cpp](../../engine/sources/renderer/particles/particle_system.cpp) | `aru::renderer` | `ParticleShape`, `ParticleEmitterDesc`, `Particle`, `ParticleSystem` (*xorshift32*, *swap-and-pop*), *single pinned class* `ParticleRenderer`, `createParticleRenderer()` (`shaders/particle.slang`) |
+| `aru.renderer:postfx.PostProcessor` | [post_processor.cppm](../../engine/modules/renderer/postfx/post_processor.cppm) | [post_processor.cpp](../../engine/sources/renderer/postfx/post_processor.cpp) | `aru::renderer` | `PostFxSettings`, `PostProcessorDesc`, *single pinned class* `PostProcessor`, `PostProcessorHandle`, `createPostProcessor()` (`shaders/postfx.slang`) |
 | `aru.renderer:render2d.Camera2D` | [camera2d.cppm](../../engine/modules/renderer/render2d/camera2d.cppm) | — (*interface-only*) | `aru::render2d` | Value type trivially copyable `Camera2D` |
 | `aru.renderer:render2d.Texture2D` | [texture2d.cppm](../../engine/modules/renderer/render2d/texture2d.cppm) | [texture2d.cpp](../../engine/sources/renderer/render2d/texture2d.cpp), [stb_image_impl.cpp](../../engine/sources/renderer/stb_image_impl.cpp) | `aru::render2d` | `DecodedImage`, `Texture2D`, `decodeImageFile()`, `decodeImageMemory()`, `makeCheckerboardImage()`, `createTexture2D()`, `loadTexture2D()`, `destroyTexture2D()` |
 | `aru.renderer:render2d.SpriteBatch` | [sprite_batch.cppm](../../engine/modules/renderer/render2d/sprite_batch.cppm) | [sprite_batch.cpp](../../engine/sources/renderer/render2d/sprite_batch.cpp) | `aru::render2d` | `SpriteDesc`, `SpriteBatchDesc`, *single pinned class* `SpriteBatch`, `SpriteBatchHandle`, `createSpriteBatch()` |
+| `aru.renderer:render2d.SpriteAnim` | [sprite_anim.cppm](../../engine/modules/renderer/render2d/sprite_anim.cppm) | [sprite_anim.cpp](../../engine/sources/renderer/render2d/sprite_anim.cpp) | `aru::render2d` | `SpriteUvRect`, `SpriteAtlasGrid`, `SpriteAnimPlayback`, `SpriteAnimClip`, `SpriteAnimator` (*trivially copyable*, siap sebagai komponen ECS 2.0) |
+| `aru.renderer:render2d.Tilemap` | [tilemap.cppm](../../engine/modules/renderer/render2d/tilemap.cppm) | [tilemap.cpp](../../engine/sources/renderer/render2d/tilemap.cpp) | `aru::render2d` | `empty_tile_id`, `TileCoord`, `TilemapVisibleBounds`, `TilemapLayer`, `computeTilemapVisibleBounds()`, `submitTilemapToBatch()` |
 | `aru.renderer:render3d.Camera3D` | [camera3d.cppm](../../engine/modules/renderer/render3d/camera3d.cppm) | — (*interface-only*) | `aru::render3d` | Value types trivially copyable `Ray3D` & `Camera3D` |
-| `aru.renderer:render3d.Mesh` | [mesh.cppm](../../engine/modules/renderer/render3d/mesh.cppm) | [mesh.cpp](../../engine/sources/renderer/render3d/mesh.cpp) | `aru::render3d` | `Vertex3D` (48B, `alignas(16)`), `MeshData`, `GpuMesh`, builder prosedural, `uploadMesh()`, `destroyMesh()` |
+| `aru.renderer:render3d.Mesh` | [mesh.cppm](../../engine/modules/renderer/render3d/mesh.cppm) | [mesh.cpp](../../engine/sources/renderer/render3d/mesh.cpp) | `aru::render3d` | `Vertex3D` (48B, `alignas(16)`), `MeshData`, `GpuMesh`, builder prosedural, `uploadMesh()`, `uploadDynamicMesh()`, `updateDynamicMeshVertices()`, `destroyMesh()` |
+| `aru.renderer:render3d.Animation` | [animation.cppm](../../engine/modules/renderer/render3d/animation.cppm) | [animation.cpp](../../engine/sources/renderer/render3d/animation.cpp) | `aru::render3d` | `max_skin_joints`, `AnimInterpolation`, `AnimTargetPath`, `JointInfo`, `SkeletonData`, `SkinVertexWeights`, `AnimChannel`, `AnimationClip`, `AnimationPlayer`, `evaluateSkeletonPose()`, `applySkinningToMesh()` |
+| `aru.renderer:render3d.Gltf` | [gltf.cppm](../../engine/modules/renderer/render3d/gltf.cppm) | [gltf.cpp](../../engine/sources/renderer/render3d/gltf.cpp) | `aru::render3d` | Native zero-dependency `.gltf`/`.glb` parser (incl. `skins`, `JOINTS_0`/`WEIGHTS_0`, `animations`), `uploadGltfAsset()`, `destroyGltfAsset()` |
 | `aru.renderer:render3d.Renderer3D` | [renderer3d.cppm](../../engine/modules/renderer/render3d/renderer3d.cppm) | [renderer3d.cpp](../../engine/sources/renderer/render3d/renderer3d.cpp) | `aru::render3d` | `SceneLighting3D`, `MeshDrawDesc`, `Grid3DDesc`, `Gizmo3DDesc`, `Renderer3DDesc`, `Renderer3DReloadDesc`, *single pinned class* `Renderer3D`, `Renderer3DHandle`, `createRenderer3D()` |
 
 ### Cara Mengimpor
@@ -42,10 +49,11 @@ using RenderPassId = uint32_t;
 inline constexpr auto invalid_render_pass_id = RenderPassId{0u};
 
 enum class RenderPassKind : uint32_t {
-    Scene2D   = 0,
-    Scene3D   = 1,
-    UiOverlay = 2,
-    Custom    = 3
+    Scene2D     = 0,
+    Scene3D     = 1,
+    UiOverlay   = 2,
+    Custom      = 3,
+    PostProcess = 4
 };
 
 [[nodiscard]] constexpr std::string_view renderPassKindName(RenderPassKind kind) noexcept;
@@ -209,6 +217,114 @@ static_assert(aru::base::PinnedObject<SpriteBatch>);
 
 ---
 
+### 5A. `aru.renderer:render2d.SpriteAnim`
+
+Sumber: [sprite_anim.cppm](../../engine/modules/renderer/render2d/sprite_anim.cppm) · Implementasi: [sprite_anim.cpp](../../engine/sources/renderer/render2d/sprite_anim.cpp) · Namespace: `aru::render2d`
+
+```cpp
+struct SpriteUvRect {
+    aru::math::Vec2 uv_min{0.0f, 0.0f};
+    aru::math::Vec2 uv_max{1.0f, 1.0f};
+};
+
+struct SpriteAtlasGrid {
+    uint32_t columns{1u};
+    uint32_t rows{1u};
+    float    inset_uv{0.0f};
+
+    [[nodiscard]] constexpr uint32_t frameCount() const noexcept;
+    [[nodiscard]] SpriteUvRect       frameUv(uint32_t frame_index, bool flip_x = false, bool flip_y = false) const noexcept;
+};
+
+enum class SpriteAnimPlayback : uint32_t {
+    Loop     = 0,
+    Once     = 1,
+    PingPong = 2
+};
+
+struct SpriteAnimClip {
+    uint32_t           start_frame{0u};
+    uint32_t           frame_count{1u};
+    float              fps{12.0f};
+    SpriteAnimPlayback playback{SpriteAnimPlayback::Loop};
+
+    [[nodiscard]] constexpr bool operator==(const SpriteAnimClip&) const noexcept = default;
+};
+
+struct SpriteAnimator {
+    SpriteAnimClip clip{};
+    float          elapsed_seconds{0.0f};
+    float          speed{1.0f};
+    uint32_t       current_frame{0u};
+    bool           playing{true};
+    bool           finished{false};
+
+    void                       play(const SpriteAnimClip& next_clip, bool restart = true) noexcept;
+    void                       reset() noexcept;
+    uint32_t                   update(float delta_seconds) noexcept;
+    [[nodiscard]] SpriteUvRect currentUv(const SpriteAtlasGrid& atlas, bool flip_x = false, bool flip_y = false) const noexcept;
+};
+```
+
+- Seluruh tipe di atas bersifat `std::is_trivially_copyable_v` sehingga `SpriteAnimator` dapat langsung dipakai sebagai komponen custom **ECS 2.0**.
+- `frameUv()` membatasi `columns`/`rows` minimum `1`, memotong `frame_index` di luar rentang, mengamankan `inset_uv` terhadap `NaN`/nilai berlebih (maks `0.49 * min(1/cols, 1/rows)`), dan mendukung `flip_x`/`flip_y`.
+- `update()` aman terhadap `delta_seconds <= 0`, `NaN`, `fps <= 0`, serta `speed <= 0`; mode `Once` otomatis menetapkan `finished = true` dan `playing = false` di frame terakhir.
+
+---
+
+### 5B. `aru.renderer:render2d.Tilemap`
+
+Sumber: [tilemap.cppm](../../engine/modules/renderer/render2d/tilemap.cppm) · Implementasi: [tilemap.cpp](../../engine/sources/renderer/render2d/tilemap.cpp) · Namespace: `aru::render2d`
+
+```cpp
+inline constexpr auto empty_tile_id = uint32_t{0u};
+
+struct TileCoord {
+    int32_t x{0};
+    int32_t y{0};
+
+    [[nodiscard]] constexpr bool operator==(const TileCoord&) const noexcept = default;
+};
+
+struct TilemapVisibleBounds {
+    uint32_t min_x{0u};
+    uint32_t max_x{0u};
+    uint32_t min_y{0u};
+    uint32_t max_y{0u};
+    bool     empty{true};
+};
+
+struct TilemapLayer {
+    uint32_t              width{0u};
+    uint32_t              height{0u};
+    aru::math::Vec2       tile_size{32.0f, 32.0f};
+    aru::math::Vec2       origin{0.0f, 0.0f};
+    SpriteAtlasGrid       atlas{};
+    uint32_t              bindless_texture_index{0u};
+    float                 sort_layer{0.0f};
+    aru::math::Vec4       tint{1.0f, 1.0f, 1.0f, 1.0f};
+    bool                  visible{true};
+    std::vector<uint32_t> tiles{};
+
+    void                                   resize(uint32_t new_width, uint32_t new_height, uint32_t fill_tile_id = empty_tile_id);
+    void                                   fill(uint32_t tile_id) noexcept;
+    [[nodiscard]] constexpr bool           inBounds(int32_t x, int32_t y) const noexcept;
+    bool                                   setTile(uint32_t x, uint32_t y, uint32_t tile_id) noexcept;
+    [[nodiscard]] uint32_t                 tileAt(int32_t x, int32_t y) const noexcept;
+    [[nodiscard]] std::optional<TileCoord> worldToCell(aru::math::Vec2 world_pos) const noexcept;
+    [[nodiscard]] aru::math::Vec2          cellToWorldCenter(uint32_t x, uint32_t y) const noexcept;
+};
+
+[[nodiscard]] TilemapVisibleBounds computeTilemapVisibleBounds(const TilemapLayer& layer, const Camera2D& camera) noexcept;
+uint32_t                           submitTilemapToBatch(SpriteBatch& batch, const TilemapLayer& layer, const Camera2D& camera, bool frustum_cull = true);
+```
+
+- ID tile bersifat **1-indexed**: `0` (`empty_tile_id`) berarti kosong, sedangkan `tile_id - 1` memetakan ke indeks sel pada `SpriteAtlasGrid`.
+- `computeTilemapVisibleBounds()` memproyeksikan keempat sudut viewport lewat `Camera2D::screenToWorld()` sehingga *frustum culling* akurat untuk pan, zoom, maupun rotasi kamera.
+- `submitTilemapToBatch()` mendorong seluruh tile terlihat ke `SpriteBatch` sehingga beberapa layer tilemap + sprite teranimasi tetap dirender dalam **1 GPU draw call**.
+
+---
+
 ## 6. `aru.renderer:render3d.Camera3D`
 
 Sumber: [camera3d.cppm](../../engine/modules/renderer/render3d/camera3d.cppm) · Namespace: `aru::render3d`
@@ -298,14 +414,36 @@ void                                     destroyMesh(aru::graphics::Device& devi
 
 ## 8. `aru.renderer:render3d.Renderer3D`
 
-Sumber: [renderer3d.cppm](../../engine/modules/renderer/render3d/renderer3d.cppm) · Implementasi: [renderer3d.cpp](../../engine/sources/renderer/render3d/renderer3d.cpp) · Shaders: [mesh3d.slang](../../shaders/mesh3d.slang), [grid3d.slang](../../shaders/grid3d.slang), [gizmo3d.slang](../../shaders/gizmo3d.slang) · Namespace: `aru::render3d`
+Sumber: [renderer3d.cppm](../../engine/modules/renderer/render3d/renderer3d.cppm) · Implementasi: [renderer3d.cpp](../../engine/sources/renderer/render3d/renderer3d.cpp) · Shaders: [mesh3d.slang](../../shaders/mesh3d.slang), [shadow3d.slang](../../shaders/shadow3d.slang), [grid3d.slang](../../shaders/grid3d.slang), [gizmo3d.slang](../../shaders/gizmo3d.slang) · Namespace: `aru::render3d`
 
 ```cpp
+inline constexpr auto max_point_lights = uint32_t{2u};
+
+struct PointLight3D {
+    aru::math::Vec3 position{0.0f, 2.0f, 0.0f};
+    float           radius{8.0f};
+    aru::math::Vec3 color{1.0f, 0.85f, 0.65f};
+    float           intensity{2.0f};
+};
+
+struct ShadowConfig3D {
+    bool            enabled{true};
+    float           ortho_half_extent{10.0f};
+    float           near_plane{0.5f};
+    float           far_plane{40.0f};
+    float           depth_bias{0.0015f};
+    float           shadow_strength{0.68f};
+    aru::math::Vec3 focus_center{0.0f, 0.0f, 0.0f};
+};
+
 struct SceneLighting3D {
-    aru::math::Vec3 light_direction{-0.45f, -0.82f, -0.35f};
-    float           light_intensity{1.15f};
-    aru::math::Vec4 sky_color{0.34f, 0.44f, 0.62f, 1.0f};
-    aru::math::Vec4 ground_color{0.11f, 0.10f, 0.14f, 1.0f};
+    aru::math::Vec3                            light_direction{-0.45f, -0.82f, -0.35f};
+    float                                      light_intensity{1.15f};
+    aru::math::Vec4                            sky_color{0.34f, 0.44f, 0.62f, 1.0f};
+    aru::math::Vec4                            ground_color{0.11f, 0.10f, 0.14f, 1.0f};
+    ShadowConfig3D                             shadow{};
+    std::array<PointLight3D, max_point_lights> point_lights{};
+    uint32_t                                   point_light_count{0u};
 };
 
 struct MeshDrawDesc {
@@ -313,6 +451,13 @@ struct MeshDrawDesc {
     aru::math::Vec4 base_color{1.0f, 1.0f, 1.0f, 1.0f};
     aru::math::Vec4 rim_color{0.40f, 0.72f, 1.0f, 0.45f};
     float           rim_power{3.0f};
+    uint32_t        albedo_texture_index{aru::graphics::invalid_bindless_index};
+    uint32_t        normal_texture_index{aru::graphics::invalid_bindless_index};
+    uint32_t        roughness_texture_index{aru::graphics::invalid_bindless_index};
+    float           roughness{0.65f};
+    float           metallic{0.0f};
+    float           normal_strength{1.0f};
+    float           uv_scale{1.0f};
 };
 
 struct Grid3DDesc {
@@ -343,12 +488,15 @@ struct Renderer3DDesc {
     std::span<const uint32_t> gizmo_spirv_words{};
     uint32_t                  max_frames_in_flight{2u};
     uint32_t                  initial_draw_capacity{256u};
+    std::span<const uint32_t> shadow_spirv_words{};
+    uint32_t                  shadow_map_resolution{2048u};
 };
 
 struct Renderer3DReloadDesc {
     std::span<const uint32_t> mesh_spirv_words{};
     std::span<const uint32_t> grid_spirv_words{};
     std::span<const uint32_t> gizmo_spirv_words{};
+    std::span<const uint32_t> shadow_spirv_words{};
 };
 
 class Renderer3D;
@@ -365,6 +513,7 @@ class Renderer3D {
     void                                      drawMesh(const GpuMesh& mesh, const MeshDrawDesc& draw_desc);
     void                                      end() noexcept;
     [[nodiscard]] aru::base::Result<void>     uploadFrameData(aru::graphics::Device& device, uint32_t frame_slot);
+    [[nodiscard]] aru::base::Result<uint32_t> flushShadowMap(aru::graphics::Device& device, const aru::graphics::CommandBuffer& cmd, uint32_t frame_slot);
     [[nodiscard]] aru::base::Result<uint32_t> flushMeshes(aru::graphics::Device& device, const aru::graphics::CommandBuffer& cmd, uint32_t frame_slot, aru::graphics::Extent2D target_extent, bool wireframe = false);
     [[nodiscard]] aru::base::Result<uint32_t> flushGrid(const aru::graphics::CommandBuffer& cmd, uint32_t frame_slot, aru::graphics::Extent2D target_extent, const Grid3DDesc& grid_desc = {});
     [[nodiscard]] aru::base::Result<uint32_t> flushGizmo(const aru::graphics::CommandBuffer& cmd, uint32_t frame_slot, aru::graphics::Extent2D target_extent, const Gizmo3DDesc& gizmo_desc = {});
@@ -375,21 +524,93 @@ class Renderer3D {
         uint64_t                                retire_value
     );
     [[nodiscard]] bool     isWireframeSupported() const noexcept;
+    [[nodiscard]] bool     isShadowMapSupported() const noexcept;
     [[nodiscard]] uint32_t queuedMeshCount() const noexcept;
     [[nodiscard]] uint32_t lastMeshDrawCalls() const noexcept;
+    [[nodiscard]] uint32_t lastShadowDrawCalls() const noexcept;
     void                   destroy(aru::graphics::Device& device) noexcept;
 };
 
 static_assert(aru::base::PinnedObject<Renderer3D>);
 ```
 
-- **Layout GPU terverifikasi `static_assert`:** `GpuFrame3D` **192B**, `GpuMeshDrawItem` **144B**, `GizmoVertex` **32B**, `MeshPushConstants` **32B**, `GridPushConstants` **32B**, `GizmoPushConstants` **64B**.
+- **Layout GPU terverifikasi `static_assert`:** `GpuFrame3D` **352B** (offset `0..191` kompatibel penuh dengan `grid3d.slang`/`gizmo3d.slang`), `GpuPointLight3D` **32B** (`max_point_lights = 2u`), `GpuMeshDrawItem` **176B** (menambah indeks bindless `albedo`/`normal`/`roughness` + parameter `roughness`/`metallic`/`normal_strength`/`uv_scale`), `GizmoVertex` **32B**, `MeshPushConstants` **32B**, `GridPushConstants` **32B**, `GizmoPushConstants` **64B**.
+- **Textured 3D Materials (Phase 8B):** mendukung *albedo map*, *tangent-space normal map* lewat *screen-space cotangent frame* (`ddx`/`ddy`, menjaga `Vertex3D` tetap **48B**), serta *metallicRoughness map* konvensi glTF (`G = roughness`, `B = metallic`). Indeks `0u` otomatis menonaktifkan slot tekstur terkait.
+- **Directional Shadow Mapping (Phase 8A):** pass *depth-only* `D32Sfloat` (default `2048×2048`, di-clamp `[256, 4096]`) dengan *3×3 PCF soft shadow* via tekstur bindless; bila `shadow_spirv_words` kosong atau `shadow.enabled == false`, `mesh3d.slang` otomatis fallback `shadowFactor = 1.0`.
 - Pertumbuhan dinamis draw buffer hingga `max_draw_capacity = 1u << 22u`.
-- **`reloadPipelines()`:** field `Renderer3DReloadDesc` opsional; seluruh pipeline kandidat dikompilasi terlebih dahulu sebelum menukar handle aktif dan memensiunkan pipeline lama lewat `deferDestroyPipeline()`.
+- **`reloadPipelines()`:** field `Renderer3DReloadDesc` opsional (termasuk `shadow_spirv_words`); seluruh pipeline kandidat dikompilasi terlebih dahulu sebelum menukar handle aktif dan memensiunkan pipeline lama lewat `deferDestroyPipeline()`.
 
 ---
 
-## 9. Contoh Penggunaan C++26 (`import aru;`)
+## 9. `aru.renderer:render3d.Gltf`
+
+Sumber: [gltf.cppm](../../engine/modules/renderer/render3d/gltf.cppm) · Implementasi: [gltf.cpp](../../engine/sources/renderer/render3d/gltf.cpp) · Namespace: `aru::render3d`
+
+```cpp
+inline constexpr auto invalid_gltf_index = uint32_t{0xFFFFFFFFu};
+
+struct GltfMaterialData {
+    std::string     name{};
+    aru::math::Vec4 base_color_factor{1.0f, 1.0f, 1.0f, 1.0f};
+    float           roughness_factor{0.65f};
+    float           metallic_factor{0.0f};
+    float           normal_scale{1.0f};
+    uint32_t        albedo_image_index{invalid_gltf_index};
+    uint32_t        normal_image_index{invalid_gltf_index};
+    uint32_t        roughness_image_index{invalid_gltf_index};
+};
+
+struct GltfPrimitiveData {
+    std::string     name{};
+    MeshData        mesh{};
+    uint32_t        material_index{invalid_gltf_index};
+    aru::math::Mat4 node_matrix{aru::math::Mat4::identity()};
+};
+
+struct GltfAsset {
+    std::vector<GltfPrimitiveData>           primitives{};
+    std::vector<GltfMaterialData>            materials{};
+    std::vector<aru::render2d::DecodedImage> images{};
+};
+
+struct GltfGpuPrimitive {
+    std::string     name{};
+    GpuMesh         mesh{};
+    uint32_t        material_index{invalid_gltf_index};
+    aru::math::Mat4 node_matrix{aru::math::Mat4::identity()};
+};
+
+struct GltfGpuAsset {
+    std::vector<GltfGpuPrimitive>         primitives{};
+    std::vector<GltfMaterialData>         materials{};
+    std::vector<aru::render2d::Texture2D> textures{};
+
+    [[nodiscard]] bool isValid() const noexcept;
+};
+
+[[nodiscard]] aru::base::Result<GltfAsset>    loadGlbMemory(std::span<const std::byte> glb_bytes, std::string_view base_dir = {});
+[[nodiscard]] aru::base::Result<GltfAsset>    loadGltfFile(std::string_view path);
+[[nodiscard]] aru::base::Result<GltfGpuAsset> uploadGltfAsset(aru::graphics::Device& device, aru::graphics::SamplerHandle sampler, const GltfAsset& asset);
+void                                          destroyGltfAsset(aru::graphics::Device& device, GltfGpuAsset& asset) noexcept;
+```
+
+- Parser **glTF 2.0 / `.glb` native C++26** (*zero-exceptions*, *zero-virtualism*, **0 dependensi baru**; decoding gambar memakai `aru::render2d::decodeImageMemory` / `decodeImageFile`).
+- Mendukung `POSITION`, `NORMAL` (otomatis *flat-normal* bila absen), `TEXCOORD_0`, `COLOR_0` (`FLOAT`/`U8`/`U16` normalized), `JOINTS_0` (`U8`/`U16`), `WEIGHTS_0` (`FLOAT`/`U8`/`U16` normalized), indeks `U8`/`U16`/`U32`, `byteStride`, hierarki transform node (`matrix` atau TRS), `pbrMetallicRoughness`, `normalTexture`, `skins` (`joints` + `inverseBindMatrices`), serta `animations` (`STEP`/`LINEAR` TRS & Quaternion).
+
+---
+
+## 9A. `aru.renderer:render3d.Animation`
+
+Sumber: [animation.cppm](../../engine/modules/renderer/render3d/animation.cppm) · Implementasi: [animation.cpp](../../engine/sources/renderer/render3d/animation.cpp) · Namespace: `aru::render3d`
+
+- **`max_skin_joints = 64u`**, `AnimInterpolation` (`Step`/`Linear`), `AnimTargetPath` (`Translation`/`Rotation`/`Scale`), `JointInfo`, `SkeletonData`, `SkinVertexWeights`, `AnimChannel`, `AnimationClip`.
+- **`AnimationPlayer`:** value type *trivially copyable* (kompatibel ECS 2.0) dengan `play()`, `reset()`, `update(dt, duration)`.
+- **`evaluateSkeletonPose()`:** evaluasi pose hierarkis (`Quat::slerp`, dukungan urutan joint acak + *cycle guard*) dan matriks skinning `global * inverse_bind_matrix`.
+- **`applySkinningToMesh()`:** *4-bone linear blend skinning* untuk posisi & normal (menjaga `Vertex3D` tetap **48B** tanpa perubahan shader); dipakai bersama `uploadDynamicMesh()` & `updateDynamicMeshVertices()`.
+
+---
+
+## 10. Contoh Penggunaan C++26 (`import aru;`)
 
 ```cpp
 #include <cstdint>
@@ -446,9 +667,40 @@ aru::base::Result<uint32_t> render1024Sprites(
 
 ---
 
+---
+
+## 2A. `aru.renderer:particles.ParticleSystem`
+
+Sumber: [particle_system.cppm](../../engine/modules/renderer/particles/particle_system.cppm) · Implementasi: [particle_system.cpp](../../engine/sources/renderer/particles/particle_system.cpp) · Shader: [shaders/particle.slang](../../shaders/particle.slang) · Namespace: `aru::renderer`
+
+- **`ParticleSystem`:** simulasi *fixed-capacity* (*swap-and-pop*, PRNG deterministik *xorshift32*, 0 alokasi per frame) dengan `emitBurst()`, `emitStream()`, `update(dt)`, `activeCount()`, dan `activeParticles()`.
+- **`ParticleRenderer`:** *single pinned class* + `ParticleRendererHandle` yang merender *instanced billboard* 3D (`flush3D()`) maupun 2D (`flush2D()`) lewat BDA vertex pulling (**1 draw call** `AlphaBlend` + **1 draw call** `Additive`; `depth_write_enable = false`).
+- Mendukung bentuk prosedural `SoftCircle`, `Spark`, dan `Quad`, serta tekstur bindless opsional (`GpuParticleInstance` `64B`, `ParticlePushConstants` `112B`).
+
+---
+
+## 2B. `aru.renderer:postfx.PostProcessor`
+
+Sumber: [post_processor.cppm](../../engine/modules/renderer/postfx/post_processor.cppm) · Implementasi: [post_processor.cpp](../../engine/sources/renderer/postfx/post_processor.cpp) · Shader: [shaders/postfx.slang](../../shaders/postfx.slang) · Namespace: `aru::renderer`
+
+- Mengelola target warna HDR offscreen (`Format::R16G16B16A16Sfloat`) + 2 buffer bloom setengah resolusi (`bloom_a`/`bloom_b`) dengan transisi layout Synchronization2 otomatis (`Undefined`/`ShaderReadOnly` ↔ `ColorAttachment`).
+- **`PostFxSettings`:** `enabled`, `bloom_enabled`, `fxaa_enabled`, `bloom_threshold` (`0.75f`), `bloom_knee` (`0.45f`), `bloom_intensity` (`0.55f`), `exposure` (`1.05f`), `fxaa_span_max` (`8.0f`).
+- Pipeline fullscreen triangle *zero-vertex-buffer*: **Bloom Bright Extract** (4-tap downsample + soft-knee), **Separable Blur H/V** (5-tap bilinear 9-tap Gaussian), dan **Composite + Narkowicz ACES Filmic Tonemapping + FXAA** (`4` draw call aktif; `1` draw call passthrough bila `enabled == false`).
+
+---
+
+## 2C. `aru.renderer:graph.FrameProfiler`
+
+Sumber: [frame_profiler.cppm](../../engine/modules/renderer/graph/frame_profiler.cppm) · Implementasi: [frame_profiler.cpp](../../engine/sources/renderer/graph/frame_profiler.cpp) · Namespace: `aru::renderer`
+
+- Mengukur waktu CPU (`std::chrono::steady_clock`) dan GPU (*Vulkan Timestamp Queries*) per render pass secara *multi-buffered* (`max_frames_in_flight`) tanpa memblokir GPU.
+- Menyediakan `beginFrame()`, `beginPass()`, `endPass()`, `endFrame()`, `resolveSlot()`, `syncToRenderGraph()`, dan `lastSnapshot()` (`total_cpu_ms`, `total_gpu_ms`, `smoothed_cpu_ms`, `smoothed_gpu_ms`, `gpu_timing_valid`, `passes`).
+
+---
+
 ## 10. Status Verifikasi
 
-Unit test [tests/renderer_tests.cpp](../../tests/renderer_tests.cpp) (`aru_renderer_tests`) memiliki **9 test**:
+Unit test [tests/renderer_tests.cpp](../../tests/renderer_tests.cpp) (`aru_renderer_tests`) memiliki **19 test**:
 
 1. `renderer.RenderGraph lifecycle and pass stats`
 2. `renderer.Camera2D ortho, screenToWorld, worldToScreen, pan, and zoomAt`
@@ -459,6 +711,16 @@ Unit test [tests/renderer_tests.cpp](../../tests/renderer_tests.cpp) (`aru_rende
 7. `renderer.Procedural 3D meshes winding, indices, and normals`
 8. `renderer.Renderer3D meshes, grid, gizmo with D32Sfloat depth buffer`
 9. `renderer.Pipeline hot-reload and deferred destruction`
+10. `renderer.Renderer3D shadow mapping, 2 point lights, and shadow reload`
+11. `renderer.Textured 3D materials and native glTF 2.0 GLB loader`
+12. `renderer.SpriteAtlasGrid and SpriteAnimator`
+13. `renderer.TilemapLayer and Frustum Culling`
+14. `renderer.ParticleSystem simulation, PRNG determinism, and swap-and-pop`
+15. `renderer.ParticleRenderer 3D and 2D instanced billboard draw calls`
+16. `renderer.Animation skeleton pose, LBS skinning, and skinned GLB round-trip`
+17. `renderer.Dynamic mesh upload and vertex update GPU draw`
+18. `renderer.PostProcessor HDR offscreen, Bloom, ACES, FXAA, and resize`
+19. `renderer.FrameProfiler CPU/GPU pass timings and RenderGraph sync`
 
 ---
 

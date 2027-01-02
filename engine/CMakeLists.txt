@@ -11,6 +11,14 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(VulkanMemoryAllocator)
 
+FetchContent_Declare(
+    miniaudio
+    GIT_REPOSITORY https://github.com/mackron/miniaudio.git
+    GIT_TAG        0.11.26
+    GIT_SHALLOW    TRUE
+)
+FetchContent_MakeAvailable(miniaudio)
+
 add_library(aru_core STATIC)
 target_include_directories(aru_core
     PRIVATE
@@ -19,6 +27,7 @@ target_include_directories(aru_core
         "${CMAKE_CURRENT_SOURCE_DIR}/headers/core/windowing/win32"
     SYSTEM PRIVATE
         "${vulkanmemoryallocator_SOURCE_DIR}/include"
+        "${miniaudio_SOURCE_DIR}"
 )
 target_link_libraries(aru_core
     PUBLIC
@@ -59,14 +68,19 @@ target_sources(aru_core
             "modules/core/graphics/image.cppm"
             "modules/core/graphics/shader.cppm"
             "modules/core/graphics/pipeline.cppm"
+            "modules/core/graphics/query.cppm"
             "modules/core/graphics/command.cppm"
             "modules/core/graphics/queue.cppm"
             "modules/core/graphics/device.cppm"
             "modules/core/graphics/instance.cppm"
+            "modules/core/audio/types.cppm"
+            "modules/core/audio/engine.cppm"
     PRIVATE
         "sources/core/base/error.cpp"
         "sources/core/base/log.cpp"
         "sources/core/windowing/input.cpp"
+        "sources/core/audio/miniaudio_impl.cpp"
+        "sources/core/audio/audio_miniaudio.cpp"
         "sources/core/graphics/vulkan/loader_vulkan.cpp"
         "sources/core/graphics/vulkan/surface_vulkan.cpp"
         "sources/core/graphics/vulkan/adapter_vulkan.cpp"
@@ -77,6 +91,7 @@ target_sources(aru_core
         "sources/core/graphics/vulkan/image_vulkan.cpp"
         "sources/core/graphics/vulkan/shader_vulkan.cpp"
         "sources/core/graphics/vulkan/pipeline_vulkan.cpp"
+        "sources/core/graphics/vulkan/query_vulkan.cpp"
         "sources/core/graphics/vulkan/command_vulkan.cpp"
         "sources/core/graphics/vulkan/queue_vulkan.cpp"
         "sources/core/graphics/vulkan/device_vulkan.cpp"
@@ -84,6 +99,7 @@ target_sources(aru_core
 )
 
 set_source_files_properties("sources/core/graphics/vulkan/vma_impl.cpp" PROPERTIES COMPILE_OPTIONS "-w")
+set_source_files_properties("sources/core/audio/miniaudio_impl.cpp" PROPERTIES COMPILE_OPTIONS "-w")
 
 if(WIN32)
     target_sources(aru_core
@@ -92,7 +108,7 @@ if(WIN32)
             "sources/core/windowing/win32/window_win32.cpp"
             "sources/core/windowing/win32/context_win32.cpp"
     )
-    target_link_libraries(aru_core PRIVATE user32 gdi32)
+    target_link_libraries(aru_core PRIVATE user32 gdi32 ole32 winmm)
 endif()
 
 add_library(aru_renderer STATIC)
@@ -112,18 +128,32 @@ target_sources(aru_renderer
         FILES
             "modules/renderer/lib.cppm"
             "modules/renderer/graph/render_graph.cppm"
+            "modules/renderer/graph/frame_profiler.cppm"
+            "modules/renderer/particles/particle_system.cppm"
+            "modules/renderer/postfx/post_processor.cppm"
             "modules/renderer/render2d/camera2d.cppm"
             "modules/renderer/render2d/texture2d.cppm"
             "modules/renderer/render2d/sprite_batch.cppm"
+            "modules/renderer/render2d/sprite_anim.cppm"
+            "modules/renderer/render2d/tilemap.cppm"
             "modules/renderer/render3d/camera3d.cppm"
             "modules/renderer/render3d/mesh.cppm"
+            "modules/renderer/render3d/animation.cppm"
+            "modules/renderer/render3d/gltf.cppm"
             "modules/renderer/render3d/renderer3d.cppm"
     PRIVATE
         "sources/renderer/graph/render_graph.cpp"
+        "sources/renderer/graph/frame_profiler.cpp"
+        "sources/renderer/particles/particle_system.cpp"
+        "sources/renderer/postfx/post_processor.cpp"
         "sources/renderer/stb_image_impl.cpp"
         "sources/renderer/render2d/texture2d.cpp"
         "sources/renderer/render2d/sprite_batch.cpp"
+        "sources/renderer/render2d/sprite_anim.cpp"
+        "sources/renderer/render2d/tilemap.cpp"
         "sources/renderer/render3d/mesh.cpp"
+        "sources/renderer/render3d/animation.cpp"
+        "sources/renderer/render3d/gltf.cpp"
         "sources/renderer/render3d/renderer3d.cpp"
 )
 
@@ -140,15 +170,29 @@ target_sources(aru_engine
             "modules/engine/lib.cppm"
             "modules/engine/app.cppm"
             "modules/engine/behavior.cppm"
+            "modules/engine/components.cppm"
             "modules/engine/scene.cppm"
+            "modules/engine/collision.cppm"
+            "modules/engine/camera_rig.cppm"
+            "modules/engine/event_bus.cppm"
+            "modules/engine/prefab.cppm"
             "modules/engine/serializer.cppm"
+            "modules/engine/pak.cppm"
             "modules/engine/asset.cppm"
+            "modules/engine/runtime.cppm"
     PRIVATE
         "sources/engine/app.cpp"
         "sources/engine/behavior.cpp"
+        "sources/engine/components.cpp"
         "sources/engine/scene.cpp"
+        "sources/engine/collision.cpp"
+        "sources/engine/camera_rig.cpp"
+        "sources/engine/event_bus.cpp"
+        "sources/engine/prefab.cpp"
         "sources/engine/serializer.cpp"
+        "sources/engine/pak.cpp"
         "sources/engine/asset.cpp"
+        "sources/engine/runtime.cpp"
 )
 
 add_library(aru STATIC)

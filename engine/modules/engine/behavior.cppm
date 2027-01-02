@@ -3,6 +3,7 @@ module;
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -27,7 +28,12 @@ export namespace aru::engine {
         SetRotation       = 12,
         SetScale          = 13,
         SetVisible        = 14,
-        SetLightIntensity = 15
+        SetLightIntensity = 15,
+        PlayAudio         = 16,
+        EmitParticles     = 17,
+        SetAnimation      = 18,
+        CameraShake       = 19,
+        SpawnPrefab       = 20
     };
 
     [[nodiscard]] constexpr bool isBehaviorTrigger(BehaviorNodeKind kind) noexcept {
@@ -49,6 +55,11 @@ export namespace aru::engine {
             case BehaviorNodeKind::SetScale:
             case BehaviorNodeKind::SetVisible:
             case BehaviorNodeKind::SetLightIntensity:
+            case BehaviorNodeKind::PlayAudio:
+            case BehaviorNodeKind::EmitParticles:
+            case BehaviorNodeKind::SetAnimation:
+            case BehaviorNodeKind::CameraShake:
+            case BehaviorNodeKind::SpawnPrefab:
             default:
                 return false;
         }
@@ -88,6 +99,16 @@ export namespace aru::engine {
                 return "SetVisible";
             case BehaviorNodeKind::SetLightIntensity:
                 return "SetLightIntensity";
+            case BehaviorNodeKind::PlayAudio:
+                return "PlayAudio";
+            case BehaviorNodeKind::EmitParticles:
+                return "EmitParticles";
+            case BehaviorNodeKind::SetAnimation:
+                return "SetAnimation";
+            case BehaviorNodeKind::CameraShake:
+                return "CameraShake";
+            case BehaviorNodeKind::SpawnPrefab:
+                return "SpawnPrefab";
             default:
                 return "OnTick";
         }
@@ -156,6 +177,26 @@ export namespace aru::engine {
         }
         if (name == "SetLightIntensity") {
             out_kind = BehaviorNodeKind::SetLightIntensity;
+            return true;
+        }
+        if (name == "PlayAudio") {
+            out_kind = BehaviorNodeKind::PlayAudio;
+            return true;
+        }
+        if (name == "EmitParticles") {
+            out_kind = BehaviorNodeKind::EmitParticles;
+            return true;
+        }
+        if (name == "SetAnimation") {
+            out_kind = BehaviorNodeKind::SetAnimation;
+            return true;
+        }
+        if (name == "CameraShake") {
+            out_kind = BehaviorNodeKind::CameraShake;
+            return true;
+        }
+        if (name == "SpawnPrefab") {
+            out_kind = BehaviorNodeKind::SpawnPrefab;
             return true;
         }
         return false;
@@ -573,6 +614,18 @@ export namespace aru::engine {
         float                   scalar_b{0.25f};
         aru::math::Vec2         editor_position{24.0f, 24.0f};
         bool                    enabled{true};
+        std::string             string_param{};
+    };
+
+    class Scene;
+
+    struct BehaviorRuntimeHooks {
+        void* user_data{nullptr};
+        bool  (*on_play_audio)(void* user_data, Scene& scene, const BehaviorNode& node) noexcept{nullptr};
+        bool  (*on_emit_particles)(void* user_data, Scene& scene, const BehaviorNode& node) noexcept{nullptr};
+        bool  (*on_set_animation)(void* user_data, Scene& scene, const BehaviorNode& node) noexcept{nullptr};
+        bool  (*on_camera_shake)(void* user_data, Scene& scene, const BehaviorNode& node) noexcept{nullptr};
+        bool  (*on_spawn_prefab)(void* user_data, Scene& scene, const BehaviorNode& node) noexcept{nullptr};
     };
 
     struct BehaviorEdge {
@@ -596,8 +649,6 @@ export namespace aru::engine {
         [[nodiscard]] static BehaviorInputState fromInputState(const aru::windowing::InputState& input) noexcept;
     };
 
-    class Scene;
-
     class BehaviorGraph {
         std::vector<BehaviorNode> node_list{};
         std::vector<BehaviorEdge> edge_list{};
@@ -606,11 +657,12 @@ export namespace aru::engine {
         uint32_t                  next_node_id{1u};
 
         friend uint32_t evaluateBehaviorStep(
-            Scene&                    scene,
-            const BehaviorInputState& input,
-            float                     fixed_delta_seconds,
-            float                     elapsed_seconds,
-            bool                      just_entered_play
+            Scene&                      scene,
+            const BehaviorInputState&   input,
+            float                       fixed_delta_seconds,
+            float                       elapsed_seconds,
+            bool                        just_entered_play,
+            const BehaviorRuntimeHooks* hooks
         ) noexcept;
         friend size_t clearDanglingBehaviorTargets(Scene& scene) noexcept;
 

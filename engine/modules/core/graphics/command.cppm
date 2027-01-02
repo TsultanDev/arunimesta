@@ -15,6 +15,7 @@ import :graphics.Swapchain;
 import :graphics.Buffer;
 import :graphics.Image;
 import :graphics.Pipeline;
+import :graphics.Query;
 
 namespace aru::graphics {
     struct CommandInternal;
@@ -92,6 +93,7 @@ export namespace aru::graphics {
         [[nodiscard]] aru::base::Result<void> beginSwapchainRendering(const Swapchain& swapchain, uint32_t image_index, const ColorAttachmentDesc& color_attachment, ImageHandle depth_target, const DepthAttachmentDesc& depth_attachment) const;
         [[nodiscard]] aru::base::Result<void> beginRendering(ImageHandle color_target, const ColorAttachmentDesc& color_attachment) const;
         [[nodiscard]] aru::base::Result<void> beginRendering(ImageHandle color_target, const ColorAttachmentDesc& color_attachment, ImageHandle depth_target, const DepthAttachmentDesc& depth_attachment) const;
+        [[nodiscard]] aru::base::Result<void> beginDepthRendering(ImageHandle depth_target, const DepthAttachmentDesc& depth_attachment) const;
         void                                  endRendering() const noexcept;
         void                                  setViewport(const Viewport& viewport) const noexcept;
         void                                  setScissor(const Rect2D& scissor) const noexcept;
@@ -100,6 +102,8 @@ export namespace aru::graphics {
         [[nodiscard]] aru::base::Result<void> bindIndexBuffer(BufferHandle buffer, uint64_t offset = 0u, IndexType index_type = IndexType::Uint32) const;
         void                                  draw(uint32_t vertex_count, uint32_t instance_count = 1u, uint32_t first_vertex = 0u, uint32_t first_instance = 0u) const noexcept;
         void                                  drawIndexed(uint32_t index_count, uint32_t instance_count = 1u, uint32_t first_index = 0u, int32_t vertex_offset = 0, uint32_t first_instance = 0u) const noexcept;
+        [[nodiscard]] aru::base::Result<void> resetQueryPool(QueryPoolHandle pool, uint32_t first_query, uint32_t query_count) const;
+        [[nodiscard]] aru::base::Result<void> writeTimestamp(QueryPoolHandle pool, uint32_t query_index, PipelineStageFlag stage = PipelineStageFlag::BottomOfPipe) const;
     };
 
     using CommandBufferHandle = aru::base::Handle<CommandBuffer>;

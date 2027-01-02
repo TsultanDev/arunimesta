@@ -65,7 +65,7 @@ flowchart TB
 
 | Layer / Subsistem | Boleh Meng-import | Dilarang Meng-import |
 | :--- | :--- | :--- |
-| `aru.core:base.*` | Standard Library C++23 | Semua partisi lain |
+| `aru.core:base.*` | Standard Library C++26 | Semua partisi lain |
 | `aru.core:math.*` | `aru.core:base.*` | `windowing`, `graphics`, `renderer`, `engine`, `ui`, `editor` |
 | `aru.core:windowing.*` | `aru.core:base.*` | `graphics`, `renderer`, `engine`, `ui`, `editor` |
 | `aru.core:graphics.*` | `aru.core:base.*`, `aru.core:math.*`, `aru.core:windowing.*` | `renderer`, `engine`, `ui`, `editor` |
@@ -90,10 +90,11 @@ Kata **`core`** hanya dipakai untuk **folder** (`engine/modules/core/`, `engine/
 | `aru.core` | `aru.core:math.Mat4` | `aru::math` | Vektor, matriks, quaternion, transformasi, proyeksi Vulkan |
 | `aru.core` | `aru.core:windowing.Window` | `aru::windowing` | Abstraksi platform, window, event loop, input, `DynLib` |
 | `aru.core` | `aru.core:graphics.Instance` | `aru::graphics` | Dynamic loader & RHI Vulkan 1.3/1.4 |
+| `aru.core` | `aru.core:audio.Engine` | `aru::audio` | Audio runtime polyphonic, streaming (MP3/WAV/FLAC) & spasial 2D/3D (`miniaudio` terisolasi) |
 | `aru.renderer` | `aru.renderer:graph.FrameGraph` | `aru::renderer` | Frame graph & orkestrasi render pass |
 | `aru.renderer` | `aru.renderer:render2d.SpriteBatch` | `aru::render2d` | Renderer 2D (menghindari identifier angka `2d`) |
 | `aru.renderer` | `aru.renderer:render3d.MeshPass` | `aru::render3d` | Renderer 3D (menghindari identifier angka `3d`) |
-| `aru.engine` | `aru.engine:App`, `:Scene`, `:Serializer`, `:Asset` | `aru::engine` | *Step-based loop* (`StepApp`/`FixedStepClock`), Sparse-Set ECS (`Scene`), serializer `ARUCSN 1`, `AssetRegistry` — **Phase 7A live** |
+| `aru.engine` | `aru.engine:App`, `:Behavior`, `:Scene`, `:Collision`, `:Serializer`, `:Asset` | `aru::engine` | *Step-based loop* (`StepApp`/`FixedStepClock`), `BehaviorGraph`, **ECS 2.0** (`Scene`), **2D/3D `Collision`**, serializer `ARUCSN 1`, `AssetRegistry` — **Phase 7D live** |
 | `aru.ui` *(opsional)* | `aru.ui:Context` | `aru::ui` | Tooling UI *headless* (state, layout, widget, `ThemeTokens`, `UiDrawList`) — **di luar facade `aru`** |
 | `aru.editor` *(opsional)* | `aru.editor:Types`, `:SpriteMicroEditor`, `:ViewportInteraction`, `:Workspace` | `aru::editor` | *Modular Workspace Shell* (`Creator`/`Builder`/`Systems`, *Sprite Micro-Editor*, ray-picking & gizmo 3D/2D, *Command Bus*, Undo/Redo ECS & material) — **di luar facade `aru`** |
 | `aru` | `export module aru;` | — | Facade runtime live yang hanya me-re-export `aru.core`, `aru.renderer`, `aru.engine` (**0 byte** `aru.ui`/`aru.editor`) |
@@ -243,7 +244,7 @@ Struktur konseptual:
 
 Digunakan untuk data kecil bebas heap allocation:
 - Tipe matematika (`Vec2/3/4`, `Mat3/4`, `Quat`), struct deskripsi (`*Desc`), event payload, `enum class : uint32_t` + `*FlagBits`.
-- Tidak memakai `Owner<T>` maupun `handle::T`.
+- Tidak memakai `Handle<T>` maupun `ResourcePool`.
 
 ### 4.4 Urutan Destruksi Deterministik
 
@@ -267,8 +268,8 @@ Untuk menjaga prediktabilitas performa, ukuran biner, dan alur kontrol yang eksp
 - **Interface OS-Agnostic (`.cppm`):** Mendefinisikan `Context`, `Window`, `WindowDesc`, `Event` (resize, close, minimize, focus, key, mouse), `InputState`, dan `DynLib` tanpa menyebut `HWND`, `HINSTANCE`, `HMODULE`, atau tipe Linux.
 - **Implementasi Per-OS (`.cpp`) via Compile/Link-Time Polymorphism:**
   - `engine/sources/core/windowing/win32/` — Backend Windows native menggunakan **Unicode (`...W`) APIs**, konversi UTF-8 ↔ `std::wstring`, dan penanganan DPI / resize / minimize yang rapi.
-  - `engine/sources/core/windowing/linux/` *(Phase 7)* — Backend Linux (Wayland/X11) di balik interface `.cppm` yang sama.
-- **Jembatan ke Vulkan Surface:** `handle::Window` menyediakan deskriptor *native surface* bertipe opaque/tagged (`NativeSurfaceHandle`) yang hanya dikonsumsi oleh `aru.core:graphics.Surface` di unit implementasi `.cpp` platform terkait.
+  - `engine/sources/core/windowing/linux/` *(Phase 12 — Multi-Target Portability)* — Backend Linux (Wayland/X11) di balik interface `.cppm` yang sama.
+- **Jembatan ke Vulkan Surface:** `Window` menyediakan deskriptor *native surface* bertipe opaque/tagged (`NativeSurfaceHandle`) yang hanya dikonsumsi oleh `aru.core:graphics.Surface` di unit implementasi `.cpp` platform terkait.
 - **CMake Platform Selection:** Hanya file `.cpp` backend OS aktif yang dikompilasi ke target `aru.core` (tanpa class abstrak `virtual` maupun factory dinamis).
 
 Referensi API lengkap tersedia di [docs/api/windowing.md](api/windowing.md).
@@ -303,7 +304,7 @@ arunimesta/
 ├── .clang-format                   # Formatting selaras templates/
 ├── .clang-tidy                     # Aturan static analysis
 ├── .clangd                         # Konfigurasi LSP clangd
-├── templates/                      # Boilerplate resmi C++23 module
+├── templates/                      # Boilerplate resmi C++26 module
 │   ├── class/class
 │   ├── enum/enum
 │   └── function/function
@@ -311,7 +312,7 @@ arunimesta/
 │   ├── architecture.md             # Dokumen ini
 │   ├── vision.md                   # Visi produk, 4 pilar, & strategi multi-target
 │   ├── ui-editor-architecture.md   # Cetak biru aru.ui, aru.editor, wireframe, & ThemeTokens
-│   ├── roadmap.md                  # Roadmap bertahap Phase 0–7
+│   ├── roadmap.md                  # Roadmap Engine Runtime (Phase 0–12)
 │   ├── coding-style.md             # Konvensi kode & anatomi file
 │   ├── building.md                 # Panduan build, preset CMake, & test
 │   └── api/
@@ -320,7 +321,7 @@ arunimesta/
 │       ├── windowing.md            # Referensi API aru.core:windowing.*
 │       ├── graphics.md             # Referensi API aru.core:graphics.* (Phase 3A–6B)
 │       ├── renderer.md             # Referensi API aru.renderer (RenderGraph, render2d, render3d)
-│       ├── engine.md               # Referensi API aru.engine (App, Scene, Serializer, Asset — Phase 7A)
+│       ├── engine.md               # Referensi API aru.engine (App, Behavior, Scene ECS 2.0, Collision, Serializer, Asset)
 │       ├── ui.md                   # Referensi API aru.ui (opsional, headless)
 │       └── editor.md               # Referensi API aru.editor (Types, SpriteMicroEditor, ViewportInteraction, Workspace)
 ├── engine/                         # Library runtime (`aru.core`, `aru.renderer`, `aru.engine`, `aru`) + tooling opsional (`aru.ui`, `aru.editor`)

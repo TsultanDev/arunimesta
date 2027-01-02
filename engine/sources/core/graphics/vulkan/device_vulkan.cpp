@@ -25,6 +25,7 @@ import :graphics.Buffer;
 import :graphics.Image;
 import :graphics.Shader;
 import :graphics.Pipeline;
+import :graphics.Query;
 import :graphics.Command;
 import :graphics.Queue;
 import :graphics.Device;
@@ -149,11 +150,25 @@ namespace aru::graphics {
                     record.code_size_bytes = 0u;
                 });
                 shader_pool.clear();
+
+                query_pool_storage.forEachAlive([state](QueryPoolHandle, QueryPoolRecord& record) noexcept {
+                    if (state->dispatch.destroyQueryPool != nullptr && record.native_pool != 0u) {
+                        state->dispatch.destroyQueryPool(state->device, detail::uint64ToHandle<VkQueryPool>(record.native_pool), nullptr);
+                    }
+                    record.native_pool = 0u;
+                });
+                query_pool_storage.clear();
+
+                if (state->dispatch.destroyPipelineCache != nullptr && state->pipelineCache != VK_NULL_HANDLE) {
+                    state->dispatch.destroyPipelineCache(state->device, state->pipelineCache, nullptr);
+                    state->pipelineCache = VK_NULL_HANDLE;
+                }
             }
             else {
                 deferred_pipeline_destructions.clear();
                 pipeline_pool.clear();
                 shader_pool.clear();
+                query_pool_storage.clear();
             }
 
             if (state->device != VK_NULL_HANDLE) {
@@ -267,6 +282,7 @@ namespace aru::graphics {
             deferred_pipeline_destructions.clear();
             pipeline_pool.clear();
             shader_pool.clear();
+            query_pool_storage.clear();
             deferred_image_destructions.clear();
             image_pool.clear();
             sampler_pool.clear();
@@ -799,8 +815,16 @@ namespace aru::graphics {
         dispatch.cmdBindIndexBuffer              = detail::loadDeviceProc<PFN_vkCmdBindIndexBuffer>(get_device_proc, vk_device, "vkCmdBindIndexBuffer");
         dispatch.cmdDraw                         = detail::loadDeviceProc<PFN_vkCmdDraw>(get_device_proc, vk_device, "vkCmdDraw");
         dispatch.cmdDrawIndexed                  = detail::loadDeviceProc<PFN_vkCmdDrawIndexed>(get_device_proc, vk_device, "vkCmdDrawIndexed");
+        dispatch.createPipelineCache             = detail::loadDeviceProc<PFN_vkCreatePipelineCache>(get_device_proc, vk_device, "vkCreatePipelineCache");
+        dispatch.destroyPipelineCache            = detail::loadDeviceProc<PFN_vkDestroyPipelineCache>(get_device_proc, vk_device, "vkDestroyPipelineCache");
+        dispatch.getPipelineCacheData            = detail::loadDeviceProc<PFN_vkGetPipelineCacheData>(get_device_proc, vk_device, "vkGetPipelineCacheData");
+        dispatch.createQueryPool                 = detail::loadDeviceProc<PFN_vkCreateQueryPool>(get_device_proc, vk_device, "vkCreateQueryPool");
+        dispatch.destroyQueryPool                = detail::loadDeviceProc<PFN_vkDestroyQueryPool>(get_device_proc, vk_device, "vkDestroyQueryPool");
+        dispatch.getQueryPoolResults             = detail::loadDeviceProc<PFN_vkGetQueryPoolResults>(get_device_proc, vk_device, "vkGetQueryPoolResults");
+        dispatch.cmdResetQueryPool               = detail::loadDeviceProc<PFN_vkCmdResetQueryPool>(get_device_proc, vk_device, "vkCmdResetQueryPool");
+        dispatch.cmdWriteTimestamp2              = detail::loadDeviceProc<PFN_vkCmdWriteTimestamp2>(get_device_proc, vk_device, "vkCmdWriteTimestamp2");
 
-        const auto dispatch_complete = (dispatch.destroyDevice != nullptr) && (dispatch.getDeviceQueue != nullptr) && (dispatch.deviceWaitIdle != nullptr) && (dispatch.queueWaitIdle != nullptr) && (dispatch.createSwapchainKhr != nullptr) && (dispatch.destroySwapchainKhr != nullptr) && (dispatch.getSwapchainImagesKhr != nullptr) && (dispatch.acquireNextImageKhr != nullptr) && (dispatch.queuePresentKhr != nullptr) && (dispatch.createImageView != nullptr) && (dispatch.destroyImageView != nullptr) && (dispatch.createSemaphore != nullptr) && (dispatch.destroySemaphore != nullptr) && (dispatch.waitSemaphores != nullptr) && (dispatch.signalSemaphore != nullptr) && (dispatch.getSemaphoreCounterValue != nullptr) && (dispatch.createCommandPool != nullptr) && (dispatch.destroyCommandPool != nullptr) && (dispatch.resetCommandPool != nullptr) && (dispatch.allocateCommandBuffers != nullptr) && (dispatch.resetCommandBuffer != nullptr) && (dispatch.beginCommandBuffer != nullptr) && (dispatch.endCommandBuffer != nullptr) && (dispatch.cmdPipelineBarrier2 != nullptr) && (dispatch.cmdBeginRendering != nullptr) && (dispatch.cmdEndRendering != nullptr) && (dispatch.queueSubmit2 != nullptr) && (dispatch.allocateMemory != nullptr) && (dispatch.freeMemory != nullptr) && (dispatch.mapMemory != nullptr) && (dispatch.unmapMemory != nullptr) && (dispatch.flushMappedMemoryRanges != nullptr) && (dispatch.invalidateMappedMemoryRanges != nullptr) && (dispatch.bindBufferMemory != nullptr) && (dispatch.bindImageMemory != nullptr) && (dispatch.bindBufferMemory2 != nullptr) && (dispatch.bindImageMemory2 != nullptr) && (dispatch.getBufferMemoryRequirements != nullptr) && (dispatch.getImageMemoryRequirements != nullptr) && (dispatch.getBufferMemoryRequirements2 != nullptr) && (dispatch.getImageMemoryRequirements2 != nullptr) && (dispatch.getDeviceBufferMemoryRequirements != nullptr) && (dispatch.getDeviceImageMemoryRequirements != nullptr) && (dispatch.createBuffer != nullptr) && (dispatch.destroyBuffer != nullptr) && (dispatch.createImage != nullptr) && (dispatch.destroyImage != nullptr) && (dispatch.createSampler != nullptr) && (dispatch.destroySampler != nullptr) && (dispatch.cmdCopyBuffer != nullptr) && (dispatch.cmdCopyBufferToImage != nullptr) && (dispatch.getBufferDeviceAddress != nullptr) && (dispatch.createDescriptorSetLayout != nullptr) && (dispatch.destroyDescriptorSetLayout != nullptr) && (dispatch.createDescriptorPool != nullptr) && (dispatch.destroyDescriptorPool != nullptr) && (dispatch.allocateDescriptorSets != nullptr) && (dispatch.updateDescriptorSets != nullptr) && (dispatch.cmdBindDescriptorSets != nullptr) && (dispatch.createShaderModule != nullptr) && (dispatch.destroyShaderModule != nullptr) && (dispatch.createPipelineLayout != nullptr) && (dispatch.destroyPipelineLayout != nullptr) && (dispatch.createGraphicsPipelines != nullptr) && (dispatch.destroyPipeline != nullptr) && (dispatch.cmdSetViewport != nullptr) && (dispatch.cmdSetScissor != nullptr) && (dispatch.cmdBindPipeline != nullptr) && (dispatch.cmdPushConstants != nullptr) && (dispatch.cmdBindIndexBuffer != nullptr) && (dispatch.cmdDraw != nullptr) && (dispatch.cmdDrawIndexed != nullptr);
+        const auto dispatch_complete = (dispatch.destroyDevice != nullptr) && (dispatch.getDeviceQueue != nullptr) && (dispatch.deviceWaitIdle != nullptr) && (dispatch.queueWaitIdle != nullptr) && (dispatch.createSwapchainKhr != nullptr) && (dispatch.destroySwapchainKhr != nullptr) && (dispatch.getSwapchainImagesKhr != nullptr) && (dispatch.acquireNextImageKhr != nullptr) && (dispatch.queuePresentKhr != nullptr) && (dispatch.createImageView != nullptr) && (dispatch.destroyImageView != nullptr) && (dispatch.createSemaphore != nullptr) && (dispatch.destroySemaphore != nullptr) && (dispatch.waitSemaphores != nullptr) && (dispatch.signalSemaphore != nullptr) && (dispatch.getSemaphoreCounterValue != nullptr) && (dispatch.createCommandPool != nullptr) && (dispatch.destroyCommandPool != nullptr) && (dispatch.resetCommandPool != nullptr) && (dispatch.allocateCommandBuffers != nullptr) && (dispatch.resetCommandBuffer != nullptr) && (dispatch.beginCommandBuffer != nullptr) && (dispatch.endCommandBuffer != nullptr) && (dispatch.cmdPipelineBarrier2 != nullptr) && (dispatch.cmdBeginRendering != nullptr) && (dispatch.cmdEndRendering != nullptr) && (dispatch.queueSubmit2 != nullptr) && (dispatch.allocateMemory != nullptr) && (dispatch.freeMemory != nullptr) && (dispatch.mapMemory != nullptr) && (dispatch.unmapMemory != nullptr) && (dispatch.flushMappedMemoryRanges != nullptr) && (dispatch.invalidateMappedMemoryRanges != nullptr) && (dispatch.bindBufferMemory != nullptr) && (dispatch.bindImageMemory != nullptr) && (dispatch.bindBufferMemory2 != nullptr) && (dispatch.bindImageMemory2 != nullptr) && (dispatch.getBufferMemoryRequirements != nullptr) && (dispatch.getImageMemoryRequirements != nullptr) && (dispatch.getBufferMemoryRequirements2 != nullptr) && (dispatch.getImageMemoryRequirements2 != nullptr) && (dispatch.getDeviceBufferMemoryRequirements != nullptr) && (dispatch.getDeviceImageMemoryRequirements != nullptr) && (dispatch.createBuffer != nullptr) && (dispatch.destroyBuffer != nullptr) && (dispatch.createImage != nullptr) && (dispatch.destroyImage != nullptr) && (dispatch.createSampler != nullptr) && (dispatch.destroySampler != nullptr) && (dispatch.cmdCopyBuffer != nullptr) && (dispatch.cmdCopyBufferToImage != nullptr) && (dispatch.getBufferDeviceAddress != nullptr) && (dispatch.createDescriptorSetLayout != nullptr) && (dispatch.destroyDescriptorSetLayout != nullptr) && (dispatch.createDescriptorPool != nullptr) && (dispatch.destroyDescriptorPool != nullptr) && (dispatch.allocateDescriptorSets != nullptr) && (dispatch.updateDescriptorSets != nullptr) && (dispatch.cmdBindDescriptorSets != nullptr) && (dispatch.createShaderModule != nullptr) && (dispatch.destroyShaderModule != nullptr) && (dispatch.createPipelineLayout != nullptr) && (dispatch.destroyPipelineLayout != nullptr) && (dispatch.createGraphicsPipelines != nullptr) && (dispatch.destroyPipeline != nullptr) && (dispatch.cmdSetViewport != nullptr) && (dispatch.cmdSetScissor != nullptr) && (dispatch.cmdBindPipeline != nullptr) && (dispatch.cmdPushConstants != nullptr) && (dispatch.cmdBindIndexBuffer != nullptr) && (dispatch.cmdDraw != nullptr) && (dispatch.cmdDrawIndexed != nullptr) && (dispatch.createPipelineCache != nullptr) && (dispatch.destroyPipelineCache != nullptr) && (dispatch.getPipelineCacheData != nullptr) && (dispatch.createQueryPool != nullptr) && (dispatch.destroyQueryPool != nullptr) && (dispatch.getQueryPoolResults != nullptr) && (dispatch.cmdResetQueryPool != nullptr) && (dispatch.cmdWriteTimestamp2 != nullptr);
 
         if (!dispatch_complete) {
             if (dispatch.destroyDevice != nullptr) {
@@ -962,6 +986,11 @@ namespace aru::graphics {
             enabled_features.set(FeatureFlag::Api14);
         }
 
+        auto pipeline_cache_info  = VkPipelineCacheCreateInfo{};
+        pipeline_cache_info.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
+        auto pipeline_cache       = VkPipelineCache{VK_NULL_HANDLE};
+        static_cast<void>(dispatch.createPipelineCache(vk_device, &pipeline_cache_info, nullptr, &pipeline_cache));
+
         auto* device_state                    = new detail::DeviceNativeState{};
         device_state->device                  = vk_device;
         device_state->physicalDevice          = physical_device;
@@ -974,6 +1003,9 @@ namespace aru::graphics {
         device_state->bindlessPool            = bindless_pool;
         device_state->bindlessSet             = bindless_set;
         device_state->bindlessUpdateAfterBind = bindless_update_after_bind;
+        device_state->pipelineCache           = pipeline_cache;
+        device_state->timestampPeriodNs       = physical_properties.limits.timestampPeriod;
+        device_state->timestampSupported      = (physical_properties.limits.timestampPeriod > 0.0f) && (physical_properties.limits.timestampComputeAndGraphics == VK_TRUE);
         device_state->dispatch                = dispatch;
 
         const auto id_value = next_device_id;

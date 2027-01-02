@@ -3,6 +3,7 @@ module;
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -63,6 +64,7 @@ namespace aru::graphics {
                 case Format::R8G8B8A8Srgb:
                 case Format::B8G8R8A8Unorm:
                 case Format::B8G8R8A8Srgb:
+                case Format::R16G16B16A16Sfloat:
                     return true;
                 case Format::Unknown:
                 case Format::D32Sfloat:
@@ -130,6 +132,7 @@ namespace aru::graphics {
             switch (mode) {
                 case BlendMode::Opaque:
                 case BlendMode::AlphaBlend:
+                case BlendMode::Additive:
                     return true;
                 default:
                     return false;
@@ -163,30 +166,38 @@ namespace aru::graphics {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Required pipeline dispatch functions are not resolved");
         }
 
+        const auto has_color = !desc.color_attachment_formats.empty();
+        const auto has_depth = (desc.depth_attachment_format != Format::Unknown);
+        if (!has_color && !has_depth) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Graphics pipeline requires at least one color or depth attachment format");
+        }
+
         const auto* vertex_record = shader_pool.get(desc.vertex_stage.shader);
         if (vertex_record == nullptr || vertex_record->native_module == 0u) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Vertex shader handle is invalid or expired");
         }
-        const auto* fragment_record = shader_pool.get(desc.fragment_stage.shader);
-        if (fragment_record == nullptr || fragment_record->native_module == 0u) {
-            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Fragment shader handle is invalid or expired");
+        const auto use_fragment_stage = has_color || desc.fragment_stage.shader.isValid();
+        const ShaderRecord* fragment_record = nullptr;
+        if (use_fragment_stage) {
+            fragment_record = shader_pool.get(desc.fragment_stage.shader);
+            if (fragment_record == nullptr || fragment_record->native_module == 0u) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Fragment shader handle is invalid or expired");
+            }
         }
 
         if (desc.vertex_stage.stage != ShaderStageFlag::Vertex) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Vertex stage descriptor must use ShaderStageFlag::Vertex");
         }
-        if (desc.fragment_stage.stage != ShaderStageFlag::Fragment) {
-            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Fragment stage descriptor must use ShaderStageFlag::Fragment");
-        }
         if (desc.vertex_stage.entry_point.empty()) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Vertex shader entry point must not be empty");
         }
-        if (desc.fragment_stage.entry_point.empty()) {
-            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Fragment shader entry point must not be empty");
-        }
-
-        if (desc.color_attachment_formats.empty()) {
-            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Graphics pipeline requires at least one color attachment format");
+        if (use_fragment_stage) {
+            if (desc.fragment_stage.stage != ShaderStageFlag::Fragment) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Fragment stage descriptor must use ShaderStageFlag::Fragment");
+            }
+            if (desc.fragment_stage.entry_point.empty()) {
+                return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Fragment shader entry point must not be empty");
+            }
         }
 
         auto vk_color_formats = std::vector<VkFormat>{};
@@ -200,6 +211,9 @@ namespace aru::graphics {
 
         if (!isValidDepthFormat(desc.depth_attachment_format)) {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Graphics pipeline contains an invalid depth attachment format");
+        }
+        if (desc.depth_bias_enable && (!std::isfinite(desc.depth_bias_constant_factor) || !std::isfinite(desc.depth_bias_slope_factor))) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Depth bias factors must be finite when depth_bias_enable is true");
         }
 
         if (!isValidTopology(desc.topology)) {
@@ -272,18 +286,22 @@ namespace aru::graphics {
         }
 
         const auto vertex_entry_point   = std::string{desc.vertex_stage.entry_point};
-        const auto fragment_entry_point = std::string{desc.fragment_stage.entry_point};
+        const auto fragment_entry_point = use_fragment_stage ? std::string{desc.fragment_stage.entry_point} : std::string{};
 
-        auto shader_stages     = std::array<VkPipelineShaderStageCreateInfo, 2>{};
+        auto shader_stages      = std::array<VkPipelineShaderStageCreateInfo, 2>{};
         shader_stages[0].sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         shader_stages[0].stage  = VK_SHADER_STAGE_VERTEX_BIT;
         shader_stages[0].module = detail::uint64ToHandle<VkShaderModule>(vertex_record->native_module);
         shader_stages[0].pName  = vertex_entry_point.c_str();
+        auto stage_count        = uint32_t{1u};
 
-        shader_stages[1].sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-        shader_stages[1].stage  = VK_SHADER_STAGE_FRAGMENT_BIT;
-        shader_stages[1].module = detail::uint64ToHandle<VkShaderModule>(fragment_record->native_module);
-        shader_stages[1].pName  = fragment_entry_point.c_str();
+        if (use_fragment_stage) {
+            shader_stages[1].sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+            shader_stages[1].stage  = VK_SHADER_STAGE_FRAGMENT_BIT;
+            shader_stages[1].module = detail::uint64ToHandle<VkShaderModule>(fragment_record->native_module);
+            shader_stages[1].pName  = fragment_entry_point.c_str();
+            stage_count             = 2u;
+        }
 
         auto vertex_input_state  = VkPipelineVertexInputStateCreateInfo{};
         vertex_input_state.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
@@ -305,7 +323,10 @@ namespace aru::graphics {
         rasterization_state.polygonMode             = detail::toVkPolygonMode(static_cast<uint32_t>(desc.polygon_mode));
         rasterization_state.cullMode                = detail::toVkCullModeFlags(static_cast<uint32_t>(desc.cull_mode));
         rasterization_state.frontFace               = detail::toVkFrontFace(static_cast<uint32_t>(desc.front_face));
-        rasterization_state.depthBiasEnable         = VK_FALSE;
+        rasterization_state.depthBiasEnable         = desc.depth_bias_enable ? VK_TRUE : VK_FALSE;
+        rasterization_state.depthBiasConstantFactor = desc.depth_bias_enable ? desc.depth_bias_constant_factor : 0.0f;
+        rasterization_state.depthBiasClamp          = 0.0f;
+        rasterization_state.depthBiasSlopeFactor    = desc.depth_bias_enable ? desc.depth_bias_slope_factor : 0.0f;
         rasterization_state.lineWidth               = 1.0f;
 
         auto multisample_state                 = VkPipelineMultisampleStateCreateInfo{};
@@ -323,6 +344,15 @@ namespace aru::graphics {
             blend_attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
             blend_attachment.alphaBlendOp        = VK_BLEND_OP_ADD;
         }
+        else if (desc.blend_mode == BlendMode::Additive) {
+            blend_attachment.blendEnable         = VK_TRUE;
+            blend_attachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+            blend_attachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+            blend_attachment.colorBlendOp        = VK_BLEND_OP_ADD;
+            blend_attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+            blend_attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+            blend_attachment.alphaBlendOp        = VK_BLEND_OP_ADD;
+        }
         else {
             blend_attachment.blendEnable = VK_FALSE;
         }
@@ -333,7 +363,7 @@ namespace aru::graphics {
         color_blend_state.sType           = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
         color_blend_state.logicOpEnable   = VK_FALSE;
         color_blend_state.attachmentCount = static_cast<uint32_t>(blend_attachments.size());
-        color_blend_state.pAttachments    = blend_attachments.data();
+        color_blend_state.pAttachments    = blend_attachments.empty() ? nullptr : blend_attachments.data();
 
         const auto dynamic_states = std::array<VkDynamicState, 2>{
             VK_DYNAMIC_STATE_VIEWPORT,
@@ -348,10 +378,9 @@ namespace aru::graphics {
         auto rendering_create_info                    = VkPipelineRenderingCreateInfo{};
         rendering_create_info.sType                   = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
         rendering_create_info.colorAttachmentCount    = static_cast<uint32_t>(vk_color_formats.size());
-        rendering_create_info.pColorAttachmentFormats = vk_color_formats.data();
+        rendering_create_info.pColorAttachmentFormats = vk_color_formats.empty() ? nullptr : vk_color_formats.data();
 
-        auto       depth_stencil_state = VkPipelineDepthStencilStateCreateInfo{};
-        const auto has_depth           = (desc.depth_attachment_format != Format::Unknown);
+        auto depth_stencil_state = VkPipelineDepthStencilStateCreateInfo{};
         if (has_depth) {
             const auto vk_depth_format                  = detail::toVkFormat(static_cast<uint32_t>(desc.depth_attachment_format));
             rendering_create_info.depthAttachmentFormat = vk_depth_format;
@@ -369,7 +398,7 @@ namespace aru::graphics {
         auto pipeline_create_info                = VkGraphicsPipelineCreateInfo{};
         pipeline_create_info.sType               = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
         pipeline_create_info.pNext               = &rendering_create_info;
-        pipeline_create_info.stageCount          = static_cast<uint32_t>(shader_stages.size());
+        pipeline_create_info.stageCount          = stage_count;
         pipeline_create_info.pStages             = shader_stages.data();
         pipeline_create_info.pVertexInputState   = &vertex_input_state;
         pipeline_create_info.pInputAssemblyState = &input_assembly_state;
@@ -386,7 +415,7 @@ namespace aru::graphics {
         auto       vk_pipeline     = VkPipeline{VK_NULL_HANDLE};
         const auto pipeline_result = state->dispatch.createGraphicsPipelines(
             state->device,
-            VK_NULL_HANDLE,
+            state->pipelineCache,
             1u,
             &pipeline_create_info,
             nullptr,

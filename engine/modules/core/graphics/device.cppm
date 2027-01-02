@@ -3,6 +3,7 @@ module;
 #include <cstdint>
 #include <functional>
 #include <span>
+#include <string_view>
 #include <vector>
 
 export module aru.core:graphics.Device;
@@ -21,6 +22,7 @@ import :graphics.Buffer;
 import :graphics.Image;
 import :graphics.Shader;
 import :graphics.Pipeline;
+import :graphics.Query;
 import :graphics.Command;
 import :graphics.Queue;
 
@@ -67,6 +69,7 @@ export namespace aru::graphics {
         aru::base::ResourcePool<ShaderRecord, ShaderTag>     shader_pool{};
         aru::base::ResourcePool<PipelineRecord, PipelineTag> pipeline_pool{};
         std::vector<PendingPipelineDestroy>                  deferred_pipeline_destructions{};
+        aru::base::ResourcePool<QueryPoolRecord, QueryPoolTag> query_pool_storage{};
 
         Device(uint32_t id_value, void* state, Instance* instance_ptr, AdapterInfo info_value, ApiVersion api_version, aru::base::Flags<FeatureFlag> features) noexcept;
         void teardownResources() noexcept;
@@ -128,6 +131,19 @@ export namespace aru::graphics {
         [[nodiscard]] bool                                                 isPipelineAlive(PipelineHandle pipeline) const noexcept;
         [[nodiscard]] bool                                                 destroyPipeline(PipelineHandle pipeline) noexcept;
         [[nodiscard]] aru::base::Result<void>                              deferDestroyPipeline(PipelineHandle pipeline, const TimelineSemaphore& timeline, uint64_t retire_value);
+        [[nodiscard]] bool                                                 hasPipelineCache() const noexcept;
+        [[nodiscard]] aru::base::Result<void>                              loadPipelineCacheData(std::span<const std::byte> initial_data);
+        [[nodiscard]] aru::base::Result<std::vector<std::byte>>            savePipelineCacheData() const;
+        [[nodiscard]] aru::base::Result<void>                              loadPipelineCacheFile(std::string_view file_path);
+        [[nodiscard]] aru::base::Result<void>                              savePipelineCacheFile(std::string_view file_path) const;
+        [[nodiscard]] bool                                                 isTimestampQuerySupported() const noexcept;
+        [[nodiscard]] float                                                timestampPeriodNs() const noexcept;
+        [[nodiscard]] aru::base::Result<QueryPoolHandle>                   createTimestampQueryPool(const TimestampQueryPoolDesc& desc = {});
+        [[nodiscard]] bool                                                 isQueryPoolAlive(QueryPoolHandle pool) const noexcept;
+        [[nodiscard]] aru::base::Result<TimestampQueryPoolInfo>            queryPoolInfo(QueryPoolHandle pool) const;
+        [[nodiscard]] aru::base::Result<bool>                              readTimestampQueryResults(QueryPoolHandle pool, uint32_t first_query, std::span<uint64_t> out_timestamps, bool wait = false) const;
+        [[nodiscard]] bool                                                 destroyQueryPool(QueryPoolHandle pool) noexcept;
+        [[nodiscard]] size_t                                               queryPoolCount() const noexcept;
         [[nodiscard]] size_t                                               swapchainCount() const noexcept;
         [[nodiscard]] size_t                                               commandPoolCount() const noexcept;
         [[nodiscard]] size_t                                               bufferCount() const noexcept;

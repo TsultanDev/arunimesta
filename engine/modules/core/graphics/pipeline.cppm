@@ -40,7 +40,8 @@ export namespace aru::graphics {
 
     enum class BlendMode : uint32_t {
         Opaque     = 0,
-        AlphaBlend = 1
+        AlphaBlend = 1,
+        Additive   = 2
     };
 
     struct PushConstantRange {
@@ -64,6 +65,9 @@ export namespace aru::graphics {
         bool                               depth_test_enable{true};
         bool                               depth_write_enable{true};
         CompareOp                          depth_compare_op{CompareOp::LessOrEqual};
+        bool                               depth_bias_enable{false};
+        float                              depth_bias_constant_factor{0.0f};
+        float                              depth_bias_slope_factor{0.0f};
     };
 }
 

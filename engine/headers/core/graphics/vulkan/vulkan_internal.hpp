@@ -152,6 +152,14 @@ namespace aru::graphics::detail {
         PFN_vkCmdBindIndexBuffer              cmdBindIndexBuffer{};
         PFN_vkCmdDraw                         cmdDraw{};
         PFN_vkCmdDrawIndexed                  cmdDrawIndexed{};
+        PFN_vkCreatePipelineCache             createPipelineCache{};
+        PFN_vkDestroyPipelineCache            destroyPipelineCache{};
+        PFN_vkGetPipelineCacheData            getPipelineCacheData{};
+        PFN_vkCreateQueryPool                 createQueryPool{};
+        PFN_vkDestroyQueryPool                destroyQueryPool{};
+        PFN_vkGetQueryPoolResults             getQueryPoolResults{};
+        PFN_vkCmdResetQueryPool               cmdResetQueryPool{};
+        PFN_vkCmdWriteTimestamp2              cmdWriteTimestamp2{};
     };
 
     struct LoaderNativeState {
@@ -180,6 +188,9 @@ namespace aru::graphics::detail {
         VkDescriptorPool      bindlessPool{VK_NULL_HANDLE};
         VkDescriptorSet       bindlessSet{VK_NULL_HANDLE};
         bool                  bindlessUpdateAfterBind{false};
+        VkPipelineCache       pipelineCache{VK_NULL_HANDLE};
+        float                 timestampPeriodNs{0.0f};
+        bool                  timestampSupported{false};
         DeviceDispatch        dispatch{};
     };
 
@@ -233,6 +244,8 @@ namespace aru::graphics::detail {
                 return VK_FORMAT_D32_SFLOAT;
             case 6u:
                 return VK_FORMAT_D24_UNORM_S8_UINT;
+            case 7u:
+                return VK_FORMAT_R16G16B16A16_SFLOAT;
             case 0u:
             default:
                 return VK_FORMAT_UNDEFINED;
@@ -253,6 +266,8 @@ namespace aru::graphics::detail {
                 return 5u;
             case VK_FORMAT_D24_UNORM_S8_UINT:
                 return 6u;
+            case VK_FORMAT_R16G16B16A16_SFLOAT:
+                return 7u;
             case VK_FORMAT_UNDEFINED:
             default:
                 return 0u;
@@ -268,6 +283,8 @@ namespace aru::graphics::detail {
             case 5u:
             case 6u:
                 return 4u;
+            case 7u:
+                return 8u;
             default:
                 return 0u;
         }

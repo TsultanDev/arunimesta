@@ -1,9 +1,13 @@
 module;
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -11,6 +15,7 @@ export module aru.engine:Scene;
 
 import aru.core;
 import :Behavior;
+import :Components;
 
 export namespace aru::engine {
     struct EntityTag {};
@@ -203,6 +208,77 @@ export namespace aru::engine {
             uint64_t uid{0u};
         };
 
+        struct ErasedComponentPool {
+            void* ptr{nullptr};
+            void  (*remove_fn)(void*, EntityId) noexcept{nullptr};
+            void  (*clear_fn)(void*) noexcept{nullptr};
+            void  (*destroy_fn)(void*) noexcept{nullptr};
+
+            ErasedComponentPool() = default;
+            ErasedComponentPool(
+                void* in_ptr,
+                void  (*in_remove_fn)(void*, EntityId) noexcept,
+                void  (*in_clear_fn)(void*) noexcept,
+                void  (*in_destroy_fn)(void*) noexcept
+            ) noexcept
+                : ptr(in_ptr)
+                , remove_fn(in_remove_fn)
+                , clear_fn(in_clear_fn)
+                , destroy_fn(in_destroy_fn) {}
+
+            ErasedComponentPool(const ErasedComponentPool&)            = delete;
+            ErasedComponentPool& operator=(const ErasedComponentPool&) = delete;
+
+            ErasedComponentPool(ErasedComponentPool&& other) noexcept
+                : ptr(std::exchange(other.ptr, nullptr))
+                , remove_fn(std::exchange(other.remove_fn, nullptr))
+                , clear_fn(std::exchange(other.clear_fn, nullptr))
+                , destroy_fn(std::exchange(other.destroy_fn, nullptr)) {}
+
+            ErasedComponentPool& operator=(ErasedComponentPool&& other) noexcept {
+                if (this != &other) {
+                    reset();
+                    ptr        = std::exchange(other.ptr, nullptr);
+                    remove_fn  = std::exchange(other.remove_fn, nullptr);
+                    clear_fn   = std::exchange(other.clear_fn, nullptr);
+                    destroy_fn = std::exchange(other.destroy_fn, nullptr);
+                }
+                return *this;
+            }
+
+            ~ErasedComponentPool() noexcept {
+                reset();
+            }
+
+            void reset() noexcept {
+                if (ptr != nullptr && destroy_fn != nullptr) {
+                    destroy_fn(ptr);
+                }
+                ptr        = nullptr;
+                remove_fn  = nullptr;
+                clear_fn   = nullptr;
+                destroy_fn = nullptr;
+            }
+        };
+
+        [[nodiscard]] static uint32_t nextCustomComponentTypeId() noexcept;
+
+        template <typename T>
+        [[nodiscard]] static uint32_t customComponentTypeId() noexcept {
+            static const auto id = nextCustomComponentTypeId();
+            return id;
+        }
+
+        template <typename T, typename... Rest>
+        [[nodiscard]] static constexpr bool allTypesDistinctImpl() noexcept {
+            if constexpr (sizeof...(Rest) == 0u) {
+                return true;
+            }
+            else {
+                return ((!std::same_as<T, Rest>) && ...) && allTypesDistinctImpl<Rest...>();
+            }
+        }
+
         std::vector<EntitySlot>                slots{};
         std::vector<uint32_t>                  free_indices{};
         std::vector<EntityId>                  alive_order{};
@@ -213,10 +289,17 @@ export namespace aru::engine {
         ComponentPool<SpriteRendererComponent> sprite_pool{};
         ComponentPool<CameraComponent>         camera_pool{};
         ComponentPool<LightComponent>          light_pool{};
+        std::vector<ErasedComponentPool>       custom_pools{};
         BehaviorGraph                          behavior{};
+        SceneEnvironment                       scene_environment{};
 
         public:
-        Scene() = default;
+        Scene()                            = default;
+        Scene(const Scene&)                = delete;
+        Scene& operator=(const Scene&)     = delete;
+        Scene(Scene&&) noexcept            = default;
+        Scene& operator=(Scene&&) noexcept = default;
+        ~Scene() noexcept                  = default;
 
         EntityId createEntity(std::string_view name = "Entity");
         EntityId createEntityWithUid(uint64_t uid, std::string_view name = "Entity");
@@ -254,8 +337,295 @@ export namespace aru::engine {
         bool addCamera(EntityId entity, const CameraComponent& component);
         bool addLight(EntityId entity, const LightComponent& component);
 
-        [[nodiscard]] BehaviorGraph&       behaviorGraph() noexcept;
-        [[nodiscard]] const BehaviorGraph& behaviorGraph() const noexcept;
+        [[nodiscard]] size_t customPoolCount() const noexcept;
+
+        template <typename T>
+        [[nodiscard]] ComponentPool<T>& pool() {
+            static_assert(!std::is_reference_v<T> && !std::is_const_v<T> && !std::is_volatile_v<T>, "Component type must be a plain unqualified type.");
+            if constexpr (std::same_as<T, NameComponent>) {
+                return name_pool;
+            }
+            else if constexpr (std::same_as<T, TransformComponent>) {
+                return transform_pool;
+            }
+            else if constexpr (std::same_as<T, MeshRendererComponent>) {
+                return mesh_pool;
+            }
+            else if constexpr (std::same_as<T, SpriteRendererComponent>) {
+                return sprite_pool;
+            }
+            else if constexpr (std::same_as<T, CameraComponent>) {
+                return camera_pool;
+            }
+            else if constexpr (std::same_as<T, LightComponent>) {
+                return light_pool;
+            }
+            else {
+                const auto id = customComponentTypeId<T>();
+                if (id >= custom_pools.size()) {
+                    custom_pools.resize(static_cast<size_t>(id) + 1u);
+                }
+                auto& entry = custom_pools[id];
+                if (entry.ptr == nullptr) {
+                    entry = ErasedComponentPool{
+                        new ComponentPool<T>{},
+                        [](void* pool_ptr, EntityId entity) noexcept {
+                            static_cast<ComponentPool<T>*>(pool_ptr)->remove(entity);
+                        },
+                        [](void* pool_ptr) noexcept {
+                            static_cast<ComponentPool<T>*>(pool_ptr)->clear();
+                        },
+                        [](void* pool_ptr) noexcept {
+                            delete static_cast<ComponentPool<T>*>(pool_ptr);
+                        }
+                    };
+                }
+                return *static_cast<ComponentPool<T>*>(entry.ptr);
+            }
+        }
+
+        template <typename T>
+        [[nodiscard]] ComponentPool<T>* tryPool() noexcept {
+            static_assert(!std::is_reference_v<T> && !std::is_const_v<T> && !std::is_volatile_v<T>, "Component type must be a plain unqualified type.");
+            if constexpr (std::same_as<T, NameComponent>) {
+                return &name_pool;
+            }
+            else if constexpr (std::same_as<T, TransformComponent>) {
+                return &transform_pool;
+            }
+            else if constexpr (std::same_as<T, MeshRendererComponent>) {
+                return &mesh_pool;
+            }
+            else if constexpr (std::same_as<T, SpriteRendererComponent>) {
+                return &sprite_pool;
+            }
+            else if constexpr (std::same_as<T, CameraComponent>) {
+                return &camera_pool;
+            }
+            else if constexpr (std::same_as<T, LightComponent>) {
+                return &light_pool;
+            }
+            else {
+                const auto id = customComponentTypeId<T>();
+                if (id >= custom_pools.size() || custom_pools[id].ptr == nullptr) {
+                    return nullptr;
+                }
+                return static_cast<ComponentPool<T>*>(custom_pools[id].ptr);
+            }
+        }
+
+        template <typename T>
+        [[nodiscard]] const ComponentPool<T>* tryPool() const noexcept {
+            static_assert(!std::is_reference_v<T> && !std::is_const_v<T> && !std::is_volatile_v<T>, "Component type must be a plain unqualified type.");
+            if constexpr (std::same_as<T, NameComponent>) {
+                return &name_pool;
+            }
+            else if constexpr (std::same_as<T, TransformComponent>) {
+                return &transform_pool;
+            }
+            else if constexpr (std::same_as<T, MeshRendererComponent>) {
+                return &mesh_pool;
+            }
+            else if constexpr (std::same_as<T, SpriteRendererComponent>) {
+                return &sprite_pool;
+            }
+            else if constexpr (std::same_as<T, CameraComponent>) {
+                return &camera_pool;
+            }
+            else if constexpr (std::same_as<T, LightComponent>) {
+                return &light_pool;
+            }
+            else {
+                const auto id = customComponentTypeId<T>();
+                if (id >= custom_pools.size() || custom_pools[id].ptr == nullptr) {
+                    return nullptr;
+                }
+                return static_cast<const ComponentPool<T>*>(custom_pools[id].ptr);
+            }
+        }
+
+        template <typename T>
+        T* emplace(EntityId entity, T value) {
+            if (!isAlive(entity)) {
+                return nullptr;
+            }
+            return pool<T>().emplace(entity, std::move(value));
+        }
+
+        template <typename T, typename... Args>
+            requires (sizeof...(Args) != 1u || !(std::same_as<std::remove_cvref_t<Args>, T> && ...))
+        T* emplace(EntityId entity, Args&&... args) {
+            if (!isAlive(entity)) {
+                return nullptr;
+            }
+            return pool<T>().emplace(entity, T{std::forward<Args>(args)...});
+        }
+
+        template <typename T>
+        [[nodiscard]] bool has(EntityId entity) const noexcept {
+            if (!isAlive(entity)) {
+                return false;
+            }
+            const auto* target_pool = tryPool<T>();
+            return target_pool != nullptr && target_pool->has(entity);
+        }
+
+        template <typename T>
+        [[nodiscard]] T* get(EntityId entity) noexcept {
+            if (!isAlive(entity)) {
+                return nullptr;
+            }
+            auto* target_pool = tryPool<T>();
+            return (target_pool != nullptr) ? target_pool->get(entity) : nullptr;
+        }
+
+        template <typename T>
+        [[nodiscard]] const T* get(EntityId entity) const noexcept {
+            if (!isAlive(entity)) {
+                return nullptr;
+            }
+            const auto* target_pool = tryPool<T>();
+            return (target_pool != nullptr) ? target_pool->get(entity) : nullptr;
+        }
+
+        template <typename T>
+        bool remove(EntityId entity) noexcept {
+            if (!isAlive(entity)) {
+                return false;
+            }
+            auto* target_pool = tryPool<T>();
+            return target_pool != nullptr && target_pool->remove(entity);
+        }
+
+        template <typename... Ts, typename Func>
+        void forEach(Func&& fn) {
+            static_assert(sizeof...(Ts) >= 1u, "forEach requires at least one component type.");
+            static_assert(allTypesDistinctImpl<Ts...>(), "forEach component types must be distinct.");
+
+            const auto pools     = std::tuple<ComponentPool<Ts>*...>{tryPool<Ts>()...};
+            const auto all_valid = std::apply([](const auto*... ptrs) noexcept {
+                return ((ptrs != nullptr) && ...);
+            }, pools);
+            if (!all_valid) {
+                return;
+            }
+
+            auto driver_entities = std::span<const EntityId>{};
+            auto min_size        = std::numeric_limits<size_t>::max();
+            std::apply([&](const auto*... ptrs) noexcept {
+                const auto consider = [&](const auto* p) noexcept {
+                    if (p->size() < min_size) {
+                        min_size        = p->size();
+                        driver_entities = p->entities();
+                    }
+                };
+                (consider(ptrs), ...);
+            }, pools);
+
+            if (driver_entities.empty()) {
+                return;
+            }
+
+            for (const auto entity : driver_entities) {
+                const auto has_all = std::apply([entity](const auto*... ptrs) noexcept {
+                    return (ptrs->has(entity) && ...);
+                }, pools);
+                if (!has_all) {
+                    continue;
+                }
+                std::apply([&](auto*... ptrs) {
+                    fn(entity, *ptrs->get(entity)...);
+                }, pools);
+            }
+        }
+
+        template <typename... Ts, typename Func>
+        void forEach(Func&& fn) const {
+            static_assert(sizeof...(Ts) >= 1u, "forEach requires at least one component type.");
+            static_assert(allTypesDistinctImpl<Ts...>(), "forEach component types must be distinct.");
+
+            const auto pools     = std::tuple<const ComponentPool<Ts>*...>{tryPool<Ts>()...};
+            const auto all_valid = std::apply([](const auto*... ptrs) noexcept {
+                return ((ptrs != nullptr) && ...);
+            }, pools);
+            if (!all_valid) {
+                return;
+            }
+
+            auto driver_entities = std::span<const EntityId>{};
+            auto min_size        = std::numeric_limits<size_t>::max();
+            std::apply([&](const auto*... ptrs) noexcept {
+                const auto consider = [&](const auto* p) noexcept {
+                    if (p->size() < min_size) {
+                        min_size        = p->size();
+                        driver_entities = p->entities();
+                    }
+                };
+                (consider(ptrs), ...);
+            }, pools);
+
+            if (driver_entities.empty()) {
+                return;
+            }
+
+            for (const auto entity : driver_entities) {
+                const auto has_all = std::apply([entity](const auto*... ptrs) noexcept {
+                    return (ptrs->has(entity) && ...);
+                }, pools);
+                if (!has_all) {
+                    continue;
+                }
+                std::apply([&](const auto*... ptrs) {
+                    fn(entity, *ptrs->get(entity)...);
+                }, pools);
+            }
+        }
+
+        template <typename... Ts>
+        [[nodiscard]] size_t count() const noexcept {
+            static_assert(sizeof...(Ts) >= 1u, "count requires at least one component type.");
+            static_assert(allTypesDistinctImpl<Ts...>(), "count component types must be distinct.");
+
+            const auto pools     = std::tuple<const ComponentPool<Ts>*...>{tryPool<Ts>()...};
+            const auto all_valid = std::apply([](const auto*... ptrs) noexcept {
+                return ((ptrs != nullptr) && ...);
+            }, pools);
+            if (!all_valid) {
+                return 0u;
+            }
+
+            auto driver_entities = std::span<const EntityId>{};
+            auto min_size        = std::numeric_limits<size_t>::max();
+            std::apply([&](const auto*... ptrs) noexcept {
+                const auto consider = [&](const auto* p) noexcept {
+                    if (p->size() < min_size) {
+                        min_size        = p->size();
+                        driver_entities = p->entities();
+                    }
+                };
+                (consider(ptrs), ...);
+            }, pools);
+
+            if (driver_entities.empty()) {
+                return 0u;
+            }
+
+            auto matched = size_t{0u};
+            for (const auto entity : driver_entities) {
+                const auto has_all = std::apply([entity](const auto*... ptrs) noexcept {
+                    return (ptrs->has(entity) && ...);
+                }, pools);
+                if (has_all) {
+                    ++matched;
+                }
+            }
+            return matched;
+        }
+
+        [[nodiscard]] BehaviorGraph&          behaviorGraph() noexcept;
+        [[nodiscard]] const BehaviorGraph&    behaviorGraph() const noexcept;
+        [[nodiscard]] SceneEnvironment&       environment() noexcept;
+        [[nodiscard]] const SceneEnvironment& environment() const noexcept;
     };
 
     uint32_t evaluateBehaviorStep(
@@ -264,6 +634,15 @@ export namespace aru::engine {
         float                     fixed_delta_seconds,
         float                     elapsed_seconds,
         bool                      just_entered_play
+    ) noexcept;
+
+    uint32_t evaluateBehaviorStep(
+        Scene&                      scene,
+        const BehaviorInputState&   input,
+        float                       fixed_delta_seconds,
+        float                       elapsed_seconds,
+        bool                        just_entered_play,
+        const BehaviorRuntimeHooks* hooks
     ) noexcept;
 
     [[nodiscard]] size_t countDanglingBehaviorTargets(const Scene& scene) noexcept;

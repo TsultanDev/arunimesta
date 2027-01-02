@@ -18,8 +18,9 @@ export namespace aru::renderer {
     enum class RenderPassKind : uint32_t {
         Scene2D   = 0,
         Scene3D   = 1,
-        UiOverlay = 2,
-        Custom    = 3
+        UiOverlay   = 2,
+        Custom      = 3,
+        PostProcess = 4
     };
 
     [[nodiscard]] constexpr std::string_view renderPassKindName(RenderPassKind kind) noexcept {
@@ -30,6 +31,8 @@ export namespace aru::renderer {
                 return "Scene3D";
             case RenderPassKind::UiOverlay:
                 return "UiOverlay";
+            case RenderPassKind::PostProcess:
+                return "PostProcess";
             case RenderPassKind::Custom:
             default:
                 return "Custom";
@@ -53,6 +56,8 @@ export namespace aru::renderer {
         aru::graphics::ClearColor clear_color{0.08f, 0.10f, 0.14f, 1.0f};
         uint32_t                  draw_calls{0u};
         uint32_t                  primitives{0u};
+        double                    cpu_time_ms{0.0};
+        double                    gpu_time_ms{0.0};
     };
 
     class RenderGraph {
@@ -70,8 +75,11 @@ export namespace aru::renderer {
         bool                                          setPassClearColor(RenderPassId id, const aru::graphics::ClearColor& clear_color) noexcept;
         void                                          beginFrameStats() noexcept;
         bool                                          recordPassStats(RenderPassId id, uint32_t draw_calls, uint32_t primitives) noexcept;
+        bool                                          recordPassTimings(RenderPassId id, double cpu_time_ms, double gpu_time_ms) noexcept;
         [[nodiscard]] uint32_t                        totalDrawCalls() const noexcept;
         [[nodiscard]] uint32_t                        totalPrimitives() const noexcept;
+        [[nodiscard]] double                          totalCpuTimeMs() const noexcept;
+        [[nodiscard]] double                          totalGpuTimeMs() const noexcept;
         [[nodiscard]] size_t                          enabledPassCount() const noexcept;
     };
 }

@@ -75,7 +75,7 @@ using FeatureFlagBits = uint32_t;
 
 enum class Format : uint32_t {
     Unknown = 0, R8G8B8A8Unorm = 1, R8G8B8A8Srgb = 2, B8G8R8A8Unorm = 3,
-    B8G8R8A8Srgb = 4, D32Sfloat = 5, D24UnormS8Uint = 6
+    B8G8R8A8Srgb = 4, D32Sfloat = 5, D24UnormS8Uint = 6, R16G16B16A16Sfloat = 7
 };
 
 enum class PresentMode : uint32_t { Immediate = 0, Mailbox = 1, Fifo = 2, FifoRelaxed = 3 };
@@ -441,7 +441,7 @@ enum class PrimitiveTopology : uint32_t { TriangleList = 0, TriangleStrip = 1, L
 enum class PolygonMode : uint32_t { Fill = 0, Line = 1 };
 enum class CullMode : uint32_t { None = 0, Front = 1, Back = 2 };
 enum class FrontFace : uint32_t { CounterClockwise = 0, Clockwise = 1 };
-enum class BlendMode : uint32_t { Opaque = 0, AlphaBlend = 1 };
+enum class BlendMode : uint32_t { Opaque = 0, AlphaBlend = 1, Additive = 2 };
 
 struct PushConstantRange {
     aru::base::Flags<ShaderStageFlag> stages{ShaderStageFlag::AllGraphics};
@@ -464,10 +464,15 @@ struct GraphicsPipelineDesc {
     bool                               depth_test_enable{true};
     bool                               depth_write_enable{true};
     CompareOp                          depth_compare_op{CompareOp::LessOrEqual};
+    bool                               depth_bias_enable{false};
+    float                              depth_bias_constant_factor{0.0f};
+    float                              depth_bias_slope_factor{0.0f};
 };
 ```
 
 - *Dynamic Rendering* dengan *vertex input* kosong (*BDA vertex pulling*) serta *dynamic viewport & scissor*.
+- Mendukung **depth-only pipeline** (`color_attachment_formats` kosong selama `depth_attachment_format != Format::Unknown`; `fragment_stage.shader` opsional untuk pass *vertex-only* seperti shadow map).
+- `depth_bias_enable = true` memvalidasi nilai `depth_bias_constant_factor` dan `depth_bias_slope_factor` bersifat *finite*.
 - `PolygonMode::Line` memerlukan fitur device `fillModeNonSolid` (bila tidak tersedia → `ErrorCode::NotSupported`).
 
 ---
@@ -517,6 +522,7 @@ class CommandBuffer {
     [[nodiscard]] aru::base::Result<void> beginSwapchainRendering(const Swapchain& swapchain, uint32_t image_index, const ColorAttachmentDesc& color_attachment, ImageHandle depth_target, const DepthAttachmentDesc& depth_attachment) const;
     [[nodiscard]] aru::base::Result<void> beginRendering(ImageHandle color_target, const ColorAttachmentDesc& color_attachment) const;
     [[nodiscard]] aru::base::Result<void> beginRendering(ImageHandle color_target, const ColorAttachmentDesc& color_attachment, ImageHandle depth_target, const DepthAttachmentDesc& depth_attachment) const;
+    [[nodiscard]] aru::base::Result<void> beginDepthRendering(ImageHandle depth_target, const DepthAttachmentDesc& depth_attachment) const;
     void                                  endRendering() const noexcept;
     void                                  setViewport(const Viewport& viewport) const noexcept;
     void                                  setScissor(const Rect2D& scissor) const noexcept;
@@ -798,6 +804,16 @@ void recordClearAndPresent(
 ```
 
 Contoh lengkap interaktif, `--smoke`, dan `--scene` tersedia di [apps/sandbox/sources/main.cpp](../../apps/sandbox/sources/main.cpp).
+
+---
+
+## 14A. `aru.core:graphics.Query` & `PipelineCache` (`Phase 11A`)
+
+Sumber: [query.cppm](../../engine/modules/core/graphics/query.cppm) · Implementasi: [query_vulkan.cpp](../../engine/sources/core/graphics/vulkan/query_vulkan.cpp) · Namespace: `aru::graphics`
+
+- **`PipelineCache` pada `Device`:** dibuat otomatis di `createDevice()` dan diteruskan ke setiap `vkCreateGraphicsPipelines()`. API: `hasPipelineCache()`, `loadPipelineCacheData()`, `savePipelineCacheData()`, `loadPipelineCacheFile()` (*cold-start no-op* bila file belum ada), dan `savePipelineCacheFile()`.
+- **Timestamp Query Pool:** `QueryPoolTag`, `QueryPoolHandle`, `TimestampQueryPoolDesc`, `TimestampQueryPoolInfo`, `Device::isTimestampQuerySupported()`, `timestampPeriodNs()`, `createTimestampQueryPool()`, `isQueryPoolAlive()`, `queryPoolInfo()`, `readTimestampQueryResults()`, `destroyQueryPool()`, `queryPoolCount()`.
+- **`CommandBuffer`:** `resetQueryPool(pool, first_query, query_count)` dan `writeTimestamp(pool, query_index, stage)`.
 
 ---
 

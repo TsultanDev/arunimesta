@@ -19,6 +19,7 @@ import :graphics.Swapchain;
 import :graphics.Buffer;
 import :graphics.Image;
 import :graphics.Pipeline;
+import :graphics.Query;
 import :graphics.Command;
 import :graphics.Device;
 
@@ -745,6 +746,45 @@ namespace aru::graphics {
         return {};
     }
 
+    aru::base::Result<void> CommandBuffer::beginDepthRendering(ImageHandle depth_target, const DepthAttachmentDesc& depth_attachment) const {
+        if (!isValid()) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandBuffer is not valid");
+        }
+
+        auto* device_state = static_cast<detail::DeviceNativeState*>(owner_device_state);
+        if (device_state->ownerDevicePtr == nullptr || device_state->dispatch.cmdBeginRendering == nullptr) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "Device pointer or vkCmdBeginRendering is not initialized");
+        }
+
+        auto*       owner_device = static_cast<Device*>(device_state->ownerDevicePtr);
+        const auto* depth_record = owner_device->image_pool.get(depth_target);
+        if (depth_record == nullptr) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Depth target image handle is invalid or expired");
+        }
+
+        const auto depth_extent = VkExtent2D{depth_record->info.extent.width, depth_record->info.extent.height};
+        auto       depth_info   = VkRenderingAttachmentInfo{};
+        auto       has_stencil  = bool{false};
+        const auto depth_result = buildDepthAttachmentInfo(depth_record, depth_attachment, depth_extent, depth_info, has_stencil);
+        if (!depth_result) {
+            return depth_result;
+        }
+
+        auto rendering_info                 = VkRenderingInfo{};
+        rendering_info.sType                = VK_STRUCTURE_TYPE_RENDERING_INFO;
+        rendering_info.renderArea.offset    = VkOffset2D{0, 0};
+        rendering_info.renderArea.extent    = depth_extent;
+        rendering_info.layerCount           = 1u;
+        rendering_info.viewMask             = 0u;
+        rendering_info.colorAttachmentCount = 0u;
+        rendering_info.pColorAttachments    = nullptr;
+        rendering_info.pDepthAttachment     = &depth_info;
+        rendering_info.pStencilAttachment   = has_stencil ? &depth_info : nullptr;
+
+        device_state->dispatch.cmdBeginRendering(static_cast<VkCommandBuffer>(native_handle), &rendering_info);
+        return {};
+    }
+
     void CommandBuffer::endRendering() const noexcept {
         if (!isValid()) {
             return;
@@ -947,6 +987,59 @@ namespace aru::graphics {
                 first_instance
             );
         }
+    }
+
+    aru::base::Result<void> CommandBuffer::resetQueryPool(QueryPoolHandle pool, uint32_t first_query, uint32_t query_count) const {
+        if (!isValid()) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandBuffer is not valid");
+        }
+        auto* device_state = static_cast<detail::DeviceNativeState*>(owner_device_state);
+        if (device_state->ownerDevicePtr == nullptr || device_state->dispatch.cmdResetQueryPool == nullptr) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "vkCmdResetQueryPool is not resolved");
+        }
+        auto*       owner_device = static_cast<Device*>(device_state->ownerDevicePtr);
+        const auto* record       = owner_device->query_pool_storage.get(pool);
+        if (record == nullptr || record->native_pool == 0u) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "QueryPool handle is invalid or expired");
+        }
+        if (query_count == 0u) {
+            return {};
+        }
+        if (first_query >= record->info.query_count || query_count > (record->info.query_count - first_query)) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "resetQueryPool range exceeds pool size");
+        }
+        device_state->dispatch.cmdResetQueryPool(
+            static_cast<VkCommandBuffer>(native_handle),
+            detail::uint64ToHandle<VkQueryPool>(record->native_pool),
+            first_query,
+            query_count
+        );
+        return {};
+    }
+
+    aru::base::Result<void> CommandBuffer::writeTimestamp(QueryPoolHandle pool, uint32_t query_index, PipelineStageFlag stage) const {
+        if (!isValid()) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "CommandBuffer is not valid");
+        }
+        auto* device_state = static_cast<detail::DeviceNativeState*>(owner_device_state);
+        if (device_state->ownerDevicePtr == nullptr || device_state->dispatch.cmdWriteTimestamp2 == nullptr) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidState, "vkCmdWriteTimestamp2 is not resolved");
+        }
+        auto*       owner_device = static_cast<Device*>(device_state->ownerDevicePtr);
+        const auto* record       = owner_device->query_pool_storage.get(pool);
+        if (record == nullptr || record->native_pool == 0u) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "QueryPool handle is invalid or expired");
+        }
+        if (query_index >= record->info.query_count) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "writeTimestamp query index exceeds pool size");
+        }
+        device_state->dispatch.cmdWriteTimestamp2(
+            static_cast<VkCommandBuffer>(native_handle),
+            detail::toVkPipelineStageFlags2(static_cast<uint32_t>(stage)),
+            detail::uint64ToHandle<VkQueryPool>(record->native_pool),
+            query_index
+        );
+        return {};
     }
 
     uint32_t CommandPool::id() const noexcept {

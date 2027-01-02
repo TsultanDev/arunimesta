@@ -330,7 +330,7 @@ namespace {
         solid_desc.cull_mode                = aru::graphics::CullMode::Back;
         solid_desc.front_face               = aru::graphics::FrontFace::CounterClockwise;
         solid_desc.blend_mode               = aru::graphics::BlendMode::Opaque;
-        solid_desc.use_bindless_textures    = false;
+        solid_desc.use_bindless_textures    = true;
         solid_desc.depth_test_enable        = true;
         solid_desc.depth_write_enable       = true;
         solid_desc.depth_compare_op         = aru::graphics::CompareOp::LessOrEqual;
@@ -443,6 +443,67 @@ namespace {
         auto gizmo_pipe_result = device.createGraphicsPipeline(gizmo_desc);
         static_cast<void>(device.destroyShader(gizmo_shader));
         return gizmo_pipe_result;
+    }
+
+    [[nodiscard]] aru::base::Result<aru::graphics::PipelineHandle> createShadowPipeline(
+        aru::graphics::Device&    device,
+        std::span<const uint32_t> shadow_spirv_words
+    ) {
+        auto shadow_shader_result = device.createShader(aru::graphics::ShaderDesc{.spirv_words = shadow_spirv_words});
+        if (!shadow_shader_result) {
+            return std::unexpected(std::move(shadow_shader_result.error()));
+        }
+        const auto shadow_shader = *shadow_shader_result;
+
+        const auto shadow_push_ranges = std::array<aru::graphics::PushConstantRange, 1>{
+            aru::graphics::PushConstantRange{
+                .stages = aru::graphics::ShaderStageFlag::Vertex,
+                .offset = 0u,
+                .size   = static_cast<uint32_t>(sizeof(MeshPushConstants))
+            }
+        };
+
+        auto shadow_desc                       = aru::graphics::GraphicsPipelineDesc{};
+        shadow_desc.vertex_stage               = {.shader = shadow_shader, .stage = aru::graphics::ShaderStageFlag::Vertex, .entry_point = "vsMain"};
+        shadow_desc.fragment_stage             = {.shader = {}, .stage = aru::graphics::ShaderStageFlag::Fragment, .entry_point = "fsMain"};
+        shadow_desc.color_attachment_formats   = {};
+        shadow_desc.depth_attachment_format    = aru::graphics::Format::D32Sfloat;
+        shadow_desc.push_constant_ranges       = shadow_push_ranges;
+        shadow_desc.topology                   = aru::graphics::PrimitiveTopology::TriangleList;
+        shadow_desc.polygon_mode               = aru::graphics::PolygonMode::Fill;
+        shadow_desc.cull_mode                  = aru::graphics::CullMode::None;
+        shadow_desc.front_face                 = aru::graphics::FrontFace::CounterClockwise;
+        shadow_desc.blend_mode                 = aru::graphics::BlendMode::Opaque;
+        shadow_desc.use_bindless_textures      = false;
+        shadow_desc.depth_test_enable          = true;
+        shadow_desc.depth_write_enable         = true;
+        shadow_desc.depth_compare_op           = aru::graphics::CompareOp::LessOrEqual;
+        shadow_desc.depth_bias_enable          = true;
+        shadow_desc.depth_bias_constant_factor = 1.75f;
+        shadow_desc.depth_bias_slope_factor    = 2.5f;
+
+        auto shadow_pipe_result = device.createGraphicsPipeline(shadow_desc);
+        static_cast<void>(device.destroyShader(shadow_shader));
+        return shadow_pipe_result;
+    }
+
+    [[nodiscard]] aru::math::Mat4 computeDirectionalLightVp(const aru::render3d::SceneLighting3D& lighting) noexcept {
+        auto light_dir = aru::math::normalize(lighting.light_direction);
+        if (aru::math::lengthSquared(light_dir) <= aru::math::epsilon) {
+            light_dir = aru::math::normalize(aru::math::Vec3{-0.45f, -0.82f, -0.35f});
+        }
+        const auto to_sun   = -light_dir;
+        const auto focus    = lighting.shadow.focus_center;
+        const auto ext      = std::max(std::isfinite(lighting.shadow.ortho_half_extent) ? lighting.shadow.ortho_half_extent : 10.0f, 1.0f);
+        const auto near_p   = std::max(std::isfinite(lighting.shadow.near_plane) ? lighting.shadow.near_plane : 0.5f, 0.05f);
+        const auto far_p    = std::max(std::isfinite(lighting.shadow.far_plane) ? lighting.shadow.far_plane : 40.0f, near_p + 1.0f);
+        const auto eye      = focus + to_sun * (far_p * 0.5f);
+        const auto up       = (std::abs(aru::math::dot(to_sun, {0.0f, 1.0f, 0.0f})) > 0.98f)
+                                  ? aru::math::Vec3{0.0f, 0.0f, 1.0f}
+                                  : aru::math::Vec3{0.0f, 1.0f, 0.0f};
+        const auto light_v  = aru::math::Mat4::lookAt(eye, focus, up);
+        const auto light_p  = aru::math::Mat4::ortho(-ext, ext, -ext, ext, near_p, far_p);
+        return light_p * light_v;
     }
 }
 
@@ -569,20 +630,71 @@ namespace aru::render3d {
 
         renderer->queued_draws.reserve(initial_capacity);
         renderer->gpu_draw_items.reserve(initial_capacity);
+
+        // 6. Optional directional shadow map pipeline & D32Sfloat bindless depth texture.
+        if (!desc.shadow_spirv_words.empty()) {
+            const auto shadow_res = std::clamp(desc.shadow_map_resolution, 256u, 4096u);
+            auto shadow_pipe_res  = createShadowPipeline(device, desc.shadow_spirv_words);
+            if (!shadow_pipe_res) {
+                renderer->destroy(device);
+                return std::unexpected(std::move(shadow_pipe_res.error()));
+            }
+            renderer->shadow_pipeline = *shadow_pipe_res;
+
+            auto shadow_img_res = device.createImage(aru::graphics::ImageDesc{
+                .extent = {.width = shadow_res, .height = shadow_res},
+                .format = aru::graphics::Format::D32Sfloat,
+                .usage  = aru::base::Flags<aru::graphics::ImageUsageFlag>{aru::graphics::ImageUsageFlag::DepthStencilAttachment} | aru::graphics::ImageUsageFlag::Sampled
+            });
+            if (!shadow_img_res) {
+                renderer->destroy(device);
+                return std::unexpected(std::move(shadow_img_res.error()));
+            }
+            renderer->shadow_image          = *shadow_img_res;
+            renderer->shadow_map_resolution = shadow_res;
+            renderer->shadow_image_layout   = aru::graphics::ImageLayout::Undefined;
+
+            auto shadow_samp_res = device.createSampler(aru::graphics::SamplerDesc{
+                .min_filter = aru::graphics::FilterMode::Nearest,
+                .mag_filter = aru::graphics::FilterMode::Nearest,
+                .address_u  = aru::graphics::AddressMode::ClampToEdge,
+                .address_v  = aru::graphics::AddressMode::ClampToEdge
+            });
+            if (!shadow_samp_res) {
+                renderer->destroy(device);
+                return std::unexpected(std::move(shadow_samp_res.error()));
+            }
+            renderer->shadow_sampler = *shadow_samp_res;
+
+            auto bindless_res = device.registerBindlessTexture(renderer->shadow_image, renderer->shadow_sampler);
+            if (!bindless_res) {
+                renderer->destroy(device);
+                return std::unexpected(std::move(bindless_res.error()));
+            }
+            renderer->shadow_bindless_index = *bindless_res;
+        }
+
         return renderer;
     }
 
     void Renderer3D::begin(const Camera3D& camera, const SceneLighting3D& lighting) noexcept {
-        active_camera        = camera;
-        active_lighting      = lighting;
-        last_mesh_draw_count = 0u;
+        active_camera          = camera;
+        active_lighting        = lighting;
+        last_mesh_draw_count   = 0u;
+        last_shadow_draw_count = 0u;
+        draw_items_uploaded    = false;
         queued_draws.clear();
         gpu_draw_items.clear();
         in_frame = true;
 
-        const auto view    = camera.viewMatrix();
-        const auto vp      = camera.projectionMatrix() * view;
-        const auto cam_pos = camera.position();
+        const auto view      = camera.viewMatrix();
+        const auto vp        = camera.projectionMatrix() * view;
+        const auto cam_pos   = camera.position();
+        const auto light_vp  = computeDirectionalLightVp(lighting);
+        const auto texel_sz  = (shadow_map_resolution > 0u) ? (1.0f / static_cast<float>(shadow_map_resolution)) : (1.0f / 2048.0f);
+        const auto bias      = std::max(std::isfinite(lighting.shadow.depth_bias) ? lighting.shadow.depth_bias : 0.0015f, 0.0001f);
+        const auto strength  = std::clamp(std::isfinite(lighting.shadow.shadow_strength) ? lighting.shadow.shadow_strength : 0.68f, 0.0f, 1.0f);
+        const auto pl_count  = std::min(lighting.point_light_count, max_point_lights);
 
         active_frame_data = GpuFrame3D{
             .vp_col0                 = vp[0],
@@ -596,8 +708,25 @@ namespace aru::render3d {
             .camera_pos_and_aspect   = {cam_pos.x, cam_pos.y, cam_pos.z, camera.aspectRatio()},
             .light_dir_and_intensity = {lighting.light_direction.x, lighting.light_direction.y, lighting.light_direction.z, lighting.light_intensity},
             .sky_color               = lighting.sky_color,
-            .ground_color            = lighting.ground_color
+            .ground_color            = lighting.ground_color,
+            .light_vp_col0           = light_vp[0],
+            .light_vp_col1           = light_vp[1],
+            .light_vp_col2           = light_vp[2],
+            .light_vp_col3           = light_vp[3],
+            .shadow_params           = {texel_sz, bias, strength, 0.0f},
+            .shadow_bindless_index   = 0u,
+            .point_light_count       = pl_count,
+            .pad0                    = 0u,
+            .pad1                    = 0u,
+            .point_lights            = {}
         };
+        for (auto i = uint32_t{0u}; i < pl_count; ++i) {
+            const auto& pl = lighting.point_lights[i];
+            active_frame_data.point_lights[i] = GpuPointLight3D{
+                .position_and_radius = {pl.position.x, pl.position.y, pl.position.z, std::max(pl.radius, 0.0f)},
+                .color_and_intensity = {pl.color.x, pl.color.y, pl.color.z, std::max(pl.intensity, 0.0f)}
+            };
+        }
     }
 
     void Renderer3D::drawMesh(const GpuMesh& mesh, const MeshDrawDesc& draw_desc) {
@@ -613,17 +742,27 @@ namespace aru::render3d {
         auto normal_col2 = aru::math::Vec4{};
         computeNormalColumns(draw_desc.model_matrix, normal_col0, normal_col1, normal_col2);
 
+        const auto safe_roughness = std::clamp(std::isfinite(draw_desc.roughness) ? draw_desc.roughness : 0.65f, 0.05f, 1.0f);
+        const auto safe_metallic  = std::clamp(std::isfinite(draw_desc.metallic) ? draw_desc.metallic : 0.0f, 0.0f, 1.0f);
+        const auto safe_norm_str  = std::clamp(std::isfinite(draw_desc.normal_strength) ? draw_desc.normal_strength : 1.0f, 0.0f, 2.0f);
+        const auto safe_uv_scale  = (std::isfinite(draw_desc.uv_scale) && draw_desc.uv_scale > 0.001f) ? draw_desc.uv_scale : 1.0f;
+
         const auto item_index = static_cast<uint32_t>(gpu_draw_items.size());
         gpu_draw_items.push_back(GpuMeshDrawItem{
-            .model_col0          = draw_desc.model_matrix[0],
-            .model_col1          = draw_desc.model_matrix[1],
-            .model_col2          = draw_desc.model_matrix[2],
-            .model_col3          = draw_desc.model_matrix[3],
-            .normal_col0         = normal_col0,
-            .normal_col1         = normal_col1,
-            .normal_col2         = normal_col2,
-            .base_color          = draw_desc.base_color,
-            .rim_color_and_power = {draw_desc.rim_color.x, draw_desc.rim_color.y, draw_desc.rim_color.z, draw_desc.rim_power}
+            .model_col0              = draw_desc.model_matrix[0],
+            .model_col1              = draw_desc.model_matrix[1],
+            .model_col2              = draw_desc.model_matrix[2],
+            .model_col3              = draw_desc.model_matrix[3],
+            .normal_col0             = normal_col0,
+            .normal_col1             = normal_col1,
+            .normal_col2             = normal_col2,
+            .base_color              = draw_desc.base_color,
+            .rim_color_and_power     = {draw_desc.rim_color.x, draw_desc.rim_color.y, draw_desc.rim_color.z, draw_desc.rim_power},
+            .albedo_texture_index    = draw_desc.albedo_texture_index,
+            .normal_texture_index    = draw_desc.normal_texture_index,
+            .roughness_texture_index = draw_desc.roughness_texture_index,
+            .material_flags          = 0u,
+            .material_params         = {safe_roughness, safe_metallic, safe_norm_str, safe_uv_scale}
         });
 
         queued_draws.push_back(QueuedMeshDraw{
@@ -652,6 +791,121 @@ namespace aru::render3d {
             0u,
             std::as_bytes(std::span<const GpuFrame3D, 1>{&active_frame_data, 1u})
         );
+    }
+
+    aru::base::Result<uint32_t> Renderer3D::flushShadowMap(
+        aru::graphics::Device&              device,
+        const aru::graphics::CommandBuffer& cmd,
+        uint32_t                            frame_slot
+    ) {
+        if (frame_slot >= frame_buffers.size() || frame_slot >= draw_buffers.size()) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::OutOfRange, "Renderer3D frame_slot is out of range.");
+        }
+        if (!isShadowMapSupported() || !active_lighting.shadow.enabled || queued_draws.empty()) {
+            active_frame_data.shadow_bindless_index = 0u;
+            last_shadow_draw_count                  = 0u;
+            return uploadFrameData(device, frame_slot).transform([]() noexcept { return uint32_t{0u}; });
+        }
+        if (!device.isPipelineAlive(shadow_pipeline)) {
+            return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidHandle, "Renderer3D shadow pipeline is expired.");
+        }
+
+        const auto draw_count = static_cast<uint32_t>(gpu_draw_items.size());
+        auto&      draw_slot  = draw_buffers[frame_slot];
+        if (!draw_items_uploaded) {
+            if (draw_count > draw_slot.capacity_draws) {
+                const auto doubled       = (draw_slot.capacity_draws <= max_draw_capacity / 2u) ? (draw_slot.capacity_draws * 2u) : max_draw_capacity;
+                const auto next_capacity = std::max(doubled, draw_count);
+
+                auto grown_slot = allocateDrawSlot(device, next_capacity);
+                if (!grown_slot) {
+                    return std::unexpected(std::move(grown_slot.error()));
+                }
+                if (draw_slot.buffer.isValid()) {
+                    static_cast<void>(device.destroyBuffer(draw_slot.buffer));
+                }
+                draw_slot = *grown_slot;
+            }
+            auto write_result = device.writeBuffer(
+                draw_slot.buffer,
+                0u,
+                std::as_bytes(std::span<const GpuMeshDrawItem>{gpu_draw_items})
+            );
+            if (!write_result) {
+                return std::unexpected(std::move(write_result.error()));
+            }
+            draw_items_uploaded = true;
+        }
+
+        if (const auto to_depth = cmd.transitionImage(shadow_image, shadow_image_layout, aru::graphics::ImageLayout::DepthStencilAttachment); !to_depth) {
+            return std::unexpected(to_depth.error());
+        }
+
+        const auto depth_attachment = aru::graphics::DepthAttachmentDesc{
+            .load_op     = aru::graphics::LoadOp::Clear,
+            .store_op    = aru::graphics::StoreOp::Store,
+            .clear_value = aru::graphics::ClearDepthStencil{.depth = 1.0f, .stencil = 0u}
+        };
+        if (const auto begin_res = cmd.beginDepthRendering(shadow_image, depth_attachment); !begin_res) {
+            return std::unexpected(begin_res.error());
+        }
+
+        const auto shadow_extent = aru::graphics::Extent2D{.width = shadow_map_resolution, .height = shadow_map_resolution};
+        setFullViewportAndScissor(cmd, shadow_extent);
+        if (const auto bind_res = cmd.bindGraphicsPipeline(shadow_pipeline); !bind_res) {
+            cmd.endRendering();
+            return std::unexpected(bind_res.error());
+        }
+
+        const auto frame_address      = frame_buffers[frame_slot].device_address;
+        auto       bound_index_buffer = aru::graphics::BufferHandle{};
+        auto       issued_draws       = uint32_t{0u};
+
+        for (const auto& draw : queued_draws) {
+            if (!draw.index_buffer.isValid() || draw.vertex_buffer_address == 0u || draw.index_count == 0u) {
+                continue;
+            }
+            if (draw.index_buffer != bound_index_buffer) {
+                if (const auto bind_ib = cmd.bindIndexBuffer(draw.index_buffer, 0u, aru::graphics::IndexType::Uint32); !bind_ib) {
+                    cmd.endRendering();
+                    return std::unexpected(bind_ib.error());
+                }
+                bound_index_buffer = draw.index_buffer;
+            }
+
+            const auto pc = MeshPushConstants{
+                .frame_address    = frame_address,
+                .draws_address    = draw_slot.device_address,
+                .vertices_address = draw.vertex_buffer_address,
+                .draw_index       = draw.draw_item_index,
+                .pad0             = 0u
+            };
+            if (const auto push_res = cmd.pushConstants(
+                    shadow_pipeline,
+                    aru::graphics::ShaderStageFlag::Vertex,
+                    0u,
+                    std::as_bytes(std::span<const MeshPushConstants, 1>{&pc, 1u})
+                ); !push_res) {
+                cmd.endRendering();
+                return std::unexpected(push_res.error());
+            }
+
+            cmd.drawIndexed(draw.index_count);
+            ++issued_draws;
+        }
+
+        cmd.endRendering();
+        if (const auto to_read = cmd.transitionImage(shadow_image, aru::graphics::ImageLayout::DepthStencilAttachment, aru::graphics::ImageLayout::ShaderReadOnly); !to_read) {
+            return std::unexpected(to_read.error());
+        }
+        shadow_image_layout                     = aru::graphics::ImageLayout::ShaderReadOnly;
+        active_frame_data.shadow_bindless_index = shadow_bindless_index;
+        if (const auto frame_up = uploadFrameData(device, frame_slot); !frame_up) {
+            return std::unexpected(frame_up.error());
+        }
+
+        last_shadow_draw_count = issued_draws;
+        return issued_draws;
     }
 
     aru::base::Result<uint32_t> Renderer3D::flushMeshes(
@@ -683,27 +937,30 @@ namespace aru::render3d {
         const auto draw_count = static_cast<uint32_t>(gpu_draw_items.size());
         auto&      draw_slot  = draw_buffers[frame_slot];
 
-        if (draw_count > draw_slot.capacity_draws) {
-            const auto doubled       = (draw_slot.capacity_draws <= max_draw_capacity / 2u) ? (draw_slot.capacity_draws * 2u) : max_draw_capacity;
-            const auto next_capacity = std::max(doubled, draw_count);
+        if (!draw_items_uploaded) {
+            if (draw_count > draw_slot.capacity_draws) {
+                const auto doubled       = (draw_slot.capacity_draws <= max_draw_capacity / 2u) ? (draw_slot.capacity_draws * 2u) : max_draw_capacity;
+                const auto next_capacity = std::max(doubled, draw_count);
 
-            auto grown_slot = allocateDrawSlot(device, next_capacity);
-            if (!grown_slot) {
-                return std::unexpected(std::move(grown_slot.error()));
+                auto grown_slot = allocateDrawSlot(device, next_capacity);
+                if (!grown_slot) {
+                    return std::unexpected(std::move(grown_slot.error()));
+                }
+                if (draw_slot.buffer.isValid()) {
+                    static_cast<void>(device.destroyBuffer(draw_slot.buffer));
+                }
+                draw_slot = *grown_slot;
             }
-            if (draw_slot.buffer.isValid()) {
-                static_cast<void>(device.destroyBuffer(draw_slot.buffer));
-            }
-            draw_slot = *grown_slot;
-        }
 
-        auto write_result = device.writeBuffer(
-            draw_slot.buffer,
-            0u,
-            std::as_bytes(std::span<const GpuMeshDrawItem>{gpu_draw_items})
-        );
-        if (!write_result) {
-            return std::unexpected(std::move(write_result.error()));
+            auto write_result = device.writeBuffer(
+                draw_slot.buffer,
+                0u,
+                std::as_bytes(std::span<const GpuMeshDrawItem>{gpu_draw_items})
+            );
+            if (!write_result) {
+                return std::unexpected(std::move(write_result.error()));
+            }
+            draw_items_uploaded = true;
         }
 
         setFullViewportAndScissor(cmd, target_extent);
@@ -891,18 +1148,24 @@ namespace aru::render3d {
             return aru::base::makeUnexpected(aru::base::ErrorCode::InvalidArgument, "Renderer3D color/depth format is not initialized.");
         }
 
-        const auto reload_mesh  = !desc.mesh_spirv_words.empty();
-        const auto reload_grid  = !desc.grid_spirv_words.empty();
-        const auto reload_gizmo = !desc.gizmo_spirv_words.empty();
-        if (!reload_mesh && !reload_grid && !reload_gizmo) {
+        const auto reload_mesh   = !desc.mesh_spirv_words.empty();
+        const auto reload_grid   = !desc.grid_spirv_words.empty();
+        const auto reload_gizmo  = !desc.gizmo_spirv_words.empty();
+        const auto reload_shadow = !desc.shadow_spirv_words.empty() && shadow_pipeline.isValid();
+        if (!reload_mesh && !reload_grid && !reload_gizmo && !reload_shadow) {
             return {};
         }
 
-        auto new_mesh  = MeshPipelinesResult{};
-        auto new_grid  = aru::graphics::PipelineHandle{};
-        auto new_gizmo = aru::graphics::PipelineHandle{};
+        auto new_mesh   = MeshPipelinesResult{};
+        auto new_grid   = aru::graphics::PipelineHandle{};
+        auto new_gizmo  = aru::graphics::PipelineHandle{};
+        auto new_shadow = aru::graphics::PipelineHandle{};
 
         const auto destroy_new_pipelines = [&]() noexcept {
+            if (new_shadow.isValid()) {
+                static_cast<void>(device.destroyPipeline(new_shadow));
+                new_shadow = {};
+            }
             if (new_gizmo.isValid()) {
                 static_cast<void>(device.destroyPipeline(new_gizmo));
                 new_gizmo = {};
@@ -948,7 +1211,16 @@ namespace aru::render3d {
             new_gizmo = *gizmo_result;
         }
 
-        auto to_retire    = std::array<aru::graphics::PipelineHandle, 4>{};
+        if (reload_shadow) {
+            auto shadow_result = createShadowPipeline(device, desc.shadow_spirv_words);
+            if (!shadow_result) {
+                destroy_new_pipelines();
+                return std::unexpected(std::move(shadow_result.error()));
+            }
+            new_shadow = *shadow_result;
+        }
+
+        auto to_retire    = std::array<aru::graphics::PipelineHandle, 5>{};
         auto retire_count = size_t{0u};
         if (reload_mesh) {
             if (solid_mesh_pipeline.isValid()) {
@@ -963,6 +1235,9 @@ namespace aru::render3d {
         }
         if (reload_gizmo && gizmo_pipeline.isValid()) {
             to_retire[retire_count++] = gizmo_pipeline;
+        }
+        if (reload_shadow && shadow_pipeline.isValid()) {
+            to_retire[retire_count++] = shadow_pipeline;
         }
 
         for (auto i = size_t{0u}; i < retire_count; ++i) {
@@ -990,12 +1265,20 @@ namespace aru::render3d {
         if (reload_gizmo) {
             gizmo_pipeline = new_gizmo;
         }
+        if (reload_shadow) {
+            shadow_pipeline = new_shadow;
+        }
 
         return {};
     }
 
     bool Renderer3D::isWireframeSupported() const noexcept {
         return wireframe_mesh_pipeline.isValid();
+    }
+
+    bool Renderer3D::isShadowMapSupported() const noexcept {
+        return shadow_pipeline.isValid() && shadow_image.isValid() && shadow_sampler.isValid() &&
+               shadow_bindless_index != aru::graphics::invalid_bindless_index && shadow_map_resolution > 0u;
     }
 
     uint32_t Renderer3D::queuedMeshCount() const noexcept {
@@ -1006,7 +1289,29 @@ namespace aru::render3d {
         return last_mesh_draw_count;
     }
 
+    uint32_t Renderer3D::lastShadowDrawCalls() const noexcept {
+        return last_shadow_draw_count;
+    }
+
     void Renderer3D::destroy(aru::graphics::Device& device) noexcept {
+        if (shadow_bindless_index != aru::graphics::invalid_bindless_index) {
+            static_cast<void>(device.unregisterBindlessTexture(shadow_bindless_index));
+            shadow_bindless_index = aru::graphics::invalid_bindless_index;
+        }
+        if (shadow_sampler.isValid()) {
+            static_cast<void>(device.destroySampler(shadow_sampler));
+            shadow_sampler = {};
+        }
+        if (shadow_image.isValid()) {
+            static_cast<void>(device.destroyImage(shadow_image));
+            shadow_image = {};
+        }
+        shadow_map_resolution = 0u;
+        shadow_image_layout   = aru::graphics::ImageLayout::Undefined;
+        if (shadow_pipeline.isValid()) {
+            static_cast<void>(device.destroyPipeline(shadow_pipeline));
+            shadow_pipeline = {};
+        }
         for (auto& slot : draw_buffers) {
             if (slot.buffer.isValid()) {
                 static_cast<void>(device.destroyBuffer(slot.buffer));
